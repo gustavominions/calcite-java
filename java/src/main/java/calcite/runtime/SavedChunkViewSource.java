@@ -91,6 +91,12 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         owner();if(closed)throw new IllegalStateException("saved view source closed");
         if(requestBudget<0||requestBudget>limit)throw new IllegalArgumentException("invalid per-tick read budget");
         if(frontier!=null){
+            if(orderedReady){
+                // The shared level schedules, publishes and retires FULL demands. A Play
+                // view consumes only the readiness events already published by that owner.
+                takeStockReady(view);
+                return;
+            }
             frontier.reap();
             var active=new ArrayList<>(view.tracked());
             failed.keySet().removeIf(p->!active.contains(p));
@@ -102,14 +108,13 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
                     if(frontier.advance(at,requestBudget>0))requestBudget--;
                     if(frontier.ready(at).isPresent()){
                         failed.remove(at);
-                        if(!orderedReady&&!view.sent(at)&&!view.pending(at))view.readyAgain(at);
+                        if(!view.sent(at)&&!view.pending(at))view.readyAgain(at);
                     }
                 }catch(java.io.IOException failure){
                     String message=Objects.toString(failure.getMessage(),"stock chunk unavailable");
                     failed.put(at,new Failure(FailureKind.UNSENDABLE,message.substring(0,Math.min(512,message.length()))));
                 }
             }
-            if(orderedReady)takeStockReady(view);
             return;
         }
         List<ChunkPos> active=view.tracked();var visible=new HashSet<>(active);

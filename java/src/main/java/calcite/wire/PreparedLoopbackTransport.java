@@ -8,7 +8,7 @@ import java.net.Socket;
 import java.util.Objects;
 
 /** Owns both sides of one accepted local connection, including teardown on refusal. */
-final class PreparedLoopbackTransport implements AutoCloseable {
+final class PreparedLoopbackTransport implements AutoCloseable,LoginConfigurationSession.StopPlayRead {
     private final Socket socket;
     private final InputStream input;
     private final OutputStream output;
@@ -41,6 +41,7 @@ final class PreparedLoopbackTransport implements AutoCloseable {
     InetAddress peer(){return socket.getInetAddress();}
     InputStream input(){return input;}
     OutputStream output(){return output;}
-    void stopReading()throws IOException { socket.shutdownInput(); }
+    @Override public void stopReading()throws IOException { socket.shutdownInput(); }
+    @Override public void beginPlay()throws IOException { socket.setSoTimeout(0); }
     @Override public void close()throws IOException { socket.close(); }
 }

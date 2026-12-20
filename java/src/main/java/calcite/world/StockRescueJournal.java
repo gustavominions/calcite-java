@@ -38,9 +38,7 @@ final class StockRescueJournal implements AutoCloseable {
             file.force(true);
             Files.createLink(name, temp);
             Files.delete(temp);
-            try (var parent = FileChannel.open(directory, StandardOpenOption.READ, NOFOLLOW_LINKS)) {
-                parent.force(true);
-            }
+            RescueFilesystem.syncDirectory(directory);
             return new StockRescueJournal(file, head.length);
         } catch (IOException | RuntimeException failure) {
             if (file != null) {

@@ -96,7 +96,9 @@ public final class BlockLightLayerStore {
     public Set<Section> visibleSections() { return Set.copyOf(visible.keySet()); }
     public Set<Section> updatingSections() { return Set.copyOf(updating.keySet()); }
     public LightSectionTopology.Pending topology() { return topology.pending(); }
-    public boolean hasInconsistencies() { return topology.hasWork() || queuedWork; }
+    public boolean hasInconsistencies() {
+        return topology.hasWork() || queuedWork || !payloadChanged.isEmpty() || !touched.isEmpty();
+    }
 
     boolean stores(BlockPos pos) { return updating.containsKey(section(pos)); }
     boolean stores(Section section) { return updating.containsKey(section); }
@@ -134,6 +136,11 @@ public final class BlockLightLayerStore {
     void fillStoredLayer(Section section, int value) {
         if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");
         layerToWrite(section).fillWith(value);
+    }
+
+    void fillEmptyLayer(Section section, int value) {
+        var layer = updating.get(section);
+        if (layer != null && layer.isEmpty()) fillStoredLayer(section, value);
     }
 
     private NibbleLayer layerToWrite(Section section) {

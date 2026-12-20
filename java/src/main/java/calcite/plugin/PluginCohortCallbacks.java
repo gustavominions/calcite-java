@@ -2,12 +2,13 @@ package calcite.plugin;
 
 import calcite.runtime.PreparedCohortService;
 import calcite.wire.PlayPeerInteraction;
+import calcite.game.AuthoritativeMovement;
+import calcite.game.BlockPos;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -22,31 +23,77 @@ import java.util.UUID;
 public final class PluginCohortCallbacks implements PreparedCohortService.AfterTick {
     private final PluginHost plugins;
     private final PreparedCohortService.AfterTick next;
-    private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
+    private final PluginPlayerPresence presence;
 
     public PluginCohortCallbacks(PluginHost plugins, PreparedCohortService.AfterTick next) {
         this.plugins = Objects.requireNonNull(plugins);
         this.next = Objects.requireNonNull(next);
+        this.presence = new PluginPlayerPresence(plugins);
     }
 
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
         next.worldOpened(world);
     }
 
+    @Override public calcite.wire.LoginConfigurationSession.Configuration networkConfiguration(
+            calcite.wire.LoginConfigurationSession.Configuration config) throws IOException {
+        return next.networkConfiguration(config);
+    }
+
     @Override public void beforeTick(long tick) throws IOException {
-        plugins.advanceTick(tick);
+        plugins.startTick(tick);
         next.beforeTick(tick);
     }
+
+    @Override public Optional<calcite.runtime.PlaySignedChatAudience.Moderation> moderateChat(
+            calcite.wire.AuthenticatedPlayChat.MessageAccepted message) throws IOException {
+        return next.moderateChat(message);
+    }
+
+    @Override public Optional<calcite.runtime.ReplayInputTape> inputTape() { return next.inputTape(); }
 
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
     @Override public boolean allowConsumption(PreparedCohortService.Player player,calcite.wire.ScalarItemStacks.Stack item)
             throws IOException {
+        var saved = calcite.world.StockItemData.toSavedPlay(item);
+        if (saved != null && plugins.listens("item_consumed")) {
+            byte[] wire = calcite.wire.NbtCodec.writeNetwork(saved);
+            if (cancel("item_consumed", Map.of("player", uuid(player.id()), "item", wire))) return false;
+        }
         return next.allowConsumption(player,item);
     }
 
     @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int oldSlot,int requested)throws IOException {
+        if (cancel("player_slot_change", Map.of("player", uuid(player.id()),
+                "old_slot", integer(oldSlot), "new_slot", integer(requested)))) return false;
         return next.allowHeldSelection(player,oldSlot,requested);
+    }
+
+    @Override public boolean listensForMovement(boolean block) {
+        return plugins.listens(block ? "player_move_block" : "player_move") || next.listensForMovement(block);
+    }
+
+    @Override public void resourcePackStatus(PreparedCohortService.Player player,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
+        if (plugins.listens("resource_pack_status"))
+            plugins.dispatch(new PluginEvent("resource_pack_status", PluginEvent.Scope.REGION, false,
+                    Map.of("player", uuid(player.id()), "pack", reply.id().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            "action", integer(reply.action().ordinal())), Set.of()));
+        next.resourcePackStatus(player, reply);
+    }
+
+    @Override public AuthoritativeMovement.Cancel cancelMovement(PreparedCohortService.Player player,
+            AuthoritativeMovement.Proposed move) throws IOException {
+        var from = move.original().position();
+        var to = move.destination();
+        if (plugins.listens("player_move") && cancel("player_move", Map.of(
+                "player", uuid(player.id()), "from", vector(from.x(), from.y(), from.z()),
+                "to", vector(to.x(), to.y(), to.z())))) return AuthoritativeMovement.Cancel.MOVE;
+        if (move.crossesBlock() && plugins.listens("player_move_block") && cancel("player_move_block", Map.of(
+                "player", uuid(player.id()), "from", block(from.x(), from.y(), from.z()),
+                "to", block(to.x(), to.y(), to.z())))) return AuthoritativeMovement.Cancel.MOVE_BLOCK;
+        return next.cancelMovement(player, move);
     }
 
     @Override public List<PreparedCohortService.Transfer> transfers(long tick,
@@ -67,19 +114,51 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
     @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
     @Override public PreparedCohortService.PlacementDecision blockPlacement(PreparedCohortService.BlockPlacement event)throws IOException {
-        return next.blockPlacement(event);
+        if (!plugins.listens("block_place")) return next.blockPlacement(event);
+        var fields = Map.of("player", uuid(event.player().id()), "pos", position(event.pos()),
+                "against", position(event.against()), "state", integer(event.state()));
+        var result = plugins.dispatch(new PluginEvent("block_place", PluginEvent.Scope.REGION, true,
+                event.cancelled(), fields, Set.of("state")));
+        byte[] state = result.fields().get("state");
+        int value = state.length == 4 ? ByteBuffer.wrap(state).order(ByteOrder.LITTLE_ENDIAN).getInt() : event.state();
+        if (value < 0 || value >= calcite.world.VanillaWorldRegistries.v26_4_1().blockStates().size())
+            value = event.state();
+        return next.blockPlacement(new PreparedCohortService.BlockPlacement(event.player(), event.pos(),
+                event.against(), value, result.cancelled()));
     }
     @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
-        return next.blockBreak(event);
+        if (!plugins.listens("block_break")) return next.blockBreak(event);
+        var result = plugins.dispatch(new PluginEvent("block_break", PluginEvent.Scope.REGION, true,
+                event.cancelled(), Map.of("player", uuid(event.player().id()), "pos", position(event.pos()),
+                "state", integer(event.state()), "clear_drops", new byte[]{(byte)(event.clearDrops() ? 1 : 0)}),
+                Set.of("clear_drops")));
+        byte[] clear = result.fields().get("clear_drops");
+        return next.blockBreak(new PreparedCohortService.BlockBreak(event.player(), event.pos(), event.state(),
+                event.drops(), result.cancelled(), event.clearDrops() || clear.length == 1 && clear[0] != 0));
     }
     @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)throws IOException {
+        if (plugins.listens("projectile_hit")) {
+            var fields = new java.util.HashMap<String, byte[]>();
+            fields.put("projectile", uuid(impact.projectileUuid()));
+            if (impact.entity() != null) fields.put("entity", integer(impact.entity()));
+            if (impact.block() != null) fields.put("pos", position(impact.block()));
+            if (cancel("projectile_hit", fields)) return false;
+        }
         return next.allowProjectileHit(dimension,impact);
     }
     @Override public boolean allowNaturalSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)throws IOException {
-        return next.allowNaturalSpawn(dimension,spawn);
+        return !spawnCancelled(spawn, 0) && next.allowNaturalSpawn(dimension,spawn);
     }
     @Override public boolean allowBreedingSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)throws IOException {
-        return next.allowBreedingSpawn(dimension,spawn);
+        return !spawnCancelled(spawn, 3) && next.allowBreedingSpawn(dimension,spawn);
+    }
+
+    private boolean spawnCancelled(calcite.runtime.LiveItemEntities.NaturalSpawn spawn, int reason) {
+        if (!plugins.listens("entity_spawn")) return false;
+        var at = spawn.position();
+        return cancel("entity_spawn", Map.of("entity", uuid(spawn.uuid()),
+                "type", spawn.type().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                "pos", vector(at.x(), at.y(), at.z()), "reason", integer(reason)));
     }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
@@ -89,35 +168,22 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
             calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
 
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
-        var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();
-        for (var player : players) current.put(player.id(), player);
-        for (var id : List.copyOf(online.keySet())) {
-            if (!current.containsKey(id)) {
-                online.remove(id);
-                presence("player_quit", id);
-            }
-        }
-        for (var player : current.values()) {
-            if (online.put(player.id(), player) == null) presence("player_join", player.id());
-        }
+        presence.update(players);
         return next.continuePlaying(tick, players);
     }
 
     @Override public void stopped() throws IOException {
-        for (var id : List.copyOf(online.keySet())) {
-            online.remove(id);
-            presence("player_quit", id);
-        }
+        presence.update(List.of());
         next.stopped();
     }
 
-    private void presence(String event, UUID id) {
-        plugins.dispatch(new PluginEvent(event, PluginEvent.Scope.REGION, false,
-                Map.of("player", uuid(id)), Set.of()));
+    private boolean cancel(String name, Map<String, byte[]> fields) {
+        if (!plugins.listens(name)) return false;
+        return plugins.dispatch(new PluginEvent(name, PluginEvent.Scope.REGION, true, fields, Set.of())).cancelled();
     }
 
     @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
-        if (!cancelled(interaction)) next.interacted(interaction);
+        next.interacted(interaction);
     }
     @Override public boolean allowInteraction(PreparedCohortService.Interaction interaction) throws IOException {
         return !cancelled(interaction) && next.allowInteraction(interaction);
@@ -153,5 +219,19 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     private static byte[] uuid(UUID id) {
         return ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
                 .putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+    }
+
+    private static byte[] integer(int value) {
+        return ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array();
+    }
+    private static byte[] position(BlockPos pos) {
+        return ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(pos.x()).putInt(pos.y()).putInt(pos.z()).array();
+    }
+    private static byte[] block(double x, double y, double z) {
+        return position(new BlockPos((int)Math.floor(x), (int)Math.floor(y), (int)Math.floor(z)));
+    }
+    private static byte[] vector(double x, double y, double z) {
+        return ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN).putDouble(x).putDouble(y).putDouble(z).array();
     }
 }

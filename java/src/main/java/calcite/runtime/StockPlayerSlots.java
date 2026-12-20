@@ -99,12 +99,8 @@ public final class StockPlayerSlots {
     }
 
     static void ordinary(Stack stack) throws ProtocolException {
-        for (var change : stack.patch()) {
-            if (change.component() == Component.BUNDLE_CONTENTS || change.component() == Component.CONTAINER
-                    || change.component() == Component.PROFILE) {
-                throw new ProtocolException("stock ordinary saved slots do not own containers or display profiles");
-            }
-        }
+        // The stock codec validates nested containers and supported display profiles as well.
+        if (StockItemData.toSavedPlay(stack) == null) throw new ProtocolException("empty saved ordinary stock");
         var maximum = REGISTRY.effective(stack, Component.MAX_STACK_SIZE);
         int allowed = maximum instanceof NumberValue n ? n.value() : 1;
         if (stack.count() > allowed || allowed > 1 && REGISTRY.effective(stack, Component.MAX_DAMAGE) != null) {

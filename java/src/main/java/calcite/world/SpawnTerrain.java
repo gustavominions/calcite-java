@@ -46,6 +46,11 @@ public final class SpawnTerrain {
         this.collision = Vanilla.INSTANCE;
     }
 
+    /** Static collision shape emptiness for stock terrain predicates. */
+    static boolean collisionEmpty(int state) {
+        return (Vanilla.INSTANCE.entries[state] & SHAPE) == 0;
+    }
+
     /** No-ceiling respawn position; heightmaps and block states come from the same chunk. */
     public Optional<BlockPos> respawnPosition(int x, int z) {
         var chunk = chunks.fullChunk(x >> 4, z >> 4);

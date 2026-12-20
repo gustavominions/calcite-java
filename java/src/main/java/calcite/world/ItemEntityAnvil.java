@@ -29,8 +29,16 @@ public final class ItemEntityAnvil {
     }
     private record Publication(byte[] payload,byte[] inlineClear) {}
     private record Region(int x,int z) {}
+    @FunctionalInterface interface Journal {
+        void beforeWrite(Map<ChunkPos,byte[]> compressed) throws IOException;
+    }
     private final Path directory;
-    public ItemEntityAnvil(Path directory) { this.directory = Objects.requireNonNull(directory).toAbsolutePath().normalize(); }
+    private final Journal journal;
+    public ItemEntityAnvil(Path directory) { this(directory,null); }
+    ItemEntityAnvil(Path directory,Journal journal) {
+        this.directory=Objects.requireNonNull(directory).toAbsolutePath().normalize();
+        this.journal=journal;
+    }
 
     public synchronized Snapshot read(ChunkPos pos) throws IOException {
         var bytes = bytes(pos);
@@ -148,6 +156,11 @@ public final class ItemEntityAnvil {
                 if (!actual.equals(before.get(pos).digest())) throw new IOException("entity region changed at " + pos);
                 if(edit.inlineClear()!=null&&!Arrays.equals(edit.inlineClear(),clearWitness(region,pos)))
                     throw new IOException("inline entity slot changed before clear at "+pos);
+            }
+            if (!edits.isEmpty() && journal!=null) {
+                var records=new LinkedHashMap<ChunkPos,byte[]>();
+                edits.forEach((pos,edit)->records.put(pos,edit.payload()));
+                journal.beforeWrite(records);
             }
             if (!edits.isEmpty()) beginWrite.run();
             for (var region : byRegion.entrySet()) publishRegion(regions.get(region.getKey()), region.getValue(), timestamp);

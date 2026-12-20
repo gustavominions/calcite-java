@@ -6,6 +6,7 @@ import calcite.game.MovementShapeCatalog;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.world.VanillaWorldRegistries;
+import calcite.world.StockFluidFacts;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.HashMap;
@@ -21,10 +22,13 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         void event(BlockPos pos, int id, int data);
         void sound(BlockPos pos, String id);
         void blockChanged(BlockPos pos);
+        default void sound(BlockPos pos, String id, float volume, float pitch) { sound(pos, id); }
+        default void gameEvent(BlockPos pos, String event, int state) { blockChanged(pos); }
     }
     private record State(String name, Map<String,String> properties) {}
     private final LivePlayWorld world;
     private final MovementShapeCatalog shapes;
+    private final StockFluidFacts facts;
     private final Effects effects;
     private final RandomGenerator random;
     private final int water, lava;
@@ -33,9 +37,15 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final int airState = id("air"), stone = id("stone");
 
+    /** Standalone adapters without a loaded stock facts table. */
     public LiveFluidWorld(LivePlayWorld world, MovementShapeCatalog shapes, Effects effects, RandomGenerator random,
                           int water, int lava, boolean fastLava, boolean waterSources, boolean lavaSources) {
+        this(world,shapes,null,effects,random,water,lava,fastLava,waterSources,lavaSources);
+    }
+    public LiveFluidWorld(LivePlayWorld world, MovementShapeCatalog shapes, StockFluidFacts facts, Effects effects, RandomGenerator random,
+                          int water, int lava, boolean fastLava, boolean waterSources, boolean lavaSources) {
         this.world = Objects.requireNonNull(world); this.shapes = Objects.requireNonNull(shapes);
+        this.facts = facts;
         this.effects = Objects.requireNonNull(effects); this.random = Objects.requireNonNull(random);
         if (water <= 0 || lava <= 0 || water == lava) throw new IllegalArgumentException("invalid fluid IDs");
         this.water = water; this.lava = lava;
@@ -77,6 +87,10 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public int stoneState() { return stone; }
     @Override public int state(BlockPos pos) { return world.state(pos).orElse(stone); }
     @Override public FlowingFluid.Liquid liquid(int state) {
+        if(facts!=null) {
+            int fluid = switch (facts.fluid(state)) { case 1 -> water; case 2 -> lava; default -> 0; };
+            return new FlowingFluid.Liquid(fluid, facts.amount(state), facts.source(state));
+        }
         var s = describe(state);
         if ("true".equals(s.properties().get("waterlogged")) || s.name().equals("bubble_column")
                 || fixedAquatic(s.name())) return new FlowingFluid.Liquid(water, 8, true);
@@ -118,11 +132,16 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         return false;
     }
     @Override public boolean holdsFluid(int state) {
+        if(facts!=null)return facts.holds(state);
         return air(state) || liquidBlock(state) || liquidContainer(state) || shapes.byState(state).boxes().isEmpty();
     }
-    @Override public boolean solid(int state) { return !shapes.byState(state).boxes().isEmpty(); }
+    @Override public boolean solid(int state) { return facts!=null ? facts.solid(state) : !shapes.byState(state).boxes().isEmpty(); }
+    boolean flowBlocker(int state) { return facts!=null ? facts.blocker(state) : solid(state); }
+    boolean ice(int state) { return facts!=null ? facts.ice(state) : named(state,"ice"); }
+    boolean swimmable(int fluid) { return facts!=null ? facts.swimmable(fluid == water ? 1 : fluid == lava ? 2 : 0) : fluid==water; }
     /** Conservative full-face support for mounted blocks. */
     boolean fullFace(int state,FlowingFluid.Direction face) {
+        if(facts!=null)return facts.sturdy(state,face.ordinal());
         int axis=switch(face){case DOWN,UP->1;case NORTH,SOUTH->2;default->0;};
         boolean high=face==FlowingFluid.Direction.UP||face==FlowingFluid.Direction.SOUTH||face==FlowingFluid.Direction.EAST;
         int u=(axis+1)%3,v=(axis+2)%3;
@@ -134,6 +153,10 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public boolean fastLava() { return fastLava; }
     @Override public boolean convertsToSource(boolean lava) { return lava ? lavaSources : waterSources; }
     @Override public int nextInt(int bound) { return random.nextInt(bound); }
+    RandomGenerator random() { return random; }
+    boolean evaporates() { return fastLava; }
+    void waterSound(BlockPos pos, String id, float volume, float pitch) { effects.sound(pos,id,volume,pitch); }
+    void waterGameEvent(BlockPos pos, String event, int state) { effects.gameEvent(pos,event,state); }
     @Override public boolean fixedContainer(int state) {
         return fixedAquatic(describe(state).name());
     }

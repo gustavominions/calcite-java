@@ -2,6 +2,10 @@ package calcite;
 
 import calcite.runtime.StockPlayerCommands;
 import calcite.runtime.StockGiveCommand;
+import calcite.runtime.StockWorldCommands;
+import calcite.runtime.StockScoreboardCommands;
+import calcite.runtime.StockDataCommands;
+import calcite.runtime.StockBorderCommands;
 import calcite.game.PlayerEffects;
 import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
@@ -13,6 +17,7 @@ import calcite.runtime.PreparedCohortService;
 import calcite.runtime.PreparedJoinPresentation;
 import calcite.runtime.TickLoop;
 import calcite.runtime.TickRate;
+import calcite.runtime.ReplayInputTape;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.MojangSessionVerifier;
 import calcite.wire.NbtCodec.CompoundTag;
@@ -53,30 +58,42 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.random.RandomGenerator;
 
-/** Online-mode entry point for an existing stock save. */
+/** Online-mode entry point for an existing or explicitly created stock save. */
 final class OnlineServer {
     static final String HELP = """
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
-          [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]...
+          [--create-seed SEED | --create-flat-seed SEED] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]...
           [--wasm-world-write ID]...
           [--operator UUID=LEVEL]...
+          [--record-replay NEW_FILE]
+          [--rescue-journal DIR] [--rescue-journal-max-mb MIB]
+          [--chat-keys PEM_FILE]
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
-        stonecutter.tsv and recipe-book.tsv. The world must already exist.
+        stonecutter.tsv and recipe-book.tsv. The world must already exist unless
+        a creation seed is given. --create-seed creates a normal world with structures.
+        --create-flat-seed creates a classic flat world without structures. Both require a new path.
         Online authentication requires access to the Mojang session service.
+        --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
+        Recording creates a new file containing Play input, including player chat.
+        The recording covers owner events and is not a complete online replay.
         Plugins are trusted local Java code. Defaults are 127.0.0.1:25565 and 20 players.
         WebAssembly plugins require the optional Chicory runtime and receive events, commands and persistence capabilities.
         Grant world writes explicitly for each WebAssembly plugin with --wasm-world-write ID.
         Grant authenticated player operator levels 1 through 4 with --operator UUID=LEVEL.
+        Rescue journaling is opt-in. Use a dedicated directory outside the world; the rotation
+        threshold defaults to 256 MiB and accepts 16 through 256 MiB.
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
         """;
 
-    private record Options(Path world, Path assets, String host, int port, int players, long ticks,
+    private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<UUID,Integer> operators) {}
 
     private static Options options(String[] args) {
-        Path world = null, assets = null;
+        Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null;
+        long rescueMiB = 256;
+        Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
         int port = 25565, players = 20;
         long ticks = Long.MAX_VALUE;
@@ -95,6 +112,12 @@ final class OnlineServer {
             switch (key) {
                 case "--world" -> world = Path.of(value);
                 case "--assets" -> assets = Path.of(value);
+                case "--record-replay" -> recordReplay = Path.of(value);
+                case "--chat-keys" -> chatKeys = Path.of(value);
+                case "--rescue-journal" -> rescueJournal = Path.of(value);
+                case "--rescue-journal-max-mb" -> rescueMiB = Long.parseLong(value);
+                case "--create-seed" -> createSeed = Long.parseLong(value);
+                case "--create-flat-seed" -> createFlatSeed = Long.parseLong(value);
                 case "--host" -> host = value;
                 case "--port" -> port = Integer.parseInt(value);
                 case "--players" -> players = Integer.parseInt(value);
@@ -123,10 +146,13 @@ final class OnlineServer {
         }
         if (world == null || assets == null || port < 0 || port > 65535 || players < 2 || players > 64 || ticks < 1)
             throw new IllegalArgumentException("world, assets or limits invalid");
+        if(createSeed!=null&&createFlatSeed!=null)throw new IllegalArgumentException("choose one world creation seed");
+        if(rescueMiB<16||rescueMiB>256||seen.contains("--rescue-journal-max-mb")&&rescueJournal==null)
+            throw new IllegalArgumentException("rescue size requires a journal and must be 16 through 256 MiB");
         if(wasm.keySet().stream().anyMatch(plugins::containsKey))throw new IllegalArgumentException("duplicate plugin ID");
         if (!wasm.keySet().containsAll(wasmWorldWrite))
             throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
-        return new Options(world, assets, host, port, players, ticks,
+        return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 Map.copyOf(operators));
     }
@@ -191,8 +217,18 @@ final class OnlineServer {
         });
     }
 
+    private static int seconds(calcite.config.OrderedProperties properties,String key) {
+        var raw=properties.get(key);
+        if(raw!=null)try{return Integer.parseInt(raw);}catch(NumberFormatException ignored){}
+        return 10;
+    }
+
+    private static WireServer.Status status(int capacity,int count,boolean secure) {
+        return new WireServer.Status(capacity,count,"Calcite Java",List.of(),Optional.empty(),secure,"");
+    }
+
     private static void serve(Options opts, AtomicBoolean stopping) throws IOException, InterruptedException {
-        if (!Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
+        if (opts.createSeed == null && opts.createFlatSeed == null && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
         var update = PinnedStockRecipeUpdate.compose(PinnedStockRecipeProperties.load(opts.assets.resolve("recipe-properties.tsv"), registry),
                 PinnedStockStonecutter.load(opts.assets.resolve("stonecutter.tsv")));
@@ -200,47 +236,88 @@ final class OnlineServer {
         var publications = new LiveBlockPublications();
         var rate = new TickRate();
         var properties=settings();
+        var chat=opts.chatKeys==null?null:new PreparedCohortService.ChatPolicy(
+                calcite.wire.TrustedChatKeys.load(opts.chatKeys),seconds(properties,"chat-spam-threshold-seconds"),
+                seconds(properties,"command-spam-threshold-seconds"));
         var broadcast=properties.get("broadcast-console-to-ops");
-        var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit),
+        var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast));
+        if (opts.createSeed != null || opts.createFlatSeed != null) {
+            if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed);
+            else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed);
+            System.out.println("Created world: " + opts.world);
+        }
+        if(opts.recordReplay!=null){
+            if(Files.exists(opts.recordReplay,java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("recording already exists: "+opts.recordReplay);
+            calcite.runtime.ReplayWorldSnapshot.capture(opts.world,calcite.runtime.ReplayWorldSnapshot.beside(opts.recordReplay));
+        }
         var count = new AtomicInteger();
         var commandFeedback = new AtomicBoolean(true);
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
+        var scoreboard = new java.util.concurrent.atomic.AtomicReference<StockScoreboardCommands>();
+        var dataCommands = new StockDataCommands(opts.world);
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
                 () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties));
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
-             var verifier = new MojangSessionVerifier(Duration.ofSeconds(10))) {
+             var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
+             var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {
             plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
-            for (var entry : opts.plugins.entrySet())
-                if (!plugins.inspect(entry.getValue()).id().equals(entry.getKey())) throw new IOException("plugin ID mismatch");
-            var loaded = plugins.loadTrusted(List.copyOf(opts.plugins.values()));
-            if (!loaded.rejected().isEmpty()) throw new IOException("plugin startup rejected: " + loaded.rejected());
+            var candidates = new ArrayList<Path>();
+            for (var entry : opts.plugins.entrySet()) {
+                try {
+                    if (!plugins.inspect(entry.getValue()).id().equals(entry.getKey()))
+                        throw new IOException("plugin ID mismatch");
+                    candidates.add(entry.getValue());
+                } catch (IOException failure) {
+                    System.err.println("Plugin " + entry.getKey() + " rejected: " + failure.getMessage());
+                }
+            }
+            var loaded = plugins.loadTrusted(candidates);
+            loaded.rejected().forEach((id, reason) -> System.err.println("Plugin " + id + " rejected: " + reason));
             var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
-                    () -> new WireServer.Status(opts.players, count.get(), "Calcite Java"))) {
+                    () -> status(opts.players,count.get(),chat!=null))) {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
-                var presence = new PluginPlayerPresence(plugins);
                 var observer = new PreparedCohortService.AfterTick() {
+                    public Optional<ReplayInputTape> inputTape(){return Optional.ofNullable(tape);}
                     public void worldOpened(PreparedCohortService.TicketedWorld world) {
                         liveWorld.set(world);
                         lifecycle.ready();
                     }
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
+                    @Override public calcite.wire.LoginConfigurationSession.Configuration networkConfiguration(
+                            calcite.wire.LoginConfigurationSession.Configuration config)throws IOException {
+                        return calcite.wire.ServerNetworkSettings.load(config,properties,Path.of("codeofconduct"));
+                    }
+                    public Optional<calcite.runtime.PlaySignedChatAudience.Moderation> moderateChat(
+                            calcite.wire.AuthenticatedPlayChat.MessageAccepted message) throws IOException {
+                        return calcite.plugin.PluginChatModeration.moderate(plugins, message);
+                    }
                     public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
                             calcite.wire.CommandTreePacket.Tree stock){
                         return calcite.command.StockCommandTree.withTickControls(stock,operatorLevel(player.id()));
                     }
-                    public void beforeTick(long tick) {
-                        plugins.startTick(tick);
-                    }
                     public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
-                        presence.update(players);
                         count.set(players.size());
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
+                        int interval = rate.autosaveInterval(true);
+                        if (interval > 0 && tick % interval == 0) {
+                            try { plugins.flush(); }
+                            catch (IOException failure) {
+                                System.err.println("Plugin data checkpoint failed: " + failure.getMessage());
+                            }
+                        }
                         return !stopping.get() && tick < opts.ticks;
                     }
-                    public void stopped() { lifecycle.stopping(); }
+                    public void stopped() throws IOException {
+                        try {
+                            lifecycle.stopping();
+                        } finally {
+                            plugins.close();
+                        }
+                    }
                     public void interacted(PreparedCohortService.Interaction interaction) {
                         plugins.dispatch(event("player_interaction", Map.of("source", playerId(interaction.source()),
                                 "target", playerId(interaction.target()))));
@@ -257,11 +334,23 @@ final class OnlineServer {
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
                         int permission=operatorLevel(player.id());
+                        var weather=calcite.runtime.StockWeatherCommands.execute(command,permission,commandFeedback.get(),
+                                player,world,access);
+                        if(weather.isPresent())return weather;
                         var tick=StockPlayerCommands.tickControl(command,permission,commandFeedback.get(),rate,
                                 access::tickingStep,access::tickingState,access::sprintFinished,world::bringAutosaveForward);
                         if(tick.isPresent())return tick;
                         var give=StockGiveCommand.execute(command,permission,commandFeedback.get(),player,players,access);
                         if(give.isPresent())return give;
+                        var blocks=StockWorldCommands.execute(command,permission,commandFeedback.get(),player,world);
+                        if(blocks.isPresent())return blocks;
+                        var border=StockBorderCommands.execute(command,permission,commandFeedback.get(),player,world,access);
+                        if(border.isPresent())return border;
+                        var scores=java.util.Objects.requireNonNull(scoreboard.get()).execute(command,permission,
+                                commandFeedback.get(),player,players,access);
+                        if(scores.isPresent())return scores;
+                        var data=dataCommands.execute(command,permission,commandFeedback.get(),player,players);
+                        if(data.isPresent())return data;
                         var difficulty=world.difficulty().orElseThrow(()->new IOException("difficulty unavailable"));
                         var requestedDifficulty=StockPlayerCommands.difficultyEdit(command,permission);
                         if(requestedDifficulty.isPresent()) {
@@ -286,31 +375,35 @@ final class OnlineServer {
                                 player.dimension(),clock);
                     }
                 };
-                PreparedCohortService.AfterTick callbacks=observer;
+                PreparedCohortService.AfterTick callbacks=new calcite.plugin.PluginCohortCallbacks(plugins,observer);
                 if(!opts.wasm.isEmpty()){
                     var providers=ServiceLoader.load(CohortPluginProvider.class).stream().toList();
                     if(providers.size()!=1)throw new IOException("exactly one WebAssembly cohort provider is required");
                     var modules=opts.wasm.entrySet().stream().map(e->new CohortPluginProvider.Module(
                             e.getKey(),e.getValue(),(1L<<0)|(1L<<1)|(1L<<4)
                                     |(opts.wasmWorldWrite.contains(e.getKey())?1L<<2:0L),1L)).toList();
-                    callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),observer);
+                    callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),callbacks);
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
-                        catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0));
+                        catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
+                        java.util.Objects.requireNonNull(scoreboard.get()).snapshot(),chat!=null);
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{
+                            scoreboard.set(StockScoreboardCommands.open(opts.world));
                             commandFeedback.set(save.commandFeedback());
                             commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
                             return factory.open(save);
-                        }, publications);
+                        }, publications, chat, opts.rescueJournal==null?null:
+                                new PreparedCohortService.RescueOptions(opts.rescueJournal,opts.rescueBytes));
                 System.out.println("Stopped after " + result.ticks() + " ticks.");
             }
         }
     }
 
     private static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
-            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission) throws IOException {
+            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission,
+            List<byte[]> initialState,boolean secureChat) throws IOException {
         CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();
         var slots = new ArrayList<PlayLevelInfoPackets.Stack>();
         // The ticketed inventory owner supplies the actual stack codec and contents during Play preparation.
@@ -323,8 +416,8 @@ final class OnlineServer {
         var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(),
                 calcite.wire.PlayRecipeBookPackets.packAdd(restored.snapshot()));
         var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
-        return new PreparedJoinPresentation.OwnerView(new WireServer.Status(capacity, count, "Calcite Java"), permission, 2, 0,
+        return new PreparedJoinPresentation.OwnerView(status(capacity,count,secureChat), permission, 2, 0,
                 rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0,0,0,0),
-                new PlayLevelInfoPackets.Content(0, 0, slots, PlayLevelInfoPackets.Stack.empty()));
+                new PlayLevelInfoPackets.Content(0, 0, slots, PlayLevelInfoPackets.Stack.empty()),initialState);
     }
 }

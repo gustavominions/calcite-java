@@ -1,0 +1,141 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.game.WaterBlocks;
+import calcite.game.WaterBlocks.Kind;
+import calcite.world.LightStates;
+import calcite.world.VanillaWorldRegistries;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.StringTag;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.IntUnaryOperator;
+
+/** Live block facts and effects for sponge uptake and cracking ice. */
+final class LiveWaterBlocks implements WaterBlocks.World {
+    private final LivePlayWorld world;
+    private final LiveFluidWorld fluids;
+    private final IntUnaryOperator blockKind;
+    private final Consumer<BlockPos> waterChanged;
+    private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
+    private final Map<Integer, String> names = new HashMap<>();
+    private final int air = id("air"), sponge = id("sponge"), wet = id("wet_sponge");
+
+    LiveWaterBlocks(LivePlayWorld world, LiveFluidWorld fluids, IntUnaryOperator blockKind,
+                    Consumer<BlockPos> waterChanged) {
+        this.world = Objects.requireNonNull(world);
+        this.fluids = Objects.requireNonNull(fluids);
+        this.blockKind = Objects.requireNonNull(blockKind);
+        this.waterChanged = Objects.requireNonNull(waterChanged);
+    }
+    private int id(String name) {
+        return registry.blockStates().decode(new StringTag("minecraft:" + name));
+    }
+    private String name(int state) {
+        return names.computeIfAbsent(state, s -> {
+            String text = registry.commandText(s);
+            int bracket = text.indexOf('[');
+            return text.substring(text.indexOf(':') + 1, bracket < 0 ? text.length() : bracket);
+        });
+    }
+    private String property(int state, String key) {
+        String text = registry.commandText(state);
+        int start = text.indexOf('[');
+        if (start < 0) return null;
+        for (String part : text.substring(start + 1, text.length() - 1).split(",")) {
+            int eq = part.indexOf('=');
+            if (eq > 0 && part.substring(0, eq).equals(key)) return part.substring(eq + 1);
+        }
+        return null;
+    }
+    private int with(int state, String key, String value) {
+        String text = registry.commandText(state);
+        int start = text.indexOf('[');
+        if (start < 0) return state;
+        var props = new HashMap<String, calcite.wire.NbtCodec.Tag>();
+        for (String part : text.substring(start + 1, text.length() - 1).split(",")) {
+            int eq = part.indexOf('=');
+            if (eq > 0) props.put(part.substring(0, eq), new StringTag(part.substring(eq + 1)));
+        }
+        if (!props.containsKey(key)) return state;
+        props.put(key, new StringTag(value));
+        return registry.blockStates().decode(new CompoundTag(Map.of(
+                "id", new StringTag(text.substring(0, start)), "properties", new CompoundTag(props))));
+    }
+    void placed(BlockPos pos, int state) {
+        switch (kind(state)) {
+            case SPONGE -> WaterBlocks.absorb(this, pos);
+            case WET_SPONGE -> WaterBlocks.wetSpongePlaced(this, pos, fluids.random());
+            case FROSTED_ICE -> WaterBlocks.frostedPlaced(this, pos, state, fluids.random());
+            default -> {}
+        }
+    }
+    void neighbor(int state, BlockPos pos, boolean sameBlock) {
+        switch (kind(state)) {
+            case SPONGE -> WaterBlocks.absorb(this, pos);
+            case FROSTED_ICE -> {
+                if (sameBlock) WaterBlocks.frostedNeighborChanged(this, pos, state, Kind.FROSTED_ICE);
+            }
+            default -> {}
+        }
+    }
+    void tick(BlockPos pos, int state) {
+        if (kind(state) == Kind.FROSTED_ICE) WaterBlocks.frostedTick(this, pos, state, fluids.random());
+    }
+    void stepped(BlockPos pos, int state) {
+        if (kind(state) == Kind.BRITTLE_ICE) WaterBlocks.brittleStep(this, pos, state);
+    }
+    boolean handlesNeighbor(int state) {
+        return kind(state) == Kind.SPONGE || kind(state) == Kind.FROSTED_ICE;
+    }
+    @Override public int state(BlockPos pos) { return fluids.state(pos); }
+    @Override public Kind kind(int state) {
+        return switch (name(state)) {
+            case "water" -> Kind.WATER;
+            case "bubble_column" -> Kind.BUBBLE_COLUMN;
+            case "barrier" -> Kind.BARRIER;
+            case "sponge" -> Kind.SPONGE;
+            case "wet_sponge" -> Kind.WET_SPONGE;
+            case "frosted_ice" -> Kind.FROSTED_ICE;
+            case "brittle_ice" -> Kind.BRITTLE_ICE;
+            case "kelp", "kelp_plant", "seagrass", "tall_seagrass" -> Kind.AQUATIC;
+            default -> fluids.waterlogged(state) ? Kind.WATERLOGGED : Kind.OTHER;
+        };
+    }
+    @Override public boolean containsWater(int state) { return fluids.waterType(fluids.liquid(state).id()); }
+    @Override public boolean waterSource(int state) { return containsWater(state) && fluids.liquid(state).source(); }
+    @Override public int air() { return air; }
+    @Override public int water() { return fluids.legacyLiquidState(fluids.waterFluid(), 0); }
+    @Override public int sponge() { return sponge; }
+    @Override public int wetSponge() { return wet; }
+    @Override public int withWaterlogged(int state, boolean wet) { return with(state, "waterlogged", Boolean.toString(wet)); }
+    @Override public int age(int state) { return Integer.parseInt(Objects.requireNonNullElse(property(state, "age"), "0")); }
+    @Override public int withAge(int state, int age) { return with(state, "age", Integer.toString(age)); }
+    @Override public void set(BlockPos pos, int state, int flags, int limit) { fluids.set(pos, state, flags, limit); }
+    @Override public boolean canSurvive(int state, BlockPos pos) {
+        // Water-dependent plants cannot survive pickup. Other waterlogged blocks retain their support.
+        return kind(state) != Kind.AQUATIC && (kind(state) != Kind.WATERLOGGED || fluids.waterlogged(state));
+    }
+    @Override public void destroy(BlockPos pos, boolean drops) {
+        if (drops) fluids.displace(pos, air, 512);
+        else set(pos, air, 3, 512);
+    }
+    @Override public void dropResources(BlockPos pos, int state) { fluids.displace(pos, air, 512); }
+    @Override public void remove(BlockPos pos) { set(pos, air, 3, 512); }
+    @Override public void neighborChanged(BlockPos pos, int sourceState) { waterChanged.accept(pos); }
+    @Override public boolean evaporates(BlockPos pos) { return fluids.evaporates(); }
+    @Override public boolean end() { return world.dimension().equals("minecraft:the_end"); }
+    @Override public int blockLight(BlockPos pos) { return world.light(pos, false); }
+    @Override public int localBrightness(BlockPos pos) {
+        int block = world.light(pos, false);
+        return world.hasSky() ? Math.max(block, world.light(pos, true)) : block;
+    }
+    @Override public int lightDampening(int state) { return LightStates.vanilla26_4_1().dampening(state); }
+    @Override public void schedule(BlockPos pos, int state, int delay) { world.scheduleBlock(blockKind.applyAsInt(state), pos, delay, 0); }
+    @Override public boolean hasScheduled(BlockPos pos, int state) { return world.hasBlockTick(blockKind.applyAsInt(state), pos); }
+    @Override public void event(BlockPos pos, int event, int data) { fluids.event(pos, event, data); }
+    @Override public void gameEvent(BlockPos pos, String event, int state) { fluids.waterGameEvent(pos, event, state); }
+    @Override public void sound(BlockPos pos, String sound, float volume, float pitch) { fluids.waterSound(pos, sound, volume, pitch); }
+}

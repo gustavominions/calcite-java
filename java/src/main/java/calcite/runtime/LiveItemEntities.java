@@ -62,6 +62,7 @@ public final class LiveItemEntities {
         default boolean grassBlock(calcite.game.BlockPos at){return grassBelow(at.offset(0,1,0));}
         default boolean mobGriefing(){return false;}
         default boolean mobDrops(){return true;}
+        default void ignite(calcite.game.BlockPos hit,calcite.game.FlowingFluid.Direction face)throws IOException {}
         default void graze(SheepGrazing.Change change,calcite.game.BlockPos at)throws IOException {}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
@@ -295,6 +296,22 @@ public final class LiveItemEntities {
         activate(column);
         return Optional.of(new BlockDrops(column,List.of(createItem(null,saved,toss.position(),toss.velocity(),40))));
     }
+    /** Reserve every stack returned by a closing menu before changing its inventory. */
+    Optional<BlockDrops> prepareMenuDrops(List<Stack> stacks,LiveItemTransfers.Toss toss)throws IOException {
+        check();Objects.requireNonNull(stacks);Objects.requireNonNull(toss);
+        var column=columnOf(toss.position());
+        if(!finite(toss.position())||!finite(toss.velocity())||!world.available(column))return Optional.empty();
+        activate(column);
+        var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
+        for(var stack:stacks){
+            var saved=StockItemData.toSavedPlay(stack);
+            if(saved==null)return Optional.empty();
+            var item=createItem(null,saved,toss.position(),toss.velocity(),40);
+            if(!reserved.add(item.uuid))throw new IOException("duplicate reserved menu drop UUID");
+            staged.add(item);
+        }
+        return Optional.of(new BlockDrops(column,staged));
+    }
     /** Spawn one ordinary block loot stack at a randomized position inside the broken block. */
     public Optional<View> dropBlock(calcite.game.BlockPos block,Stack stack,java.util.random.RandomGenerator random)
             throws IOException {
@@ -329,9 +346,29 @@ public final class LiveItemEntities {
     List<LiveFireworks.View> fireworkViews(){check();return fireworks.views();}
     List<LiveFireworks.Event> fireworkEvents(){check();return fireworks.events();}
     List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
+    List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
+    List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
+    void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
+    void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
+    /** Lift loose items intersecting the top slab when farmland becomes dirt. */
+    public void pushUp(calcite.game.BlockPos pos) {
+        check();Objects.requireNonNull(pos);
+        double top=pos.y()+1;
+        var slab=new Aabb(pos.x(),top-1.0/16,pos.z(),pos.x()+1,top,pos.z()+1);
+        for(var item:items.values()) {
+            if(item.data.removed()||!box(item.position).intersects(slab))continue;
+            double rise=Math.min(1.0/16,top-item.position.y());
+            if(rise<=0)continue;
+            var p=item.position;
+            item.position=new Vec3(p.x(),p.y()+rise,p.z());
+            dirty.add(item.column());pendingTransfers=true;
+        }
+    }
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
     List<LiveResidentMobs.Death> mobDeaths(){check();return mobs.deaths();}
     Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
+    List<LiveResidentMobs.Target> mobTargetsIn(calcite.game.Aabb area){check();return mobs.targetsIn(area);}
+    void igniteMob(UUID target,int ticks){check();mobs.igniteTarget(target,ticks);}
     boolean nameResident(LiveResidentMobs.Target target,StringTag name){
         check();
         if(!mobs.name(target,name))return false;
@@ -422,6 +459,9 @@ public final class LiveItemEntities {
     private long nextResidentSoundSeed(){return RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);}
     /** Reserve ordinary drops and experience before applying a lethal resident strike. */
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{
+        return prepareMobStrike(target,damage,source,null);
+    }
+    Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker)throws IOException{
         check();
         var strike=mobs.planStrike(target,damage);
         if(strike==null)return null;
@@ -456,6 +496,7 @@ public final class LiveItemEntities {
         var reserved=drops;var award=xp;
         return ()->{
             check();float health=mobs.damage(strike,source);
+            if(attacker!=null&&health>0)mobs.hurtBy(target.uuid(),attacker);
             if(health<=0&&reserved!=null){reserved.commit();award.run();}
             pendingTransfers=true;
         };
@@ -466,6 +507,14 @@ public final class LiveItemEntities {
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
         spawning.gate(naturalSpawnGate);
+    }
+    public void skyDarkening(java.util.function.IntSupplier source){
+        check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
+        spawning.skyDarkening(source);
+    }
+    public void spawnArea(java.util.function.Predicate<calcite.game.BlockPos> border,calcite.game.BlockPos respawn){
+        check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
+        spawning.spawnArea(border,respawn);
     }
     public record NaturalSpawn(int entity,UUID uuid,String type,calcite.game.Vec3 position,float yaw,float health,
                                boolean baby) {}
@@ -497,7 +546,10 @@ public final class LiveItemEntities {
     }
     void followFireworks(int entity,calcite.game.AuthoritativeMovement.Snapshot player){check();fireworks.follow(entity,player);}
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
-        check();snowballs.follow(id,entity,player);mobs.follow(id,entity,player);
+        followSnowballs(id,entity,player,-1,-1);
+    }
+    void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand){
+        check();snowballs.follow(id,entity,player);mobs.follow(id,entity,player,mainHand,offHand);
     }
     void forgetPlayer(int entity){
         check();

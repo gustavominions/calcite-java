@@ -8,6 +8,8 @@ import calcite.wire.ScalarItemStacks.EnchantmentValue;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
+import calcite.wire.StockItemAttributes;
+import calcite.wire.StockItemUseData;
 import calcite.wire.PlayAttributePackets;
 import calcite.world.StockItemData;
 import java.io.BufferedReader;
@@ -57,10 +59,20 @@ final class StockEquipmentSlots {
     /** Ordinary melee tools have no special attack behavior beyond their attributes. */
     static boolean simpleAttack(Stack stack) {
         if (stack == null) return true;
-        if (enchanted(stack)) return false;
         String key = StockItemData.name(stack.item());
+        if(key.equals("minecraft:mace"))return true;
+        if(!(ScalarItemStacks.builtin().effective(stack,Component.WEAPON) instanceof StockItemUseData.Weapon))
+            return true;
         return key.endsWith("_sword") || key.endsWith("_axe") || key.endsWith("_pickaxe")
                 || key.endsWith("_shovel") || key.endsWith("_hoe");
+    }
+
+    static calcite.game.PlayerAttack.Range attackRange(Map<Equipment,Stack> equipment,Stack held,boolean creative) {
+        if(held!=null&&ScalarItemStacks.builtin().effective(held,Component.ATTACK_RANGE) instanceof StockItemUseData.Range r)
+            return new calcite.game.PlayerAttack.Range(creative?r.minCreative():r.minReach(),
+                    creative?r.maxCreative():r.maxReach(),r.margin());
+        float reach=(float)Math.clamp(attribute(equipment,"minecraft:entity_interaction_range",3),0,64);
+        return new calcite.game.PlayerAttack.Range(0,reach,0);
     }
 
     static boolean sword(Stack stack) {
@@ -79,11 +91,19 @@ final class StockEquipmentSlots {
     }
     private static List<Modifier> modifiers(Map<Equipment,Stack> equipment, String type) {
         var modifiers = new LinkedHashMap<String,Modifier>();
+        int attribute=StockItemAttributes.typeId(type);
+        if(attribute<0)return List.of();
         for (var slot : Equipment.values()) {
             Stack stack = equipment.get(slot);
             if (stack == null) continue;
-            for (var modifier : FACTS.modifiers().getOrDefault(stack.item(), List.of()))
-                if (modifier.type().equals(type) && matches(modifier.slot(), slot)) modifiers.putIfAbsent(modifier.id(), modifier);
+            var value=ScalarItemStacks.builtin().effective(stack,Component.ATTRIBUTE_MODIFIERS);
+            if(!(value instanceof StockItemAttributes.Modifiers entries))continue;
+            for(var m:entries.entries()) {
+                String group=StockItemAttributes.saved(m.slot());
+                if(m.attribute()!=attribute||!matches(group,slot))continue;
+                var modifier=new Modifier(group,type,StockItemAttributes.saved(m.operation()),m.amount(),m.id());
+                modifiers.putIfAbsent(modifier.id(),modifier);
+            }
         }
         return List.copyOf(modifiers.values());
     }

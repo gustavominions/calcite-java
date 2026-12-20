@@ -1,0 +1,57 @@
+package calcite.world;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Set;
+
+/** Pinned state facts and tags used by live fluid simulation. */
+public final class StockFluidFacts {
+    private final FeatureFacts facts;
+    private final boolean[] blockers, ice, holds;
+    private final boolean[] swimmable = new boolean[8];
+
+    private StockFluidFacts(FeatureFacts facts) {
+        this.facts=facts;
+        Set<String> blocked=facts.hasTag("block","minecraft:blocks_fluid_flow")
+                ? Set.copyOf(facts.resolve("block","#minecraft:blocks_fluid_flow")) : Set.of();
+        Set<String> swim=facts.hasTag("fluid","minecraft:swimmable")
+                ? Set.copyOf(facts.resolve("fluid","#minecraft:swimmable")) : Set.of();
+        Set<String> washed=facts.hasTag("block","minecraft:washed_away_by_fluids")
+                ? Set.copyOf(facts.resolve("block","#minecraft:washed_away_by_fluids")) : Set.of();
+        for(String name:swim) {
+            int id=switch(name) {
+                case "minecraft:empty" -> 0;
+                case "minecraft:water","minecraft:flowing_water" -> 1;
+                case "minecraft:lava","minecraft:flowing_lava" -> 2;
+                default -> -1;
+            };
+            if(id>=0)swimmable[id]=true;
+        }
+        int count=LightStates.vanilla26_4_1().stateCount();
+        blockers=new boolean[count]; ice=new boolean[count]; holds=new boolean[count];
+        for(int state=0;state<count;state++) {
+            String name=FeatureFacts.block(state);
+            blockers[state]=blocked.contains(name);
+            String text=VanillaWorldRegistries.v26_4_1().commandText(state);
+            holds[state]=washed.contains(name)||text.contains("waterlogged=")
+                    ||switch(name) {
+                        case "minecraft:air","minecraft:cave_air","minecraft:void_air","minecraft:water",
+                             "minecraft:lava","minecraft:bubble_column","minecraft:kelp","minecraft:kelp_plant",
+                             "minecraft:seagrass","minecraft:tall_seagrass" -> true;
+                        default -> false;
+                    };
+            ice[state]=name.equals("minecraft:ice")||name.equals("minecraft:frosted_ice")
+                    ||name.equals("minecraft:brittle_ice");
+        }
+    }
+    public static StockFluidFacts open(Path path)throws IOException { return new StockFluidFacts(FeatureFacts.open(path)); }
+    public int fluid(int state) { return facts.fluid(state); }
+    public int amount(int state) { return facts.fluidAmount(state); }
+    public boolean source(int state) { return facts.fluidSource(state); }
+    public boolean solid(int state) { return facts.solid(state); }
+    public boolean sturdy(int state,int face) { return facts.sturdy(state,face); }
+    public boolean blocker(int state) { return blockers[state]; }
+    public boolean holds(int state) { return holds[state]; }
+    public boolean ice(int state) { return ice[state]; }
+    public boolean swimmable(int fluid) { return fluid>=0&&fluid<swimmable.length&&swimmable[fluid]; }
+}

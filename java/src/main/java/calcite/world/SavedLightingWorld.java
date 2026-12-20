@@ -35,6 +35,9 @@ public final class SavedLightingWorld {
     private final SavedChunkFeed.Dimension dimension;
     private final Map<ChunkPos, LoadedChunk> chunks;
     private final WorldLighting lighting;
+    private final LightUpdateBatch batch;
+    private final Set<ChunkPos> publishedColumns = new HashSet<>();
+    private int drainedEntries;
     private final Initialization initialization;
     private final Map<ChunkPos, Set<Integer>> changedLayers = new HashMap<>();
     private final Set<Integer> changedBlocks = new TreeSet<>();
@@ -89,6 +92,11 @@ public final class SavedLightingWorld {
                 .toList();
         int loaded = lighting.initializeArrivals(arrivals, List.copyOf(chunks.keySet())).drainedEntries();
         initialization = new Initialization(loaded, lighting.runLightUpdates().drainedEntries());
+        batch = new LightUpdateBatch(lighting, result -> {
+            drainedEntries += result.drainedEntries();
+            recordLayerChanges(result.block().changed(), publishedColumns);
+            result.sky().ifPresent(sky -> recordLayerChanges(sky.changed(), publishedColumns));
+        });
     }
 
     /** Queue counts from the two initial publication phases, for owner telemetry. */
@@ -150,18 +158,19 @@ public final class SavedLightingWorld {
         if (BlockEntityStates.hasBlockEntity(state) || BlockEntityStates.hasBlockEntity(before)
                 || chunk.entityPositions().contains(position))
             throw new IllegalArgumentException("block entity edits require the gameplay owner");
-        int previous = lighting.editBlock(position, state);
-        if (previous < 0) return Optional.empty();
-        var result = lighting.runLightUpdates();
+        int[] previous = {-1};
+        batch.addTask(() -> previous[0] = lighting.editBlock(position, state));
+        if (previous[0] < 0) return Optional.empty();
+        batch.finishStep();
         changedBlocks.add(position.sectionY());
-        var changed = new HashSet<ChunkPos>();
-        recordLayerChanges(result.block().changed(), changed);
-        result.sky().ifPresent(sky -> recordLayerChanges(sky.changed(), changed));
         var updates = new ArrayList<ChunkPacket.LightUpdate>();
-        changed.stream().filter(chunks::containsKey).sorted(COLUMN_ORDER)
+        publishedColumns.stream().filter(chunks::containsKey).sorted(COLUMN_ORDER)
                 .forEach(c -> updates.add(new ChunkPacket.LightUpdate(c, lighting.lightData(c))));
-        return Optional.of(new Edit(previous, new PlayBlockActionPackets.Update(position.pack(), state),
-                updates, result.drainedEntries()));
+        int drained = drainedEntries;
+        drainedEntries = 0;
+        publishedColumns.clear();
+        return Optional.of(new Edit(previous[0], new PlayBlockActionPackets.Update(position.pack(), state),
+                updates, drained));
     }
 
     /** Owner-intended ordinary replacement, with its exact expected latest state. */

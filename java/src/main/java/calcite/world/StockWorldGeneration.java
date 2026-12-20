@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,31 +42,40 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     /** Read the unwrapped data compound from world_gen_settings.dat. */
     public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,Structures structures) throws IOException {
-        try { return new StockWorldGeneration(settings,dimension,surfaces,carvers,featureFacts,structures); }
+        try { return new StockWorldGeneration(settings,dimension,surfaces,carvers,featureFacts,structures,null); }
+        catch(IllegalArgumentException|NullPointerException invalid) {
+            throw new IOException("unsupported stock generation settings for "+dimension,invalid);
+        }
+    }
+
+    /** Use the bounds resolved from the world's dimension-type registry. */
+    public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
+            CarverAssets carvers,Path featureFacts,Structures structures,SavedChunkFeed.Dimension bounds) throws IOException {
+        try { return new StockWorldGeneration(settings,dimension,surfaces,carvers,featureFacts,structures,bounds); }
         catch(IllegalArgumentException|NullPointerException invalid) {
             throw new IOException("unsupported stock generation settings for "+dimension,invalid);
         }
     }
 
     private StockWorldGeneration(CompoundTag settings,String dimension,SurfaceAssets surfaces,
-            CarverAssets carvers,Path facts,Structures structureAssets) {
+            CarverAssets carvers,Path facts,Structures structureAssets,SavedChunkFeed.Dimension resolved) {
         this.settings=Objects.requireNonNull(settings);
         this.dimension=ClimateRouter.qualified(dimension);
         this.surfaces=Objects.requireNonNull(surfaces); this.carvers=carvers;
         this.facts=Objects.requireNonNull(facts); this.structureAssets=structureAssets;
         var data=settings.children();
         seed=longValue(data.get("seed"));
-        structures=flag(data.get("generate_structures"),true);
+        structures=flag(data.getOrDefault("generate_structures",data.get("generate_features")),true);
         var dimensions=compound(data.get("dimensions"));
         var stem=compound(dimensions.children().get(this.dimension));
         String type=string(stem.children().get("type"));
-        var bounds=switch(type) {
+        var bounds=resolved==null?switch(type) {
             case "minecraft:overworld","minecraft:overworld_caves" -> new NoiseTerrain.Level(-64,384);
             case "minecraft:the_nether","minecraft:the_end" -> new NoiseTerrain.Level(0,256);
             default -> throw new IllegalArgumentException("unsupported dimension type "+type);
-        };
+        }:new NoiseTerrain.Level(resolved.minY(),resolved.sections()*16);
         level=bounds;
-        sky=!type.equals("minecraft:the_nether");
+        sky=resolved==null?!type.equals("minecraft:the_nether"):resolved.hasSky();
         var generator=compound(stem.children().get("generator")).children();
         switch(string(generator.get("type"))) {
             case "minecraft:noise" -> {
@@ -92,6 +102,31 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public long seed() { return seed; }
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
+
+    /**
+     * Regenerate the below-zero terrain in a saved noise chunk. The caller supplies old
+     * neighboring areas from storage; the chunk's own blending_data is included automatically.
+     * The returned terrain retains the saved block states outside the regenerated range.
+     */
+    public NoiseTerrain.Chunk retrogen(ChunkNbtDocument document,
+                                       Collection<ChunkNbtDocument> neighbors) throws IOException {
+        if(kind!=Kind.NOISE) throw new IOException("below-zero retrogen requires a noise generator");
+        try {
+            return new CarverTerrain(surfaces,carvers,noise,seed,source,null,null)
+                    .retrogen(document,level,neighbors);
+        } catch(IllegalArgumentException|IllegalStateException bad) {
+            throw new IOException("cannot regenerate saved chunk "+document.position(),bad);
+        }
+    }
+
+    /** Start a cohort using read-only saved chunks for legacy blending and terrain dependencies. */
+    public Cohort begin(ChunkPos pos,Collection<ChunkNbtDocument> neighbors) throws IOException {
+        Objects.requireNonNull(pos);
+        if(kind==Kind.NOISE&&!neighbors.isEmpty())
+            return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
+                    structureAssets,structures,neighbors);
+        return begin(pos);
+    }
 
     @Override public Cohort begin(ChunkPos pos) throws IOException {
         Objects.requireNonNull(pos);

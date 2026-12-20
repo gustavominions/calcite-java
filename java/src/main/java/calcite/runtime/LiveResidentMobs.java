@@ -33,7 +33,7 @@ final class LiveResidentMobs {
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
-                Appearance appearance,Presentation presentation) {}
+                Appearance appearance,Presentation presentation,boolean charged) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -92,10 +92,10 @@ final class LiveResidentMobs {
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
     record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing) {}
-    record Attack(long serial,int attacker,UUID target,Vec3 position,float damage) {}
+    record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground) {}
-    private record Player(int entity,Vec3 position,Aabb box) {}
+    record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
         int color;boolean sheared;
@@ -111,7 +111,7 @@ final class LiveResidentMobs {
         final byte flags;
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
-        int damageCooldown;
+        int damageCooldown,fireTicks;
         float lastHurt;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
@@ -119,6 +119,12 @@ final class LiveResidentMobs {
         double dx,dz;
         UUID target;
         int repath,attackDelay;
+        final LiveBlazeBehavior blaze;
+        boolean blazeRunning;
+        final Random aiRandom;
+        int panicTicks, targetScan, unseen;
+        UUID parent,tempting;
+        Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
@@ -136,10 +142,13 @@ final class LiveResidentMobs {
             noGravity=EntityNumbers.byteOr(fields.get("NoGravity"),0)!=0;
             invulnerable=EntityNumbers.byteOr(fields.get("Invulnerable"),0)!=0;
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
+            fireTicks=Math.max(0,EntityNumbers.shortOr(fields.get("Fire"),0));
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
             presentation=Presentation.load(fields);
+            blaze=name.equals("minecraft:blaze")?new LiveBlazeBehavior():null;
+            aiRandom=new Random(uuid.getLeastSignificantBits() ^ uuid.getMostSignificantBits());
             if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),6000+growthRandom.nextInt(6000));
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
@@ -157,15 +166,16 @@ final class LiveResidentMobs {
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,
-                (byte)((presentation.glowing()?64:0)|(visualFireShown?1:0)),color,sheared,
+                (byte)((presentation.glowing()?64:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged());}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ResidentRotation(yaw,pitch).save());
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
+            if(fireTicks>0||f.containsKey("Fire"))f.put("Fire",new ShortTag((short)fireTicks));
             if(noAi())f.put("NoAI",new ByteTag((byte)1));else f.remove("NoAI");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             f.put("Invulnerable",new ByteTag((byte)(invulnerable?1:0)));
@@ -198,10 +208,13 @@ final class LiveResidentMobs {
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
     private final LiveMobNavigation navigation;
+    private final LiveBlazeFireballs fireballs;
+    private java.util.function.ToDoubleFunction<BlockPos> sunlight=ignored->0;
     private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
     private long serial;
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
+        this.fireballs=new LiveBlazeFireballs(world,ids,uuids,dirty,this);
     }
     static Type type(String name){return TYPES.get(name);}
     Spawn reserve(String name,Vec3 pos,float yaw,int color)throws IOException{
@@ -237,7 +250,47 @@ final class LiveResidentMobs {
         return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
                 &&!m.persistent()).count();
     }
+    List<Vec3> population(String category,StockSpawnSettings settings){
+        return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
+                &&!m.persistent()).map(m->m.pos).toList();
+    }
+    void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}
+    boolean overlapsSpawn(Vec3 at,double width,double height){
+        double r=width/2;
+        var box=new Aabb(at.x()-r,at.y(),at.z()-r,at.x()+r,at.y()+height,at.z()+r);
+        for(var mob:mobs.values())if(mob.health>0&&box.intersects(mob.box()))return true;
+        for(var player:nearbyPlayers.values())if(box.intersects(player.box()))return true;
+        return false;
+    }
+    List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
+    List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
+    int entityId(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.id;}
+    Aabb ownerBox(UUID uuid){var mob=mobs.get(uuid);return mob==null?null:mob.box();}
+    void hurtBy(UUID victim,UUID attacker){
+        var mob=mobs.get(victim);
+        if(mob==null||attacker==null||mob.health<=0||!mob.hostile())return;
+        retarget(mob,attacker);
+        for(var ally:mobs.values()){
+            if(ally!=mob&&ally.health>0&&ally.name.equals(mob.name)&&ally.target==null
+                    &&distanceSquared(ally.pos,mob.pos)<16*16)retarget(ally,attacker);
+        }
+    }
+    private static void retarget(Mob mob,UUID attacker){
+        mob.target=attacker;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
+    }
+    void pushUp(BlockPos pos){
+        double top=pos.y()+1;
+        var slab=new Aabb(pos.x(),top-1.0/16,pos.z(),pos.x()+1,top,pos.z()+1);
+        for(var mob:mobs.values()){
+            if(!mob.box().intersects(slab))continue;
+            double rise=Math.min(1.0/16,top-mob.pos.y());
+            if(rise<=0)continue;
+            mob.pos=new Vec3(mob.pos.x(),mob.pos.y()+rise,mob.pos.z());
+            dirty.add(mob.column());
+        }
+    }
     boolean load(CompoundTag root,ChunkPos column)throws IOException{
+        if(fireballs.load(root,column))return true;
         var f=root.children();
         if(!(f.get("id") instanceof StringTag name))return false;
         Type type=TYPES.get(name.value());
@@ -267,14 +320,17 @@ final class LiveResidentMobs {
                 ||fields.get("active_effects") instanceof ListTag effects&&effects.elements().isEmpty();
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
+        follow(id,entity,player,-1,-1);
+    }
+    void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand){
         var mode=player.profile().mode();
         if(player.loaded()&&!player.awaitingTeleport()&&player.profile().body().alive()
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
-            nearbyPlayers.put(id,new Player(entity,player.position(),player.box()));
+            nearbyPlayers.put(id,new Player(entity,player.position(),player.box(),mainHand,offHand));
         if(player.loaded()&&!player.awaitingTeleport()&&player.profile().body().alive()
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
-            players.put(id,new Player(entity,player.position(),player.box()));
+            players.put(id,new Player(entity,player.position(),player.box(),mainHand,offHand));
     }
     void forgetPlayer(int entity){
         players.values().removeIf(player->player.entity()==entity);
@@ -351,6 +407,14 @@ final class LiveResidentMobs {
             if(m.invulnerableTime>0)m.invulnerableTime--;
             if(m.hurtTime>0)m.hurtTime--;
             if(m.damageCooldown>0)m.damageCooldown--;
+            if(m.fireTicks>0){
+                if(m.fireTicks%20==0&&m.blaze==null&&!m.protectsFromOrdinaryDamage()){
+                    var target=target(m.id).orElse(null);
+                    var hurt=target==null?null:owner.prepareMobStrike(target,1,m.pos);
+                    if(hurt!=null)hurt.run();
+                }
+                m.fireTicks--;
+            }
             if(m.health<=0){
                 dirty.add(from);
                 if(++m.death>=20){
@@ -362,27 +426,39 @@ final class LiveResidentMobs {
             if(despawn(m,difficulty)){
                 mobs.remove(m.uuid);dirty.add(from);continue;
             }
-            if(m.noAi()){
-                var v=m.velocity;
-                m.velocity=new Vec3(clampIdle(v.x()),clampIdle(v.y()),clampIdle(v.z()));
-                tickAnimal(m,owner);m.age++;dirty.add(from);
-                continue;
+            if(m.name.equals("minecraft:zombie")){
+                var p=m.pos;
+                var eyes=new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+1.74),(int)Math.floor(p.z()));
+                double light=sunlight.applyAsDouble(eyes);
+                if(light>.5&&m.aiRandom.nextFloat()*30<(light-.4)*2
+                        &&world.fluid(p)!=LiveItemEntities.Fluid.WATER&&!hasHeadCover(m))
+                    m.fireTicks=Math.max(m.fireTicks,160);
             }
-            if(m.noAction<Integer.MAX_VALUE)m.noAction++;
-            boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
-            if(m.growth!=null)pursuing=breedMovement(m,ticking,activate,owner);
-            boolean eating=grazing(m,pursuing);
-            if(!pursuing&&!eating&&m.wander--<=0){
-                long seed=m.uuid.getLeastSignificantBits()^((long)m.age*0x9e3779b97f4a7c15L);
-                var random=new Random(seed);
-                m.wander=40+random.nextInt(100);
-                double angle=random.nextDouble()*Math.PI*2;
-                double speed=random.nextInt(3)==0?0:.07;
-                m.dx=Math.cos(angle)*speed;m.dz=Math.sin(angle)*speed;
-                if(speed>0)m.yaw=(float)Math.toDegrees(Math.atan2(-m.dx,m.dz));
+            boolean pursuing=false,eating=false;
+            if(!m.noAi()){
+                if(m.noAction<Integer.MAX_VALUE)m.noAction++;
+                pursuing=m.hostile()&&difficulty>0&&pursue(m);
+                if(m.growth!=null){
+                    if(m.panicTicks>0)pursuing=panicMovement(m);
+                    else{
+                        pursuing=breedMovement(m,ticking,activate,owner);
+                        if(!pursuing)pursuing=temptMovement(m);
+                        if(!pursuing)pursuing=followParent(m,ticking);
+                    }
+                }
+                eating=grazing(m,pursuing);
+                if(!pursuing&&!eating)wanderMovement(m);
+                else m.wanderTarget=null;
+            }else{
+                m.dx=m.dz=0;
             }
             var v=m.velocity;
-            double vy=m.type.flying()?Math.max(-.12,Math.min(.08,v.y()*.8+.015*Math.sin(m.age*.1))):v.y()-(m.noGravity?0:.08);
+            Player aim=players.get(m.target);
+            double vy=m.blaze!=null?m.blaze.hover(v.y()*.91,m.pos.y()+1.53,
+                    aim==null?null:aim.position().y()+1.62,m.aiRandom):
+                    v.y()-(m.noGravity?0:.08);
+            if(!m.noAi()&&world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
+                vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
@@ -396,9 +472,17 @@ final class LiveResidentMobs {
             m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)mobs.remove(m.uuid);
         }
+        fireballs.tick(ticking,relisted,activate,players,owner);
         players.clear();nearbyPlayers.clear();
     }
-    private static double clampIdle(double v){return Math.abs(v)<.003?0:v;}
+    private static boolean hasHeadCover(Mob mob){
+        var equipment=mob.original.children().get("equipment");
+        if(equipment instanceof CompoundTag worn&&worn.children().get("head") instanceof CompoundTag head
+                &&head.children().get("id") instanceof StringTag)return EntityNumbers.intOr(head.children().get("count"),1)>0;
+        var armor=mob.original.children().get("ArmorItems");
+        return armor instanceof ListTag slots&&slots.elements().size()>3
+                &&slots.elements().get(3) instanceof CompoundTag head&&head.children().get("id") instanceof StringTag;
+    }
 
     private void tickAnimal(Mob mob,LiveItemEntities owner)throws IOException{
         if(mob.growth==null)return;
@@ -438,8 +522,111 @@ final class LiveResidentMobs {
         int ticks=mob.age+1;
         return ticks<=1||((ticks+mob.id)&1)==0;
     }
+    private boolean navigate(Mob mob,Vec3 target,double speed){
+        double dx=target.x()-mob.pos.x(),dz=target.z()-mob.pos.z(),length=Math.hypot(dx,dz);
+        if(mob.repath--<=0){
+            mob.path=navigation.path(mob.pos,target,mob.width(),mob.height());mob.repath=10;
+        }
+        while(!mob.path.isEmpty()){
+            var next=mob.path.getFirst();
+            double nx=next.x()+.5-mob.pos.x(),nz=next.z()+.5-mob.pos.z();
+            if(nx*nx+nz*nz>.18)break;
+            mob.path.removeFirst();
+        }
+        if(!mob.path.isEmpty()){
+            var next=mob.path.getFirst();dx=next.x()+.5-mob.pos.x();dz=next.z()+.5-mob.pos.z();
+            length=Math.hypot(dx,dz);
+        }else if(length>1.5){mob.dx=mob.dz=0;return false;}
+        mob.dx=length<1e-6?0:dx/length*speed;mob.dz=length<1e-6?0:dz/length*speed;
+        if(length>=1e-6)mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+        return true;
+    }
+    private Vec3 randomLand(Mob mob,int radius){
+        var p=mob.pos;
+        for(int i=0;i<10;i++){
+            int x=(int)Math.floor(p.x())+mob.aiRandom.nextInt(2*radius+1)-radius;
+            int z=(int)Math.floor(p.z())+mob.aiRandom.nextInt(2*radius+1)-radius;
+            int y=(int)Math.floor(p.y()+.01)+mob.aiRandom.nextInt(7)-3;
+            var cell=new BlockPos(x,y,z);
+            if(world.canStand(cell,mob.width(),mob.height()))return new Vec3(x+.5,y,z+.5);
+        }
+        return null;
+    }
+    private boolean panicMovement(Mob mob){
+        mob.panicTicks--;
+        if(mob.panicTarget==null||distanceSquared(mob.pos,mob.panicTarget)<2){
+            mob.panicTarget=randomLand(mob,5);mob.repath=0;
+        }
+        if(mob.panicTarget==null){mob.dx=mob.dz=0;return true;}
+        double speed=switch(mob.name){
+            case "minecraft:cow" -> .15;
+            case "minecraft:chicken" -> .12;
+            default -> .10;
+        };
+        if(!navigate(mob,mob.panicTarget,speed))mob.panicTarget=null;
+        return true;
+    }
+    private boolean followParent(Mob mob,Set<ChunkPos> ticking){
+        if(!mob.baby()){mob.parent=null;return false;}
+        if(!runsOrdinaryGoals(mob))return mob.parent!=null;
+        Mob adult=mobs.get(mob.parent);
+        if(adult==null||adult.health<=0||adult.baby()||!ticking.contains(adult.column())
+                ||distanceSquared(mob.pos,adult.pos)>256){
+            mob.parent=null;adult=null;double closest=64;
+            for(var candidate:mobs.values()){
+                if(candidate==mob||candidate.health<=0||candidate.baby()||!candidate.name.equals(mob.name)
+                        ||!ticking.contains(candidate.column()))continue;
+                double distance=distanceSquared(mob.pos,candidate.pos);
+                if(distance<closest){closest=distance;adult=candidate;}
+            }
+            if(adult==null||closest<9)return false;
+            mob.parent=adult.uuid;mob.repath=0;
+        }
+        if(distanceSquared(mob.pos,adult.pos)<9){
+            mob.parent=null;mob.path.clear();mob.dx=mob.dz=0;return false;
+        }
+        navigate(mob,adult.pos,.085);return true;
+    }
+    private boolean temptMovement(Mob mob){
+        Player player=nearbyPlayers.get(mob.tempting);
+        if(player!=null&&(distanceSquared(mob.pos,player.position())>100||!tempts(mob,player)))player=null;
+        if(player==null){
+            if(mob.tempting!=null){mob.tempting=null;mob.path.clear();mob.repath=0;mob.dx=mob.dz=0;}
+            if(!runsOrdinaryGoals(mob))return false;
+            double best=100;
+            for(var entry:nearbyPlayers.entrySet()){
+                var candidate=entry.getValue();double d=distanceSquared(mob.pos,candidate.position());
+                if(d<best&&tempts(mob,candidate)){best=d;player=candidate;mob.tempting=entry.getKey();}
+            }
+            if(player==null)return false;
+            mob.repath=0;
+        }
+        double dx=player.position().x()-mob.pos.x(),dz=player.position().z()-mob.pos.z();
+        mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+        if(distanceSquared(mob.pos,player.position())<6.25){mob.dx=mob.dz=0;mob.path.clear();}
+        else navigate(mob,player.position(),.10);
+        return true;
+    }
+    private static boolean tempts(Mob mob,Player player){
+        return player.mainHand()>=0&&food(mob.name,player.mainHand())
+                ||player.offHand()>=0&&food(mob.name,player.offHand());
+    }
+    private void wanderMovement(Mob mob){
+        if(mob.wanderTarget!=null){
+            if(distanceSquared(mob.pos,mob.wanderTarget)<2||!navigate(mob,mob.wanderTarget,.07)){
+                mob.wanderTarget=null;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
+            }
+            return;
+        }
+        mob.dx=mob.dz=0;
+        if(!runsOrdinaryGoals(mob)||mob.aiRandom.nextInt(120)!=0)return;
+        var destination=randomLand(mob,10);
+        if(destination!=null){
+            mob.wanderTarget=destination;mob.repath=0;navigate(mob,destination,.07);
+        }
+    }
     private void clearMate(Mob mob){
-        mob.mate=null;mob.mateTicks=0;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
+        mob.mate=null;mob.mateTicks=0;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;mob.repath=0;
     }
     private boolean breedMovement(Mob mob,Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,
                                   LiveItemEntities owner)throws IOException{
@@ -459,7 +646,7 @@ final class LiveResidentMobs {
                 if(d<=64&&d<best){best=d;other=candidate;}
             }
             if(other==null)return false;
-            mob.mate=other.uuid;
+            mob.mate=other.uuid;mob.repath=0;
         }
         if(++mob.mateTicks>=30&&distanceSquared(mob.pos,other.pos)<9){
             // Pick the parent's coat before the experience roll; the child keeps its default voice.
@@ -480,22 +667,7 @@ final class LiveResidentMobs {
             if(other.mate!=null)clearMate(other);
             clearMate(mob);return false;
         }
-        double dx=other.pos.x()-mob.pos.x(),dz=other.pos.z()-mob.pos.z(),length=Math.hypot(dx,dz);
-        if(length<1e-6){mob.dx=mob.dz=0;return true;}
-        if(mob.repath--<=0||mob.path.isEmpty()){
-            mob.path=navigation.path(mob.pos,other.pos,mob.width(),mob.height());mob.repath=10;
-        }
-        while(!mob.path.isEmpty()){
-            var next=mob.path.getFirst();double nx=next.x()+.5-mob.pos.x(),nz=next.z()+.5-mob.pos.z();
-            if(nx*nx+nz*nz>.18)break;
-            mob.path.removeFirst();
-        }
-        if(!mob.path.isEmpty()){
-            var next=mob.path.getFirst();dx=next.x()+.5-mob.pos.x();dz=next.z()+.5-mob.pos.z();
-            length=Math.hypot(dx,dz);
-        }
-        mob.dx=length<1e-6?0:dx/length*.1;mob.dz=length<1e-6?0:dz/length*.1;
-        mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));return true;
+        navigate(mob,other.pos,.1);return true;
     }
     private static int offspringColor(int a,int b){
         if(a==b)return a;
@@ -527,44 +699,63 @@ final class LiveResidentMobs {
         if(result==NaturalMobDistance.Result.RESET_IDLE)mob.noAction=0;
         return result==NaturalMobDistance.Result.DISCARD;
     }
-    private boolean pursue(Mob mob){
+    private boolean pursue(Mob mob)throws IOException{
         if(mob.attackDelay>0)mob.attackDelay--;
         Player target=players.get(mob.target);
-        if(target!=null&&distance(mob.pos,target.position())>24)target=null;
+        if(target!=null){
+            if(distance(mob.pos,target.position())>24)target=null;
+            else if(canSee(mob,target))mob.unseen=0;
+            else if(++mob.unseen>60)target=null;
+        }
         if(target==null){
-            mob.target=null;
-            double best=16;
-            for(var entry:players.entrySet()){
-                var p=entry.getValue();double d=distance(mob.pos,p.position());
-                if(d<best&&canSee(mob,p)){best=d;target=p;mob.target=entry.getKey();}
+            if(mob.target!=null){
+                mob.target=null;mob.path.clear();mob.dx=mob.dz=0;mob.repath=0;
+            }
+            if(mob.targetScan--<=0){
+                mob.targetScan=10+mob.aiRandom.nextInt(10);
+                double best=16;
+                for(var entry:players.entrySet()){
+                    var p=entry.getValue();double d=distance(mob.pos,p.position());
+                    if(d<best&&canSee(mob,p)){best=d;target=p;mob.target=entry.getKey();}
+                }
+                if(target!=null){mob.unseen=0;mob.repath=0;mob.path.clear();}
             }
         }
-        if(target==null){if(mob.target!=null)mob.dx=mob.dz=0;mob.target=null;mob.path.clear();return false;}
+        if(target==null){
+            if(mob.blazeRunning){mob.blaze.stop();mob.blazeRunning=false;}
+            return false;
+        }
         double dx=target.position().x()-mob.pos.x(),dz=target.position().z()-mob.pos.z();
+        if(mob.blaze!=null){
+            if(!mob.blazeRunning){mob.blaze.start();mob.blazeRunning=true;}
+            double dist=distanceSquared(mob.pos,target.position());
+            var goal=mob.blaze.tick(dist,16,canSee(mob,target));
+            if(goal.action()==LiveBlazeBehavior.Action.MELEE){
+                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,6,0,mob.id));
+            }else if(goal.action()==LiveBlazeBehavior.Action.SHOOT){
+                var delta=new Vec3(dx,target.position().y()+.9-(mob.pos.y()+mob.height()*.5),dz);
+                var direction=LiveBlazeBehavior.shotDirection(delta,dist,mob.aiRandom);
+                fireballs.launch(mob.id,mob.uuid,new Vec3(mob.pos.x(),mob.pos.y()+mob.height()*.5+.5,mob.pos.z()),
+                        direction,mob.yaw,mob.pitch,!mob.presentation.silent());
+            }
+            while(attacks.size()>4096)attacks.removeFirst();
+            double length=Math.hypot(dx,dz);
+            mob.dx=goal.moveToTarget()&&length>1e-6?dx/length*.13:0;
+            mob.dz=goal.moveToTarget()&&length>1e-6?dz/length*.13:0;
+            mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+            return true;
+        }
         if(mob.box().inflate(1.0,.3,1.0).intersects(target.box())&&canSee(mob,target)){
             mob.dx=mob.dz=0;mob.path.clear();
             mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
             if(mob.attackDelay<=0){
                 mob.attackDelay=20;
-                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,3));
+                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,3,0,mob.id));
                 while(attacks.size()>4096)attacks.removeFirst();
             }
             return true;
         }
-        if(mob.repath--<=0||mob.path.isEmpty()){
-            mob.path=navigation.path(mob.pos,target.position(),mob.type.width(),mob.type.height());
-            mob.repath=10;
-        }
-        while(!mob.path.isEmpty()){
-            var next=mob.path.getFirst();double nx=next.x()+.5-mob.pos.x(),nz=next.z()+.5-mob.pos.z();
-            if(nx*nx+nz*nz>.18)break;
-            mob.path.removeFirst();
-        }
-        if(mob.path.isEmpty()){mob.dx=mob.dz=0;return true;}
-        var next=mob.path.getFirst();dx=next.x()+.5-mob.pos.x();dz=next.z()+.5-mob.pos.z();
-        double length=Math.hypot(dx,dz);
-        mob.dx=length<1e-6?0:dx/length*.115;mob.dz=length<1e-6?0:dz/length*.115;
-        mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+        navigate(mob,target.position(),.115);
         return true;
     }
     private boolean canSee(Mob mob,Player player){
@@ -578,14 +769,34 @@ final class LiveResidentMobs {
         double x=a.x()-b.x(),y=a.y()-b.y(),z=a.z()-b.z();
         return x*x+y*y+z*z;
     }
-    Hit trace(Vec3 a,Vec3 b){
+    Hit trace(Vec3 a,Vec3 b){return trace(a,b,null);}
+    Hit trace(Vec3 a,Vec3 b,UUID excluded){
         Hit nearest=null;
         for(var m:mobs.values()){
-            if(m.health<=0)continue;
+            if(m.health<=0||m.uuid.equals(excluded))continue;
             double t=LiveSnowballs.fraction(a,b,m.box().inflate(.125,.125,.125));
             if(t>=0&&(nearest==null||t<nearest.fraction()))nearest=new Hit(m.id,m.uuid,t);
         }
         return nearest;
+    }
+    void fireballHit(UUID uuid,Vec3 source,LiveItemEntities owner)throws IOException{
+        var mob=mobs.get(uuid);
+        if(mob==null||mob.health<=0||mob.protectsFromOrdinaryDamage()||mob.blaze!=null)return;
+        var target=target(mob.id).orElse(null);
+        var hurt=target==null?null:owner.prepareMobStrike(target,5,source);
+        if(hurt!=null){
+            hurt.run();mob.fireTicks=Math.max(mob.fireTicks,100);dirty.add(mob.column());
+        }
+    }
+    void fireballPlayerHit(int attacker,int projectile,UUID target,Vec3 pos){
+        attacks.addLast(new Attack(++serial,attacker,target,pos,5,100,projectile));
+        while(attacks.size()>4096)attacks.removeFirst();
+    }
+    void igniteTarget(UUID target,int ticks) {
+        var mob=mobs.get(target);
+        if(mob==null||mob.health<=0||mob.blaze!=null||ticks<=0)return;
+        mob.fireTicks=Math.max(mob.fireTicks,Math.min(ticks,Short.MAX_VALUE));
+        dirty.add(mob.column());
     }
     void snowball(UUID uuid,boolean creative){
         var m=mobs.get(uuid);if(m==null||m.health<=0||m.protectsFromOrdinaryDamage()&&!creative)return;
@@ -613,6 +824,10 @@ final class LiveResidentMobs {
                     m.sheared,m.baby()));
         return Optional.empty();
     }
+    List<Target> targetsIn(calcite.game.Aabb area) {
+        return mobs.values().stream().filter(m->m.health>0&&m.box().intersects(area))
+                .map(m->new Target(m.id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,m.sheared,m.baby())).toList();
+    }
     float damage(Strike strike,Vec3 source){
         if(!strike.equals(planStrike(strike.target(),strike.incoming())))
             throw new IllegalStateException("resident strike changed");
@@ -629,6 +844,9 @@ final class LiveResidentMobs {
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing){
         mob.health=Math.max(0,mob.health-dealt);
         mob.lastHurt=incoming;
+        if(mob.growth!=null&&dealt>0){
+            mob.panicTicks=100;mob.panicTarget=null;mob.repath=0;mob.path.clear();
+        }
         if(timing.hit()==CombatRules.Hit.FULL){
             mob.damageCooldown=timing.cooldown();
             mob.hurtTime=10;mob.hurtSequence++;
@@ -636,8 +854,10 @@ final class LiveResidentMobs {
     }
     List<View> views(){return mobs.values().stream().map(Mob::view).toList();}
     List<CompoundTag> save(ChunkPos pos){
-        return mobs.values().stream().filter(m->m.column().equals(pos)).map(Mob::save).toList();
+        var rows=new ArrayList<CompoundTag>();
+        for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
+        rows.addAll(fireballs.save(pos));return rows;
     }
-    void unload(ChunkPos pos){mobs.values().removeIf(m->m.column().equals(pos));}
+    void unload(ChunkPos pos){mobs.values().removeIf(m->m.column().equals(pos));fireballs.unload(pos);}
     private static ListTag vector(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
 }

@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec.StringTag;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -64,6 +65,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final List<ChunkPos> terrainPlan, decorationPlan;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
+    private final Map<ChunkPos,ChunkNbtDocument> saved;
     private int terrainNext, decorationNext;
     private boolean failed, taken;
 
@@ -96,10 +98,29 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 world,Objects.requireNonNull(templates));
     }
 
+    static FreshStockDecoration open(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures structures,boolean placeStructures,Collection<ChunkNbtDocument> documents) throws IOException {
+        var world=placeStructures?FreshWorldTerrain.withStructures(name,seed,level,source,surfaces,carvers,
+                structures.assets(),structures.pools()):null;
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                world,structures==null?null:structures.templates(),documents);
+    }
+
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,List.of());
+    }
+
+    private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+            FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents) {
         this.center=Objects.requireNonNull(center);
+        var byPosition=new HashMap<ChunkPos,ChunkNbtDocument>();
+        for(var document:documents) if(byPosition.putIfAbsent(document.position(),document)!=null)
+            throw new IllegalArgumentException("duplicate saved generation neighbor");
+        saved=Map.copyOf(byPosition);
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
         this.surfaces=Objects.requireNonNull(surfaces);
@@ -137,13 +158,27 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var pos=terrainPlan.get(terrainNext);
                 if(structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
-                var base=placesStructures()?structureCheck.generate(pos).terrain():terrain.chunk(pos.x(),pos.z(),level);
+                var document=saved.get(pos);
+                NoiseTerrain.Chunk base;
+                if(document!=null&&SavedTerrainColumns.full(document)) {
+                    base=SavedTerrainColumns.terrain(document,level);
+                } else {
+                    var old=neighbors(pos);
+                    var filter=old.isEmpty()?null:LegacyCarvingFilter.fromDocuments(pos,old);
+                    if(placesStructures()) base=structureCheck.filteredTerrain(pos,filter);
+                    else base=terrain.chunk(pos.x(),pos.z(),level,filter);
+                }
                 chunks.put(pos,new FeatureRegion.Chunk(base));
                 terrainNext++;
                 return true;
             }
             if(decorationNext<decorationPlan.size()) {
                 var pos=decorationPlan.get(decorationNext);
+                var prior=saved.get(pos);
+                if(prior!=null&&SavedTerrainColumns.full(prior)) {
+                    decorationNext++;
+                    return true;
+                }
                 var neighbors=FeatureDependencyPlan.window(pos,1);
                 var local=neighbors.stream().map(chunks::get).toList();
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
@@ -193,8 +228,22 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
 
     public List<ChunkPos> decorationOrder() { return decorationPlan; }
 
+    private List<ChunkNbtDocument> neighbors(ChunkPos pos) {
+        if(saved.isEmpty()) return List.of();
+        var out=new ArrayList<ChunkNbtDocument>();
+        for(int dz=-7;dz<=7;dz++) for(int dx=-7;dx<=7;dx++) {
+            var doc=saved.get(new ChunkPos(pos.x()+dx,pos.z()+dz));
+            if(doc!=null) out.add(doc);
+        }
+        return List.copyOf(out);
+    }
+
     private List<RuntimePalette> quart(ChunkPos pos) {
-        return quarts.computeIfAbsent(pos,p->biomes.quartPalettes(p,level.minY(),level.height()));
+        return quarts.computeIfAbsent(pos,p->{
+            var doc=saved.get(p);
+            if(doc!=null&&SavedTerrainColumns.full(doc)) return SavedTerrainColumns.quarts(doc,level);
+            return biomes.quartPalettes(p,level.minY(),level.height());
+        });
     }
 
     private String biome(int x,int y,int z) {

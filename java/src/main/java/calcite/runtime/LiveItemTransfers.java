@@ -6,6 +6,8 @@ import calcite.wire.ScalarItemStacks.Stack;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Objects;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -23,6 +25,18 @@ public final class LiveItemTransfers {
         this.toss=Objects.requireNonNull(toss);
     }
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("item transfer owner");}
+    /** Reserve an item-use remainder before consuming its source. */
+    Optional<LiveItemEntities.BlockDrops> prepareUseOverflow(Stack stack) {
+        check();
+        try{return entities.prepareUseOverflow(stack,Objects.requireNonNull(toss.get()));}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Reserve all stacks that could not be returned to a closing menu's inventory. */
+    Optional<LiveItemEntities.BlockDrops> prepareMenuDrops(List<Stack> stacks) {
+        check();
+        try{return entities.prepareMenuDrops(stacks,Objects.requireNonNull(toss.get()));}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Caller removes the cursor only after this accepts its exact stack. */
     public boolean cursor(Stack stack){
         check();

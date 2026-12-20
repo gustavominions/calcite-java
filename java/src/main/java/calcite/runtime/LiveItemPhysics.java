@@ -123,6 +123,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean mobGriefing(){return mobGriefing;}
     @Override public boolean mobDrops(){return mobDrops;}
+    @Override public void ignite(BlockPos hit,calcite.game.FlowingFluid.Direction face)throws IOException{
+        if(!mobGriefing||grazingEdits==null||face==null)return;
+        var at=face.move(hit);
+        var state=LiveFirePlacement.state(at,level::block,shapes);
+        if(state.isPresent())grazingEdits.replace(at,state.getAsInt());
+    }
     @Override public void graze(SheepGrazing.Change change,BlockPos at)throws IOException{
         if(!mobGriefing||grazingEdits==null)return;
         switch(change){

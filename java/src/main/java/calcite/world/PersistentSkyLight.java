@@ -58,8 +58,7 @@ public final class PersistentSkyLight {
         int highest = source == null ? Integer.MIN_VALUE : source.highestLowestSourceY();
         int low = Math.max(((highest - 1) >> 4) + 1, store.bottomSectionY());
         for (int y = store.topSectionY(column) - 1; y >= low; y--) {
-            NibbleLayer layer = store.borrowedUpdatingLayerForWrite(new Section(column.x(), y, column.z()));
-            if (layer != null && layer.isEmpty()) layer.fillWith(15);
+            store.fillEmptyLayer(new Section(column.x(), y, column.z()), 15);
         }
     }
 

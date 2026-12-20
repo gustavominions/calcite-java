@@ -8,6 +8,8 @@ import calcite.game.FlowingFluid.Direction;
 import calcite.game.NeighborUpdates;
 import calcite.game.RedstoneOrientation;
 import calcite.game.SignalQueries;
+import calcite.game.ComparatorLogic;
+import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.world.LiveChunkEditor;
@@ -27,18 +29,26 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePlayWorld world;
     private final BlockIds ids;
     private final LiveFluidWorld fluids;
+    private final LiveWaterBlocks waterBlocks;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final Map<Integer, State> descriptions = new HashMap<>();
     private final NeighborUpdates neighbors;
     private final SignalQueries signals;
+    private final ComparatorLogic comparators;
+    private final LiveAnalogOutputs analog;
+    private final LivePistons pistons;
+    private final LiveHoppers hoppers;
     @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
     private PlateCount plateCount = (box,living) -> 0;
 
     public LiveBlockUpdates(LivePlayWorld world, BlockIds ids, LiveFluidWorld fluids, int maxUpdates) {
         this.world = Objects.requireNonNull(world); this.ids = Objects.requireNonNull(ids);
         this.fluids = Objects.requireNonNull(fluids);
+        waterBlocks = new LiveWaterBlocks(world, fluids, this::blockKind,
+                pos -> liquidChanged(pos, fluids.state(pos)));
         neighbors = new NeighborUpdates(this, maxUpdates);
-        signals = new SignalQueries(new SignalQueries.World() {
+        analog = new LiveAnalogOutputs(world, this::name, this::prop, this::conductor);
+        var signalWorld = new ComparatorLogic.World() {
             public int state(BlockPos pos) { return read(pos); }
             public SignalQueries.Kind kind(int s) { return LiveBlockUpdates.this.kind(s); }
             public boolean conductor(int s, BlockPos p) { return LiveBlockUpdates.this.conductor(s,p); }
@@ -46,7 +56,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             public int weak(int s, BlockPos p, Direction d, boolean wires) { return LiveBlockUpdates.this.weak(s,p,d,wires); }
             public int strong(int s, BlockPos p, Direction d, boolean wires) { return LiveBlockUpdates.this.strong(s,p,d,wires); }
             public int wirePower(int s) { return LiveBlockUpdates.this.wirePower(s); }
-        });
+            public OptionalInt analogOutput(BlockPos p,int s,Direction d) { return analog.output(p,s,d); }
+            public OptionalInt frameSignal(BlockPos p,Direction d) { return OptionalInt.empty(); }
+        };
+        signals = new SignalQueries(signalWorld);
+        comparators = new ComparatorLogic(signalWorld);
+        pistons = new LivePistons(world,this,signals);
+        hoppers = new LiveHoppers(world,this);
     }
     private State describe(int state) {
         return descriptions.computeIfAbsent(state, id -> {
@@ -61,11 +77,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return new State(name, Map.copyOf(properties));
         });
     }
-    private String name(int state) { return describe(state).name(); }
-    private String prop(int state, String key) { return describe(state).properties().get(key); }
+    String name(int state) { return describe(state).name(); }
+    String prop(int state, String key) { return describe(state).properties().get(key); }
     private boolean is(int state, String name) { return name(state).equals("minecraft:" + name); }
     private boolean flag(int state, String key) { return "true".equals(prop(state, key)); }
-    private int with(int state, String key, String value) {
+    int with(int state, String key, String value) {
         var properties = new HashMap<>(describe(state).properties());
         if (!properties.containsKey(key)) return state;
         properties.put(key, value);
@@ -75,13 +91,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 "properties", new CompoundTag(tags))));
     }
     @Override public OptionalInt state(BlockPos pos) { return world.state(pos); }
-    private int read(BlockPos pos) { return state(pos).orElse(0); }
+    int read(BlockPos pos) { return state(pos).orElse(0); }
     private void set(BlockPos pos, int state) {
         try { world.replace(pos, state); } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
-    private int blockKind(int state) { return ids.id(name(state)); }
+    int blockKind(int state) { return ids.id(name(state)); }
     boolean redstoneItem(String item) {
-        return item.equals("minecraft:lever") || item.equals("minecraft:repeater") || item.equals("minecraft:redstone") || item.startsWith("minecraft:") &&
+        return item.equals("minecraft:lever") || item.equals("minecraft:repeater") || item.equals("minecraft:comparator") || item.equals("minecraft:hopper") || item.equals("minecraft:redstone") || item.startsWith("minecraft:") &&
                 (item.endsWith("_button") || item.endsWith("_pressure_plate"));
     }
     /** Resolve a mounted button, lever or plate against its actual support face. */
@@ -94,12 +110,20 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             for(var d:HORIZONTAL)s=with(s,side(d),"side");
             return OptionalInt.of(wireConnections(s,at));
         }
-        if(item.equals("minecraft:repeater")) {
+        if(item.equals("minecraft:hopper")) {
+            Direction outward=Direction.valueOf(face.name());
+            Direction toward=outward.opposite();
+            if(toward==Direction.UP)toward=Direction.DOWN;
+            s=with(s,"facing",toward.name().toLowerCase(java.util.Locale.ROOT));
+            return OptionalInt.of(with(s,"enabled",Boolean.toString(!signals.hasNeighbor(at,true))));
+        }
+        if(item.equals("minecraft:repeater") || item.equals("minecraft:comparator")) {
             var below=state(Direction.DOWN.move(at));
             if(below.isEmpty()||!fluids.fullFace(below.getAsInt(),Direction.UP))return OptionalInt.empty();
             String facing=switch(Math.floorMod((int)Math.floor(yaw/90F+.5F),4)){
                 case 0->"north";case 1->"east";case 2->"south";default->"west";};
             s=with(s,"facing",facing);
+            if(item.equals("minecraft:comparator"))return OptionalInt.of(s);
             var direction=facing(s);
             return OptionalInt.of(with(s,"locked",Boolean.toString(signals.repeaterLocked(at,direction))));
         }
@@ -130,9 +154,37 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public void changed(LiveChunkEditor.Edit edit, int flags) {
         var packed = calcite.world.BlockPos.unpack(edit.block().packedPosition());
         var pos = new BlockPos(packed.x(), packed.y(), packed.z());
+        int next = edit.block().stateId();
+        if (!name(world.previousState()).equals(name(next))) {
+            waterBlocks.placed(pos,next);
+            fluidPlaced(pos,next);
+            if(pistons.base(next))pistons.check(pos,next);
+            if(is(next,"hopper"))world.blockEntity(pos).ifPresent(hoppers::resume);
+        }
         if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
+        if ((flags & 1) != 0 && (analog.output(pos,world.previousState(),Direction.NORTH).isPresent()
+                || analog.output(pos,next,Direction.NORTH).isPresent())) analogChanged(pos);
         for (var d : Direction.values()) neighbors.shape(d.move(pos), d.opposite(), edit.block().stateId(), flags & 2, 511);
     }
+    /** Notify a comparator beside a changed analog source or one block beyond a conductor. */
+    public void analogChanged(BlockPos pos) {
+        int source=blockKind(read(pos));
+        for(var d:HORIZONTAL) {
+            var beside=d.move(pos); var cell=state(beside);
+            if(cell.isEmpty())continue;
+            int s=cell.getAsInt();
+            if(is(s,"comparator"))neighbors.simple(beside,source,pos,null);
+            else if(conductor(s,beside)) {
+                var beyond=d.move(beside); var far=state(beyond);
+                if(far.isPresent()&&is(far.getAsInt(),"comparator"))neighbors.simple(beyond,source,pos,null);
+            }
+        }
+    }
+    void pistonNotify(BlockPos pos) {
+        neighbors.around(pos,blockKind(read(pos)),pos,null,null);
+    }
+    void resumeBlockEntity(calcite.wire.NbtCodec.CompoundTag entity) { pistons.resume(entity); hoppers.resume(entity); }
+    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk); }
     /** Called after the ordinary use gate and reach checks. */
     public boolean useLever(BlockPos pos) {
         var current = state(pos);
@@ -167,12 +219,30 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return true;
         } catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    public boolean useComparator(BlockPos pos) {
+        var current=state(pos);
+        if(current.isEmpty()||!is(current.getAsInt(),"comparator"))return false;
+        int s=current.getAsInt();
+        try {
+            var edit=world.replace(pos,with(s,"mode","compare".equals(prop(s,"mode"))?"subtract":"compare"),2);
+            if(edit.isEmpty())return false;
+            checkComparator(read(pos),pos);
+            return true;
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
+    }
     /** Initialize a newly placed diode against its current input. */
     public void placed(BlockPos pos,int s) {
         if(is(s,"repeater"))checkRepeater(s,pos);
+        if(is(s,"comparator"))checkComparator(s,pos);
+        if(is(s,"hopper"))checkHopperPower(s,pos);
         if(is(s,"redstone_wire"))updateWire(pos,s);
         String coral=livingCoral(s);
         if(coral!=null&&!coral.endsWith("_block"))scheduleDryCoral(pos,s);
+    }
+    /** Called after checking that the stepping entity can crack ice. */
+    public void brittleStepped(BlockPos pos) {
+        var current = state(pos);
+        if (current.isPresent()) waterBlocks.stepped(pos,current.getAsInt());
     }
     private String livingCoral(int s) {
         String key=name(s);
@@ -297,6 +367,43 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         boolean powered=flag(s,"powered"),input=signals.signal(facing.move(pos),facing,true)>0;
         if(powered!=input)world.scheduleBlock(blockKind(s),pos,delay(s),powered?-2:-1);
     }
+    private int comparatorOutput(BlockPos pos) {
+        var entity=world.blockEntity(pos);
+        if(entity.isPresent()&&new StringTag("minecraft:comparator").equals(entity.get().children().get("id"))
+                &&entity.get().children().get("OutputSignal") instanceof IntTag output)return output.value();
+        return 0;
+    }
+    private void checkHopperPower(int s,BlockPos pos) {
+        boolean enabled=!signals.hasNeighbor(pos,true);
+        if(enabled!=flag(s,"enabled")) {
+            int next=with(s,"enabled",Boolean.toString(enabled));
+            set(pos,next);
+            if(enabled)hoppers.enabled(pos,next);
+        }
+    }
+    private void checkComparator(int s,BlockPos pos) {
+        var facing=facing(s);
+        if(facing==null||facing==Direction.UP||facing==Direction.DOWN)return;
+        var result=comparators.calculate(pos,facing,"subtract".equals(prop(s,"mode")));
+        if(result.output()!=comparatorOutput(pos)||result.powered()!=flag(s,"powered")) {
+            var front=kind(read(facing.opposite().move(pos)));
+            boolean priority=(front==SignalQueries.Kind.REPEATER||front==SignalQueries.Kind.COMPARATOR)
+                    &&facing(read(facing.opposite().move(pos)))!=facing;
+            world.scheduleBlock(blockKind(s),pos,2,priority?-1:0);
+        }
+    }
+    private void tickComparator(int s,BlockPos pos) {
+        var facing=facing(s);
+        if(facing==null||facing==Direction.UP||facing==Direction.DOWN)return;
+        var result=comparators.calculate(pos,facing,"subtract".equals(prop(s,"mode")));
+        int old=comparatorOutput(pos);
+        try {
+            world.blockEntityField(pos,"OutputSignal",new IntTag(result.output()));
+            if(old==result.output()&&!"compare".equals(prop(s,"mode")))return;
+            if(flag(s,"powered")!=result.powered())world.replace(pos,with(s,"powered",Boolean.toString(result.powered())),2);
+            diodeFront(s,pos);
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
+    }
     private void diodeFront(int s,BlockPos pos) {
         var facing=facing(s);
         if(facing==null)return;
@@ -353,7 +460,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         neighbors.around(attached,kind,pos,null,null);
     }
     @Override public boolean needsNeighbor(int s) {
-        return fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater")
+        return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || name(s).endsWith("copper_bulb");
     }
@@ -463,6 +570,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public void neighbor(int s, BlockPos pos, int source, BlockPos origin, boolean moved,
                                    RedstoneOrientation orientation) {
+        if(pistons.base(s)) { pistons.check(pos,s); return; }
+        if(pistons.head(s)) { pistons.headChanged(pos,s); return; }
+        if (waterBlocks.handlesNeighbor(s)) {
+            waterBlocks.neighbor(s,pos,source==blockKind(s));
+            return;
+        }
         if(fluids.liquidBlock(s)) {
             liquidChanged(pos,s);
             return;
@@ -481,6 +594,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             updateWire(pos,s);
         } else if (is(s,"repeater")) {
             checkRepeater(s,pos);
+        } else if (is(s,"comparator")) {
+            checkComparator(s,pos);
+        } else if (is(s,"hopper")) {
+            checkHopperPower(s,pos);
         } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
             world.scheduleBlock(blockKind(s), pos, 2, 0);
         }
@@ -491,6 +608,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if (is(s,"hopper")) { hoppers.tick(pos,s); return; }
+        if(pistons.base(s)) { pistons.act(pos,s); return; }
+        if(pistons.moving(s)) { pistons.tickMoving(pos,s); return; }
+        if (is(s,"frosted_ice")) {
+            waterBlocks.tick(pos,s);
+            return;
+        }
         if(is(s,"cauldron")||is(s,"water_cauldron")) {
             tickCauldron(pos,s);
             return;
@@ -529,6 +653,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
         } else if (is(s,"redstone_lamp")) {
             if (flag(s,"lit") && !signals.hasNeighbor(pos,true)) set(pos,with(s,"lit","false"));
+        } else if (is(s,"comparator")) {
+            tickComparator(s,pos);
         } else if (is(s,"repeater")) {
             Direction facing = facing(s);
             if (facing == null || signals.repeaterLocked(pos, facing)) return;
@@ -673,7 +799,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try { return Integer.parseInt(Objects.requireNonNullElse(prop(s,"delay"),"1")) * 2; }
         catch (NumberFormatException invalid) { return 2; }
     }
-    private Direction facing(int s) {
+    Direction facing(int s) {
         String facing = prop(s,"facing");
         if (facing == null) return null;
         return switch (facing) {
@@ -700,7 +826,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private boolean joinsWire(int s,Direction d) {
         if(is(s,"redstone_wire"))return true;
         if(d==null)return false;
-        if(is(s,"repeater"))return facing(s)==d||facing(s)==d.opposite();
+        if(is(s,"repeater")||is(s,"comparator"))return facing(s)==d||facing(s)==d.opposite();
         if(is(s,"observer"))return facing(s)==d;
         return source(s);
     }
@@ -750,7 +876,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 && !is(s,"redstone_wire") && !is(s,"observer") && !lightningRod(s);
     }
     public boolean source(int s) {
-        return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater")
+        return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
                 || is(s,"target") || lightningRod(s);
     }
@@ -765,6 +891,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(d==Direction.UP)return wirePower(s);
             return !"none".equals(prop(wireConnections(s,pos),side(d.opposite())))?wirePower(s):0;
         }
+        if (is(s,"comparator")) return facing(s)==d?comparatorOutput(pos):0;
         if (is(s,"repeater") || is(s,"observer")) return flag(s,"powered") && facing(s) == d ? 15 : 0;
         if (is(s,"redstone_torch") || is(s,"redstone_wall_torch"))
             return flag(s,"lit") && d != Direction.UP ? 15 : 0;
@@ -773,7 +900,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public int strong(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return d==Direction.UP?platePower(s):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
-        if (is(s,"repeater") || is(s,"observer")) return weak(s,pos,d,wires);
+        if (is(s,"repeater") || is(s,"comparator") || is(s,"observer")) return weak(s,pos,d,wires);
         if (lightningRod(s)) return flag(s,"powered") && facing(s)==d ? 15 : 0;
         if (is(s,"lever")) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if ((is(s,"redstone_torch") || is(s,"redstone_wall_torch")) && d == Direction.DOWN && flag(s,"lit")) return 15;

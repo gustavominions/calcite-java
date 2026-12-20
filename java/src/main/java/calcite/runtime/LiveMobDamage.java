@@ -10,7 +10,7 @@ import calcite.wire.PlayEntityPackets;
 import java.io.IOException;
 import java.util.*;
 
-/** Applies dimension-owned melee strikes to the actual player's hurt and movement owners. */
+/** Applies dimension-owned melee and projectile strikes to the player's hurt and movement owners. */
 final class LiveMobDamage {
     private LiveItemEntities source;
     private long last;
@@ -31,11 +31,17 @@ final class LiveMobDamage {
                     ||!p.profile().body().alive()||vitals.health()<=0
                     ||mode==AuthoritativeMovement.Mode.CREATIVE||mode==AuthoritativeMovement.Mode.SPECTATOR)continue;
             float amount=difficulty==1?Math.min(e.damage()/2+1,e.damage()):difficulty==3?e.damage()*1.5f:e.damage();
-            var hit=vitals.hit(amount,inventory,canDie);
-            if(!hit.accepted())continue;
-            int type=registry.networkId("minecraft:damage_type","minecraft:mob_attack")
-                    .orElseThrow(()->new IOException("missing mob attack damage type"));
-            var damage=new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.attacker()),OptionalInt.of(e.attacker()),
+            boolean burns=e.fireTicks()>0;
+            int previousFire=burns?vitals.ignite(e.fireTicks()):0;
+            var hit=vitals.hit(amount,inventory,canDie,burns?LiveCombatEnchantments.Source.FIREBALL:
+                    LiveCombatEnchantments.Source.MOB_MELEE);
+            if(!hit.accepted()){
+                if(burns)vitals.restoreFire(previousFire);
+                continue;
+            }
+            int type=registry.networkId("minecraft:damage_type",burns?"minecraft:fireball":"minecraft:mob_attack")
+                    .orElseThrow(()->new IOException("missing mob damage type"));
+            var damage=new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.directEntity()),OptionalInt.of(e.attacker()),
                     Optional.empty()).encode();
             out.add(damage);
             if(hit.full()){
@@ -53,6 +59,7 @@ final class LiveMobDamage {
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(entity,false,
                         new PackedVelocity.Vec(velocity.x(),velocity.y(),velocity.z()))));
             }
+            inventory.broadcastCommandInventory(out::add);
             out.add(vitals.healthPacket());
         }
         return List.copyOf(out);

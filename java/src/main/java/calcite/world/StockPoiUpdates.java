@@ -19,19 +19,68 @@ final class StockPoiUpdates {
         int key(){return ((x&15)<<8)|((z&15)<<4)|(y&15);}
     }
     private record Change(Pos pos,int before,int after) {}
+    private record RecordKey(int x,int y,int z,String type) {}
     record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after) {
-        void write(int timestamp)throws IOException {
+        void write(int timestamp,Runnable beginWrite)throws IOException {
+            if(java.nio.file.Files.notExists(directory.resolve(pos.regionFilename()),java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                beginWrite.run();
             try(var file=AnvilRegionFile.open(directory,pos.regionX(),pos.regionZ(),true)) {
                 if(!file.diagnostics().isEmpty())throw new IOException("unsafe POI region");
                 var current=file.read(pos).orElse(null);
                 if(!Arrays.equals(current,before))throw new IOException("POI section changed after preparation");
+                beginWrite.run();
                 file.write(pos,after,AnvilCompression.DEFLATE,timestamp);
             }
         }
     }
 
+    /** Read the sidecar with its own version and check unverified sections against disk terrain. */
+    static Optional<Plan> load(Path directory,ChunkPos pos,int minSection,int sectionCount,
+                               List<ChunkSectionNbt> diskSections)throws IOException {
+        byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
+        CompoundTag raw=original==null?null:ChunkSidecarNbt.read(original);
+        CompoundTag root=raw==null?null:PoiChunkData.upgrade(raw);
+        PoiChunkData.Decoded decoded;
+        try { decoded=PoiChunkData.readCurrent(minSection,sectionCount,root); }
+        catch(IllegalArgumentException failure){throw new IOException("unsupported POI data at "+pos,failure);}
+        var sections=new HashMap<Integer,PoiChunkData.Slots>();
+        boolean dirty=false;
+        for(var entry:decoded.chunk().sections().entrySet()){
+            var slots=new PoiChunkData.Slots();
+            for(var record:entry.getValue().records())slots.putNew(record);
+            sections.put(entry.getKey(),slots);
+            if(!entry.getValue().valid()||!decoded.diagnostics().isEmpty()
+                    ||raw!=null&&PoiChunkData.storedVersion(raw)<calcite.wire.MinecraftProtocol.DATA_VERSION)dirty=true;
+        }
+        var valid=new java.util.HashSet<Integer>();
+        decoded.chunk().sections().forEach((y,s)->{if(s.valid())valid.add(y);});
+        var terrain=new HashMap<Integer,ChunkSectionNbt>();
+        for(var section:diskSections)terrain.put(section.y(),section);
+        for(int y=minSection;y<minSection+sectionCount;y++){
+            if(valid.contains(y))continue;
+            var palette=palette(terrain.get(y));
+            var previous=sections.get(y);
+            if(previous==null&&palette==null)continue;
+            var refreshed=new PoiChunkData.Slots();
+            boolean may=palette!=null&&palette.counts().stream().anyMatch(c->StockPoiStates.type(c.value())>=0);
+            if(may)for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++){
+                int type=StockPoiStates.type(palette.get(x,localY,z));
+                if(type<0)continue;
+                var next=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
+                var prior=previous==null?null:previous.get(next.key());
+                refreshed.putNew(prior==null?next:prior);
+                if(previous==null)dirty=true;
+            }
+            if(previous!=null)dirty=true;
+            if(previous!=null||!refreshed.writeOrder().isEmpty())sections.put(y,refreshed);
+        }
+        if(!dirty)return Optional.empty();
+        return Optional.of(new Plan(directory,pos,original,encode(root,minSection,sectionCount,sections)));
+    }
+
     static Optional<Plan> prepare(Path directory,ChunkNbtDocument before,ChunkNbtDocument after,
-                                  int minSection,int sectionCount,List<ChunkSectionNbt> diskSections)throws IOException {
+                                  int minSection,int sectionCount,List<ChunkSectionNbt> diskSections,
+                                  Plan staged)throws IOException {
         var pos=before.position();
         var changes=new ArrayList<Change>();
         var oldSections=sections(before);
@@ -50,9 +99,10 @@ final class StockPoiUpdates {
                         (pos.z()<<4)+((i>>4)&15)),from,to));
             }
         }
-        if(changes.isEmpty())return Optional.empty();
-        byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
-        CompoundTag root=original==null?null:ChunkSidecarNbt.read(original);
+        if(changes.isEmpty())return Optional.ofNullable(staged);
+        byte[] original=staged==null?VoidChunkFrontier.read(directory,pos).orElse(null):staged.before();
+        byte[] source=staged==null?original:staged.after();
+        CompoundTag root=source==null?null:PoiChunkData.upgrade(ChunkSidecarNbt.read(source));
         // Native POI storage treats omitted sections as unlisted, then checks the disk terrain.
         Tag savedSections=root==null?null:root.children().get("Sections");
         if(savedSections!=null&&!(savedSections instanceof CompoundTag))
@@ -83,6 +133,11 @@ final class StockPoiUpdates {
             rows.remove(at.key());
             if(change.after>=0)rows.putNew(StockPoiStates.record(at.x,at.y,at.z,change.after));
         }
+        return Optional.of(new Plan(directory,pos,original,encode(root,minSection,sectionCount,records)));
+    }
+
+    private static byte[] encode(CompoundTag root,int minSection,int sectionCount,
+                                 Map<Integer,PoiChunkData.Slots> records)throws IOException {
         var sections=new HashMap<Integer,PoiChunkData.Section>();
         records.forEach((y,rows)->sections.put(y,new PoiChunkData.Section(true,rows.writeOrder())));
         var written=PoiChunkData.writeCurrent(new PoiChunkData.Chunk(minSection,sectionCount,sections));
@@ -94,11 +149,42 @@ final class StockPoiUpdates {
             var replacement=(CompoundTag)entry.getValue();
             var section=new LinkedHashMap<String,Tag>();
             if(merged.get(entry.getKey()) instanceof CompoundTag prior)section.putAll(prior.children());
-            section.putAll(replacement.children());
+            if(section.get("Records") instanceof calcite.wire.NbtCodec.ListTag old
+                    &&replacement.children().get("Records") instanceof calcite.wire.NbtCodec.ListTag freshRecords){
+                var previous=new HashMap<RecordKey,CompoundTag>();
+                for(var tag:ChunkSidecarNbt.elements(old))
+                    if(tag instanceof CompoundTag record&&recordKey(record)!=null)previous.put(recordKey(record),record);
+                var rows=new ArrayList<Tag>();
+                for(var tag:ChunkSidecarNbt.elements(freshRecords)){
+                    if(tag instanceof CompoundTag record){
+                        var prior=previous.get(recordKey(record));
+                        if(prior!=null){
+                            var recordFields=new LinkedHashMap<>(prior.children());
+                            recordFields.remove("free_tickets");
+                            recordFields.putAll(record.children());
+                            tag=new CompoundTag(recordFields);
+                        }
+                    }
+                    rows.add(tag);
+                }
+                section.putAll(replacement.children());
+                section.put("Records",ChunkSidecarNbt.mixedList(rows));
+            }else section.putAll(replacement.children());
             merged.put(entry.getKey(),new CompoundTag(section));
         }
         fields.putAll(written.children());fields.put("Sections",new CompoundTag(merged));
-        return Optional.of(new Plan(directory,pos,original,ChunkSidecarNbt.write(new CompoundTag(fields))));
+        return ChunkSidecarNbt.write(new CompoundTag(fields));
+    }
+
+    private static RecordKey recordKey(CompoundTag record){
+        var fields=record.children();
+        var pos=ChunkSidecarNbt.fixedInts(fields.get("pos"),3);
+        if(pos.error()!=null||!(fields.get("type") instanceof calcite.wire.NbtCodec.StringTag type))return null;
+        String id=type.value();
+        if(id.indexOf(':')<0)id="minecraft:"+id;
+        else if(id.startsWith(":"))id="minecraft"+id;
+        int[] xyz=pos.numbers();
+        return new RecordKey(xyz[0],xyz[1],xyz[2],id);
     }
 
     private static Map<Integer,ChunkSectionNbt> sections(ChunkNbtDocument document) {

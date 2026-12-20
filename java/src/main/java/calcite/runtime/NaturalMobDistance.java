@@ -15,6 +15,11 @@ final class NaturalMobDistance {
         return distanceSquared > 24 * 24 && distanceSquared <= FAR_SQUARED;
     }
 
+    static double squared(calcite.game.Vec3 a, double x, double y, double z) {
+        double dx=a.x()-x,dy=a.y()-y,dz=a.z()-z;
+        return dx*dx+dy*dy+dz*dz;
+    }
+
     /** The random draw is made only when the idle timeout has elapsed. */
     static Result check(boolean peaceful, boolean peacefulAllowed, boolean persistent,
                         boolean removableFarAway, int idleTicks, double distanceSquared,

@@ -78,6 +78,21 @@ public final class LoginPackets {
                 .toByteArray();
     }
 
+    /** Login uses JSON components even though Configuration and Play use NBT components. */
+    public static byte[] writeTranslatedDisconnect(String key, String... arguments) {
+        StringBuilder json = new StringBuilder("{\"translate\":").append(MinecraftProtocol.jsonQuoted(key));
+        if (arguments.length != 0) {
+            json.append(",\"with\":[");
+            for (int i = 0; i < arguments.length; i++) {
+                if (i != 0) json.append(',');
+                json.append(MinecraftProtocol.jsonQuoted(arguments[i]));
+            }
+            json.append(']');
+        }
+        json.append('}');
+        return new PacketWriter().varInt(0).string(json.toString(), 262144).toByteArray();
+    }
+
     public static ServerKey readServerKey(byte[] packet) throws ProtocolException {
         var r = expect(packet, 1);
         var value = new ServerKey(r.i64(), r.string(20), r.byteArray(384), r.bool());

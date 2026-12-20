@@ -240,9 +240,7 @@ final class RescueJournalRotation implements AutoCloseable {
     }
 
     private void syncDirectory() throws IOException {
-        try (var parent = FileChannel.open(directory, StandardOpenOption.READ, NOFOLLOW_LINKS)) {
-            parent.force(true);
-        }
+        RescueFilesystem.syncDirectory(directory);
     }
 
     private List<Named> listed() throws IOException {

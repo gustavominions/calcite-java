@@ -39,7 +39,7 @@ public final class RegistrySnapshotOracle {
         return new RegistrySnapshotOracle(PinnedVanillaRegistrySnapshot.load(path));
     }
 
-    RegistrySnapshotOracle(PinnedVanillaRegistrySnapshot snapshot) throws IOException {
+    public RegistrySnapshotOracle(PinnedVanillaRegistrySnapshot snapshot) throws IOException {
         knownPacks = ConfigurationPackets.readKnownPacks(CLIENTBOUND,snapshot.offerPacket())
                 .stream().map(p -> List.of(p.namespace(),p.id(),p.version())).toList();
         var compact = new ArrayList<Map<String,Object>>();

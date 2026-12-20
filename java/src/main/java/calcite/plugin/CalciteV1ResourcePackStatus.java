@@ -134,7 +134,7 @@ public final class CalciteV1ResourcePackStatus {
         }
     }
 
-    private static byte[] frame(ResourcePackReply reply,long connection,long player) {
+    static byte[] frame(ResourcePackReply reply,long connection,long player) {
         int action=switch(Objects.requireNonNull(reply).action()){
             case SUCCESSFULLY_LOADED -> 0;
             case DECLINED -> 1;

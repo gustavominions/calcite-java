@@ -186,6 +186,36 @@ public final class AnvilRegionFile implements AutoCloseable {
         return Optional.of(record.array());
     }
 
+    synchronized boolean isExternal(ChunkPos pos)throws IOException {
+        ensureOpen();
+        int location=locations[checkedSlot(pos)];
+        if(location==0)return false;
+        var flag=ByteBuffer.allocate(1);
+        readFully(file,flag,(long)(location>>>8)*SECTOR_BYTES+4);
+        return (flag.get(0)&EXTERNAL_FLAG)!=0;
+    }
+
+    /** Journal framing contains the compressed stream, including for external Anvil slots. */
+    synchronized Optional<byte[]> readJournalRecord(ChunkPos pos) throws IOException {
+        ensureOpen();
+        int location = locations[checkedSlot(pos)];
+        if (location == 0) return Optional.empty();
+        long start = (long) (location >>> 8) * SECTOR_BYTES;
+        var prefix = ByteBuffer.allocate(5);
+        readFully(file, prefix, start);
+        int length = prefix.getInt(0), flags = Byte.toUnsignedInt(prefix.get(4));
+        if ((flags & EXTERNAL_FLAG) == 0) return readInlineRecord(pos);
+        if (length != 1) throw new IOException("invalid external Anvil pointer at " + pos);
+        AnvilCompression.fromId(flags & ~EXTERNAL_FLAG);
+        byte[] packed;
+        try (var in = Files.newInputStream(regionDirectory.resolve(pos.externalFilename()),
+                StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            packed = AnvilCompression.readBounded(in, AnvilCompression.MAX_COMPRESSED_BYTES);
+        }
+        return Optional.of(ByteBuffer.allocate(Math.addExact(packed.length, 5))
+                .putInt(packed.length + 1).put((byte)(flags & ~EXTERNAL_FLAG)).put(packed).array());
+    }
+
     synchronized Optional<byte[]> readFixture(ChunkPos pos) throws IOException {
         ensureOpen();
         if (fixtureDiagnostics == null) throw new IllegalStateException("not an isolated compatibility fixture");

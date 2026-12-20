@@ -71,6 +71,13 @@ public final class PlayInventoryIngress {
         }
     }
 
+    void creative(byte[] body,Consumer<byte[]> out,calcite.game.CreativeInventory<calcite.wire.ScalarItemStacks.Stack> creative)
+            throws ProtocolException {
+        begin(out);
+        try{creative.receive(body);}
+        finally{output=null;}
+    }
+
     void broadcast(Consumer<byte[]> out) {
         begin(out);
         try { menu.broadcast(); }

@@ -1,0 +1,246 @@
+package calcite.world;
+
+import calcite.wire.PlayBlockActionPackets;
+import calcite.world.LightSectionTopology.Section;
+import calcite.world.SavedChunkFeed.LoadedChunk;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * Owner-thread lighting for the actual loaded columns of one dimension. Columns and their
+ * source maps remain installed across edits. A caller finishes a step before using packets or
+ * persisting its changes, and retains the returned documents until its storage writes succeed.
+ */
+public final class LiveChunkLighting {
+    private static final Comparator<ChunkPos> ORDER = Comparator.comparingInt(ChunkPos::x)
+            .thenComparingInt(ChunkPos::z);
+    private final Thread owner = Thread.currentThread();
+    private final SavedChunkFeed.Dimension dimension;
+    private final Map<ChunkPos, LoadedChunk> columns = new HashMap<>();
+    private final Map<ChunkPos, SkyLightSources> sources = new HashMap<>();
+    private final Set<ChunkPos> initialized = new HashSet<>();
+    private final WorldLighting lighting;
+    private final LightUpdateBatch batch;
+    private final Map<ChunkPos, Set<Integer>> lightSections = new HashMap<>();
+    private final Map<ChunkPos, Set<Integer>> blockSections = new HashMap<>();
+    private final Map<ChunkPos, Marks> notifications = new TreeMap<>(ORDER);
+
+    private record Marks(Set<Integer> sky, Set<Integer> block) {
+        Marks() { this(new TreeSet<>(), new TreeSet<>()); }
+    }
+    public record Step(List<LiveChunkEditor.Change> changes, List<LiveChunkEditor.LightChange> lights) {
+        public Step { changes = List.copyOf(changes); lights = List.copyOf(lights); }
+    }
+
+    public LiveChunkLighting(SavedChunkFeed.Dimension dimension) {
+        this.dimension = Objects.requireNonNull(dimension);
+        var states = LightStates.vanilla26_4_1();
+        lighting = new WorldLighting(dimension.minY(), dimension.sections(), dimension.hasSky(), states,
+                at -> columns.containsKey(at) ? columns.get(at).world() : null, sources::get);
+        batch = new LightUpdateBatch(lighting, this::published);
+    }
+
+    /** Admit a full, saved-lit column. The caller transfers ownership of its mutable body. */
+    public void arrive(LoadedChunk column) {
+        check();
+        Objects.requireNonNull(column);
+        var at = column.position();
+        if (columns.containsKey(at) || column.world().minY() != dimension.minY()
+                || column.world().sectionCount() != dimension.sections()
+                || column.world().blockRegistrySize() != LightStates.vanilla26_4_1().stateCount())
+            throw new IllegalArgumentException("duplicate or incompatible light column");
+        SkyLightSources source = null;
+        if (dimension.hasSky()) {
+            source = new SkyLightSources(column.world(), LightStates.vanilla26_4_1());
+            source.fillFrom();
+        }
+        columns.put(at, column);
+        if (source != null) sources.put(at, source);
+        var arrival = new WorldLighting.Arrival(at, true, column.block(),
+                dimension.hasSky() ? column.sky() : List.of());
+        batch.addTask(() -> published(lighting.initializeArrivals(List.of(arrival), List.of(at))));
+        initialized.add(at);
+    }
+
+    /** Withdraw only after pending changes for this column have been collected and saved. */
+    public void withdraw(ChunkPos at) {
+        check();
+        if (lightSections.containsKey(at) || blockSections.containsKey(at))
+            throw new IllegalStateException("collect pending column changes before withdrawal");
+        if (columns.remove(at) == null) return;
+        initialized.remove(at);
+        sources.remove(at);
+        notifications.remove(at);
+        batch.addTask(() -> lighting.forgetChunk(at));
+    }
+
+    public Optional<LoadedChunk> column(ChunkPos at) {
+        check();
+        return Optional.ofNullable(columns.get(at));
+    }
+
+    public int lightValue(boolean sky, BlockPos pos) {
+        check();
+        return columns.containsKey(pos.chunk()) ? lighting.lightValue(sky, pos) : sky ? 15 : 0;
+    }
+
+    /** Queue an ordinary block edit. Call finishStep to collect all resulting publications. */
+    public int editBlock(BlockPos pos, int state) {
+        return editBlock(pos, state, false);
+    }
+
+    private static boolean movingPiston(int state) {
+        var text = VanillaWorldRegistries.v26_4_1().commandText(state);
+        return text.equals("minecraft:moving_piston") || text.startsWith("minecraft:moving_piston[");
+    }
+
+    private int editBlock(BlockPos pos, int state, boolean moving) {
+        check();
+        Objects.requireNonNull(pos);
+        if (!pos.equals(BlockPos.unpack(pos.pack())) || !columns.containsKey(pos.chunk())
+                || pos.y() < dimension.minY() || pos.y() >= dimension.maxY()
+                || state < 0 || state >= LightStates.vanilla26_4_1().stateCount())
+            throw new IllegalArgumentException("invalid live block edit");
+        var c = columns.get(pos.chunk());
+        int old = c.world().block(pos.x() & 15, pos.y(), pos.z() & 15);
+        if (old == state) return -1;
+        if (moving) {
+            boolean wasMoving = movingPiston(old), nowMoving = movingPiston(state);
+            if ((!wasMoving && !nowMoving) || !wasMoving && (BlockEntityStates.hasBlockEntity(old) || c.entityPositions().contains(pos))
+                    || !nowMoving && BlockEntityStates.hasBlockEntity(state))
+                throw new IllegalArgumentException("invalid moving piston transition");
+        } else if (!LiveChunkEditor.canReplace(c, pos, state)) {
+            throw new IllegalArgumentException("block entity edits require the gameplay owner");
+        }
+        batch.addTask(() -> {
+            if (lighting.editBlock(pos, state) < 0) throw new IllegalStateException("live block edit failed");
+            blockSections.computeIfAbsent(pos.chunk(), ignored -> new TreeSet<>()).add(pos.sectionY());
+        });
+        return old;
+    }
+
+    /** Drain the remainder and project every changed column onto its latest document. */
+    public Step finishStep() {
+        check();
+        batch.finishStep();
+        var changed = new TreeSet<>(ORDER);
+        changed.addAll(lightSections.keySet());
+        changed.addAll(blockSections.keySet());
+        var changes = new ArrayList<LiveChunkEditor.Change>();
+        for (var at : changed) {
+            var c = columns.get(at);
+            if (c == null) continue;
+            var document = SavedWorldWritePlan.project(c, c.originalDocument(),
+                    lightSections.getOrDefault(at, Set.of()), blockSections.getOrDefault(at, Set.of()),
+                    lighting, dimension.hasSky());
+            var updated = withDocument(c, document);
+            columns.put(at, updated);
+            changes.add(new LiveChunkEditor.Change(at, packet(at).orElseThrow(), document));
+        }
+        var lights = new ArrayList<LiveChunkEditor.LightChange>();
+        notifications.forEach((at, mark) -> {
+            if (columns.containsKey(at))
+                lights.add(new LiveChunkEditor.LightChange(at, lighting.lightData(at), mark.sky(), mark.block()));
+        });
+        lightSections.clear();
+        blockSections.clear();
+        notifications.clear();
+        return new Step(changes, lights);
+    }
+
+    /** Single edit convenience for the gameplay owner. */
+    public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) {
+        return replace(pos, state, false);
+    }
+
+    /** The gameplay owner must supply the moving piston entity in the same save. */
+    public Optional<LiveChunkEditor.Edit> replaceMoving(BlockPos pos, int state) {
+        return replace(pos, state, true);
+    }
+
+    private Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, boolean moving) {
+        var prior = columns.get(pos.chunk());
+        int old = editBlock(pos, state, moving);
+        if (old < 0) return Optional.empty();
+        var step = finishStep();
+        var changes = moving ? step.changes() : step.changes().stream()
+                .map(c -> c.position().equals(pos.chunk())
+                        ? LiveChunkEditor.projectEntityTransition(c, prior, pos, old, state) : c)
+                .toList();
+        return Optional.of(new LiveChunkEditor.Edit(new PlayBlockActionPackets.Update(pos.pack(), state),
+                changes, step.lights()));
+    }
+
+    /** Obtain a packet after finishing the current step. */
+    public Optional<ChunkPacket> packet(ChunkPos at) {
+        check();
+        var c = columns.get(at);
+        return c == null ? Optional.empty() : Optional.of(ChunkPacket.fromWorld(at, c.world(), lighting.lightData(at), c.projected()));
+    }
+
+    /** Preserve document changes made by another owner, such as a scheduled tick save. */
+    public void rebase(ChunkPos at, ChunkNbtDocument document) {
+        check();
+        var c = Objects.requireNonNull(columns.get(at), "light column");
+        if (!at.equals(document.position())) throw new IllegalArgumentException("document moved a column");
+        columns.put(at, withDocument(c, document));
+    }
+
+    /** Refresh document and block-entity projections after an independent owner saves them. */
+    public void rebase(LoadedChunk decoded) {
+        check();
+        var at = decoded.position();
+        var c = Objects.requireNonNull(columns.get(at), "light column");
+        if (decoded.world().minY() != dimension.minY() || decoded.world().sectionCount() != dimension.sections())
+            throw new IllegalArgumentException("document changed column bounds");
+        columns.put(at, new LoadedChunk(at, c.world(), c.sky(), c.block(), decoded.projected(),
+                decoded.entityPositions(), decoded.originalDocument(), c.sourceDigest()));
+    }
+
+    private static LoadedChunk withDocument(LoadedChunk c, ChunkNbtDocument doc) {
+        return new LoadedChunk(c.position(), c.world(), c.sky(), c.block(), c.projected(), c.entityPositions(), doc, c.sourceDigest());
+    }
+
+    private void published(WorldLighting.Run run) {
+        recordLayers(run.block().changed());
+        recordNotifications(run.block().notificationTargets(), false);
+        run.sky().ifPresent(s -> {
+            recordLayers(s.changed());
+            recordNotifications(s.notificationTargets(), true);
+        });
+    }
+
+    private void recordLayers(Set<Section> sections) {
+        int first = (dimension.minY() >> 4) - 1;
+        for (var s : sections) {
+            var at = new ChunkPos(s.x(), s.z());
+            if (!initialized.contains(at) || s.y() < first || s.y() > first + dimension.sections() + 1) continue;
+            lightSections.computeIfAbsent(at, ignored -> new TreeSet<>()).add(s.y());
+        }
+    }
+
+    private void recordNotifications(Set<Section> sections, boolean sky) {
+        int first = (dimension.minY() >> 4) - 1;
+        for (var s : sections) {
+            var at = new ChunkPos(s.x(), s.z());
+            int index = s.y() - first;
+            if (!initialized.contains(at) || index < 0 || index > dimension.sections() + 1) continue;
+            var mark = notifications.computeIfAbsent(at, ignored -> new Marks());
+            (sky ? mark.sky() : mark.block()).add(index);
+        }
+    }
+
+    private void check() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("live lighting requires its owner thread");
+    }
+}

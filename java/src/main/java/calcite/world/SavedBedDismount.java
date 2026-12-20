@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.util.*;
 
 /** Port of the regular dry, static-bed subset of Calcite's world/dismount.calx (MIT). */
-final class SavedBedDismount {
+public final class SavedBedDismount {
     private SavedBedDismount(){}
     private static final double HALF=(double)(.6F/2F),HEIGHT=(double)1.8F,BORDER_EPS=(double)1e-5F;
     private static final double SINE_SCALE=10430.378350470453,FRAC_BIAS=0x1.0p44;
@@ -18,17 +18,17 @@ final class SavedBedDismount {
             "minecraft:cobblestone","minecraft:dirt","minecraft:grass_block","minecraft:oak_planks","minecraft:glass",
             "minecraft:smooth_stone_slab","minecraft:stone_slab","minecraft:oak_slab","minecraft:magma_block");
 
-    @FunctionalInterface interface States {int at(int x,int y,int z);}
-    record Border(double west,double north,double east,double south) {
+    @FunctionalInterface public interface States {int at(int x,int y,int z);}
+    public record Border(double west,double north,double east,double south) {
         boolean inside(double x,double z){return x>=west&&x<east&&z>=north&&z<south;}
     }
-    record Stand(Vec3 point,float yaw) {}
+    public record Stand(Vec3 point,float yaw) {}
     private record Direction(int x,int z){
         Direction right(){return new Direction(-z,x);}
         Direction opposite(){return new Direction(-x,-z);}
     }
 
-    static Optional<Stand> select(States states,MovementShapeCatalog shapes,Border border,BlockPos head,float yaw)throws IOException{
+    public static Optional<Stand> select(States states,MovementShapeCatalog shapes,Border border,BlockPos head,float yaw)throws IOException{
         var registry=VanillaWorldRegistries.v26_4_1();
         var id=states.at(head.x(),head.y(),head.z());
         var primary=registry.blockAt(id);

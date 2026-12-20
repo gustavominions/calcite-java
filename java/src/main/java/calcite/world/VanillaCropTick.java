@@ -5,6 +5,7 @@ import calcite.wire.NbtCodec.StringTag;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.ToIntFunction;
 
 /** Pinned CropBlock random ticks after a caller has chosen the block. */
@@ -34,12 +35,17 @@ final class VanillaCropTick {
 
     static int nextState(int state, BlockPos pos, ToIntFunction<BlockPos> blocks,
                          IntSupplier brightness, WorldgenRandom.Legacy random) {
+        return nextState(state, pos, blocks, brightness, random::nextInt);
+    }
+
+    static int nextState(int state, BlockPos pos, ToIntFunction<BlockPos> blocks,
+                         IntSupplier brightness, IntUnaryOperator random) {
         var age = CROPS.get(state);
         if (age == null || age.value == age.family.lastAge) return state;
-        if (age.family.skipThird && random.nextInt(3) == 0) return state;
+        if (age.family.skipThird && random.applyAsInt(3) == 0) return state;
         if (brightness.getAsInt() < 9) return state;
         float speed = speed(age.family, pos, blocks);
-        return random.nextInt((int)(25.0f / speed) + 1) == 0 ? age.family.stages[age.value + 1] : state;
+        return random.applyAsInt((int)(25.0f / speed) + 1) == 0 ? age.family.stages[age.value + 1] : state;
     }
 
     private static float speed(Family crop, BlockPos pos, ToIntFunction<BlockPos> blocks) {

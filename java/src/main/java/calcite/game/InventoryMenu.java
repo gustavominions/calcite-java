@@ -22,6 +22,8 @@ public final class InventoryMenu<S> {
 
     /** Immutable stack snapshots; null is empty. The owner supplies registry and special-slot rules. */
     public interface World<S> {
+        default int menuSize() { return PlayerInventory.MENU_SLOTS; }
+        default boolean resultSlot(int n) { return n == 0; }
         boolean ready();
         void acted();
         S slot(int n);
@@ -59,6 +61,10 @@ public final class InventoryMenu<S> {
         default boolean ordinarySwapSlot(int n) { return ordinaryPickup(n); }
         /** Raw inventory write without the clicked slot's set-by-player equipment callback. */
         default void putSwapSource(int n, S stack) { setSlot(n, stack); }
+        /** Swap into a limited slot and return the displaced stack to inventory or the world. */
+        default ActionOutcome swapOverflow(int target, int from, S source, S displaced, int capacity) {
+            return ActionOutcome.UNSUPPORTED;
+        }
         /** Resolve the current Equippable preference from the registry; non-equipment uses MAINHAND. */
         default PlayerInventory.Equipment quickMoveEquipment(S stack) { return PlayerInventory.Equipment.MAINHAND; }
         /** Match item.isStackable, including the registry's damage/unbreakable component rules. */
@@ -94,6 +100,8 @@ public final class InventoryMenu<S> {
         }
         /** Reserve a physical craft-result throw without mutating the crafting grid. */
         default boolean commitCraftingThrow(S stack) { return false; }
+        /** Reserve and publish crafting overflow together before the grid is consumed. */
+        default boolean commitCraftingOverflow(List<S> stacks) { return stacks.isEmpty(); }
         /** The craft-result throw and its grid mutation both committed. */
         default void craftingThrown(S stack) {}
         /** The physical throw and its cursor removal both committed. */
@@ -127,12 +135,13 @@ public final class InventoryMenu<S> {
 
     private final World<S> world;
     private final int container;
+    private final int size;
     @FunctionalInterface private interface PickupOverride {
         ActionOutcome apply(int slot, boolean primary);
     }
     private final PickupOverride pickupOverride;
-    private final List<Remote<S>> remote = new ArrayList<>(Collections.nCopies(SIZE, null));
-    private final List<S> last = new ArrayList<>(Collections.nCopies(SIZE, null));
+    private final List<Remote<S>> remote;
+    private final List<S> last;
     private final QuickCraft<S> quickCraft = new QuickCraft<>();
     private PlayerCrafting<S> crafting;
     private Remote<S> remoteCursor;
@@ -146,6 +155,10 @@ public final class InventoryMenu<S> {
 
     private InventoryMenu(World<S> world, int initialState, int container, PickupOverride pickupOverride) {
         this.world = Objects.requireNonNull(world);
+        this.size = world.menuSize();
+        if (size < 1 || size > 128) throw new IllegalArgumentException("invalid menu size");
+        remote = new ArrayList<>(Collections.nCopies(size, null));
+        last = new ArrayList<>(Collections.nCopies(size, null));
         if (container < 0 || container > 100) throw new IllegalArgumentException("invalid container id");
         this.container = container;
         this.pickupOverride = pickupOverride;
@@ -177,7 +190,7 @@ public final class InventoryMenu<S> {
 
     /** Client creative slot edits are predictions, not roster or inventory authority. */
     void rememberCreativePrediction(int slot, S stack) {
-        if (slot < 1 || slot >= SIZE) throw new IllegalArgumentException("creative slot outside inventory");
+        if (slot < 1 || slot >= size) throw new IllegalArgumentException("creative slot outside inventory");
         remote.set(slot, Remote.sent(stack));
     }
 
@@ -208,7 +221,7 @@ public final class InventoryMenu<S> {
             return Outcome.CORRECTED;
         }
         int slot = h.slot();
-        if (slot >= SIZE) return Outcome.IGNORED;
+        if (slot >= size) return Outcome.IGNORED;
         boolean full = h.state() != state;
         if (world.listensForClick()) {
             boolean cancelled = world.inventoryClickCancelled(h, contents());
@@ -237,7 +250,7 @@ public final class InventoryMenu<S> {
         }
         for (var e : predictions.slots().entrySet()) {
             int n = e.getKey();
-            if (n >= 0 && n < SIZE) remote.set(n, Remote.hashed(e.getValue()));
+            if (n >= 0 && n < size) remote.set(n, Remote.hashed(e.getValue()));
         }
         remoteCursor = Remote.hashed(predictions.carried());
         suppressed = false;
@@ -262,7 +275,7 @@ public final class InventoryMenu<S> {
         if (synced) throw new IllegalStateException("inventory is already synchronized");
         if (crafting != null) crafting.refresh();
         listenAll();
-        for (int n = 0; n < SIZE; n++) remote.set(n, Remote.sent(world.slot(n)));
+        for (int n = 0; n < size; n++) remote.set(n, Remote.sent(world.slot(n)));
         remoteCursor = Remote.sent(world.carried());
         synced = true;
     }
@@ -276,12 +289,21 @@ public final class InventoryMenu<S> {
             if(table.synced)remote.set(slot,table.remote.get(slot+1));
         }
     }
+    /** Restore the common player slots after closing an arbitrary container screen. */
+    public void takeSharedInventoryView(InventoryMenu<S> other,int playerStart) {
+        if(container!=0||other.container==0||playerStart<0||playerStart+36>other.size)
+            throw new IllegalArgumentException("invalid shared inventory view");
+        for(int n=0;n<36;n++) {
+            last.set(9+n,other.last.get(playerStart+n));
+            if(other.synced)remote.set(9+n,other.remote.get(playerStart+n));
+        }
+    }
 
     /** Inventory's broadcastChanges: listener, repair for every changed slot, then cursor repair. */
     public void broadcast() {
         if (!world.ready()) return;
         if (crafting != null) crafting.refresh();
-        for (int n = 0; n < SIZE; n++) {
+        for (int n = 0; n < size; n++) {
             S current = world.slot(n);
             listen(n, current);
             if (suppressed || !synced) continue;
@@ -302,7 +324,7 @@ public final class InventoryMenu<S> {
         int next = nextState();
         List<S> contents = contents();
         S carried = world.carried();
-        for (int n = 0; n < SIZE; n++) remote.set(n, Remote.sent(contents.get(n)));
+        for (int n = 0; n < size; n++) remote.set(n, Remote.sent(contents.get(n)));
         remoteCursor = Remote.sent(carried);
         synced = true;
         world.sendFull(next, contents, carried);
@@ -321,14 +343,14 @@ public final class InventoryMenu<S> {
     private int nextState() { state = (state + 1) & 32767; return state; }
 
     private List<S> contents() {
-        List<S> copy = new ArrayList<>(SIZE);
-        for (int n = 0; n < SIZE; n++) copy.add(world.slot(n));
+        List<S> copy = new ArrayList<>(size);
+        for (int n = 0; n < size; n++) copy.add(world.slot(n));
         return Collections.unmodifiableList(copy);
     }
 
     private void listenAll() {
         if (!world.ready()) return;
-        for (int n = 0; n < SIZE; n++) listen(n, world.slot(n));
+        for (int n = 0; n < size; n++) listen(n, world.slot(n));
     }
 
     private void listen(int n, S current) {

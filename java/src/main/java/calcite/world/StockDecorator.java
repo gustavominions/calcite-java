@@ -86,7 +86,8 @@ final class StockDecorator {
             structures.accept(step);
             while(at<features.size()&&features.get(at).step()==step) {
                 var next=features.get(at++);
-                var placed=parsed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withTemplateSource(key,facts,bounds,templates));
+                var placed=parsed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withTemplateSource(
+                        schedule.placement(key),facts,bounds,templates));
                 random.setFeatureSeed(decorationSeed,next.index(),next.step());
                 placed.registered(region,random,origin,schedule,next.key());
             }

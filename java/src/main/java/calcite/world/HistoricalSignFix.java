@@ -69,11 +69,8 @@ final class HistoricalSignFix {
     }
 
     private static boolean truthy(Tag value) {
-        if (value instanceof ByteTag n) return n.value() != 0;
-        if (value instanceof ShortTag n) return n.value() != 0;
-        if (value instanceof IntTag n) return n.value() != 0;
-        if (value instanceof LongTag n) return n.value() != 0;
-        return false;
+        Number number = ChunkSidecarNbt.number(value);
+        return number != null && number.doubleValue() != 0.0;
     }
 
     private static void doubleSided(Map<String,Tag> fields) {

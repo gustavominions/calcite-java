@@ -5,81 +5,173 @@ import calcite.game.Vec3;
 import calcite.world.ChunkPos;
 import java.io.IOException;
 import java.util.*;
-import java.util.function.Predicate;
-import java.util.function.ToLongFunction;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Predicate;
+import java.util.function.IntSupplier;
+import java.util.function.ToLongFunction;
+import java.util.random.RandomGenerator;
 
-/** Natural spawning for the resident species supported by the live entity owner. */
+/** Natural spawning for the species owned by the live resident entity simulation. */
 final class LiveNaturalSpawning {
     private final LiveItemEntities.World world;
     private final LiveResidentMobs mobs;
     private final StockSpawnSettings settings;
     private Predicate<LiveItemEntities.NaturalSpawn> gate=ignored->true;
+    private IntSupplier skyDarkening;
+    private int currentDarkening;
+    private Predicate<BlockPos> border=ignored->true;
+    private BlockPos respawn;
+
     LiveNaturalSpawning(LiveItemEntities.World world,LiveResidentMobs mobs,StockSpawnSettings settings){
         this.world=world;this.mobs=mobs;this.settings=settings;
     }
     void gate(Predicate<LiveItemEntities.NaturalSpawn> gate){this.gate=Objects.requireNonNull(gate);}
+    void skyDarkening(IntSupplier source){skyDarkening=Objects.requireNonNull(source);}
+    void spawnArea(Predicate<BlockPos> border,BlockPos respawn){
+        this.border=Objects.requireNonNull(border);this.respawn=respawn;
+    }
+
     void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
               ToLongFunction<String> untouched)throws IOException{
         var players=mobs.playerPositions();
         if(players.isEmpty()||ticking.isEmpty())return;
+        currentDarkening=skyDarkening==null?skyDarken(time):skyDarkening.getAsInt();
+        // The natural-spawn ticket tracker covers eight chunks around each player.
+        var tracked=new HashSet<ChunkPos>();
+        for(var player:players){
+            var center=ChunkPos.containing(player.x(),player.z());
+            for(int x=-8;x<=8;x++)for(int z=-8;z<=8;z++)
+                tracked.add(new ChunkPos(center.x()+x,center.z()+z));
+        }
         var chunks=new ArrayList<ChunkPos>();
         for(var chunk:ticking){
+            if(!tracked.contains(chunk)||!world.available(chunk))continue;
+            int bx=chunk.x()*16,bz=chunk.z()*16;
+            if(!border.test(new BlockPos(bx,0,bz))||!border.test(new BlockPos(bx+15,0,bz+15)))continue;
             double x=chunk.x()*16+8,z=chunk.z()*16+8;
-            if(players.stream().anyMatch(p->Math.abs(p.x()-x)<=128&&Math.abs(p.z()-z)<=128))chunks.add(chunk);
+            if(players.stream().anyMatch(p->{double dx=p.x()-x,dz=p.z()-z;return dx*dx+dz*dz<128*128;}))
+                chunks.add(chunk);
         }
         if(chunks.isEmpty())return;
         var random=ThreadLocalRandom.current();
         Collections.shuffle(chunks,random);
-        // Limit work per owner turn while rotating through all eligible columns.
-        for(int n=0;n<Math.min(8,chunks.size());n++){
-            var chunk=chunks.get(n);
-            if(difficulty>0)attempt(chunk,"monster",70,chunks.size(),players,random,activate,untouched);
-            if(time%400==0)attempt(chunk,"creature",10,chunks.size(),players,random,activate,untouched);
+        for(var category:List.of("monster","creature")){
+            if(category.equals("monster")&&difficulty==0||category.equals("creature")&&time%400!=0)continue;
+            int cap=category.equals("monster")?70:10;
+            long count=mobs.count(category,settings)+untouched.applyAsLong(category);
+            int limit=cap*tracked.size()/289;
+            int[] local=new int[players.size()];
+            for(var mob:mobs.population(category,settings))
+                chargeLocal(local,players,ChunkPos.containing(mob.x(),mob.z()));
+            for(var chunk:chunks){
+                if(count>=limit)break;
+                boolean allowed=false;
+                for(int i=0;i<players.size();i++)
+                    if(local[i]<cap&&nearChunk(players.get(i),chunk)){allowed=true;break;}
+                if(allowed)count+=attempt(chunk,category,players,ticking,time,difficulty,random,activate,local);
+            }
         }
     }
-    private void attempt(ChunkPos chunk,String category,int cap,int eligible,List<Vec3> players,
-                         java.util.random.RandomGenerator random,LiveExperienceOrbs.Activate activate,
-                         ToLongFunction<String> untouched)throws IOException{
-        long count=mobs.count(category,settings)+untouched.applyAsLong(category);
-        int limit=cap*eligible/289;
-        if(count>=Math.max(1,limit))return;
+
+    private int attempt(ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,long time,int difficulty,
+                        RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
-        var surface=world.surface(x,z);if(surface.isEmpty())return;
-        int y=surface.getAsInt();
-        if(category.equals("monster"))y-=random.nextInt(16);
-        var origin=new BlockPos(x,y,z);
-        String biome=world.biome(origin).orElse(null);if(biome==null)return;
-        var entries=settings.entries(biome,category);
-        int weight=0;for(var e:entries)weight=Math.addExact(weight,e.weight());
-        if(weight<=0)return;
-        int roll=random.nextInt(weight);StockSpawnSettings.Entry selected=null;
-        for(var e:entries){roll-=e.weight();if(roll<0){selected=e;break;}}
-        if(selected==null)return;
-        var type=LiveResidentMobs.type(selected.type());if(type==null)return;
-        int size=random.nextInt(selected.min(),selected.max()+1),made=0;
-        for(int i=0;i<size*3&&made<size&&count<Math.max(1,limit);i++){
-            int px=x+random.nextInt(6)-random.nextInt(6),pz=z+random.nextInt(6)-random.nextInt(6);
-            var pos=new BlockPos(px,y,pz);
-            var at=new Vec3(px+.5,y,pz+.5);
-            if(!world.biome(pos).filter(biome::equals).isPresent()||!world.canStand(pos,type.width(),type.height()))continue;
-            double nearest=Double.POSITIVE_INFINITY;
-            for(var player:players){
-                double dx=player.x()-at.x(),dy=player.y()-at.y(),dz=player.z()-at.z();
-                nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
+        var surface=world.surface(x,z);
+        int min=world.minY();
+        if(surface.isEmpty()||surface.getAsInt()<min)return 0;
+        // getRandomPosWithin samples from the dimension floor through the surface.
+        int y=random.nextInt(min,surface.getAsInt()+1);
+        if(y<=min)return 0;
+        int made=0;
+        for(int pack=0;pack<3;pack++){
+            int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);
+            StockSpawnSettings.Entry selected=null;
+            LiveResidentMobs.Type type=null;
+            for(int step=0;step<steps;step++){
+                px+=random.nextInt(6)-random.nextInt(6);
+                pz+=random.nextInt(6)-random.nextInt(6);
+                var pos=new BlockPos(px,y,pz);
+                var at=new Vec3(px+.5,y,pz+.5);
+                if(!border.test(pos))continue;
+                if(respawn!=null){
+                    double dx=at.x()-respawn.x()-.5,dy=y-respawn.y()-.5,dz=at.z()-respawn.z()-.5;
+                    if(dx*dx+dy*dy+dz*dz<24*24)continue;
+                }
+                double nearest=Double.POSITIVE_INFINITY;
+                for(var player:players)
+                    nearest=Math.min(nearest,NaturalMobDistance.squared(player,at.x(),at.y(),at.z()));
+                if(!NaturalMobDistance.canSpawn(nearest))continue;
+                var column=ChunkPos.containing(at.x(),at.z());
+                if(!ticking.contains(column)||!world.available(column))continue;
+                String biome=world.biome(pos).orElse(null);
+                if(biome==null)continue;
+                var entries=settings.entries(biome,category);
+                if(selected==null){
+                    int weight=0;
+                    for(var entry:entries)weight=Math.addExact(weight,entry.weight());
+                    if(weight==0)break;
+                    int roll=random.nextInt(weight);
+                    for(var entry:entries){roll-=entry.weight();if(roll<0){selected=entry;break;}}
+                    if(selected==null)break;
+                    type=LiveResidentMobs.type(selected.type());
+                    if(type==null)break;
+                    steps=random.nextInt(selected.min(),selected.max()+1);
+                }else if(entries.stream().noneMatch(selected::equals))continue;
+                if(!world.canStand(pos,type.width(),type.height()))continue;
+                if(mobs.overlapsSpawn(at,type.width(),type.height()))continue;
+                if(!spawnLightAndGround(selected.type(),category,pos,time,difficulty,random))continue;
+                boolean baby=category.equals("creature")&&made>0&&random.nextInt(20)==0;
+                int color=selected.type().equals("minecraft:sheep")?sheepColor(random):0;
+                var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,color,baby);
+                if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(
+                        reserved.entity(),reserved.uuid(),reserved.type(),reserved.position(),reserved.yaw(),
+                        type.health(),reserved.baby())))continue;
+                activate.at(column);
+                if(mobs.spawn(reserved)){
+                    chargeLocal(local,players,column);
+                    made++;if(made>=4)return made;
+                }
             }
-            if(!NaturalMobDistance.canSpawn(nearest))continue;
-            if(category.equals("creature")&&(!world.grassBelow(pos)||world.light(pos,true)<=8))continue;
-            if(category.equals("monster")&&(world.light(pos,false)>0||world.light(pos,true)>0))continue;
-            var column=ChunkPos.containing(at.x(),at.z());
-            if(!world.available(column))continue;
-            boolean baby=category.equals("creature")&&made>0&&random.nextInt(20)==0;
-            var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,0,baby);
-            if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(
-                    reserved.entity(),reserved.uuid(),reserved.type(),reserved.position(),reserved.yaw(),
-                    LiveResidentMobs.type(reserved.type()).health(),reserved.baby())))continue;
-            activate.at(column);
-            if(mobs.spawn(reserved)){made++;count++;}
         }
+        return made;
+    }
+
+    private static boolean nearChunk(Vec3 player,ChunkPos chunk){
+        double dx=player.x()-(chunk.x()*16+8),dz=player.z()-(chunk.z()*16+8);
+        return dx*dx+dz*dz<128*128;
+    }
+    private static void chargeLocal(int[] counts,List<Vec3> players,ChunkPos chunk){
+        for(int i=0;i<players.size();i++)if(nearChunk(players.get(i),chunk))counts[i]++;
+    }
+
+    private boolean spawnLightAndGround(String type,String category,BlockPos pos,long time,
+                                        int difficulty,RandomGenerator random){
+        int block=world.light(pos,false),sky=world.light(pos,true);
+        if(category.equals("creature"))
+            return world.grassBelow(pos)&&Math.max(block,sky)>8;
+        if(difficulty==0)return false;
+        // Blazes have their own brightness rule. Zombie spawning uses the monster light test.
+        if(type.equals("minecraft:blaze"))return block<=random.nextInt(12);
+        if(sky>random.nextInt(32)||block>0)return false;
+        int effective=Math.max(block,Math.max(0,sky-currentDarkening));
+        return effective<=random.nextInt(8);
+    }
+
+    private static int skyDarken(long time){
+        double t=Math.floorMod(time,24000L)/24000.0-.25;
+        if(t<0)t++;
+        double eased=1-(Math.cos(t*Math.PI)+1)/2;
+        double angle=t+(eased-t)/3;
+        double darkness=1-(Math.cos(angle*Math.PI*2)*2+.5);
+        return (int)(Math.max(0,Math.min(1,darkness))*11);
+    }
+
+    private static int sheepColor(RandomGenerator random){
+        int roll=random.nextInt(100);
+        if(roll<5)return 15;
+        if(roll<10)return 7;
+        if(roll<15)return 8;
+        if(roll<18)return 12;
+        return random.nextInt(500)==0?6:0;
     }
 }

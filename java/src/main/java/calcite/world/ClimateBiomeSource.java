@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.zip.GZIPInputStream;
+import java.util.function.Function;
 
 import static calcite.world.ClimateRouter.integer;
 import static calcite.world.ClimateRouter.list;
@@ -23,6 +24,7 @@ public final class ClimateBiomeSource {
     private static final String[] AXES={"temperature","humidity","continentalness","erosion","depth","weirdness"};
     private static final int CHILDREN=19;
     private static final int MAX_WRITTEN=8192;
+    private final ChunkSectionNbt.Registry biomeRegistry;
     private final Kind kind;
     private final int shift;
     private final List<String> names;
@@ -31,7 +33,8 @@ public final class ClimateBiomeSource {
 
     record Point(long[] lo,long[] hi,String biome) {}
 
-    private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points) {
+    private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points,ChunkSectionNbt.Registry biomeRegistry) {
+        this.biomeRegistry=biomeRegistry;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
         if (points.isEmpty()) tree=null;
         else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,List.of(),p.biome)).toList());
@@ -82,7 +85,7 @@ public final class ClimateBiomeSource {
         /** Packs the selected 4³ noise-biome values per section without per-block upscaling. */
         public List<RuntimePalette> quartPalettes(ChunkPos position,int minY,int height) {
             var resolved=chunk(position,minY,height);
-            var registry=VanillaWorldRegistries.v26_4_1().biomes();
+            var registry=biomeRegistry;
             var sections=new ArrayList<RuntimePalette>(height/16);
             int a=0;
             for(int i=0;i<height/16;i++) {
@@ -109,23 +112,32 @@ public final class ClimateBiomeSource {
     boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
     List<Point> points() { return points; }
 
+    ChunkSectionNbt.Registry biomeRegistry() { return biomeRegistry; }
+
     public static ClimateBiomeSource read(Object value) {
+        return read(value,VanillaWorldRegistries.v26_4_1().biomes(),ClimateRouter::biomeTag);
+    }
+
+    public static ClimateBiomeSource read(Object value,ChunkSectionNbt.Registry biomeRegistry,
+                                           Function<String,List<String>> tagResolver) {
+        Objects.requireNonNull(biomeRegistry);
+        Objects.requireNonNull(tagResolver);
         var fields=fields(value);
         String type=qualified(string(fields.get("type")));
         return switch(type) {
-            case "minecraft:fixed" -> new ClimateBiomeSource(Kind.FIXED,0,List.of(biome(fields.get("biome"))),List.of());
+            case "minecraft:fixed" -> new ClimateBiomeSource(Kind.FIXED,0,List.of(biome(fields.get("biome"),biomeRegistry)),List.of(),biomeRegistry);
             case "minecraft:checkerboard" -> {
-                var names=holderSet(fields.get("biomes"));
+                var names=holderSet(fields.get("biomes"),biomeRegistry,tagResolver);
                 int scale=fields.containsKey("scale")?integer(fields.get("scale")):2;
                 if(scale<0 || scale>62) throw new IllegalArgumentException("checkerboard scale");
-                yield new ClimateBiomeSource(Kind.CHECKERBOARD,scale+2,names,List.of());
+                yield new ClimateBiomeSource(Kind.CHECKERBOARD,scale+2,names,List.of(),biomeRegistry);
             }
             case "minecraft:the_end" -> new ClimateBiomeSource(Kind.END,0,List.of("minecraft:the_end","minecraft:end_highlands",
-                    "minecraft:end_midlands","minecraft:small_end_islands","minecraft:end_barrens"),List.of());
+                    "minecraft:end_midlands","minecraft:small_end_islands","minecraft:end_barrens"),List.of(),biomeRegistry);
             case "minecraft:multi_noise" -> {
                 List<Point> points=null;
                 if (fields.containsKey("biomes")) {
-                    try { points=written(list(fields.get("biomes"))); }
+                    try { points=written(list(fields.get("biomes")),biomeRegistry); }
                     catch (IllegalArgumentException e) { if (!fields.containsKey("preset")) throw e; }
                 }
                 if (points==null) {
@@ -134,7 +146,7 @@ public final class ClimateBiomeSource {
                     points=Presets.LISTS.get(name);
                     if (points==null) throw new IllegalArgumentException("unknown climate preset");
                 }
-                yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points);
+                yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points,biomeRegistry);
             }
             default -> throw new IllegalArgumentException("unknown biome source "+type);
         };
@@ -167,7 +179,7 @@ public final class ClimateBiomeSource {
         }
     }
 
-    private static List<Point> written(List<?> elements) {
+    private static List<Point> written(List<?> elements,ChunkSectionNbt.Registry registry) {
         if(elements.isEmpty() || elements.size()>MAX_WRITTEN) throw new IllegalArgumentException("invalid climate parameter list size");
         var points=new ArrayList<Point>();
         for(var item:elements) {
@@ -184,7 +196,7 @@ public final class ClimateBiomeSource {
                 lo[i]=ClimateRouter.quantize(l); hi[i]=ClimateRouter.quantize(h);
             }
             lo[6]=hi[6]=ClimateRouter.quantize(ranged(p.get("offset"),0,1));
-            points.add(new Point(lo,hi,biome(e.get("biome"))));
+            points.add(new Point(lo,hi,biome(e.get("biome"),registry)));
         }
         for(int i=0;i<points.size();i++) for(int j=i+1;j<points.size();j++) {
             var a=points.get(i);var b=points.get(j);
@@ -199,14 +211,19 @@ public final class ClimateBiomeSource {
         return List.copyOf(points);
     }
 
-    private static List<String> holderSet(Object value) {
-        if(value instanceof String id) return id.startsWith("#")?ClimateRouter.biomeTag(id.substring(1)):List.of(biome(id));
-        return list(value).stream().map(ClimateBiomeSource::biome).toList();
+    private static List<String> holderSet(Object value,ChunkSectionNbt.Registry registry,
+                                          Function<String,List<String>> tags) {
+        if(value instanceof String id) return id.startsWith("#")?List.copyOf(tags.apply(qualified(id.substring(1)))):List.of(biome(id,registry));
+        return list(value).stream().map(v->biome(v,registry)).toList();
     }
 
     private static String biome(Object item) {
+        return biome(item,VanillaWorldRegistries.v26_4_1().biomes());
+    }
+
+    private static String biome(Object item,ChunkSectionNbt.Registry registry) {
         String id=qualified(string(item));
-        VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag(id));
+        registry.decode(new StringTag(id));
         return id;
     }
 

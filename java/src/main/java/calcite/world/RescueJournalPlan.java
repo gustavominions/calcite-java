@@ -203,11 +203,12 @@ final class RescueJournalPlan {
         if (target.position == null) {
             nbt = AnvilCompression.GZIP.decompress(bytes);
         } else {
-            if (bytes.length > 255 * AnvilRegionFile.SECTOR_BYTES)
-                throw new IOException("journal chunk exceeds inline region capacity");
+            // Journal records carry the compressed stream even when Anvil stores it in a .mcc.
+            if (bytes.length > AnvilCompression.MAX_COMPRESSED_BYTES + 5L)
+                throw new IOException("journal chunk exceeds the compressed size limit");
             if (bytes.length < 5 || ByteBuffer.wrap(bytes).getInt() != bytes.length - 4)
                 throw new IOException("invalid journal chunk buffer length");
-            // A record holds its own payload, not an external Anvil pointer.
+            // The journal stores the stream itself, never an external Anvil pointer.
             nbt = AnvilCompression.fromId(Byte.toUnsignedInt(bytes[4]))
                     .decompress(Arrays.copyOfRange(bytes,5,bytes.length));
         }

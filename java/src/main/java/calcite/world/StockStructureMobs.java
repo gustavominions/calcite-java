@@ -15,7 +15,10 @@ final class StockStructureMobs {
     static boolean supports(String id) {
         return switch(id) {
             case "minecraft:villager","minecraft:iron_golem","minecraft:shulker","minecraft:evoker",
-                 "minecraft:vindicator","minecraft:allay","minecraft:elder_guardian" -> true;
+                 "minecraft:vindicator","minecraft:allay","minecraft:elder_guardian","minecraft:drowned",
+                 "minecraft:piglin","minecraft:hoglin","minecraft:piglin_brute","minecraft:cat",
+                 "minecraft:cow","minecraft:horse","minecraft:pig","minecraft:sheep","minecraft:camel",
+                 "minecraft:zombie_villager" -> true;
             default -> false;
         };
     }
@@ -26,7 +29,11 @@ final class StockStructureMobs {
         int type=switch(id) {
             case "minecraft:villager"->145;case "minecraft:iron_golem"->73;case "minecraft:shulker"->117;
             case "minecraft:evoker"->47;case "minecraft:vindicator"->146;case "minecraft:allay"->2;
-            case "minecraft:elder_guardian"->41;
+            case "minecraft:elder_guardian"->41;case "minecraft:drowned"->39;
+            case "minecraft:piglin"->104;case "minecraft:hoglin"->66;case "minecraft:piglin_brute"->105;
+            case "minecraft:cat"->21;case "minecraft:cow"->30;case "minecraft:horse"->68;
+            case "minecraft:pig"->103;case "minecraft:sheep"->116;case "minecraft:camel"->19;
+            case "minecraft:zombie_villager"->159;
             default->throw new UnsupportedOperationException("structure mob: "+id);
         };
         var at=new FeatureRegion.Pos((int)Math.floor(x),(int)Math.floor(y),(int)Math.floor(z));

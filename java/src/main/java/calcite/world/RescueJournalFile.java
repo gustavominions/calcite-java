@@ -35,6 +35,7 @@ final class RescueJournalFile implements AutoCloseable {
 
     synchronized void append(long tick, List<RescueJournalFrames.Record> records) throws IOException {
         if (failed || !channel.isOpen()) throw new IOException("journal is closed or has an uncertain write");
+        if(sequence==0)throw new IOException("journal sequence exhausted");
         byte[] frame = RescueJournalWriter.frame(sequence, tick, records);
         writeDurably(frame);
         sequence++;
@@ -44,7 +45,8 @@ final class RescueJournalFile implements AutoCloseable {
         // A failed write or force may have left a partial frame on disk.
         failed = true;
         var buffer = ByteBuffer.wrap(bytes);
-        while (buffer.hasRemaining()) channel.write(buffer);
+        while (buffer.hasRemaining())
+            if(channel.write(buffer)<=0)throw new IOException("journal write made no progress");
         channel.force(true);
         failed = false;
     }

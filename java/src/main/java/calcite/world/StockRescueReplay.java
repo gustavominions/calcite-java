@@ -53,7 +53,6 @@ final class StockRescueReplay implements AutoCloseable {
         requireDirectories(world.getRoot(), world);
         var lock = world.resolve("session.lock");
         requireRegular(lock);
-        requireUnshared(lock);
         var channel = FileChannel.open(lock, StandardOpenOption.WRITE, NOFOLLOW_LINKS);
         try {
             var lease = channel.tryLock();
@@ -65,6 +64,13 @@ final class StockRescueReplay implements AutoCloseable {
                 throw new IOException("world session.lock is already held", failure);
             throw failure;
         }
+    }
+
+    /** Replay under the world owner's already held exclusive session lock. */
+    static Applied applyOwned(Path world, FileLock lease, String level, Map<String, byte[]> journals,
+                              int timestamp) throws IOException {
+        if (!lease.isValid() || lease.isShared()) throw new IOException("recovery requires an exclusive world lease");
+        return new StockRescueReplay(world, null, lease).apply(level, journals, timestamp);
     }
 
     synchronized Applied apply(String level, Map<String, byte[]> journals, int timestamp) throws IOException {
@@ -103,30 +109,9 @@ final class StockRescueReplay implements AutoCloseable {
                 requireRegular(key.path());
                 requireUnshared(key.path());
             }
-            for (var edit : planned.chunks) requireNoSidecar(key, edit.position);
-            try (var region = AnvilRegionFile.openForReplay(key.folder, key.x, key.z, planned.missing)) {
-                if (!region.diagnostics().isEmpty()) throw new IOException("damaged Anvil header: " + key.path());
-                for (var edit : planned.chunks) {
-                    if (!Arrays.equals(edit.before, region.readInlineRecord(edit.position).orElse(null)))
-                        throw new IOException("stock rescue slot changed after preflight at " + edit.position);
-                }
-                boolean wroteChunk = false;
-                for (var edit : planned.chunks) {
-                    if (!edit.changed()) continue;
-                    requireNoSidecar(key, edit.position);
-                    if (edit.record == null) region.clear(edit.position, timestamp);
-                    else region.writePreflightCompressed(edit.position,
-                            Arrays.copyOfRange(edit.record, 5, edit.record.length), edit.codec, timestamp);
-                    recordWrites++;
-                    wroteChunk = true;
-                    witness.applied(world.relativize(key.path()).toString());
-                }
-                // Calx opens a missing region even for an entity clear. An absent slot leaves a zero-byte file.
-                if (planned.missing && !wroteChunk) {
-                    region.force();
-                    witness.applied(world.relativize(key.path()).toString());
-                }
-            }
+            for (var edit : planned.chunks) checkSidecar(key, edit.position, true);
+            recordWrites += publishRegion(key,planned,timestamp,witness);
+
         }
 
         for (var row : files) {
@@ -143,7 +128,7 @@ final class StockRescueReplay implements AutoCloseable {
                         && Files.size(key.path()) != 0)
                     throw new IOException("stock rescue empty region did not read back: " + key.path());
                 for (var edit : entry.getValue().chunks) {
-                    if (!Arrays.equals(edit.record, region.readInlineRecord(edit.position).orElse(null)))
+                    if (!Arrays.equals(edit.record, region.readJournalRecord(edit.position).orElse(null)))
                         throw new IOException("stock rescue record did not read back at " + edit.position);
                 }
             }
@@ -198,8 +183,8 @@ final class StockRescueReplay implements AutoCloseable {
                     if (region != null && !region.diagnostics().isEmpty())
                         throw new IOException("damaged Anvil header: " + key.path());
                     for (var edit : entry.getValue()) {
-                        if (folderExists) requireNoSidecar(key, edit.position());
-                        var before = region == null ? null : region.readInlineRecord(edit.position()).orElse(null);
+                        if (folderExists) checkSidecar(key, edit.position(), privateCopy);
+                        var before = region == null ? null : region.readJournalRecord(edit.position()).orElse(null);
                         var record = edit.delete() ? null : edit.payload();
                         var codec = record == null ? null : AnvilCompression.fromId(Byte.toUnsignedInt(record[4]));
                         chunks.add(new ChunkTarget(edit.position(), before, record, codec));
@@ -211,9 +196,18 @@ final class StockRescueReplay implements AutoCloseable {
         return new Prepared(plan, files, regions);
     }
 
-    private static void requireNoSidecar(RegionTarget key, ChunkPos position) throws IOException {
-        if (attributesIfPresent(key.folder.resolve(position.externalFilename())) != null)
-            throw new IOException("external Anvil path outside stock replay at " + position);
+    private static void checkSidecar(RegionTarget key, ChunkPos position, boolean privateCopy) throws IOException {
+        Path sidecar = key.folder.resolve(position.externalFilename());
+        if (attributesIfPresent(sidecar) == null) return;
+        if (!Files.isRegularFile(sidecar, NOFOLLOW_LINKS) || !Files.isRegularFile(key.path(), NOFOLLOW_LINKS))
+            throw new IOException("external Anvil path is not a regular referenced slot at " + position);
+        try (var region=AnvilRegionFile.openReadOnly(key.folder,key.x,key.z)) {
+            if(!region.isExternal(position))
+                throw new IOException("external Anvil path is not a referenced slot at " + position);
+        }
+        // Sidecars are replaced or unlinked, never written through. Reject shared files
+        // where link counts are available, matching the private region policy.
+        if (privateCopy) requireUnshared(sidecar);
     }
 
     private static Path resolveTarget(Path world, String key) throws IOException {
@@ -269,9 +263,83 @@ final class StockRescueReplay implements AutoCloseable {
         try {
             if (!Integer.valueOf(1).equals(Files.getAttribute(path, "unix:nlink", NOFOLLOW_LINKS)))
                 throw new IOException("stock rescue refuses shared files: " + path);
-        } catch (UnsupportedOperationException unsupported) {
-            throw new IOException("stock rescue requires Unix link counts for privately owned regions", unsupported);
+        } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
+            if (!isWindows()) throw new IOException("cannot verify private region link counts", unsupported);
         }
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows");
+    }
+
+    /**
+     * Prepare a complete region in a private sibling directory. Publishing the region by rename
+     * prevents a torn header from destroying unrelated slots during a crash in recovery.
+     */
+    private int publishRegion(RegionTarget key, RegionPlan plan, int timestamp, AfterWrite witness)
+            throws IOException {
+        Path stage=Files.createTempDirectory(key.folder,".calcite-rescue-");
+        int count=0;
+        try {
+            Path stagedRegion=stage.resolve(key.path().getFileName());
+            if(!plan.missing)
+                Files.copy(key.path(),stagedRegion,StandardCopyOption.COPY_ATTRIBUTES,NOFOLLOW_LINKS);
+            for(var edit:plan.chunks) {
+                Path sidecar=key.folder.resolve(edit.position.externalFilename());
+                if(attributesIfPresent(sidecar)!=null)
+                    Files.copy(sidecar,stage.resolve(sidecar.getFileName()),StandardCopyOption.COPY_ATTRIBUTES,NOFOLLOW_LINKS);
+            }
+            try(var region=AnvilRegionFile.openForReplay(stage,key.x,key.z,plan.missing)) {
+                if(!region.diagnostics().isEmpty())throw new IOException("damaged Anvil header: "+key.path());
+                for(var edit:plan.chunks)
+                    if(!Arrays.equals(edit.before,region.readJournalRecord(edit.position).orElse(null)))
+                        throw new IOException("stock rescue slot changed after preflight at "+edit.position);
+                for(var edit:plan.chunks) {
+                    if(!edit.changed())continue;
+                    if(edit.record==null)region.clear(edit.position,timestamp);
+                    else region.writePreflightCompressed(edit.position,
+                            Arrays.copyOfRange(edit.record,5,edit.record.length),edit.codec,timestamp);
+                    count++;
+                }
+                region.force();
+            }
+            // A new external stream is visible before its pointer; obsolete streams are
+            // removed after the region is published. Existing external codecs must match.
+            for(var edit:plan.chunks) {
+                if(!edit.changed())continue;
+                Path name=Path.of(edit.position.externalFilename());
+                Path staged=stage.resolve(name), target=key.folder.resolve(name);
+                if(Files.exists(staged,NOFOLLOW_LINKS)) {
+                    forceFile(staged);
+                    Files.move(staged,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            RescueFilesystem.syncDirectory(key.folder);
+            forceFile(stagedRegion);
+            Files.move(stagedRegion,key.path(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            RescueFilesystem.syncDirectory(key.folder);
+            for(var edit:plan.chunks) {
+                if(!edit.changed())continue;
+                Path name=Path.of(edit.position.externalFilename());
+                if(!Files.exists(stage.resolve(name),NOFOLLOW_LINKS)
+                        && (edit.record==null || edit.record.length<=255L*AnvilRegionFile.SECTOR_BYTES))
+                    Files.deleteIfExists(key.folder.resolve(name));
+            }
+            RescueFilesystem.syncDirectory(key.folder);
+            for(var edit:plan.chunks)
+                if(edit.changed())witness.applied(world.relativize(key.path()).toString());
+            if(plan.missing && count==0)witness.applied(world.relativize(key.path()).toString());
+            return count;
+        } finally {
+            try(var files=Files.newDirectoryStream(stage)) {
+                for(Path file:files)Files.deleteIfExists(file);
+            }
+            Files.deleteIfExists(stage);
+        }
+    }
+
+    private static void forceFile(Path path)throws IOException {
+        try(var file=FileChannel.open(path,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){file.force(true);}
     }
 
     private static byte[] read(Path path) throws IOException {
@@ -294,6 +362,7 @@ final class StockRescueReplay implements AutoCloseable {
                 output.force(true);
             }
             Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            RescueFilesystem.syncDirectory(path.getParent());
         } finally {
             Files.deleteIfExists(tmp);
         }

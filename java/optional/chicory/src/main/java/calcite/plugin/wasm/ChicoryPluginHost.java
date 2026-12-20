@@ -1,6 +1,7 @@
 package calcite.plugin.wasm;
 
 import calcite.plugin.CalciteV1Catalog;
+import calcite.plugin.CalciteV1Chat;
 import calcite.plugin.CalciteV1AdmissionView;
 import calcite.plugin.CalciteV1JoinQuit;
 import calcite.plugin.CalciteV1PlayerView;
@@ -58,6 +59,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
     private final CalciteV1EndpointSession.Services services;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private long nextSubscription, now, lastTick = -1;
+    private boolean tickOpen;
     private boolean started, busy, closed;
 
     /** The caller owns the services and must use them on this thread. */
@@ -101,13 +103,21 @@ public final class ChicoryPluginHost implements AutoCloseable {
         } finally { busy = false; }
     }
 
-    /** Tick events use game time; scheduling uses the monotonic host tick. */
+    /** Convenience for callers without a separate simulation phase. */
     public List<Delivery> tick(long tick, long gameTime) {
+        var deliveries = new ArrayList<>(beginTick(tick, gameTime));
+        deliveries.addAll(endTick(tick, gameTime));
+        return List.copyOf(deliveries);
+    }
+
+    /** Begin before world and player simulation. */
+    public List<Delivery> beginTick(long tick, long gameTime) {
         idle();
-        if (!started || tick <= lastTick || tick < now) throw new IllegalStateException("invalid tick");
+        if (!started || tickOpen || tick <= lastTick || tick < now) throw new IllegalStateException("invalid tick");
         busy = true;
         try {
             now = lastTick = tick;
+            tickOpen = true;
             var deliveries = new ArrayList<Delivery>();
             byte[] frame = tickFrame(gameTime);
             deliveries.addAll(dispatch(TICK_START, frame, tick));
@@ -118,8 +128,18 @@ public final class ChicoryPluginHost implements AutoCloseable {
                 if (!plugins.containsKey(firing.plugin())) continue;
                 deliveries.add(call(firing.plugin(), TASK, Integer.toUnsignedLong(firing.callbackBits()), firing.captures(), tick));
             }
-            deliveries.addAll(dispatch(TICK_END, frame, tick));
             return List.copyOf(deliveries);
+        } finally { busy = false; }
+    }
+
+    /** End after world and player simulation. */
+    public List<Delivery> endTick(long tick, long gameTime) {
+        idle();
+        if (!started || !tickOpen || tick != lastTick || tick < now) throw new IllegalStateException("invalid tick end");
+        busy = true;
+        try {
+            tickOpen = false;
+            return dispatch(TICK_END, tickFrame(gameTime), tick);
         } finally { busy = false; }
     }
 
@@ -145,6 +165,35 @@ public final class ChicoryPluginHost implements AutoCloseable {
             if (plugins.containsKey(route.plugin())) results.add(call(route.plugin(), EVENT, route.target(), frame, tick));
         }
         return List.copyOf(results);
+    }
+
+    boolean listensForChat() {
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(10L,0)!=0);
+    }
+
+    public CalciteV1Chat.Decision chat(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            long subject,String message,CalciteV1Chat.Decision initial,long tick) {
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid chat phase");
+        busy=true;
+        try{
+            now=tick;var decision=initial;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(10);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try{
+                    int mask=loaded.plan().eventMasks().get(10L);
+                    decision=loaded.endpoint().chat(region,players,subject,message,decision,route.priority(),mask,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.endpoint().close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return decision;
+        }finally{busy=false;}
     }
 
     boolean listensForConsumption() {
@@ -206,6 +255,96 @@ public final class ChicoryPluginHost implements AutoCloseable {
             }
             return cancelled;
         }finally{busy=false;}
+    }
+
+    public void resourcePackStatus(CalciteV1AdmissionView.Net connection,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid resource-pack phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(57);
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                try {
+                    loaded.endpoint().resourcePackStatus(connection, reply, route.priority(),
+                            loaded.plan().eventMasks().get(57L), tick);
+                } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                    plugins.remove(route.plugin());
+                    try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+        } finally { busy = false; }
+    }
+
+    public void resourcePackStatus(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+            long subject, calcite.wire.ConfigurationPackets.ResourcePackReply reply, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid resource-pack phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(57);
+            for (var route : routes) {
+                var loaded = plugins.get(route.plugin());
+                if (loaded == null) continue;
+                try {
+                    loaded.endpoint().resourcePackStatus(region, players, subject, reply, route.priority(),
+                            loaded.plan().eventMasks().get(57L), tick);
+                } catch (RuntimeException failure) {
+                    if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                    plugins.remove(route.plugin());
+                    try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                    System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                }
+            }
+        } finally { busy = false; }
+    }
+
+    public boolean listensForMovement(boolean block) {
+        long id = block ? 6L : 50L;
+        return plugins.values().stream().anyMatch(p -> p.plan().eventMasks().getOrDefault(id, 0) != 0);
+    }
+
+    /** Movement runs before the accepted packet is snapped into the live player. */
+    public calcite.game.AuthoritativeMovement.Cancel cancelMovement(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView players, long subject, calcite.game.AuthoritativeMovement.Proposed move, long tick) {
+        idle();
+        if (!started || tick < now) throw new IllegalStateException("invalid movement phase");
+        busy = true;
+        try {
+            now = tick;
+            var plans = plugins.values().stream().map(Loaded::plan).toList();
+            var hooks = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet()));
+            for (var event : CalciteV1MovementDispatch.Event.values()) {
+                if (event == CalciteV1MovementDispatch.Event.MOVE && !move.changesView()
+                        || event == CalciteV1MovementDispatch.Event.MOVE_BLOCK && !move.crossesBlock()) continue;
+                int id = event == CalciteV1MovementDispatch.Event.MOVE ? 50 : 6;
+                boolean cancelled = false;
+                for (var route : hooks.routes(id)) {
+                    var loaded = plugins.get(route.plugin());
+                    if (loaded == null) continue;
+                    try {
+                        cancelled = loaded.endpoint().cancelMovement(region, players, subject, event, move,
+                                route.priority(), loaded.plan().eventMasks().get((long)id), cancelled, tick);
+                    } catch (RuntimeException failure) {
+                        if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
+                        plugins.remove(route.plugin());
+                        try { loaded.endpoint().close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+                        System.err.println("plugin " + route.plugin() + " failed: " + failure);
+                    }
+                }
+                if (cancelled) return event == CalciteV1MovementDispatch.Event.MOVE
+                        ? calcite.game.AuthoritativeMovement.Cancel.MOVE : calcite.game.AuthoritativeMovement.Cancel.MOVE_BLOCK;
+            }
+            return calcite.game.AuthoritativeMovement.Cancel.NONE;
+        } finally { busy = false; }
     }
 
     boolean listensForWorldChange() {

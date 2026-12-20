@@ -98,8 +98,17 @@ public final class SavedWorldWritePlan {
 
     static Entry prepare(LoadedChunk c, Set<Integer> lightChanges, Set<Integer> blockChanges,
                          WorldLighting engine, boolean hasSky) throws IOException {
+        var result = project(c, c.originalDocument(), lightChanges, blockChanges, engine, hasSky);
+        byte[] bytes = result.bytes();
+        if (!ChunkNbtDocument.read(bytes).position().equals(c.position())) throw new IOException("save moved a chunk");
+        return new Entry(c.position(), c.sourceDigest(), bytes);
+    }
+
+    /** Project the owner's current body and published light onto the latest document. */
+    static ChunkNbtDocument project(LoadedChunk c, ChunkNbtDocument original,
+                                    Set<Integer> lightChanges, Set<Integer> blockChanges,
+                                    WorldLighting engine, boolean hasSky) {
         var registry = VanillaWorldRegistries.v26_4_1();
-        var original = c.originalDocument();
         var result = original;
         var affected = new TreeSet<>(lightChanges);
         affected.addAll(blockChanges);
@@ -129,11 +138,7 @@ public final class SavedWorldWritePlan {
             root.put("Heightmaps", new CompoundTag(maps));
             result = result.withTag(new CompoundTag(root));
         }
-        byte[] bytes = result.bytes();
-        // The writer may add palettes and light. Revalidate the produced bytes against the same
-        // named-root, depth, element and byte budgets the reader applies before any mutation.
-        if (!ChunkNbtDocument.read(bytes).position().equals(c.position())) throw new IOException("save moved a chunk");
-        return new Entry(c.position(), c.sourceDigest(), bytes);
+        return result;
     }
 
     private static NibbleLayer savedLayer(WorldLighting engine, boolean sky, Section s) {

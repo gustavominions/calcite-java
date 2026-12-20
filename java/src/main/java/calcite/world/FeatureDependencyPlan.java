@@ -38,7 +38,7 @@ public final class FeatureDependencyPlan {
         return List.copyOf(list);
     }
 
-    static Set<ChunkPos> terrainFor(List<ChunkPos> passes) {
+    public static Set<ChunkPos> terrainFor(List<ChunkPos> passes) {
         var terrain=new HashSet<ChunkPos>();
         for(var pass:passes) terrain.addAll(window(pass,1));
         return Set.copyOf(terrain);

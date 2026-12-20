@@ -34,8 +34,9 @@ public final class StockCursorReturn {
         private final List<Placed> placements;
         private final boolean checkOffhand;
         private final Stack offhandBefore,offhandAfter;
+        private final Stack remainder;
         private Plan(int selected, Stack cursor, List<Stack> before, List<Placed> placements,
-                     boolean checkOffhand, Stack offhandBefore, Stack offhandAfter) {
+                     boolean checkOffhand, Stack offhandBefore, Stack offhandAfter, Stack remainder) {
             this.selected = selected;
             this.cursor = cursor;
             this.before = Collections.unmodifiableList(new ArrayList<>(before));
@@ -43,8 +44,10 @@ public final class StockCursorReturn {
             this.checkOffhand = checkOffhand;
             this.offhandBefore = offhandBefore;
             this.offhandAfter = offhandAfter;
+            this.remainder = remainder;
         }
         public List<Placed> placements() { return placements; }
+        public Stack remainder() { return remainder; }
 
         /**
          * Apply only to the still-matching authoritative owner snapshot. On success the owner
@@ -70,16 +73,26 @@ public final class StockCursorReturn {
 
     /** Used by trusted live menu close, where native may merge into the existing offhand stack. */
     static Optional<Plan> planMenuClose(PlayerInventory<Stack> inventory,int selected,Stack cursor) throws ProtocolException {
-        return plan(inventory,selected,cursor,true);
+        return plan(inventory,selected,cursor,true,false);
+    }
+
+    /** A close returns what fits and physically drops the remaining stack. */
+    static Optional<Plan> planMenuClosePartial(PlayerInventory<Stack> inventory,int selected,Stack cursor) throws ProtocolException {
+        return plan(inventory,selected,cursor,true,true);
     }
 
     private static Optional<Plan> plan(PlayerInventory<Stack> inventory,int selected,Stack cursor,boolean allowOffhand)
+            throws ProtocolException {
+        return plan(inventory,selected,cursor,allowOffhand,false);
+    }
+    private static Optional<Plan> plan(PlayerInventory<Stack> inventory,int selected,Stack cursor,boolean allowOffhand,
+                                       boolean partial)
             throws ProtocolException {
         if (!clean(inventory, selected)) return Optional.empty();
         var before = survey(inventory);
         var offhandBefore = allowOffhand ? inventory.menuSlot(45) : null;
         var offhand = offhandBefore;
-        if (cursor == null) return Optional.of(new Plan(selected,null,before,List.of(),allowOffhand,offhandBefore,offhand));
+        if (cursor == null) return Optional.of(new Plan(selected,null,before,List.of(),allowOffhand,offhandBefore,offhand,null));
         if (offhand!=null) StockPlayerSlots.ordinary(offhand);
         Tag offhandKey=offhand==null?null:savedComponents(offhand);
         StockPlayerSlots.ordinary(cursor);
@@ -106,7 +119,10 @@ public final class StockCursorReturn {
                 }
             }
             if (chosen < 0) chosen = after.indexOf(null);
-            if (chosen < 0) return Optional.empty();
+            if (chosen < 0) {
+                if (!partial) return Optional.empty();
+                break;
+            }
 
             Stack already = after.get(chosen);
             Stack base = already == null ? cursor : already;
@@ -119,7 +135,8 @@ public final class StockCursorReturn {
             placed.add(new Placed(chosen, updated));
             pending -= transferred;
         }
-        return Optional.of(new Plan(selected,cursor,before,placed,allowOffhand,offhandBefore,offhand));
+        Stack remainder = pending == 0 ? null : new Stack(cursor.item(),pending,cursor.patch());
+        return Optional.of(new Plan(selected,cursor,before,placed,allowOffhand,offhandBefore,offhand,remainder));
     }
 
     private static boolean clean(PlayerInventory<Stack> inventory, int selected) {

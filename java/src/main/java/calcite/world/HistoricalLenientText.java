@@ -51,6 +51,16 @@ public final class HistoricalLenientText {
         String full=HistoricalFlattenedEntities.textJson(s);
         return full.substring(8,full.length()-1);
     }
+    // The historical stable writer orders UTF-8 keys by their scalar values.
+    static int compareKeys(String a,String b) {
+        int i=0,j=0;
+        while(i<a.length() && j<b.length()) {
+            int x=a.codePointAt(i),y=b.codePointAt(j);
+            if(x!=y)return Integer.compare(x,y);
+            i+=Character.charCount(x);j+=Character.charCount(y);
+        }
+        return Integer.compare(a.length()-i,b.length()-j);
+    }
     private static String json(Object value) {
         if(value==null)return "null";
         if(value instanceof String s)return quote(s);
@@ -64,7 +74,7 @@ public final class HistoricalLenientText {
         }
         if(value instanceof Map<?,?> map) {
             out.append('{');boolean comma=false;
-            var sorted=new TreeMap<String,Object>();
+            var sorted=new TreeMap<String,Object>(HistoricalLenientText::compareKeys);
             map.forEach((k,v)->sorted.put((String)k,v));
             for(var e:sorted.entrySet()) {
                 if(comma)out.append(',');comma=true;

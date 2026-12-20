@@ -1,44 +1,52 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos;
+import calcite.game.MobPathSearch;
 import calcite.game.Vec3;
 import java.util.*;
 
-/** Bounded ground navigation over the currently held columns. */
+/** Ground navigation over held columns, using the shared weighted path search. */
 final class LiveMobNavigation {
-    private record Node(BlockPos pos,Node parent,int cost,int estimate) {}
     private final LiveItemEntities.World world;
+    private static final int[][] DIRECTIONS={{0,1},{-1,0},{1,0},{0,-1},{-1,-1},{1,-1},{-1,1},{1,1}};
     LiveMobNavigation(LiveItemEntities.World world){this.world=world;}
     ArrayDeque<BlockPos> path(Vec3 from,Vec3 target,double width,double height){
         var start=cell(from);var goal=cell(target);
-        var open=new PriorityQueue<Node>(Comparator.comparingInt(n->n.cost()+n.estimate()));
-        var cost=new HashMap<BlockPos,Integer>();
-        var first=new Node(start,null,0,distance(start,goal));open.add(first);cost.put(start,0);
-        Node best=first;
-        for(int expanded=0;!open.isEmpty()&&expanded<256;expanded++){
-            var node=open.remove();
-            if(node.cost()!=cost.getOrDefault(node.pos(),Integer.MAX_VALUE))continue;
-            if(node.estimate()<best.estimate())best=node;
-            if(horizontal(node.pos(),goal)<=1&&Math.abs(node.pos().y()-goal.y())<=1){best=node;break;}
-            for(int[] dir:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
-                BlockPos next=null;
-                for(int dy:new int[]{0,1,-1,-2,-3}){
-                    var p=node.pos().offset(dir[0],dy,dir[1]);
-                    if(horizontal(start,p)>20)continue;
-                    if(world.canStand(p,width,height)){next=p;break;}
-                }
-                if(next==null)continue;
-                int nextCost=node.cost()+10+Math.abs(next.y()-node.pos().y())*3;
-                if(nextCost>=cost.getOrDefault(next,Integer.MAX_VALUE))continue;
-                cost.put(next,nextCost);
-                open.add(new Node(next,node,nextCost,distance(next,goal)*10));
-            }
+        var limits=new MobPathSearch.Limits(32,1,512,1,false,false);
+        var result=MobPathSearch.find(new MobPathSearch.Candidate(start,0,0),List.of(goal),
+                at->neighbors(at,width,height),limits);
+        var path=new ArrayDeque<BlockPos>();
+        if(result.isPresent()){
+            var nodes=result.get().nodes();
+            for(int i=1;i<nodes.size();i++)path.addLast(nodes.get(i).pos());
         }
-        var out=new ArrayDeque<BlockPos>();
-        for(var n=best;n.parent()!=null;n=n.parent())out.addFirst(n.pos());
+        return path;
+    }
+    private List<MobPathSearch.Candidate> neighbors(BlockPos at,double width,double height){
+        var out=new ArrayList<MobPathSearch.Candidate>(8);
+        var cardinal=new BlockPos[4];
+        for(int i=0;i<DIRECTIONS.length;i++){
+            int dx=DIRECTIONS[i][0],dz=DIRECTIONS[i][1];
+            var next=step(at,dx,dz,width,height);
+            if(i<4)cardinal[i]=next;
+            else{
+                int x=dx<0?1:2,z=dz<0?3:0;
+                // Diagonals cannot cut through a blocked corner.
+                if(cardinal[x]==null||cardinal[z]==null||next==null
+                        ||cardinal[x].y()>at.y()||cardinal[z].y()>at.y())continue;
+            }
+            if(next!=null)out.add(new MobPathSearch.Candidate(next,0,0));
+        }
         return out;
     }
-    private static BlockPos cell(Vec3 p){return new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+.01),(int)Math.floor(p.z()));}
-    private static int horizontal(BlockPos a,BlockPos b){return Math.abs(a.x()-b.x())+Math.abs(a.z()-b.z());}
-    private static int distance(BlockPos a,BlockPos b){return horizontal(a,b)+Math.abs(a.y()-b.y());}
+    private BlockPos step(BlockPos at,int dx,int dz,double width,double height){
+        for(int dy:new int[]{0,1,-1,-2,-3}){
+            var p=at.offset(dx,dy,dz);
+            if(world.canStand(p,width,height))return p;
+        }
+        return null;
+    }
+    private static BlockPos cell(Vec3 p){
+        return new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+.01),(int)Math.floor(p.z()));
+    }
 }

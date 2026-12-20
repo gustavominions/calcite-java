@@ -39,6 +39,7 @@ final class LiveResidentMobTracker {
                 if(!old.velocity().equals(mob.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
                 if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
+                        ||old.charged()!=mob.charged()
                         ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
                         ||!Objects.equals(old.appearance(),mob.appearance())){
                     out.add(metadata(mob,false));
@@ -100,6 +101,8 @@ final class LiveResidentMobTracker {
         }
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
         if(mob.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
+        if(mob.type().equals("minecraft:blaze"))
+            fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Tiny((byte)(mob.charged()?1:0))));
         if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(mob.baby())));
             fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Flag(mob.ageLocked())));

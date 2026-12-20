@@ -102,6 +102,7 @@ public final class PlayerSaveFiles {
             this.player=player;
             this.compressed=compressed;
         }
+        public byte[] bytes(){return compressed.clone();}
     }
 
     /** A fully converted player document and the exact original compressed source. */
@@ -173,6 +174,7 @@ public final class PlayerSaveFiles {
         private final CheckpointSource source;
         private final PreparedSave save;
         private PreparedCheckpoint(CheckpointSource source,PreparedSave save){this.source=source;this.save=save;}
+        public byte[] bytes(){return save.bytes();}
     }
 
     public record CheckpointCapture(CheckpointSource source,Optional<CompoundTag> current) {}
@@ -204,7 +206,8 @@ public final class PlayerSaveFiles {
      * Publish on the serialized storage lane while the same UUID is reserved. A caller must fence
      * the lease if any operation fails after begins; primary and backup are not one atomic write.
      */
-    public synchronized CheckpointSource publishCheckpoint(PreparedCheckpoint ready,Runnable begins)throws IOException{
+    @FunctionalInterface public interface CheckpointBegin {void begin()throws IOException;}
+    public synchronized CheckpointSource publishCheckpoint(PreparedCheckpoint ready,CheckpointBegin begins)throws IOException{
         ensureWritable();Objects.requireNonNull(ready);Objects.requireNonNull(begins);
         var before=ready.source;
         if(!folder.equals(before.folder))throw new IOException("checkpoint belongs to another player data folder");
@@ -216,7 +219,7 @@ public final class PlayerSaveFiles {
             var old=current==null?null:CheckpointStage.create(previous,current.bytes(),current.modified())){
             requireCheckpointDirectory(true);
             checkCheckpointSource(before,checkpointImage(primary),checkpointImage(previous));
-            begins.run();
+            begins.begin();
             if(old!=null)old.publish();
             next.publish();
             return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,before.rootName);

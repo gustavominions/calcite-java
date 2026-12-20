@@ -43,8 +43,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             Objects.requireNonNull(dimension); Objects.requireNonNull(settings); Objects.requireNonNull(ticks);
             Objects.requireNonNull(generation); Objects.requireNonNull(hooks);
             Objects.requireNonNull(runsNormally); Objects.requireNonNull(dueFunctions);
-            if (!java.util.Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension))
-                throw new IllegalArgumentException("unsupported stock dimension");
+            if (!dimension.matches("[a-z0-9_.-]+:[a-z0-9/._-]+") || dimension.startsWith("..:")
+                    || java.util.List.of(dimension.substring(dimension.indexOf(':')+1).split("/",-1)).stream()
+                    .anyMatch(p->p.isEmpty()||p.equals(".")||p.equals("..")))
+                throw new IllegalArgumentException("invalid dimension identifier");
             if(generation instanceof StockWorldGeneration stock && (!dimension.equals(stock.dimension())
                     || !settings.equals(stock.settings()) || sky!=stock.sky()))
                 throw new IllegalArgumentException("generation and dimension settings differ");
@@ -59,6 +61,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private final TicketedStockSimulation simulation;
     private final TicketedStockSimulation.Hooks hooks;
     private final Timeline timeline;
+    private final calcite.world.PreparedWorldBorder border;
     private LiveItemEntities items;
     private SavedWorldStart itemSave;
     private int itemTicks;
@@ -73,6 +76,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         volatile long gameTime;
         WorldClockBanks clocks;
         final java.util.Set<String> changed=new java.util.LinkedHashSet<>();
+        final java.util.Set<String> changedLocals=new java.util.LinkedHashSet<>();
         calcite.wire.PlayJoinPackets.DifficultyChange difficulty;
         final boolean hardcore;
         boolean difficultyChanged;
@@ -126,14 +130,31 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return clocks.global().clocks().stream().filter(c->c.name().equals(name)).findFirst()
                     .orElseThrow(()->new IllegalArgumentException("unknown world clock"));
         }
+        boolean skipNight(String dimension) {
+            if(!start.advanceTime())return false;
+            String name="minecraft:overworld";
+            var bank=clocks.effective(dimension);
+            var clock=bank.clocks().stream().filter(c->c.name().equals(name)).findFirst().orElse(null);
+            if(clock==null||clock.paused())return false;
+            long next=Math.addExact(clock.totalTicks(),24000-Math.floorMod(clock.totalTicks(),24000));
+            var updated=bank.withTime(name,next,true);
+            if(clocks.overrides().containsKey(dimension)){
+                var locals=new java.util.HashMap<>(clocks.overrides());locals.put(dimension,updated);
+                clocks=new WorldClockBanks(clocks.global(),locals);changedLocals.add(dimension);
+            }else{clocks=new WorldClockBanks(updated,clocks.overrides());changed.add(name);}
+            return true;
+        }
         java.util.Map<String,byte[]> drain(calcite.wire.PinnedVanillaRegistrySnapshot registry,
                 java.util.Collection<String> dimensions)throws IOException {
-            if(changed.isEmpty())return java.util.Map.of();
+            if(changed.isEmpty()&&changedLocals.isEmpty())return java.util.Map.of();
             var packets=new LinkedHashMap<String,byte[]>();
             var named=clocks.global().clocks().stream().filter(c->changed.contains(c.name())).map(this::clockWire).toList();
             var packet=calcite.wire.PlayLevelInfoPackets.writeTime(PinnedJoinWire.time(registry,gameTime,named));
-            for(String dimension:dimensions)if(!clocks.overrides().containsKey(dimension))packets.put(dimension,packet);
-            changed.clear();
+            for(String dimension:dimensions)if(!changed.isEmpty()&&!clocks.overrides().containsKey(dimension))packets.put(dimension,packet);
+            for(String dimension:changedLocals)if(dimensions.contains(dimension))
+                packets.put(dimension,calcite.wire.PlayLevelInfoPackets.writeTime(PinnedJoinWire.time(registry,gameTime,
+                        clocks.effective(dimension).clocks().stream().map(this::clockWire).toList())));
+            changed.clear();changedLocals.clear();
             return java.util.Map.copyOf(packets);
         }
         calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,String dimension)
@@ -150,6 +171,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private TicketedStockWorld(SavedWorldStart world,Spec spec,Timeline timeline,boolean standalone) throws IOException {
         this.spec = Objects.requireNonNull(spec);
         this.timeline=timeline;
+        this.border=world.liveBorder(spec.dimension());
         if(!standalone&&!spec.dimension().equals("minecraft:overworld"))
             throw new IOException("use MultiDimension or openDimension for another dimension");
         var clock = timeline.start;
@@ -157,10 +179,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         workers = Executors.newFixedThreadPool(spec.workers(), Thread.ofPlatform().name("calcite-stock-worker-", 0).factory());
         try {
             level = new TicketedStockLevel(spec.view(), spec.simulation(), storage, spec.generation(), workers,
-                    spec.sky(), spec.ticks(), this::gameTime,spec.dimension());
+                    spec.sky(), spec.ticks(), this::gameTime,bounds(spec));
             hooks = Objects.requireNonNull(spec.hooks().open(this));
             simulation = new TicketedStockSimulation(level, clock.metadata(), clock.clocks().global(),
                     hooks,()->timeline.gameTime);
+            world.bindStockBootstrap(spec.dimension(),spec.generation(),storage,spec.ticks(),spec.sky(),()->timeline.gameTime);
         } catch (IOException | RuntimeException failure) {
             workers.shutdown();
             throw failure;
@@ -201,7 +224,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         return new Dimension(world,spec);
     }
 
-    private long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
+    @Override public long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
     @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
@@ -217,6 +240,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
         check();return PlayWorldAgeSync.packet(serverTick,timeline.gameTime);
     }
+    @Override public boolean skipNight(String dimension) {
+        check();if(!spec.dimension().equals(dimension))return false;return timeline.skipNight(dimension);
+    }
     @Override public boolean pauseClock(String name,boolean paused) {
         check();return timeline.pause(name,paused);
     }
@@ -225,6 +251,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
     @Override public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
         check();return timeline.drain(registry,List.of(spec.dimension()));
+    }
+    @Override public Map<String,List<byte[]>> drainBorderUpdates()throws IOException {
+        check();
+        var updates=border.drainUpdates();
+        return updates.isEmpty()?Map.of():Map.of(spec.dimension(),updates);
     }
     @Override public calcite.wire.PlayLevelInfoPackets.Time time(calcite.wire.PinnedVanillaRegistrySnapshot registry,
             String dimension,calcite.wire.PlayLevelInfoPackets.Time fallback)throws IOException {
@@ -242,6 +273,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     private void tickAt(boolean normal)throws IOException {
+        if(normal)border.tick();
         level.ageTickets(normal);
         simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
         if(items==null)return;
@@ -261,14 +293,26 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();
         if(items!=null)throw new IllegalStateException("item owner already bound");
         var storage=save.stockEntityStorage(spec.dimension());
-        int min=spec.dimension().equals("minecraft:overworld")?-64:0;
-        int max=spec.dimension().equals("minecraft:overworld")?320:256;
+        var bounds=bounds(spec);
+        int min=bounds.minY(),max=bounds.maxY();
         var grazingEdits=hooks instanceof LiveSimulationHooks live?live.world():null;
         items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
                 grazingEdits,save.mobGriefing(),save.mobDrops()),
                 storage,ids,java.util.UUID::randomUUID);
+        if(hooks instanceof LiveSimulationHooks live)live.stations().drops((pos,stacks)->{
+            var reserved=items.prepareBlockDrops(pos,stacks,java.util.concurrent.ThreadLocalRandom.current());
+            return reserved.isEmpty()?null:reserved.orElseThrow()::commit;
+        });
         level.onPlayerLeave(items::forgetPlayer);
         itemSave=save;
+    }
+
+    private static calcite.world.SavedChunkFeed.Dimension bounds(Spec spec) {
+        if(spec.generation() instanceof StockWorldGeneration stock)
+            return new calcite.world.SavedChunkFeed.Dimension(stock.level().minY(),stock.level().height()/16,spec.sky());
+        return spec.dimension().equals("minecraft:overworld")
+                ?new calcite.world.SavedChunkFeed.Dimension(-64,24,spec.sky())
+                :new calcite.world.SavedChunkFeed.Dimension(0,16,spec.sky());
     }
     private void flushItems()throws IOException {
         if(items==null)return;
@@ -310,6 +354,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private final Thread owner=Thread.currentThread();
         private final Timeline timeline;
         private final Map<String,TicketedStockWorld> dimensions=new LinkedHashMap<>();
+        private java.util.function.BiConsumer<String,calcite.game.BlockPos> playerPushUp=(dimension,pos)->{};
         private boolean closed;
 
         public MultiDimension(SavedWorldStart save,List<Spec> specs)throws IOException {
@@ -334,6 +379,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
+        @Override public calcite.world.PreparedWorldBorder border(String dimension){return world(dimension).border;}
+        @Override public Map<String,List<byte[]>> drainBorderUpdates()throws IOException {
+            check();
+            var packets=new LinkedHashMap<String,List<byte[]>>();
+            for(var entry:dimensions.entrySet()){
+                var updates=entry.getValue().border.drainUpdates();
+                if(!updates.isEmpty())packets.put(entry.getKey(),updates);
+            }
+            return Map.copyOf(packets);
+        }
         public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension){return world(dimension).liveHooks();}
         public void restoreSavedTickets(SavedWorldStart save)throws IOException {
             check();
@@ -353,6 +408,55 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public void spawnSettings(StockSpawnSettings settings){
             check();for(var world:dimensions.values())world.items.spawnSettings(settings);
         }
+        /** Route block displacement to the connected players of each dimension. */
+        public void bindPlayerPushUp(java.util.function.BiConsumer<String,calcite.game.BlockPos> pushUp) {
+            check();playerPushUp=Objects.requireNonNull(pushUp);
+        }
+        public void spawnSky(SavedWorldStart save,calcite.world.EnvironmentOracle environment,StockWeatherCycle weather,
+                             StockSpawnSettings biomeWeather){
+            check();
+            for(var realm:save.realms()){
+                var world=dimensions.get(realm.name());
+                if(world==null)continue;
+                var spawn=save.worldSpawn().pos();
+                world.items.spawnArea(pos->world.border.bounds().contains(pos.x()+.5,pos.z()+.5),
+                        spawn.dimension().equals(realm.name())?new calcite.game.BlockPos(spawn.pos().x(),spawn.pos().y(),spawn.pos().z()):null);
+                java.util.function.IntSupplier skyDarkening=()->{
+                    var clocks=timeline.clocks.effective(realm.name()).clocks();
+                    String clock=realm.type().equals("minecraft:the_end")?"minecraft:the_end":"minecraft:overworld";
+                    long ticks=clocks.stream().filter(c->c.name().equals(clock)).findFirst().orElseThrow().totalTicks();
+                    var levels=weather.levels(realm.name()).orElse(null);
+                    return environment.skyDarken(realm.type(),ticks,levels==null?0:levels.rainLevel(),
+                            levels==null?0:levels.thunderLevel());
+                };
+                world.items.skyDarkening(skyDarkening);
+                world.items.sunlight(pos->{
+                    int dark=skyDarkening.getAsInt();
+                    if(dark>=4||!world.level.skyExposed(pos))return 0;
+                    var levels=weather.levels(realm.name()).orElse(null);
+                    if(levels!=null&&levels.raining()){
+                        var biome=world.level.biome(pos);
+                        if(biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel()))
+                            return 0;
+                    }
+                    int raw=Math.max(world.level.light(pos,false),world.level.light(pos,true)-dark);
+                    double x=Math.clamp(raw,0,15)/15.0;
+                    return x/(4-3*x);
+                });
+                if(world.hooks instanceof LiveSimulationHooks live) {
+                    live.randomEnvironment(pos->{
+                        var levels=weather.levels(realm.name()).orElse(null);
+                        if(levels==null||!levels.raining()||!world.level.skyExposed(pos))return false;
+                        var biome=world.level.biome(pos);
+                        return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
+                    },skyDarkening,pos->{
+                        world.items.pushResidentMobsUp(pos);
+                        world.items.pushUp(pos);
+                        playerPushUp.accept(realm.name(),pos);
+                    });
+                }
+            }
+        }
         @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
             check();return world(dimension).liveItems(dimension);
         }
@@ -368,6 +472,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             for(var world:dimensions.values())world.flushItems();
         }
+        /** Persist the live block and fluid queues in every dimension at the same game time. */
+        public void checkpointChunks()throws IOException {
+            check();
+            for(var world:dimensions.values())world.simulation.checkpoint(timeline.gameTime);
+        }
         public boolean displaceFluid(String dimension,calcite.game.BlockPos pos,int state,StockBlockLoot loot) {
             return world(dimension).displaceFluid(pos,state,loot);
         }
@@ -376,7 +485,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             world(dimension);return timeline.time(registry,dimension);
         }
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
-        public long gameTime(){check();return timeline.gameTime;}
+        @Override public long gameTime(){check();return timeline.gameTime;}
         @Override public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global) {
             world(dimension);
             var bank=global?timeline.clocks.global():timeline.clocks.effective(dimension);
@@ -397,6 +506,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         @Override public java.util.Optional<byte[]> periodicTime(long serverTick)throws IOException {
             check();return PlayWorldAgeSync.packet(serverTick,timeline.gameTime);
+        }
+        @Override public boolean skipNight(String dimension) {
+            world(dimension);return timeline.skipNight(dimension);
         }
         public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
             check();return timeline.drain(registry,dimensions.keySet());

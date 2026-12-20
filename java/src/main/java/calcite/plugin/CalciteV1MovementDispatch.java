@@ -169,7 +169,7 @@ public final class CalciteV1MovementDispatch {
         };
     }
 
-    private static final class State implements CalciteV1Core.EventState {
+    static final class State implements CalciteV1Core.EventState {
         private final Event event;
         private final byte[] input;
         private final boolean writable;
@@ -192,6 +192,32 @@ public final class CalciteV1MovementDispatch {
                 default -> -9;
             };
         }
+    }
+
+    /** Frame at the accepted movement check, before the owner snaps to the destination. */
+    static byte[] liveFrame(Event event, long subject, calcite.game.AuthoritativeMovement.Proposed move) {
+        var from = move.original();
+        var to = move.destination();
+        var fields = new LinkedHashMap<String, Tag>();
+        if (event == Event.MOVE) {
+            fields.put("to_yaw", new FloatTag(move.facing().yaw()));
+            fields.put("from_pitch", new FloatTag(from.facing().pitch()));
+            fields.put("to_pitch", new FloatTag(move.facing().pitch()));
+            fields.put("from", position(from.position().x(), from.position().y(), from.position().z()));
+            fields.put("to", position(to.x(), to.y(), to.z()));
+        } else {
+            fields.put("cause", new IntTag(0));
+            fields.put("from", new IntArrayTag(block(from.position().x(), from.position().y(), from.position().z())));
+            fields.put("to", new IntArrayTag(block(to.x(), to.y(), to.z())));
+        }
+        fields.put("player", new LongTag(subject));
+        if (event == Event.MOVE) fields.put("from_yaw", new FloatTag(from.facing().yaw()));
+        try { return writeNetwork(new CompoundTag(fields)); }
+        catch (IOException impossible) { throw new IllegalStateException("fixed movement frame", impossible); }
+    }
+
+    static CalciteV1Core.EventState liveState(Event event, byte[] input, boolean writable, boolean cancelled) {
+        return new State(event, input, writable, cancelled);
     }
 
     private static int floor(double v) {

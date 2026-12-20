@@ -32,7 +32,7 @@ def windows_cases(upstream, manifest, expected):
     return result
 
 
-def summarize(report, cases):
+def windows_results(report, cases):
     require(report["replay_inputs"]["system"] == "windows"
             and report["platform"].lower().startswith("windows"), "report is not from Windows")
     require(report["native_build_receipt_verified"] is True and report.get("native_receipt_sha256"),
@@ -41,10 +41,11 @@ def summarize(report, cases):
             and set(report["selected_native_probes"]) == set(PROBES), "unexpected selected probes")
     require(report["native_local_game_data"]["present"] is True,
             "the native packs adapter needs the pinned bundle in the upstream checkout")
-    result = {}
+    result, gaps = {}, {}
     for axis in AXES:
         rows = report["axes"][axis]
         result[axis] = {}
+        gaps[axis] = {}
         for probe, ids in cases.items():
             omitted = {}
             for status, entries in rows["remaining_cases"].get(probe, {}).items():
@@ -53,7 +54,12 @@ def summarize(report, cases):
                     require(ident not in omitted, f"duplicate case in {probe}: {ident}")
                     omitted[ident] = status
             result[axis][probe] = dict(Counter(omitted.get(ident, "match") for ident in ids))
-    return result
+            gaps[axis][probe] = {ident: omitted[ident] for ident in sorted(ids) if ident in omitted}
+    return result, gaps
+
+
+def summarize(report, cases):
+    return windows_results(report, cases)[0]
 
 
 def main():
@@ -98,8 +104,8 @@ def main():
         # Reject inconsistent case accounting and fingerprints before interpreting
         # absent entries in remaining_cases as matches.
         merge([report], reference_description(manifest, expected, quarantine, identity), expected, scopes)
-        summary = summarize(report, cases)
-        print(json.dumps({"windows_cases": WINDOWS_CASES, "results": summary}, indent=2))
+        summary, gaps = windows_results(report, cases)
+        print(json.dumps({"windows_cases": WINDOWS_CASES, "results": summary, "gaps": gaps}, indent=2))
         # Portable cases in the same report remain available for the cross-platform gate.
         return 0 if all(summary[axis][probe] == {"match": WINDOWS_CASES[probe]}
                         for axis in AXES for probe in PROBES) else 1

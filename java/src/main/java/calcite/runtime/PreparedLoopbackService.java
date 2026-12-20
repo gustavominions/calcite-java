@@ -74,9 +74,10 @@ public final class PreparedLoopbackService {
             AfterTick afterTick,RecipeAssets assets,Route route)throws IOException,InterruptedException {
         Objects.requireNonNull(launcher);
         try(launcher;var world=SavedWorldStart.openWithPlayerPoseContinuity(save)) {
-            var session=new LoginConfigurationSession(verifier,world.configuration(registries,policy.brand()),policy.sessionId(),
+            var worldRegistries=world.registry(registries);
+            var session=new LoginConfigurationSession(verifier,world.configuration(worldRegistries,policy.brand()),policy.sessionId(),
                     policy.compressionThreshold(),policy.verifyAddress());
-            return drive(world,registries,policy,presentation,afterTick,prep->launcher.run(session,prep),launcher::close,assets,route);
+            return drive(world,worldRegistries,policy,presentation,afterTick,prep->launcher.run(session,prep),launcher::close,assets,route);
         }
     }
 

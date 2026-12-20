@@ -27,7 +27,7 @@ final class LiveEffectAttributes {
     }
 
     private void put(int id, String name, double amount, int operation) {
-        if (id != 5 && id != 22) throw new IllegalArgumentException("unsupported effect attribute");
+        if (id != 3 && id != 5 && id != 22) throw new IllegalArgumentException("unsupported effect attribute");
         var op = switch (operation) {
             case 0 -> PlayAttributePackets.Operation.ADD_VALUE;
             case 1 -> PlayAttributePackets.Operation.ADD_MULTIPLIED_BASE;
@@ -63,11 +63,12 @@ final class LiveEffectAttributes {
     Set<Integer> activeIds() { return Set.copyOf(modifiers.keySet()); }
     static PlayAttributePackets.Attribute packet(int id, Map<Equipment,Stack> equipment, LiveEffectAttributes effects) {
         String type = switch (id) {
+            case 3 -> "minecraft:attack_damage";
             case 5 -> "minecraft:attack_speed";
             case 22 -> "minecraft:max_absorption";
             default -> throw new IllegalArgumentException("unsupported effect attribute");
         };
-        double base = id == 5 ? 4 : 0;
+        double base = id == 3 ? 1 : id == 5 ? 4 : 0;
         return new PlayAttributePackets.Attribute(id, base, effects.wire(id, StockEquipmentSlots.packetModifiers(equipment,type)));
     }
     List<PlayAttributePackets.Modifier> wire(int id, List<PlayAttributePackets.Modifier> equipment) {

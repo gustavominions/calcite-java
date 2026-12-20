@@ -2,6 +2,8 @@ package calcite.runtime;
 
 import calcite.wire.PlayBlockActionPackets;
 import calcite.wire.PlayWorldPackets;
+import calcite.wire.PlaySoundPackets;
+import calcite.game.PlayDiggingBinding;
 import calcite.wire.PlayWorldPackets.SectionBlock;
 import calcite.wire.PlayWorldPackets.SectionPosition;
 import calcite.wire.PlayWorldPackets.SectionUpdate;
@@ -22,16 +24,27 @@ import java.util.function.Consumer;
 /** Coalesces persisted block and light changes until the cohort's next publication phase. */
 public final class LiveBlockPublications {
     private record ColumnKey(String dimension, ChunkPos position) {}
-    record Packet(String dimension,ChunkPos column,boolean light,byte[] body) {}
+    record Packet(String dimension,ChunkPos column,boolean light,byte[] body,BlockPos effect,double radius) {
+        Packet(String dimension,ChunkPos column,boolean light,byte[] body) { this(dimension,column,light,body,null,0); }
+    }
     @FunctionalInterface interface Audience {
         boolean sees(String dimension,ChunkPos column,boolean light);
     }
+    @FunctionalInterface interface EffectAudience {
+        boolean sees(String dimension,BlockPos pos,double radius);
+    }
     static List<byte[]> packetsFor(List<Packet> changes,Audience audience) {
+        return packetsFor(changes,audience,(dimension,pos,radius)->audience.sees(dimension,pos.chunk(),false));
+    }
+    static List<byte[]> packetsFor(List<Packet> changes,Audience audience,EffectAudience effects) {
         var bodies=new ArrayList<byte[]>();
-        for(var change:changes)if(audience.sees(change.dimension(),change.column(),change.light()))bodies.add(change.body());
+        for(var change:changes)if(change.effect()!=null
+                ?effects.sees(change.dimension(),change.effect(),change.radius())
+                :audience.sees(change.dimension(),change.column(),change.light()))bodies.add(change.body());
         return bodies;
     }
     private final LinkedHashMap<ColumnKey,Column> columns=new LinkedHashMap<>();
+    private final ArrayList<Packet> effects=new ArrayList<>();
     private Thread owner;
 
     private static final class Column {
@@ -46,13 +59,41 @@ public final class LiveBlockPublications {
         return edit -> publish(dimension, edit);
     }
 
+    /** Queue a level event for players close enough to receive it. */
+    public void levelEvent(String dimension,calcite.game.BlockPos pos,int id,int data) {
+        checkOwner();
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        effects.add(new Packet(dimension,at.chunk(),false,PlayDiggingBinding.levelEvent(id,pos,data,false),at,64));
+    }
+    /** Queue a positional block sound with vanilla's volume-dependent hearing range. */
+    public void sound(String dimension,calcite.game.BlockPos pos,String id,float volume,float pitch,long seed) {
+        checkOwner();
+        String key=id.indexOf(':')<0?"minecraft:"+id:id;
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        var packet=new PlaySoundPackets.At(new PlaySoundPackets.Direct(key,java.util.Optional.empty()),
+                PlaySoundPackets.Source.BLOCKS,PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),
+                volume,pitch,seed);
+        try {
+            effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),at,16*Math.max(1,volume)));
+        } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    }
+    /** Coalesce a block notification with the ordinary edited-block publications. */
+    public void blockChanged(String dimension,calcite.game.BlockPos pos,int state) {
+        checkOwner();
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        columns.computeIfAbsent(new ColumnKey(dimension,at.chunk()),ignored->new Column())
+                .sections.computeIfAbsent(at.y()>>4,ignored->new Section()).put(SectionBlock.index(at),state);
+    }
+
     private void publish(String dimension, LiveChunkEditor.Edit edit) {
         checkOwner();
         var block=edit.block();
-        var pos=BlockPos.unpack(block.packedPosition());
-        columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column())
-                .sections.computeIfAbsent(pos.y()>>4,ignored->new Section())
-                .put(SectionBlock.index(pos),block.stateId());
+        if(block!=null) {
+            var pos=BlockPos.unpack(block.packedPosition());
+            columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column())
+                    .sections.computeIfAbsent(pos.y()>>4,ignored->new Section())
+                    .put(SectionBlock.index(pos),block.stateId());
+        }
         for(var change:edit.changes()) {
             var column=columns.get(new ColumnKey(dimension,change.position()));
             if(column!=null&&column.light!=null) column.light=change.packet().light();
@@ -86,7 +127,8 @@ public final class LiveBlockPublications {
                 result.add(new Packet(key.dimension(),key.position(),false,wire));
             }
         }
-        columns.clear();
+        result.addAll(effects);
+        columns.clear(); effects.clear();
         return List.copyOf(result);
     }
 

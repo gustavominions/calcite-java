@@ -1,0 +1,311 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.StockRecipeUpdate.Heat;
+import calcite.world.StockItemData;
+import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.Arrays;
+
+/** The live owner of furnace and brewing-stand inventories and their saved block entities. */
+public final class LiveStockStations {
+    @FunctionalInterface interface Drops {
+        /** Reserve drops before committing a processing tick. Null means no room to publish. */
+        Runnable reserve(BlockPos pos,List<Stack> stacks) throws IOException;
+    }
+    private static final class Entry {
+        final StockStationMenu menu;
+        CompoundTag saved;
+        Entry(StockStationMenu menu,CompoundTag saved) { this.menu=menu;this.saved=saved; }
+    }
+    private final LivePlayWorld world;
+    private final TicketedStockLevel level;
+    private final LiveBlockUpdates blocks;
+    private final StockStationRecipes recipes;
+    private final Map<BlockPos,Entry> active=new HashMap<>();
+    private Drops drops=(pos,stacks)->null;
+
+    LiveStockStations(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,StockStationRecipes recipes) {
+        this.world=world;this.level=level;this.blocks=blocks;this.recipes=recipes;
+    }
+    void drops(Drops sink) { drops=java.util.Objects.requireNonNull(sink); }
+    private static boolean campfire(CompoundTag tag) {
+        return new StringTag("minecraft:campfire").equals(tag.children().get("id"));
+    }
+    private boolean campfireState(BlockPos pos) {
+        var state=world.state(pos);
+        if(state.isEmpty())return false;
+        String name=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt());
+        return name.startsWith("minecraft:campfire[")||name.startsWith("minecraft:soul_campfire[");
+    }
+    private static CompoundTag slotted(Stack stack,int slot)throws IOException {
+        var item=StockItemData.toSavedPlay(stack);
+        var fields=new LinkedHashMap<>(item.children());
+        fields.put("Slot",new ByteTag((byte)slot));
+        return new CompoundTag(fields);
+    }
+    private static Stack[] campfireItems(CompoundTag entity) {
+        var out=new Stack[4];
+        if(entity.children().get("Items") instanceof ListTag list) for(var tag:list.elements()) {
+            if(!(tag instanceof CompoundTag item))continue;
+            int slot=number(item.children().get("Slot"),-1)&255;
+            if(slot>=4)continue;
+            var read=StockItemData.fromSavedPlay(item);
+            if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)return null;
+            out[slot]=read.stack();
+        }
+        return out;
+    }
+    private static int[] four(CompoundTag entity,String key) {
+        return entity.children().get(key) instanceof IntArrayTag a?Arrays.copyOf(a.value(),4):new int[4];
+    }
+    private static ListTag campfireItems(Stack[] items)throws IOException {
+        var list=new ArrayList<Tag>();
+        for(int n=0;n<items.length;n++)if(items[n]!=null)list.add(slotted(items[n],n));
+        return new ListTag(list.isEmpty()?0:10,list);
+    }
+    /** Place one item on a campfire. Returns 1 for placement, 0 for full, and -1 for a nonrecipe. */
+    public int campfireUse(BlockPos pos,Stack held)throws IOException {
+        if(held==null||!campfireState(pos))return -1;
+        var saved=world.blockEntity(pos);
+        var recipe=recipes.cooking(Heat.CAMPFIRE,held);
+        if(saved.isEmpty()||!campfire(saved.orElseThrow())||recipe==null)return -1;
+        var entity=saved.orElseThrow();
+        var items=campfireItems(entity);
+        if(items==null)return -1;
+        for(int n=0;n<4;n++)if(items[n]==null) {
+            var times=four(entity,"CookingTimes");
+            var totals=four(entity,"CookingTotalTimes");
+            times[n]=0;totals[n]=recipe.time();
+            items[n]=new Stack(held.item(),1,held.patch());
+            world.blockEntityFields(pos,Map.of("Items",campfireItems(items),"CookingTimes",new IntArrayTag(times),
+                    "CookingTotalTimes",new IntArrayTag(totals)));
+            blocks.analogChanged(pos);
+            publishCampfire(pos);
+            return 1;
+        }
+        return 0;
+    }
+    private void publishCampfire(BlockPos pos) throws IOException {
+        // The campfire's update tag contains its four visible stacks.
+        var tag=world.blockEntity(pos).orElseThrow(()->new IOException("campfire lost its block entity"));
+        var projection=calcite.world.FreshStockLighting.project(new calcite.world.ChunkPos(pos.x()>>4,pos.z()>>4),tag);
+        if(projection.isPresent()) {
+            // Publication is supplied by the dimension owner.
+            campfireUpdates.accept(new calcite.wire.PlayBlockEntityDataPacket(
+                    new calcite.world.BlockPos(pos.x(),pos.y(),pos.z()),projection.orElseThrow().kind(),
+                    new CompoundTag(Map.of("Items",tag.children().getOrDefault("Items",new ListTag(0,List.of()))))));
+        }
+    }
+    private java.util.function.Consumer<calcite.wire.PlayBlockEntityDataPacket> campfireUpdates=packet->{};
+    void campfireUpdates(java.util.function.Consumer<calcite.wire.PlayBlockEntityDataPacket> sink) {
+        campfireUpdates=java.util.Objects.requireNonNull(sink);
+    }
+    private void campfireTick(BlockPos pos,CompoundTag entity)throws IOException {
+        if(!campfireState(pos))return;
+        var state=world.state(pos);
+        if(state.isEmpty())return;
+        boolean lit=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()).contains("lit=true");
+        var times=four(entity,"CookingTimes");
+        var totals=four(entity,"CookingTotalTimes");
+        var items=campfireItems(entity);
+        if(items==null)return;
+        var output=new ArrayList<Stack>();
+        boolean changed=false;
+        for(int n=0;n<4;n++) {
+            if(lit&&items[n]!=null) {
+                times[n]++;changed=true;
+                if(times[n]>=totals[n]) {
+                    var recipe=recipes.cooking(Heat.CAMPFIRE,items[n]);
+                    output.add(recipe==null?items[n]:recipe.result());
+                    items[n]=null;
+                }
+            } else if(!lit&&times[n]>0) {
+                times[n]=Math.min(Math.max(0,times[n]-2),Math.max(0,totals[n]));changed=true;
+            }
+        }
+        if(!changed)return;
+        Runnable commit=output.isEmpty()?()->{}:drops.reserve(pos,output);
+        if(commit==null)return;
+        world.blockEntityFields(pos,Map.of("Items",campfireItems(items),"CookingTimes",new IntArrayTag(times)));
+        commit.run();
+        if(!output.isEmpty()) { blocks.analogChanged(pos);publishCampfire(pos); }
+    }
+    private static StockStationMenu.Kind kind(CompoundTag tag) {
+        if(!(tag.children().get("id") instanceof StringTag id))return null;
+        return switch(id.value()) {
+            case "minecraft:furnace" -> StockStationMenu.Kind.FURNACE;
+            case "minecraft:blast_furnace" -> StockStationMenu.Kind.BLAST_FURNACE;
+            case "minecraft:smoker" -> StockStationMenu.Kind.SMOKER;
+            case "minecraft:brewing_stand" -> StockStationMenu.Kind.BREWING_STAND;
+            default -> null;
+        };
+    }
+    private static String block(StockStationMenu.Kind kind) {
+        return switch(kind) {
+            case FURNACE -> "minecraft:furnace";
+            case BLAST_FURNACE -> "minecraft:blast_furnace";
+            case SMOKER -> "minecraft:smoker";
+            case BREWING_STAND -> "minecraft:brewing_stand";
+            default -> throw new IllegalArgumentException("virtual station");
+        };
+    }
+    private static int number(Tag value,int fallback) {
+        if(value==null)return fallback;
+        return switch(value) {
+            case IntTag n -> n.value();
+            case ShortTag n -> n.value();
+            case ByteTag n -> n.value();
+            default -> fallback;
+        };
+    }
+    private boolean valid(BlockPos pos,StockStationMenu.Kind kind) {
+        var state=world.state(pos);
+        if(state.isEmpty())return false;
+        String text=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt());
+        int bracket=text.indexOf('[');
+        return (bracket<0?text:text.substring(0,bracket)).equals(block(kind));
+    }
+    private boolean restore(Entry entry,CompoundTag tag) {
+        var fields=tag.children();
+        var stacks=new Stack[entry.menu.size()];
+        if(fields.get("Items") instanceof ListTag list) for(var value:list.elements()) {
+            if(!(value instanceof CompoundTag item))return false;
+            int slot=number(item.children().get("Slot"),-1)&255;
+            if(slot>=stacks.length||stacks[slot]!=null)continue;
+            var read=StockItemData.fromSavedPlay(item);
+            if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)return false;
+            stacks[slot]=read.stack();
+        }
+        for(int i=0;i<stacks.length;i++)entry.menu.setSlot(i,stacks[i]);
+        float speed=fields.get("speed_multiplier") instanceof FloatTag n?n.value():1;
+        var used=new LinkedHashMap<String,Integer>();
+        if(fields.get("RecipesUsed") instanceof CompoundTag c)
+            c.children().forEach((key,value)->used.put(key,number(value,0)));
+        int[] data=entry.menu.kind().furnace()
+                ?new int[]{number(fields.get("lit_time_remaining"),0),number(fields.get("lit_total_time"),0),
+                    number(fields.get("cooking_time_spent"),0),number(fields.get("cooking_total_time"),200)}
+                :new int[]{number(fields.get("BrewTime"),0),number(fields.get("Fuel"),0)};
+        entry.menu.restoreData(data,speed,used);
+        if(!entry.menu.kind().furnace())
+            entry.menu.brewingTotals(number(fields.get("total_brew_time"),400),number(fields.get("total_fuel"),20));
+        entry.saved=tag;
+        return true;
+    }
+    /** The same live state is returned to every viewer of a block. */
+    public Optional<StockStationMenu> menu(BlockPos pos) {
+        var saved=world.blockEntity(pos);
+        if(saved.isEmpty()) { active.remove(pos);return Optional.empty(); }
+        var tag=saved.orElseThrow();
+        var kind=kind(tag);
+        if(kind==null||!valid(pos,kind)) { active.remove(pos);return Optional.empty(); }
+        var entry=active.get(pos);
+        if(entry==null||entry.menu.kind()!=kind)entry=new Entry(new StockStationMenu(kind,recipes),null);
+        if(!tag.equals(entry.saved)&&!restore(entry,tag)) { active.remove(pos);return Optional.empty(); }
+        active.put(pos,entry);
+        return Optional.of(entry.menu);
+    }
+    /** Commit menu edits to the block entity and notify nearby comparators. */
+    public boolean save(BlockPos pos) throws IOException {
+        var entry=active.get(pos);
+        if(entry==null||!valid(pos,entry.menu.kind()))return false;
+        var current=world.blockEntity(pos);
+        if(current.isEmpty()||!current.orElseThrow().equals(entry.saved))return false;
+        var list=new ArrayList<Tag>();
+        for(int i=0;i<entry.menu.size();i++) {
+            Stack stack=entry.menu.slot(i);
+            if(stack==null)continue;
+            var item=StockItemData.toSavedPlay(stack);
+            var fields=new LinkedHashMap<>(item.children());
+            fields.put("Slot",new ByteTag((byte)i));
+            list.add(new CompoundTag(fields));
+        }
+        var changes=new LinkedHashMap<String,Tag>();
+        changes.put("Items",new ListTag(list.isEmpty()?0:10,list));
+        var data=entry.menu.data();
+        if(entry.menu.kind().furnace()) {
+            changes.put("lit_time_remaining",new IntTag(data[0]));
+            changes.put("lit_total_time",new IntTag(data[1]));
+            changes.put("cooking_time_spent",new IntTag(data[2]));
+            changes.put("cooking_total_time",new IntTag(data[3]));
+            var used=new LinkedHashMap<String,Tag>();
+            entry.menu.recipesUsed().forEach((key,value)->used.put(key,new IntTag(value)));
+            changes.put("RecipesUsed",new CompoundTag(used));
+        } else {
+            changes.put("BrewTime",new IntTag(data[0]));changes.put("Fuel",new IntTag(data[1]));
+            changes.put("total_brew_time",new IntTag(entry.menu.totalBrew()));
+            changes.put("total_fuel",new IntTag(entry.menu.totalFuel()));
+        }
+        changes.put("speed_multiplier",new FloatTag(entry.menu.speed()));
+        boolean inventoryChanged=!changes.get("Items").equals(entry.saved.children().get("Items"));
+        boolean changed=world.blockEntityFields(pos,changes);
+        entry.saved=world.blockEntity(pos).orElseThrow(()->new IOException("station lost its block entity"));
+        if(inventoryChanged&&changed)blocks.analogChanged(pos);
+        return true;
+    }
+    private void visual(BlockPos pos,StockStationMenu menu) throws IOException {
+        var state=world.state(pos);
+        if(state.isEmpty())return;
+        var registry=VanillaWorldRegistries.v26_4_1();
+        String text=registry.commandText(state.getAsInt());
+        int bracket=text.indexOf('[');
+        if(bracket<0)return;
+        var props=new LinkedHashMap<String,Tag>();
+        for(String part:text.substring(bracket+1,text.length()-1).split(",")) {
+            int eq=part.indexOf('=');
+            if(eq>0)props.put(part.substring(0,eq),new StringTag(part.substring(eq+1)));
+        }
+        boolean changed=false;
+        if(menu.kind().furnace()&&props.containsKey("lit")) {
+            var value=new StringTag(Boolean.toString(menu.data()[0]>0));
+            changed=!value.equals(props.put("lit",value));
+        } else if(menu.kind()==StockStationMenu.Kind.BREWING_STAND) {
+            for(int i=0;i<3;i++) {
+                String key="has_bottle_"+i;
+                var value=new StringTag(Boolean.toString(menu.slot(i)!=null));
+                if(props.containsKey(key))changed|=!value.equals(props.put(key,value));
+            }
+        }
+        if(changed) {
+            var next=registry.blockStates().decode(new CompoundTag(Map.of("id",new StringTag(text.substring(0,bracket)),
+                    "properties",new CompoundTag(props))));
+            world.replace(pos,next,menu.kind().furnace()?3:2);
+        }
+    }
+    void tick(Set<BlockPos.ChunkPos> columns) throws IOException {
+        for(var column:columns) {
+            var full=level.full(new calcite.world.ChunkPos(column.x(),column.z()));
+            if(full.isEmpty()||full.orElseThrow().document()==null)continue;
+            var entities=full.orElseThrow().document().tag().children().get("block_entities");
+            if(!(entities instanceof ListTag list))continue;
+            for(var raw:list.elements()) {
+                if(!(raw instanceof CompoundTag entity)||kind(entity)==null&&!campfire(entity))continue;
+                var fields=entity.children();
+                if(!(fields.get("x") instanceof IntTag x)||!(fields.get("y") instanceof IntTag y)
+                        ||!(fields.get("z") instanceof IntTag z))continue;
+                var pos=new BlockPos(x.value(),y.value(),z.value());
+                if(campfire(entity)) { campfireTick(pos,entity);continue; }
+                var live=menu(pos);
+                if(live.isEmpty())continue;
+                var menu=live.orElseThrow();
+                var remainders=menu.tick(StockStationMenu.stockFuel(menu.kind()));
+                Runnable commit=remainders.isEmpty()?()->{}:drops.reserve(pos,remainders);
+                if(commit==null) { restore(active.get(pos),active.get(pos).saved);continue; }
+                if(save(pos)) { commit.run();visual(pos,menu); }
+            }
+        }
+        // Entries are reloaded from the column when it begins ticking again. Preserve open
+        // viewers' objects in held columns even when their block is temporarily outside ticking range.
+        active.keySet().removeIf(pos->level.full(new calcite.world.ChunkPos(pos.x()>>4,pos.z()>>4)).isEmpty());
+    }
+}

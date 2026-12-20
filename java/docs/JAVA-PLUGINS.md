@@ -5,6 +5,11 @@ Baseline: ellipog/calcite at
 The Java ServiceLoader SPI intentionally differs from the stable native/Wasm wire ABI.
 This is a usable foundation for migrated JVM plugins, **not** an upstream Calcite plugin runtime.
 
+The optional [provider and registry bindings](JAVA-PLUGIN-PROVIDER-BINDINGS.md)
+describe the shared ABI runtime's data registry, permission provider, custom
+event host and metered Chicory factory. These bindings require explicit host
+configuration and cover a subset of the upstream features.
+
 ## Example Java plugin
 
 Implement `calcite.plugin.CalcitePlugin`, build with JDK 21, and list the fully

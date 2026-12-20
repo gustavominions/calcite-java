@@ -248,6 +248,9 @@ public final class ConfigurationPackets {
     public record ResourcePackReply(UUID id,ResourcePackAction action) {
         public ResourcePackReply { Objects.requireNonNull(id); Objects.requireNonNull(action); }
     }
+    public record CustomClickAction(String id,Optional<NbtCodec.Tag> payload) {
+        public CustomClickAction { Objects.requireNonNull(id); Objects.requireNonNull(payload); }
+    }
     public static byte[] writeResourcePackOffer(ResourcePackOffer v) throws IOException {
         return writeResourcePackOffer(CONFIGURATION, v);
     }
@@ -279,10 +282,16 @@ public final class ConfigurationPackets {
         return pack;
     }
     public static byte[] writeResourcePackReply(ResourcePackReply v) {
-        return header(SERVERBOUND,"resource_pack").uuid(v.id()).varInt(v.action().ordinal()).toByteArray();
+        return writeResourcePackReply(CONFIGURATION,v);
+    }
+    public static byte[] writeResourcePackReply(State state,ResourcePackReply v) {
+        return header(state,SERVERBOUND,"resource_pack").uuid(v.id()).varInt(v.action().ordinal()).toByteArray();
     }
     public static ResourcePackReply readResourcePackReply(byte[] p) throws ProtocolException {
-        var r=expect(p,SERVERBOUND,"resource_pack"); UUID id=r.uuid(); int action=r.varInt(); r.finish();
+        return readResourcePackReply(CONFIGURATION,p);
+    }
+    public static ResourcePackReply readResourcePackReply(State state,byte[] p) throws ProtocolException {
+        var r=expect(state,p,SERVERBOUND,"resource_pack"); UUID id=r.uuid(); int action=r.varInt(); r.finish();
         if(action<0 || action>=PACK_ACTIONS.length) throw new ProtocolException("Unknown resource pack action");
         return new ResourcePackReply(id,PACK_ACTIONS[action]);
     }
@@ -304,14 +313,18 @@ public final class ConfigurationPackets {
     public static void readPong(byte[] packet) throws ProtocolException {
         var r = expect(packet,SERVERBOUND,"pong"); r.i32(); r.finish();
     }
-    public static void readCustomClickAction(byte[] packet) throws IOException {
-        var r = expect(packet,SERVERBOUND,"custom_click_action");
-        id(r.string(MAX_STR));
+    public static CustomClickAction readCustomClickAction(byte[] packet) throws IOException {
+        return readCustomClickAction(CONFIGURATION,packet);
+    }
+    public static CustomClickAction readCustomClickAction(State state,byte[] packet) throws IOException {
+        var r = expect(state,packet,SERVERBOUND,"custom_click_action");
+        String action=id(r.string(MAX_STR));
         var inner = new PacketReader(r.byteArray(65536));
         // Pinned ClickPayload reads one tag from the bounded slice; extra bytes within that
         // declared slice are not treated as a new packet. The outer packet must be exhausted.
-        NbtCodec.readNetwork(inner,new NbtCodec.Limits(16,32768,32768,32768));
+        var tag=NbtCodec.readNetwork(inner,new NbtCodec.Limits(16,32768,32768,32768));
         r.finish();
+        return new CustomClickAction(action,tag==NbtCodec.End.INSTANCE?Optional.empty():Optional.of(tag));
     }
     public static long readKeepAliveReply(byte[] packet) throws ProtocolException {
         var r = expect(packet,SERVERBOUND,"keep_alive"); long value = r.i64(); r.finish(); return value;

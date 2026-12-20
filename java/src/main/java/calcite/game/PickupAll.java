@@ -4,8 +4,6 @@ import calcite.game.InventoryMenu.World;
 
 /** Stock player inventory double-click collection, from Menu.click_marked PICKUP_ALL. */
 final class PickupAll {
-    private static final int SIZE = PlayerInventory.MENU_SLOTS;
-    private static final int CRAFTING_RESULT = 0;
 
     private PickupAll() {}
 
@@ -15,15 +13,16 @@ final class PickupAll {
         if (original == null || (world.slot(clicked) != null && world.mayPickup(clicked))) return;
 
         int maximum = world.itemMaximum(original);
-        int start = button == 0 ? 0 : SIZE - 1;
+        int size = world.menuSize();
+        int start = button == 0 ? 0 : size - 1;
         int step = button == 0 ? 1 : -1;
         for (int pass = 0; pass < 2; pass++) {
-            for (int slot = start; slot >= 0 && slot < SIZE; slot += step) {
+            for (int slot = start; slot >= 0 && slot < size; slot += step) {
                 S held = world.carried();
                 int carried = held == null ? 0 : world.count(held);
                 int room = maximum - carried;
                 if (room <= 0) return;
-                if (slot == CRAFTING_RESULT) continue;
+                if (world.resultSlot(slot)) continue;
                 S donor = world.slot(slot);
                 if (donor == null || !world.mayCollectIntoCursor(slot, original, donor)
                         || !world.sameComponents(donor, original) || !world.mayPickup(slot)) continue;

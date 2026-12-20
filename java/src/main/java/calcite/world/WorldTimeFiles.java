@@ -26,6 +26,11 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Bounded exact-target staging for the explicit saved-time owner. No journal or multi-file atomicity. */
 final class WorldTimeFiles {
     @FunctionalInterface interface Witness { void published(Path target) throws IOException; }
+    record Staged(Path target, Path temporary) {}
+    @FunctionalInterface interface StagedWitness { void staged(List<Staged> files) throws IOException; }
+    private static void notifyStaged(StagedWitness observer,List<Stage> stages)throws IOException {
+        observer.staged(stages.stream().map(s->new Staged(s.target(),s.temporary())).toList());
+    }
 
     record Image(Path path, byte[] bytes, String digest) {
         static Image capture(Path path) throws IOException {
@@ -66,10 +71,11 @@ final class WorldTimeFiles {
     }
 
     /** The dimension border files also contain Calcite's optional local clock banks. */
-    record StockSources(Sources global, Map<String,Image> borders) {
+    record StockSources(Sources global, Map<String,Image> borders, Image weather) {
         StockSources { borders=Map.copyOf(borders); }
         void verify() throws IOException {
             global.verify();
+            weather.verify();
             for(var image:borders.values()) image.verify();
         }
 
@@ -81,7 +87,7 @@ final class WorldTimeFiles {
                     expected.getOrDefault(global.clocks.path(),global.clocks));
             var nextBorders=new LinkedHashMap<String,Image>();
             borders.forEach((name,image)->nextBorders.put(name,expected.getOrDefault(image.path(),image)));
-            return new StockSources(next,nextBorders);
+            return new StockSources(next,nextBorders,expected.getOrDefault(weather.path(),weather));
         }
     }
 
@@ -111,6 +117,18 @@ final class WorldTimeFiles {
         return new CompoundTag(fields);
     }
 
+    /** Upgrade the entire border envelope before patching any of its shared fields. */
+    private static NbtCodec.Named currentBorder(NbtCodec.Named doc,String dimension)throws IOException {
+        if(!(doc.tag() instanceof CompoundTag root))throw new IOException("invalid saved border "+dimension);
+        Tag rawVersion=root.children().get("DataVersion");
+        int version=rawVersion==null?1343:rawVersion instanceof IntTag v?v.value():-1;
+        if(version<1343||version>MinecraftProtocol.DATA_VERSION)
+            throw new IOException("unsupported saved border version for "+dimension);
+        if(version==MinecraftProtocol.DATA_VERSION)return doc;
+        root=SavedDataMigration.upgrade("world_border",root,version,MinecraftProtocol.DATA_VERSION).data();
+        return new NbtCodec.Named(doc.name(),replace(root,"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
+    }
+
     private static CompoundTag clockPayload(CompoundTag old,SavedWorldClocks clocks) {
         var fields=new LinkedHashMap<>(old.children());
         clocks.pack().children().forEach((name,value)->{
@@ -134,7 +152,17 @@ final class WorldTimeFiles {
 
     /** Publish one completed stock owner snapshot after all sources and encodings are checked. */
     static StockSources writeStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
                            long lastPlayed,String difficulty,Runnable begins,Witness witness)throws IOException {
+        return writeStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,borders,publishedBorders,
+                lastPlayed,difficulty,begins,witness,ignored->{});
+    }
+
+    static StockSources writeStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           long lastPlayed,String difficulty,Runnable begins,Witness witness,StagedWitness observer)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
         var levelRoot=(CompoundTag)levelDoc.tag();
@@ -161,21 +189,69 @@ final class WorldTimeFiles {
                 var data=clockPayload(child(envelope,"data"),clocks.global());
                 staged.add(Stage.gzip(source.global.clocks.path,encode(name,replace(envelope,"data",data))));
             }
+            // Border documents can contain both clock and weather overrides. Compose all
+            // changes against the same captured document and publish each target once.
+            var borderUpdates=new LinkedHashMap<String,NbtCodec.Named>();
+            if(weather!=null) {
+                var globalWeather=source.weather.bytes()==null?java.util.Optional.<NbtCodec.Named>empty()
+                        :java.util.Optional.of(document(source.weather));
+                var weatherBorders=new LinkedHashMap<String,NbtCodec.Named>();
+                for(String dimension:weather.overrides().keySet()) {
+                    var image=source.borders.get(dimension);
+                    if(image==null)throw new IOException("unknown saved weather override "+dimension);
+                    weatherBorders.put(dimension,currentBorder(document(image),dimension));
+                }
+                var update=SavedWorldWeather.plan(globalWeather,weatherBorders,weather,
+                        java.util.Optional.ofNullable(publishedWeather));
+                if(update.global().isPresent()) {
+                    var doc=update.global().orElseThrow();
+                    staged.add(Stage.gzip(source.weather.path,encode(doc.name(),(CompoundTag)doc.tag())));
+                }
+                borderUpdates.putAll(update.borders());
+            }
             for(var entry:clocks.overrides().entrySet()) {
                 if(!entry.getValue().dirty()||(publishedClocks!=null
                         &&publishedClocks.overrides().get(entry.getKey())==entry.getValue()))continue;
                 var image=source.borders.get(entry.getKey());
                 if(image==null)throw new IOException("unknown saved clock override "+entry.getKey());
-                var doc=document(image);
+                var doc=borderUpdates.containsKey(entry.getKey())
+                        ?borderUpdates.get(entry.getKey()):currentBorder(document(image),entry.getKey());
                 var root=(CompoundTag)doc.tag();
                 var data=child(root,"data");
                 var settings=child(data,"calcite:world_settings");
                 var bank=clockPayload(child(settings,"clocks"),entry.getValue());
                 var updated=replace(root,"data",replace(data,"calcite:world_settings",replace(settings,"clocks",bank)));
-                staged.add(Stage.gzip(image.path,encode(doc.name(),updated)));
+                borderUpdates.put(entry.getKey(),new NbtCodec.Named(doc.name(),updated));
+            }
+            if(borders!=null)for(var entry:borders.entrySet()) {
+                String dimension=entry.getKey();
+                if(publishedBorders!=null&&Objects.equals(publishedBorders.get(dimension),entry.getValue()))continue;
+                var image=source.borders.get(dimension);
+                if(image==null)throw new IOException("unknown saved border "+dimension);
+                NbtCodec.Named doc;
+                if(borderUpdates.containsKey(dimension))doc=borderUpdates.get(dimension);
+                else if(image.bytes()!=null)doc=document(image);
+                else {
+                    var root=new LinkedHashMap<String,Tag>();
+                    root.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+                    root.put("data",new CompoundTag(Map.of()));
+                    doc=new NbtCodec.Named("",new CompoundTag(root));
+                }
+                doc=currentBorder(doc,dimension);
+                var root=(CompoundTag)doc.tag();
+                var data=child(root,"data");
+                var fields=new LinkedHashMap<>(data.children());
+                fields.putAll(PreparedWorldBorder.pack(entry.getValue()).children());
+                borderUpdates.put(dimension,new NbtCodec.Named(doc.name(),replace(root,"data",new CompoundTag(fields))));
+            }
+            for(var entry:borderUpdates.entrySet()) {
+                var image=source.borders.get(entry.getKey());
+                var doc=entry.getValue();
+                staged.add(Stage.gzip(image.path,encode(doc.name(),(CompoundTag)doc.tag())));
             }
             var expected=source.withStages(staged);
             source.verify();
+            notifyStaged(observer,staged);
             begins.run();
             for(var stage:staged)stage.publish(witness);
             return expected;
@@ -188,8 +264,17 @@ final class WorldTimeFiles {
 
     static void write(Sources source, LevelData data, long lastPlayed, SavedWorldClocks clocks,
                       SavedWorldStart.BeforeWorldTimePublish before, Runnable begins, Witness witness) throws IOException {
+        write(source,data,lastPlayed,clocks,before,begins,witness,ignored->{});
+    }
+
+    static void write(Sources source, LevelData data, long lastPlayed, SavedWorldClocks clocks,
+                      SavedWorldStart.BeforeWorldTimePublish before, Runnable begins, Witness witness,
+                      StagedWitness observer) throws IOException {
         source.verify();
-        var levelBytes = encode(new CompoundTag(Map.of("Data", data.write(lastPlayed))));
+        var levelDoc=document(source.level);
+        var levelRoot=(CompoundTag)levelDoc.tag();
+        var levelBytes=encode(levelDoc.name(),replace(levelRoot,"Data",
+                data.writePreserving(child(levelRoot,"Data"),lastPlayed)));
         byte[] clockBytes = null;
         if (clocks.dirty()) {
             // Match the native SavedFiles root; immutable Map iteration can vary by JVM.
@@ -205,6 +290,11 @@ final class WorldTimeFiles {
             source.verify();
             before.run();
             source.verify();
+            var stages=new ArrayList<Stage>();
+            stages.add(backup);
+            stages.add(level);
+            if(clock!=null)stages.add(clock);
+            notifyStaged(observer,stages);
             begins.run();
             backup.publish(witness);
             level.publish(witness);
@@ -213,15 +303,33 @@ final class WorldTimeFiles {
     }
 
     static Image writeTicketData(Image source,CompoundTag data,Runnable begins)throws IOException {
+        return writeTicketData(source,data,begins,ignored->{});
+    }
+
+    static Image writeTicketData(Image source,CompoundTag data,Runnable begins,StagedWitness observer)throws IOException {
         source.verify();
         var doc=document(source);
         var root=(CompoundTag)doc.tag();
         try(var stage=Stage.gzip(source.path(),encode(doc.name(),replace(root,"data",data)))){
             var expected=stage.image();
             source.verify();
+            notifyStaged(observer,List.of(stage));
             begins.run();
             stage.publish(ignored->{});
             return expected;
+        }
+    }
+
+    static Image writeFunctionSchedule(Image source,CompoundTag data,StagedWitness observer)throws IOException {
+        source.verify();
+        String name="";
+        CompoundTag root;
+        if(source.bytes()!=null) {
+            var doc=document(source);name=doc.name();root=(CompoundTag)doc.tag();
+        } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
+        try(var stage=Stage.gzip(source.path(),encode(name,replace(root,"data",data)))) {
+            var expected=stage.image();source.verify();notifyStaged(observer,List.of(stage));
+            stage.publish(ignored->{});return expected;
         }
     }
 
@@ -246,7 +354,24 @@ final class WorldTimeFiles {
             return new Image(target,staged.bytes(),staged.digest());
         }
 
+        private static void ensureParent(Path parent)throws IOException {
+            // A newly created realm may not have a saved-data directory yet. Validate
+            // every existing component without following links before creating children.
+            Path absolute=parent.toAbsolutePath().normalize();
+            Path current=absolute.getRoot();
+            for(Path part:absolute) {
+                current=current.resolve(part);
+                try {
+                    if(!Files.readAttributes(current,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
+                        throw new IOException("expected a real save directory: "+current);
+                }catch(NoSuchFileException missing) {
+                    Files.createDirectory(current);
+                }
+            }
+        }
+
         private static Stage stage(Path target, byte[] bytes, boolean gzip) throws IOException {
+            ensureParent(target.getParent());
             var tmp = Files.createTempFile(target.getParent(), ".calcite-time-", ".pending");
             try {
                 if (gzip) try (var output = new GZIPOutputStream(Files.newOutputStream(tmp))) { output.write(bytes); }

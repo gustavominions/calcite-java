@@ -151,7 +151,8 @@ public final class CalciteV1EventRegistration {
     }
 
     static boolean validEvent(long event) {
-        return event >= 0 && (event < CalciteV1Catalog.EVENTS.size() || (event >= PLUGIN_EVENT_BASE && event <= U32_MAX));
+        return event >= 0 && (event <= Integer.MAX_VALUE && CalciteV1EventMapping.byId((int)event).isPresent()
+                || event >= PLUGIN_EVENT_BASE && event <= U32_MAX);
     }
 
     record Subscription(int status, long raw) {}

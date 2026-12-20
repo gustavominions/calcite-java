@@ -1,0 +1,141 @@
+package calcite.world;
+
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileLock;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** An exclusive world lease owns this format-2 journal and its recovery directory. */
+final class StockWorldRescue implements AutoCloseable {
+    private final Path world;
+    private final RescueJournalRotation rotation;
+    private long tick;
+
+    private StockWorldRescue(Path world, RescueJournalRotation rotation) {
+        this.world = world;
+        this.rotation = rotation;
+    }
+
+    /** Replay before the world reads any metadata or opens its stores. */
+    static StockWorldRescue open(Path world, Path directory, String level, long maxBytes, FileLock lease)
+            throws IOException {
+        directory = directory.toAbsolutePath().normalize();
+        if (maxBytes <= 0 || level.isEmpty() || directory.startsWith(world) || world.startsWith(directory))
+            throw new IOException("choose a separate rescue directory, level name and positive size");
+        if (!lease.isValid() || lease.isShared()) throw new IOException("rescue requires an exclusive world lease");
+        for (Path p = directory; p != null; p = p.getParent()) {
+            if (Files.exists(p, NOFOLLOW_LINKS) && !Files.readAttributes(p, BasicFileAttributes.class, NOFOLLOW_LINKS).isDirectory())
+                throw new IOException("rescue path is not a real directory: " + p);
+        }
+        Files.createDirectories(directory);
+        // A rotation may briefly leave the previous and replacement files together.
+        var journals = OfflineWorldRecovery.journals(directory,768 << 20);
+        for (String name : journals.keySet())
+            if (!name.matches("journal-[0-9]+\\.bin"))
+                throw new IOException("this world owner cannot retire a separate rescue writer: " + name);
+        if (!journals.isEmpty()) {
+            StockRescueReplay.applyOwned(world, lease, level, journals, (int) java.time.Instant.now().getEpochSecond());
+            // Oldest first: a crash during retirement cannot resurrect an older snapshot.
+            var names = new ArrayList<>(journals.keySet());
+            names.sort((a,b) -> Long.compareUnsigned(ordinal(a), ordinal(b)));
+            for (String name : names) Files.delete(directory.resolve(name));
+            RescueFilesystem.syncDirectory(directory);
+        }
+        String id = UUID.randomUUID().toString().replace("-", "");
+        Path target = directory;
+        var rotation = RescueJournalRotation.open(target, "journal", maxBytes, () -> {
+            Path path = world.resolve("level.dat");
+            if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile())
+                throw new IOException("expected a regular level.dat");
+            byte[] bytes;
+            try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+                bytes = AnvilCompression.readBounded(input, AnvilCompression.MAX_COMPRESSED_BYTES);
+            }
+            return new RescueJournalFrames.Header(level, MinecraftProtocol.DATA_VERSION, id,
+                    SavedWorldWritePlan.digest(bytes), System.currentTimeMillis());
+        });
+        return new StockWorldRescue(world, rotation);
+    }
+
+    private static long ordinal(String name) {
+        return Long.parseUnsignedLong(name.substring(8, name.length() - 4));
+    }
+
+    synchronized void tick(long tick) { this.tick = tick; }
+
+    synchronized void file(String key, byte[] bytes) throws IOException {
+        append(List.of(new RescueJournalFrames.Record(1, tick, key, bytes)));
+    }
+
+    synchronized void files(List<WorldTimeFiles.Staged> staged) throws IOException {
+        var records=new ArrayList<RescueJournalFrames.Record>();
+        for(var file:staged) {
+            if(!file.target().startsWith(world))throw new IOException("journal target outside world");
+            String key=world.relativize(file.target()).toString().replace('\\','/');
+            if(!key.equals("level.dat") && !((key.startsWith("data/")||key.startsWith("dimensions/"))
+                    &&key.endsWith(".dat")))continue;
+            byte[] bytes;
+            try(var in=Files.newInputStream(file.temporary(),NOFOLLOW_LINKS)) {
+                bytes=AnvilCompression.readBounded(in,AnvilCompression.MAX_COMPRESSED_BYTES);
+            }
+            records.add(new RescueJournalFrames.Record(1,tick,key,bytes));
+        }
+        append(records);
+    }
+
+    synchronized void terrain(String folder, ChunkPos pos, NbtCodec.CompoundTag root, byte[] bytes) throws IOException {
+        long savedTick = root.children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
+        var payload = compressed(AnvilCompression.DEFLATE.compress(bytes));
+        append(List.of(new RescueJournalFrames.Record(1, savedTick, spatial(folder, pos), payload)));
+    }
+
+    synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
+                                List<NbtCodec.CompoundTag> entities) throws IOException {
+        long savedTick = document.tag().children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
+        var records = new ArrayList<RescueJournalFrames.Record>();
+        records.add(new RescueJournalFrames.Record(1, savedTick, spatial(folder+"/region",pos),
+                compressed(AnvilCompression.DEFLATE.compress(bytes))));
+        if (!entities.isEmpty()) {
+            var root=EntityChunkData.writeCurrent(pos,entities);
+            byte[] nbt=NbtCodec.writeNamed(new NbtCodec.Named("",root));
+            records.add(new RescueJournalFrames.Record(1, savedTick, spatial(folder+"/entities",pos),
+                    compressed(AnvilCompression.DEFLATE.compress(nbt))));
+        }
+        append(records);
+    }
+
+    synchronized void entities(String folder, java.util.Map<ChunkPos, byte[]> compressed) throws IOException {
+        var records = new ArrayList<RescueJournalFrames.Record>();
+        for (var row : compressed.entrySet()) {
+            byte[] bytes = row.getValue();
+            records.add(new RescueJournalFrames.Record(1, tick, spatial(folder, row.getKey()),
+                    bytes == null ? new byte[0] : compressed(bytes)));
+        }
+        append(records);
+    }
+
+    private static String spatial(String folder, ChunkPos pos) {
+        return folder + "/c." + pos.x() + "." + pos.z() + ".chunk";
+    }
+
+    private static byte[] compressed(byte[] bytes) {
+        return ByteBuffer.allocate(Math.addExact(bytes.length, 5)).putInt(bytes.length + 1)
+                .put((byte) AnvilCompression.DEFLATE.id()).put(bytes).array();
+    }
+
+    private void append(List<RescueJournalFrames.Record> records) throws IOException {
+        rotation.append(tick, records.stream().map(r -> new RescueJournalRotation.Entry(r, 0, false)).toList());
+    }
+
+    @Override public void close() throws IOException { rotation.close(); }
+}

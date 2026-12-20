@@ -58,7 +58,7 @@ public final class PreparedWorldEdit implements AutoCloseable {
     private PlayDigIngress dig;
     private PlaySavedRealmTransfer.Anchor anchor;
     private SavedChunkFeed.Dimension bounds;
-    private PlayLevelInfoPackets.Border border;
+    private calcite.world.PreparedWorldBorder border;
     private ChunkPos center;
     private IOException failure;
     private boolean closed;
@@ -110,7 +110,8 @@ public final class PreparedWorldEdit implements AutoCloseable {
             throw new IOException("editable local owner requires ordinary Overworld survival");
         center = joined.chunk();
         bounds = world.realms().stream().filter(r -> r.name().equals(OVERWORLD)).findFirst().orElseThrow().bounds();
-        border = saved.border(admission, joined);
+        saved.border(admission, joined); // Verify the border belongs to this admission.
+        border = world.liveBorder(joined.dimension());
         stock = StockPlayerSlots.restore(joined.savedData());
         cohort = saved.editable(admission, joined);
         hand = new StockHeldPlacement(stock, joined.selectedSlot(), cohort.lighting(), (click, destination, box) ->
@@ -330,9 +331,9 @@ public final class PreparedWorldEdit implements AutoCloseable {
     }
 
     private boolean insideBorder(BlockPos at) {
-        double half = border.oldSize() / 2.0, reach = border.absoluteMaxSize();
-        return at.x() >= Math.max(-reach, border.x() - half) && at.x() < Math.min(reach, border.x() + half) &&
-                at.z() >= Math.max(-reach, border.z() - half) && at.z() < Math.min(reach, border.z() + half);
+        var bounds=border.bounds();
+        return at.x() >= bounds.west() && at.x() < bounds.east() &&
+                at.z() >= bounds.north() && at.z() < bounds.south();
     }
 
     private static BlockPos block(calcite.game.BlockPos pos) { return new BlockPos(pos.x(), pos.y(), pos.z()); }

@@ -140,6 +140,13 @@ public final class PluginHost implements AutoCloseable {
         return plugins.values().stream().map(p -> p.descriptor.info(p.enabled)).toList();
     }
 
+    /** Whether an enabled plugin has registered this event. */
+    public synchronized boolean listens(String name) {
+        requireOpen();
+        var registered = listeners.get(name);
+        return registered != null && registered.stream().anyMatch(sub -> sub.owner.enabled);
+    }
+
     /**
      * Requires explicit operator trust by manifest ID before mapping classes or instantiating
      * the provider. An allowlist is meaningful only for an operator-controlled plugins directory.

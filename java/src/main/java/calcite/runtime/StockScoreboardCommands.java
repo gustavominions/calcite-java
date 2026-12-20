@@ -1,0 +1,276 @@
+package calcite.runtime;
+
+import calcite.command.StockPlayerSelectors;
+import calcite.world.CommandSnbtPrefix;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayScoreboardPackets.*;
+import calcite.wire.TranslatableText;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static calcite.runtime.StockCommandFeedback.*;
+
+/** Persistent server scoreboard and its stock command mutations. Owned by the tick thread. */
+public final class StockScoreboardCommands {
+    private static final Set<String> CUSTOM=Set.of("dummy","trigger","deathCount","playerKillCount","totalKillCount",
+            "health","food","air","armor","xp","level");
+    private static final Set<String> READ_ONLY=Set.of("health","food","air","armor","xp","level");
+    private static final List<String> COLORS=List.of("black","dark_blue","dark_green","dark_aqua","dark_red","dark_purple",
+            "gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+    private final Path file;
+    private final Map<String,CompoundTag> objectives=new LinkedHashMap<>();
+    private record ScoreKey(String holder,String objective) {}
+    private final Map<ScoreKey,CompoundTag> scores=new LinkedHashMap<>();
+    private final Map<DisplaySlot,String> slots=new LinkedHashMap<>();
+    private final Map<String,Tag> other=new LinkedHashMap<>();
+
+    public static StockScoreboardCommands open(Path world)throws IOException {
+        return new StockScoreboardCommands(StockCommandFiles.directory(world).resolve("scoreboard.dat"));
+    }
+    private StockScoreboardCommands(Path file)throws IOException {
+        this.file=file;
+        var root=StockCommandFiles.read(file);
+        if(root.children().get("data") instanceof CompoundTag data) {
+            other.putAll(data.children());
+            for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
+                String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
+            }
+            for(Tag tag:list(data.children().get("PlayerScores")))if(tag instanceof CompoundTag score) {
+                var key=new ScoreKey(str(score,"Name",""),str(score,"Objective",""));
+                if(objectives.containsKey(key.objective))scores.put(key,score);
+            }
+            if(data.children().get("DisplaySlots") instanceof CompoundTag displays)
+                for(var e:displays.children().entrySet()) {
+                    var slot=slot(e.getKey());
+                    if(slot!=null&&e.getValue() instanceof StringTag value&&objectives.containsKey(value.value()))
+                        slots.put(slot,value.value());
+                }
+        }
+    }
+    private static List<Tag> list(Tag tag){return tag instanceof ListTag l?l.elements():List.of();}
+    private static String str(CompoundTag tag,String name,String fallback){
+        return tag.children().get(name) instanceof StringTag s?s.value():fallback;
+    }
+    private static int value(CompoundTag tag){return tag!=null&&tag.children().get("Score") instanceof IntTag n?n.value():0;}
+    private static CompoundTag with(CompoundTag tag,String key,Tag value) {
+        var fields=new LinkedHashMap<>(tag.children());
+        if(value==null)fields.remove(key);else fields.put(key,value);
+        return new CompoundTag(fields);
+    }
+    private static String slotName(DisplaySlot slot) {
+        int index=slot.ordinal();
+        return index==0?"list":index==1?"sidebar":index==2?"below_name":"sidebar.team."+COLORS.get(index-3);
+    }
+    private static DisplaySlot slot(String name) {
+        for(var slot:DisplaySlot.values())if(slotName(slot).equals(name))return slot;
+        return null;
+    }
+    private static Tag title(CompoundTag obj,String fallback) {
+        Tag title=obj.children().get("DisplayName");
+        return title instanceof StringTag||title instanceof CompoundTag||title instanceof ListTag?title:new StringTag(fallback);
+    }
+    private static ObjectiveView view(String name,CompoundTag obj) {
+        return new ObjectiveView(title(obj,name),str(obj,"RenderType","").equals("hearts")?Render.HEARTS:Render.INTEGER,
+                Optional.empty());
+    }
+    private Set<String> tracked(){return new LinkedHashSet<>(slots.values());}
+    public synchronized List<byte[]> snapshot()throws IOException {
+        var packets=new ArrayList<byte[]>();
+        var tracked=tracked();
+        for(String name:tracked)if(objectives.containsKey(name))
+            packets.add(new SetObjective(name,new Add(view(name,objectives.get(name)))).encode());
+        for(var e:slots.entrySet())packets.add(new SetDisplayObjective(e.getKey(),Optional.of(e.getValue())).encode());
+        for(var e:scores.entrySet())if(tracked.contains(e.getKey().objective))
+            packets.add(new SetScore(e.getKey().holder,e.getKey().objective,value(e.getValue()),
+                    Optional.ofNullable(e.getValue().children().get("display")),Optional.empty()).encode());
+        return List.copyOf(packets);
+    }
+    private void save()throws IOException {
+        var fields=new LinkedHashMap<>(other);
+        fields.put("Objectives",new ListTag(objectives.isEmpty()?0:10,new ArrayList<>(objectives.values())));
+        fields.put("PlayerScores",new ListTag(scores.isEmpty()?0:10,new ArrayList<>(scores.values())));
+        var displays=new LinkedHashMap<String,Tag>();
+        slots.forEach((slot,name)->displays.put(slotName(slot),new StringTag(name)));
+        fields.put("DisplaySlots",new CompoundTag(displays));
+        StockCommandFiles.write(file,StockCommandFiles.root(new CompoundTag(fields)));
+    }
+    private void publish(Set<String> previous,PreparedCohortService.CommandAccess access)throws IOException {
+        save();
+        var packets=new ArrayList<byte[]>();
+        for(String name:previous)packets.add(new SetObjective(name,Remove.INSTANCE).encode());
+        packets.addAll(snapshot());
+        if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+    }
+    private static Tag component(String input) {
+        var parsed=CommandSnbtPrefix.read(input,0);
+        if(parsed.isEmpty()||parsed.orElseThrow().translation()!=null||parsed.orElseThrow().end()!=input.length())
+            throw new IllegalArgumentException("invalid component");
+        return parsed.orElseThrow().value();
+    }
+    private static boolean criterion(String s) {
+        if(CUSTOM.contains(s))return true;
+        for(String color:COLORS)if(s.equals("teamkill."+color)||s.equals("killedByTeam."+color))return true;
+        try{return StatisticRegistry.VANILLA_26_4_1.criterion(s).isPresent();}
+        catch(IllegalArgumentException bad){return false;}
+    }
+    private static List<String> holders(String arg,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players,Set<ScoreKey> existing) {
+        if(arg.equals("*"))return existing.stream().map(ScoreKey::holder).distinct().toList();
+        if(arg.startsWith("@"))return StockPlayerSelectors.select(arg,source,players).stream().map(PreparedCohortService.Player::name).toList();
+        return List.of(arg);
+    }
+    public synchronized Optional<List<byte[]>> execute(String command,int permission,boolean feedback,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
+        if(permission<2||permission>4||!command.startsWith("scoreboard "))return Optional.empty();
+        if(!StockCommandInput.valid(command,permission))return Optional.empty();
+        var in=new StockCommandInput(command);in.take();
+        String group=in.take(),verb=in.take();
+        var previous=tracked();
+        try {
+            if(group.equals("objectives")) {
+                if(verb.equals("list"))return objectives.isEmpty()?reply(feedback,false,"commands.scoreboard.objectives.list.empty"):
+                        reply(feedback,false,"commands.scoreboard.objectives.list.success",number(objectives.size()),text(String.join(", ",objectives.keySet())));
+                if(verb.equals("setdisplay")) {
+                    String slotName=in.take();var display=slot(slotName);
+                    if(display==null)return Optional.empty();
+                    String name=in.more()?in.take():null;
+                    if(name!=null&&!objectives.containsKey(name))return reply(true,true,"arguments.objective.notFound",text(name));
+                    if(java.util.Objects.equals(slots.get(display),name))return reply(true,true,name==null?
+                            "commands.scoreboard.objectives.display.alreadyEmpty":"commands.scoreboard.objectives.display.alreadySet");
+                    if(name==null)slots.remove(display);else slots.put(display,name);
+                    publish(previous,access);
+                    return name==null?reply(feedback,false,"commands.scoreboard.objectives.display.cleared",text(slotName)):
+                            reply(feedback,false,"commands.scoreboard.objectives.display.set",text(slotName),
+                                    new TranslatableText.Text(title(objectives.get(name),name)));
+                }
+                String name=in.take();
+                if(verb.equals("add")) {
+                    String criteria=in.take();
+                    if(!criterion(criteria))return reply(true,true,"argument.criteria.invalid",text(criteria));
+                    if(objectives.containsKey(name))return reply(true,true,"commands.scoreboard.objectives.add.duplicate");
+                    Tag title=in.more()?component(in.take()):new StringTag(name);
+                    objectives.put(name,new CompoundTag(Map.of("Name",new StringTag(name),"CriteriaName",new StringTag(criteria),"DisplayName",title)));
+                    publish(previous,access);
+                    return reply(feedback,false,"commands.scoreboard.objectives.add.success",new TranslatableText.Text(title));
+                }
+                var obj=objectives.get(name);
+                if(obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
+                if(verb.equals("remove")) {
+                    objectives.remove(name);scores.keySet().removeIf(k->k.objective.equals(name));slots.values().removeIf(name::equals);
+                    publish(previous,access);
+                    return reply(feedback,false,"commands.scoreboard.objectives.remove.success",new TranslatableText.Text(title(obj,name)));
+                }
+                if(verb.equals("modify")) {
+                    String field=in.take();String arg=in.take();
+                    if(field.equals("displayname"))obj=with(obj,"DisplayName",component(arg));
+                    else if(field.equals("rendertype")&&(arg.equals("hearts")||arg.equals("integer")))
+                        obj=with(obj,"RenderType",new StringTag(arg));
+                    else if(field.equals("displayautoupdate"))obj=with(obj,"display_auto_update",new ByteTag((byte)(arg.equals("true")?1:0)));
+                    else return Optional.empty();
+                    objectives.put(name,obj);publish(previous,access);
+                    if(field.equals("displayname"))return reply(feedback,false,"commands.scoreboard.objectives.modify.displayname",text(name),new TranslatableText.Text(title(obj,name)));
+                    if(field.equals("rendertype"))return reply(feedback,false,"commands.scoreboard.objectives.modify.rendertype",new TranslatableText.Text(title(obj,name)));
+                    return reply(feedback,false,"commands.scoreboard.objectives.modify.displayAutoUpdate."+(arg.equals("true")?"enable":"disable"),text(name),new TranslatableText.Text(title(obj,name)));
+                }
+                return Optional.empty();
+            }
+            if(!group.equals("players"))return Optional.empty();
+            if(verb.equals("list")&&!in.more()) {
+                var names=scores.keySet().stream().map(ScoreKey::holder).distinct().toList();
+                return names.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.empty"):
+                        reply(feedback,false,"commands.scoreboard.players.list.success",number(names.size()),text(String.join(", ",names)));
+            }
+            String target=in.take();
+            var who=holders(target,source,players,scores.keySet());
+            if(who.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+            if(verb.equals("list")) {
+                String h=who.getFirst();
+                var entries=scores.entrySet().stream().filter(e->e.getKey().holder.equals(h)).toList();
+                return entries.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.entity.empty",text(h)):
+                        reply(feedback,false,"commands.scoreboard.players.list.entity.success",text(h),number(entries.size()));
+            }
+            String name=in.more()?in.take():null;
+            var obj=name==null?null:objectives.get(name);
+            if(name!=null&&obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
+            if(verb.equals("reset")) {
+                int count=0;
+                for(String h:who) {
+                    var keys=scores.keySet().stream().filter(k->k.holder.equals(h)&&(name==null||k.objective.equals(name))).toList();
+                    for(var k:keys){scores.remove(k);count++;}
+                }
+                publish(previous,access);
+                if(name==null)return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.all.single",text(who.getFirst())):
+                        reply(feedback,false,"commands.scoreboard.players.reset.all.multiple",number(who.size()));
+                return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.specific.single",new TranslatableText.Text(title(obj,name)),text(who.getFirst())):
+                        reply(feedback,false,"commands.scoreboard.players.reset.specific.multiple",new TranslatableText.Text(title(obj,name)),number(who.size()));
+            }
+            if(name==null)return Optional.empty();
+            Tag shown=title(obj,name);
+            if(verb.equals("get")) {
+                String h=who.getFirst();var score=scores.get(new ScoreKey(h,name));
+                if(score==null)return reply(true,true,"commands.scoreboard.players.get.null",text(name),text(h));
+                return reply(feedback,false,"commands.scoreboard.players.get.success",text(h),number(value(score)),new TranslatableText.Text(shown));
+            }
+            if(verb.equals("enable")) {
+                if(!str(obj,"CriteriaName","dummy").equals("trigger"))return reply(true,true,"commands.scoreboard.players.enable.invalid");
+                int changed=0;
+                for(String h:who) {
+                    var key=new ScoreKey(h,name);var score=scores.get(key);
+                    if(score!=null&&score.children().get("Locked") instanceof ByteTag b&&b.value()==0)continue;
+                    if(score==null)score=new CompoundTag(Map.of("Name",new StringTag(h),"Objective",new StringTag(name),"Score",new IntTag(0)));
+                    scores.put(key,with(score,"Locked",new ByteTag((byte)0)));changed++;
+                }
+                if(changed==0)return reply(true,true,"commands.scoreboard.players.enable.failed");
+                publish(previous,access);
+                return changed==1?reply(feedback,false,"commands.scoreboard.players.enable.success.single",new TranslatableText.Text(shown),text(who.getFirst())):
+                        reply(feedback,false,"commands.scoreboard.players.enable.success.multiple",new TranslatableText.Text(shown),number(changed));
+            }
+            if(verb.equals("operation")) {
+                String op=in.take(),from=in.take(),fromName=in.take();
+                var fromObj=objectives.get(fromName);
+                if(fromObj==null)return reply(true,true,"arguments.objective.notFound",text(fromName));
+                var sources=holders(from,source,players,scores.keySet());
+                if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                if(READ_ONLY.contains(str(obj,"CriteriaName","dummy"))||op.equals("><")&&READ_ONLY.contains(str(fromObj,"CriteriaName","dummy")))
+                    return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
+                if(!List.of("=","+=","-=","*=","/=","%=","<",">","><").contains(op))return Optional.empty();
+                int total=0;
+                for(String h:who)for(String s:sources) {
+                    var targetKey=new ScoreKey(h,name);var sourceKey=new ScoreKey(s,fromName);
+                    var targetScore=scores.getOrDefault(targetKey,new CompoundTag(Map.of("Name",new StringTag(h),"Objective",new StringTag(name))));
+                    var sourceScore=scores.getOrDefault(sourceKey,new CompoundTag(Map.of("Name",new StringTag(s),"Objective",new StringTag(fromName))));
+                    int a=value(targetScore),b=value(sourceScore);
+                    if((op.equals("/=")||op.equals("%="))&&b==0)return reply(true,true,"arguments.operation.div0");
+                    int after=switch(op){case "=" , "><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
+                        case "/=" -> Math.floorDiv(a,b);case "%=" -> Math.floorMod(a,b);case "<" -> Math.min(a,b);default -> Math.max(a,b);};
+                    if(op.equals("><"))scores.put(sourceKey,with(sourceScore,"Score",new IntTag(a)));
+                    scores.put(targetKey,with(targetScore,"Score",new IntTag(after)));total+=after;
+                }
+                publish(previous,access);
+                return who.size()==1?reply(feedback,false,"commands.scoreboard.players.operation.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(total)):
+                        reply(feedback,false,"commands.scoreboard.players.operation.success.multiple",new TranslatableText.Text(shown),number(who.size()));
+            }
+            if(!List.of("set","add","remove").contains(verb)||!in.more())return Optional.empty();
+            if(READ_ONLY.contains(str(obj,"CriteriaName","dummy")))return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
+            int amount=Integer.parseInt(in.take()),total=0;
+            for(String h:who) {
+                var key=new ScoreKey(h,name);var score=scores.get(key);
+                if(score==null)score=new CompoundTag(Map.of("Name",new StringTag(h),"Objective",new StringTag(name)));
+                int after=verb.equals("set")?amount:verb.equals("add")?value(score)+amount:value(score)-amount;
+                total+=after;scores.put(key,with(score,"Score",new IntTag(after)));
+            }
+            publish(previous,access);
+            if(verb.equals("set"))return who.size()==1?reply(feedback,false,"commands.scoreboard.players.set.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(amount)):
+                    reply(feedback,false,"commands.scoreboard.players.set.success.multiple",new TranslatableText.Text(shown),number(who.size()),number(amount));
+            return who.size()==1?reply(feedback,false,"commands.scoreboard.players."+verb+".success.single",number(amount),new TranslatableText.Text(shown),text(who.getFirst()),number(total)):
+                    reply(feedback,false,"commands.scoreboard.players."+verb+".success.multiple",number(amount),new TranslatableText.Text(shown),number(who.size()));
+        } catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption invalid){return Optional.empty();}
+    }
+}

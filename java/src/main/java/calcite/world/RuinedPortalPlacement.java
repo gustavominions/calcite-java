@@ -87,6 +87,23 @@ final class RuinedPortalPlacement {
             liquids.refill();
             joins.finish();
             if(!template.entityAnchors().isEmpty())throw new UnsupportedOperationException("ruined portal template entities");
+            // TemplateStructurePiece resolves jigsaw blocks after placing the template.
+            for(var block:template.palettes().get(palette)) {
+                if(!FeatureFacts.block(block.state()).equals("minecraft:jigsaw")||block.data()==null)continue;
+                int bx=mirror==2?-block.x():block.x(),bz=mirror==1?-block.z():block.z();
+                int[] at=StructureStarts.transform(bx,bz,turn,template.sizeX()/2,template.sizeZ()/2);
+                var pos=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
+                if(!region.canWrite(pos))continue;
+                String value=block.data().children().get("final_state") instanceof StringTag s?s.value():"minecraft:air";
+                int replacement=air;
+                try {
+                    var parsed=BlockStateSyntax.parse(VanillaWorldRegistries.v26_4_1(),value,false);
+                    if(parsed.cursor()==value.length())replacement=parsed.state();
+                } catch(IllegalArgumentException ignored) {
+                    // An invalid final state is replaced by air.
+                }
+                region.set(pos,replacement,3);
+            }
         }
         spread(box,placement,cold,overgrown,random);
         for(int bx=box.minX()+1;bx<box.maxX();bx++)for(int bz=box.minZ()+1;bz<box.maxZ();bz++) {

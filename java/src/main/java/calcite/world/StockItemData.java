@@ -32,6 +32,7 @@ import calcite.wire.StockItemEquipmentData;
 import calcite.wire.StockItemCombatData;
 import calcite.wire.StockItemWorldData;
 import calcite.wire.StockItemBlockFilter;
+import calcite.wire.StockItemLock;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -179,7 +180,8 @@ public final class StockItemData {
             boolean livePot = tree.savedCosmetics && type == Component.POT_DECORATIONS;
             boolean liveStew = tree.savedCosmetics && type == Component.SUSPICIOUS_STEW_EFFECTS;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || tree.savedCosmetics && type.savedCosmetic()))
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || tree.savedCosmetics
+                            && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             if (liveStew && (remove || count != 1 || !itemName.equals("minecraft:suspicious_stew")))
@@ -258,6 +260,11 @@ public final class StockItemData {
                     }
                 }
                 typed = new ItemLore(lines);
+            } else if (type == Component.LOCK) {
+                var fields = record(value);
+                var lock = fields == null ? null : StockItemLock.fromFields(fields);
+                if (lock == null) return Read.unsupported("lock predicate outside the detached literal subset");
+                typed = lock;
             } else if (type == Component.PROFILE) {
                 var profile = parseDisplayProfile(value, nbt);
                 if (profile != null) typed = profile;
@@ -601,7 +608,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type.worldData() || type.blockFilter() || type == Component.CUSTOM_MODEL_DATA
+        return type == Component.LOCK || type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type.worldData() || type.blockFilter() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -1926,6 +1933,7 @@ public final class StockItemData {
             case StockItemWorldData.Hive hive -> hive.saved();
             case StockItemWorldData.Fuel fuel -> fuel.saved();
             case StockItemBlockFilter filter -> filter.saved();
+            case StockItemLock lock -> lock.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -2194,6 +2202,7 @@ public final class StockItemData {
             case StockItemWorldData.Hive hive -> { return hashMetadata(hive.saved()); }
             case StockItemWorldData.Fuel fuel -> { return hashMetadata(fuel.saved()); }
             case StockItemBlockFilter filter -> { return hashMetadata(filter.saved()); }
+            case StockItemLock lock -> { return hashMetadata(lock.saved()); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));

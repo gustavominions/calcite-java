@@ -1,0 +1,136 @@
+package calcite.runtime;
+
+import calcite.data.JsonReader;
+import calcite.data.JsonReader.NumberToken;
+import calcite.wire.ConfigurationPackets;
+import calcite.wire.PinnedVanillaRegistrySnapshot;
+import calcite.world.StockItemData;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipInputStream;
+import calcite.wire.ScalarItemStacks.Stack;
+
+/** Verified stock advancement definitions and supported inventory predicates. */
+public final class StockAdvancementCatalog {
+    private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
+    private static final String SERVER="META-INF/versions/26.4.1/server-26.4.1.jar";
+    record Criterion(String name,String trigger,Map<?,?> conditions) {}
+    record Definition(String id,List<Criterion> criteria,List<List<String>> requirements,int experience,List<String> recipes) {
+        boolean done(Set<String> obtained) {
+            return !requirements.isEmpty()&&requirements.stream().allMatch(g->g.stream().anyMatch(obtained::contains));
+        }
+    }
+    private final Map<String,Definition> definitions;
+    private final Map<String,Set<String>> itemTags;
+    private final List<Definition> inventory;
+    private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {
+        definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);
+        inventory=defs.values().stream().filter(d->d.criteria.stream()
+                .anyMatch(c->c.trigger.equals("minecraft:inventory_changed"))).toList();
+    }
+    public static StockAdvancementCatalog load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
+        if(!registry.verifiedExport())throw new IOException("advancements require the verified stock registry");
+        try {
+            var digest=MessageDigest.getInstance("SHA-256");
+            try(var in=new DigestInputStream(Files.newInputStream(bundle),digest)){
+                in.transferTo(java.io.OutputStream.nullOutputStream());
+            }
+            if(!SHA.equals(HexFormat.of().formatHex(digest.digest())))throw new IOException("unverified advancement bundle");
+        }catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+        byte[] server;
+        try(var zip=new java.util.zip.ZipFile(bundle.toFile())){
+            var entry=zip.getEntry(SERVER);
+            if(entry==null)throw new IOException("missing stock server");
+            try(var in=zip.getInputStream(entry)){server=in.readNBytes((32<<20)+1);}
+            if(server.length>32<<20)throw new IOException("stock server exceeds limit");
+        }
+        var defs=new java.util.LinkedHashMap<String,Definition>();
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
+            for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
+                String path=e.getName(),prefix="data/minecraft/advancement/";
+                if(!path.startsWith(prefix)||!path.endsWith(".json"))continue;
+                String id="minecraft:"+path.substring(prefix.length(),path.length()-5);
+                byte[] bytes=zip.readNBytes((1<<20)+1);
+                if(bytes.length>1<<20)throw new IOException("advancement exceeds limit");
+                Object parsed=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
+                if(!(parsed instanceof Map<?,?> root)||!(root.get("criteria") instanceof Map<?,?> criteria))
+                    throw new IOException("invalid stock advancement "+id);
+                var cs=new ArrayList<Criterion>();
+                criteria.forEach((name,raw)->{
+                    if(raw instanceof Map<?,?> c && c.get("trigger") instanceof String trigger)
+                        cs.add(new Criterion((String)name,trigger,c.get("conditions") instanceof Map<?,?> m?m:Map.of()));
+                });
+                var requirements=new ArrayList<List<String>>();
+                if(root.get("requirements") instanceof List<?> groups){
+                    for(Object group:groups)if(group instanceof List<?> names)
+                        requirements.add(names.stream().map(String.class::cast).toList());
+                }else for(var c:cs)requirements.add(List.of(c.name));
+                Map<?,?> reward=root.get("rewards") instanceof Map<?,?> r?r:Map.of();
+                int xp=integer(reward.get("experience"),0);
+                var recipes=new ArrayList<String>();
+                if(reward.get("recipes") instanceof List<?> list)for(Object r:list)recipes.add((String)r);
+                defs.put(id,new Definition(id,List.copyOf(cs),List.copyOf(requirements),xp,List.copyOf(recipes)));
+            }
+        }
+        if(defs.size()!=1919)throw new IOException("unexpected stock advancement count");
+        var tags=new HashMap<String,Set<String>>();
+        for(var group:ConfigurationPackets.readTags(registry.tagPacket()))if(group.registry().equals("minecraft:item"))
+            for(var tag:group.tags()){
+                var names=new HashSet<String>();
+                for(int id:tag.ids())names.add(StockItemData.name(id));
+                tags.put("#"+tag.name(),Set.copyOf(names));
+            }
+        return new StockAdvancementCatalog(defs,tags);
+    }
+    Definition definition(String id){return definitions.get(id);}
+    List<Definition> inventory(){return inventory;}
+    private static int integer(Object value,int fallback){
+        if(value instanceof NumberToken n)try{return Integer.parseInt(n.text());}catch(NumberFormatException ignored){}
+        return fallback;
+    }
+    private static boolean range(Object value,int actual){
+        if(value==null)return true;
+        if(value instanceof NumberToken)return actual==integer(value,Integer.MIN_VALUE);
+        if(!(value instanceof Map<?,?> r)||!Set.of("min","max").containsAll(r.keySet()))return false;
+        return actual>=integer(r.get("min"),Integer.MIN_VALUE)&&actual<=integer(r.get("max"),Integer.MAX_VALUE);
+    }
+    private boolean item(Object predicate,Stack stack){
+        if(stack==null||!(predicate instanceof Map<?,?> p)||!Set.of("items","count").containsAll(p.keySet()))return false;
+        if(!range(p.get("count"),stack.count()))return false;
+        Object names=p.get("items");
+        if(names==null)return true;
+        String name=StockItemData.name(stack.item());
+        if(names instanceof String s)return s.startsWith("#")?itemTags.getOrDefault(s,Set.of()).contains(name):s.equals(name);
+        if(names instanceof List<?> list)return list.contains(name);
+        return false;
+    }
+    boolean inventoryMatches(Criterion c,List<Stack> stacks){
+        var cond=c.conditions;
+        if(!Set.of("items","slots").containsAll(cond.keySet()))return false;
+        if(cond.get("slots") instanceof Map<?,?> slots){
+            if(!Set.of("occupied","empty","full").containsAll(slots.keySet()))return false;
+            int occupied=0,full=0;
+            for(var s:stacks)if(s!=null){occupied++;if(s.count()==calcite.wire.ScalarItemStacks.builtin().item(s.item()).maximumStack())full++;}
+            if(!range(slots.get("occupied"),occupied)||!range(slots.get("empty"),stacks.size()-occupied)
+                    ||!range(slots.get("full"),full))return false;
+        }else if(cond.containsKey("slots"))return false;
+        if(cond.get("items") instanceof List<?> predicates){
+            // Vanilla requires each predicate to match some stack in the inventory.
+            for(Object p:predicates)if(stacks.stream().noneMatch(s->item(p,s)))return false;
+        }else if(cond.containsKey("items"))return false;
+        return true;
+    }
+}

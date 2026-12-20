@@ -1,6 +1,8 @@
 package calcite.world;
 
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +23,14 @@ public final class CarverTerrain {
     private final List<CarvingGeometry.Carver> fixed;
     private final Map<String,CarvingGeometry.Carver> references=new HashMap<>();
     private final Map<String,List<CarvingGeometry.Carver>> biomeLists=new HashMap<>();
+    private record MaskKey(int x,int z,NoiseTerrain.Level level,boolean upgrading) {}
+    // A worker can revisit a column for decoration or a repeated terrain request.
+    // Masks are immutable once generated and independent of structure density.
+    private final Map<MaskKey,CarvingGeometry.Mask> masks=new LinkedHashMap<>(64,0.75f,true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<MaskKey,CarvingGeometry.Mask> eldest) {
+            return size()>256;
+        }
+    };
 
     public CarverTerrain(SurfaceAssets surfaces,CarverAssets assets,String settings,long seed,ClimateBiomeSource source,
                          Object rule,Object custom) {
@@ -45,11 +55,46 @@ public final class CarverTerrain {
     NoiseTerrain.Chunk decorationChunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment,
                                        SurfaceTerrain.QuartLookup quartLookup) {
         return surface.chunk(cx,cz,level,level,()->new SurfaceTerrain.CarvePlan(
-                CarvingGeometry.generate(seed,cx,cz,level,bounds,false,this::carvers),assets.uncarvable()),adjustment,quartLookup);
+                mask(cx,cz,level,false),assets.uncarvable()),adjustment,quartLookup);
     }
 
     public NoiseTerrain.Chunk retrogen(int cx,int cz,NoiseTerrain.Level level,ChunkRetrogen saved) {
-        return saved.apply(level,chunk(cx,cz,BELOW_ZERO,level,true));
+        return retrogen(cx,cz,level,saved,null);
+    }
+
+    /** Regenerate the below-zero range using the target chunk's old-neighborhood carving filter. */
+    public NoiseTerrain.Chunk retrogen(int cx,int cz,NoiseTerrain.Level level,ChunkRetrogen saved,
+                                       LegacyCarvingFilter filter) {
+        if(filter!=null) filter.requireTarget(cx,cz);
+        return saved.apply(level,chunk(cx,cz,BELOW_ZERO,level,true,null,filter));
+    }
+
+    /**
+     * Regenerate a saved below-zero chunk using the old areas available in its neighborhood.
+     * The target's own blending_data is included automatically when present.
+     */
+    public NoiseTerrain.Chunk retrogen(ChunkNbtDocument document,NoiseTerrain.Level level,
+                                      Collection<ChunkNbtDocument> neighbors) {
+        var pos=document.position();
+        var documents=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+        for(var neighbor:neighbors) documents.put(neighbor.position(),neighbor);
+        documents.put(pos,document);
+        var old=documents.values();
+        var filter=LegacyCarvingFilter.fromDocuments(pos,old);
+        var generated=chunk(pos.x(),pos.z(),BELOW_ZERO,level,true,null,filter);
+        return ChunkRetrogen.read(document,level).apply(level,generated);
+    }
+
+    /** Generate a new column with the carving filter derived from adjacent old chunks. */
+    public NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,LegacyCarvingFilter filter) {
+        if(filter!=null) filter.requireTarget(cx,cz);
+        return chunk(cx,cz,level,level,false,null,filter);
+    }
+
+    NoiseTerrain.Chunk filteredChunk(int cx,int cz,NoiseTerrain.Level level,
+                                     NoiseTerrain.DensityAdjustment adjustment,LegacyCarvingFilter filter) {
+        if(filter!=null) filter.requireTarget(cx,cz);
+        return chunk(cx,cz,level,level,false,adjustment,filter);
     }
 
     private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,boolean upgrading) {
@@ -58,8 +103,19 @@ public final class CarverTerrain {
 
     private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,boolean upgrading,
                                      NoiseTerrain.DensityAdjustment adjustment) {
+        return chunk(cx,cz,level,biomeLevel,upgrading,adjustment,null);
+    }
+
+    private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,boolean upgrading,
+                                     NoiseTerrain.DensityAdjustment adjustment,LegacyCarvingFilter filter) {
         return surface.chunk(cx,cz,level,biomeLevel,()->new SurfaceTerrain.CarvePlan(
-                CarvingGeometry.generate(seed,cx,cz,level,bounds,upgrading,this::carvers),assets.uncarvable()),adjustment);
+                mask(cx,cz,level,upgrading).filtered(filter),assets.uncarvable()),adjustment);
+    }
+
+    private CarvingGeometry.Mask mask(int x,int z,NoiseTerrain.Level level,boolean upgrading) {
+        var key=new MaskKey(x,z,level,upgrading);
+        return masks.computeIfAbsent(key,k->CarvingGeometry.generate(seed,k.x(),k.z(),k.level(),bounds,
+                k.upgrading(),this::carvers));
     }
 
     private List<CarvingGeometry.Carver> carvers(int x,int z) {

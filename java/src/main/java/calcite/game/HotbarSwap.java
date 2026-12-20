@@ -4,7 +4,7 @@ import calcite.game.InventoryMenu.ActionOutcome;
 import calcite.game.InventoryMenu.World;
 
 /** The ordinary inventory-slot branch of the pinned Menu.click_marked SWAP action. */
-final class HotbarSwap {
+public final class HotbarSwap {
     private HotbarSwap() {}
 
     static <S> ActionOutcome execute(World<S> world, int targetSlot, int button) {
@@ -13,6 +13,11 @@ final class HotbarSwap {
         }
         if (targetSlot < 0) return ActionOutcome.THREW;
         int from = button == 40 ? 45 : 36 + button;
+        return executeFrom(world, targetSlot, from);
+    }
+
+    /** Execute with an explicitly mapped hotbar or offhand slot in another menu. */
+    public static <S> ActionOutcome executeFrom(World<S> world, int targetSlot, int from) {
         if (!world.ordinarySwapSlot(from) || !world.ordinarySwapSlot(targetSlot)) {
             return ActionOutcome.UNSUPPORTED;
         }
@@ -34,9 +39,7 @@ final class HotbarSwap {
         int count = world.count(source);
         if (count > cap) {
             if (target != null) {
-                // Exact non-mutating depth veto; actual occupied overflow requires owner inventory
-                // reinsertion and rejected-remainder throwing, kept in the special-action hook.
-                return world.fitsItemEntity(target) ? ActionOutcome.UNSUPPORTED : ActionOutcome.DONE;
+                return world.swapOverflow(targetSlot, from, source, target, cap);
             }
             world.putSwapSource(from, sized(world, source, count - cap));
             world.setSlot(targetSlot, sized(world, source, cap));

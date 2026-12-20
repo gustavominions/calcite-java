@@ -89,6 +89,7 @@ public final class SkyLightLayerStore {
     // without emitting the adjacent-block callback footprint of individual voxel writes.
     NibbleLayer borrowedUpdatingLayerForWrite(Section section) { return layers.borrowedUpdatingLayerForWrite(section); }
     void fillStoredLayer(Section section, int level) { layers.fillStoredLayer(section, level); }
+    void fillEmptyLayer(Section section, int level) { layers.fillEmptyLayer(section, level); }
     int storedLevel(BlockPos pos) { return layers.storedLevel(pos); }
 
     public int updatingLevel(BlockPos input) {

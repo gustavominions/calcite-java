@@ -10,6 +10,10 @@ import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.wire.PlayLevelInfoPackets;
+import calcite.wire.PlayBorderPackets;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Objects;
 
@@ -25,8 +29,10 @@ public final class PreparedWorldBorder {
         }
     }
 
-    private final double x, z, damagePerBlock, safeZone;
-    private final int warningBlocks, warningTime, absoluteMaxSize;
+    private double x, z, damagePerBlock, safeZone;
+    private int warningBlocks, warningTime;
+    private final int absoluteMaxSize;
+    private final List<PlayBorderPackets.Update> updates = new ArrayList<>();
     private double size, previous, from, to, duration;
     private long progress;
     private boolean moving, dirty = true;
@@ -40,7 +46,7 @@ public final class PreparedWorldBorder {
         if (settings.lerpTime() > 0) lerp(size, settings.target(), settings.lerpTime());
     }
 
-    public void lerp(double from, double to, long ticks) {
+    public synchronized void lerp(double from, double to, long ticks) {
         dirty = true;
         if (from == to) {
             moving = false;
@@ -54,12 +60,64 @@ public final class PreparedWorldBorder {
         previous = size;
     }
 
+    /** Apply a size change and queue the client update for this dimension. */
+    public synchronized boolean setSize(double diameter, long ticks) {
+        if (!Double.isFinite(diameter) || diameter < 1 || diameter > MAX_SIZE || ticks < 0)
+            throw new IllegalArgumentException("invalid border size or duration");
+        if (size == diameter) return false;
+        double current = size;
+        if (ticks > 0) {
+            lerp(current, diameter, ticks);
+            updates.add(new PlayBorderPackets.LerpSize(current, diameter, ticks));
+        } else {
+            moving = false;
+            size = diameter;
+            dirty = true;
+            updates.add(new PlayBorderPackets.Size(diameter));
+        }
+        return true;
+    }
+
+    public synchronized boolean setCenter(double x, double z) {
+        if (!Double.isFinite(x) || !Double.isFinite(z) || Math.abs(x) > MAX_CENTER || Math.abs(z) > MAX_CENTER)
+            throw new IllegalArgumentException("invalid border center");
+        if (this.x == x && this.z == z) return false;
+        this.x = x; this.z = z; dirty = true;
+        updates.add(new PlayBorderPackets.Center(x, z));
+        return true;
+    }
+
+    public synchronized boolean setWarning(boolean time, int value) {
+        if (value < 0) throw new IllegalArgumentException("invalid border warning");
+        if ((time ? warningTime : warningBlocks) == value) return false;
+        if (time) { warningTime = value; updates.add(new PlayBorderPackets.WarningDelay(value)); }
+        else { warningBlocks = value; updates.add(new PlayBorderPackets.WarningDistance(value)); }
+        dirty = true;
+        return true;
+    }
+
+    public synchronized boolean setDamage(boolean buffer, double value) {
+        if (!Double.isFinite(value) || value < 0) throw new IllegalArgumentException("invalid border damage");
+        if ((buffer ? safeZone : damagePerBlock) == value) return false;
+        if (buffer) safeZone = value; else damagePerBlock = value;
+        dirty = true;
+        return true;
+    }
+
+    /** Drain only after an owner has accepted a change. Encoding precedes removal. */
+    public synchronized List<byte[]> drainUpdates() throws IOException {
+        var packets = new ArrayList<byte[]>(updates.size());
+        for (var update : updates) packets.add(update.encode());
+        updates.clear();
+        return List.copyOf(packets);
+    }
+
     private double calculate() {
         double done = (duration - (double) progress) / duration;
         return done < 1.0 ? from + done * (to - from) : to;
     }
 
-    public void tick() {
+    public synchronized void tick() {
         if (!moving) return;
         progress--;
         previous = size;
@@ -71,10 +129,10 @@ public final class PreparedWorldBorder {
         }
     }
 
-    public boolean dirty() { return dirty; }
-    public double size() { return size; }
-    public long lerpTime() { return moving ? progress : 0; }
-    public double target() { return moving ? to : size; }
+    public synchronized boolean dirty() { return dirty; }
+    public synchronized double size() { return size; }
+    public synchronized long lerpTime() { return moving ? progress : 0; }
+    public synchronized double target() { return moving ? to : size; }
 
     private double edge(double center, boolean greater) {
         double extent = moving ? previous + 0.0 * (size - previous) : size;
@@ -83,25 +141,36 @@ public final class PreparedWorldBorder {
     }
 
     /** Tick-start collision bounds, clipped to the absolute reach. */
-    public BlockRaycast.Border bounds() {
+    public synchronized BlockRaycast.Border bounds() {
         return new BlockRaycast.Border(edge(x, false), edge(z, false), edge(x, true), edge(z, true));
     }
 
-    public double distance(double px, double pz) {
+    public synchronized double distance(double px, double pz) {
         var b = bounds();
         return Math.min(Math.min(px - b.west(), b.east() - px), Math.min(pz - b.north(), b.south() - pz));
     }
 
-    public Settings settings() {
+    /** Outside-border damage for a player's current box, using the safe zone around the edge. */
+    public synchronized float damage(calcite.game.Aabb box, double px, double pz) {
+        var b = bounds();
+        double epsilon = (double) 1.0e-5F;
+        boolean within = box.minX() >= b.west() && box.minZ() >= b.north()
+                && box.maxX() - epsilon < b.east() && box.maxZ() - epsilon < b.south();
+        double past = distance(px, pz) + safeZone;
+        if (within || past >= 0 || damagePerBlock <= 0) return 0;
+        return Math.max(1, (int) Math.floor(-past * damagePerBlock));
+    }
+
+    public synchronized Settings settings() {
         return new Settings(x, z, damagePerBlock, safeZone, warningBlocks, warningTime, size, lerpTime(), target());
     }
 
-    public PlayLevelInfoPackets.Border packet() {
+    public synchronized PlayLevelInfoPackets.Border packet() {
         return new PlayLevelInfoPackets.Border(x, z, size, target(), lerpTime(), absoluteMaxSize, warningBlocks, warningTime);
     }
 
     /** The data compound within world_border.dat. */
-    public CompoundTag pack() {
+    public synchronized CompoundTag pack() {
         var fields = new LinkedHashMap<String, Tag>();
         fields.put("center_x", new DoubleTag(x)); fields.put("center_z", new DoubleTag(z));
         fields.put("damage_per_block", new DoubleTag(damagePerBlock)); fields.put("safe_zone", new DoubleTag(safeZone));
@@ -109,5 +178,9 @@ public final class PreparedWorldBorder {
         fields.put("size", new DoubleTag(size)); fields.put("lerp_time", new LongTag(lerpTime()));
         fields.put("lerp_target", new DoubleTag(target()));
         return new CompoundTag(fields);
+    }
+
+    public static CompoundTag pack(Settings settings) {
+        return new PreparedWorldBorder(settings, (int) MAX_CENTER).pack();
     }
 }

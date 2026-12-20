@@ -87,6 +87,13 @@ public final class FreshWorldTerrain {
         return terrain.decorationChunk(position.x(),position.z(),level,density,quartLookup);
     }
 
+    NoiseTerrain.Chunk filteredTerrain(ChunkPos position,LegacyCarvingFilter filter) {
+        requireBounds(position);
+        var adjustment=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z()).adjustment();
+        NoiseTerrain.DensityAdjustment density=adjustment==null||adjustment.affected()==null?null:adjustment::value;
+        return terrain.filteredChunk(position.x(),position.z(),level,density,filter);
+    }
+
     private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs) {
         var adjustment=refs==null?null:refs.adjustment();
         return terrain.chunk(position.x(),position.z(),level,

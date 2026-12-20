@@ -5,10 +5,10 @@ import java.io.IOException;
 import java.util.Objects;
 
 /** The pinned hasBlockEntity state flag; this is not block entity construction. */
-final class BlockEntityStates {
+public final class BlockEntityStates {
     private BlockEntityStates() {}
 
-    static boolean hasBlockEntity(int state) {
+    public static boolean hasBlockEntity(int state) {
         Objects.checkIndex(state, 37840);
         return (Data.BITS[state >>> 3] & (1 << (state & 7))) != 0;
     }

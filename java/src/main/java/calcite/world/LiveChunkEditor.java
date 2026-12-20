@@ -1,7 +1,10 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.LongArrayTag;
+import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.wire.PlayBlockActionPackets;
 import calcite.world.SavedChunkFeed.LoadedChunk;
@@ -22,6 +25,7 @@ import java.util.TreeSet;
 public final class LiveChunkEditor {
     private static final Comparator<ChunkPos> COLUMN_ORDER = Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z);
     private LiveChunkEditor() {}
+    public static boolean hasBlockEntity(int state) { return BlockEntityStates.hasBlockEntity(state); }
     public record Change(ChunkPos position, ChunkPacket packet, ChunkNbtDocument document) {}
     public record LightChange(ChunkPos position, ChunkPacket.Light snapshot, Set<Integer> sky, Set<Integer> block) {
         public LightChange {
@@ -33,6 +37,7 @@ public final class LiveChunkEditor {
                 throw new IllegalArgumentException("light section mark outside the packet span");
         }
     }
+    /** A null block denotes a lighting-only publication from a column lifecycle change. */
     public record Edit(PlayBlockActionPackets.Update block, List<Change> changes, List<LightChange> lights) {
         public Edit {
             changes = List.copyOf(changes);
@@ -44,12 +49,65 @@ public final class LiveChunkEditor {
         Marks() { this(new TreeSet<>(), new TreeSet<>()); }
     }
 
+    private static boolean comparator(int state) {
+        String text = VanillaWorldRegistries.v26_4_1().commandText(state);
+        return text.equals("minecraft:comparator") || text.startsWith("minecraft:comparator[");
+    }
+    private static boolean hopper(int state) {
+        String text=VanillaWorldRegistries.v26_4_1().commandText(state);
+        return text.equals("minecraft:hopper")||text.startsWith("minecraft:hopper[");
+    }
+    /** Apply the comparator entity lifecycle to a projected edit. */
+    public static Change projectEntityTransition(Change change, LoadedChunk prior, BlockPos pos, int old, int state) {
+        if(comparator(old)==comparator(state)&&hopper(old)==hopper(state))return change;
+        var doc=change.document();
+        var entities=new ArrayList<Tag>();
+        if(doc.tag().children().get("block_entities") instanceof ListTag list)
+            for(Tag tag:list.elements()) {
+                if(tag instanceof CompoundTag entity && new IntTag(pos.x()).equals(entity.children().get("x"))
+                        && new IntTag(pos.y()).equals(entity.children().get("y"))
+                        && new IntTag(pos.z()).equals(entity.children().get("z")))continue;
+                entities.add(tag);
+            }
+        var packet=change.packet();
+        var projected=new ArrayList<>(packet.blockEntities());
+        projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+        if(comparator(state)) {
+            var entity=new CompoundTag(Map.of("id",new StringTag("minecraft:comparator"),"x",new IntTag(pos.x()),
+                    "y",new IntTag(pos.y()),"z",new IntTag(pos.z()),"OutputSignal",new IntTag(0)));
+            entities.add(entity);
+            FreshStockLighting.project(change.position(),entity).ifPresent(projected::add);
+        } else if(hopper(state)) {
+            var entity=new CompoundTag(Map.of("id",new StringTag("minecraft:hopper"),"x",new IntTag(pos.x()),
+                    "y",new IntTag(pos.y()),"z",new IntTag(pos.z()),"Items",new ListTag(0,List.of()),
+                    "TransferCooldown",new IntTag(-1)));
+            entities.add(entity);
+            FreshStockLighting.project(change.position(),entity).ifPresent(projected::add);
+        }
+        var fields=new LinkedHashMap<>(doc.tag().children());
+        fields.put("block_entities",new ListTag(entities.isEmpty()?0:10,entities));
+        var updated=new ChunkPacket(change.position(),packet.heightmaps(),packet.sections(),projected,packet.light());
+        return new Change(change.position(),updated,doc.withTag(new CompoundTag(fields)));
+    }
+
     /** Whether the ordinary editor can replace this block without a block-entity lifecycle. */
     public static boolean canReplace(LoadedChunk middle, BlockPos pos, int state) {
         if (middle == null || state < 0 || state >= LightStates.vanilla26_4_1().stateCount()
                 || !middle.position().equals(pos.chunk())
                 || pos.y() < middle.world().minY() || pos.y() >= middle.world().maxYExclusive()) return false;
         int old = middle.world().block(pos.x() & 15, pos.y(), pos.z() & 15);
+        if (BlockEntityStates.hasBlockEntity(old) && BlockEntityStates.hasBlockEntity(state)) {
+            var registry = VanillaWorldRegistries.v26_4_1();
+            String before = registry.commandText(old), after = registry.commandText(state);
+            int a = before.indexOf('['), b = after.indexOf('[');
+            if (before.substring(0,a < 0 ? before.length() : a).equals(after.substring(0,b < 0 ? after.length() : b)))
+                return true;
+        }
+        // Comparator creation, removal and property changes have a defined entity lifecycle below.
+        if (comparator(old) && !BlockEntityStates.hasBlockEntity(state) || comparator(state)
+                && !BlockEntityStates.hasBlockEntity(old) && !middle.entityPositions().contains(pos)
+                || hopper(state) && !BlockEntityStates.hasBlockEntity(old) && !middle.entityPositions().contains(pos)
+                || comparator(old) && comparator(state)) return true;
         return old == state || !BlockEntityStates.hasBlockEntity(old) && !BlockEntityStates.hasBlockEntity(state)
                 && !middle.entityPositions().contains(pos);
     }
@@ -87,16 +145,25 @@ public final class LiveChunkEditor {
                 new WorldLighting.Arrival(c.position(), true, c.block(), hasSky ? c.sky() : List.of())).toList();
         light.initializeArrivals(arrivals, List.copyOf(columns.keySet()));
         light.runLightUpdates();
-        if (light.editBlock(pos, state) < 0) return Optional.empty();
-        var update = light.runLightUpdates();
+        var publications = new ArrayList<WorldLighting.Run>();
+        var batch = new LightUpdateBatch(light, publications::add);
+        int[] previous = {-1};
+        batch.addTask(() -> previous[0] = light.editBlock(pos, state));
+        if (previous[0] < 0) return Optional.empty();
+        batch.finishStep();
         var layers = new HashMap<ChunkPos, Set<Integer>>();
         var changed = new TreeSet<ChunkPos>(COLUMN_ORDER);
         changed.add(center);
-        var sections = new ArrayList<>(update.block().changed());
-        update.sky().ifPresent(s -> sections.addAll(s.changed()));
+        var sections = new ArrayList<LightSectionTopology.Section>();
+        for (var update : publications) {
+            sections.addAll(update.block().changed());
+            update.sky().ifPresent(s -> sections.addAll(s.changed()));
+        }
         for (var section : sections) {
             var at = new ChunkPos(section.x(), section.z());
-            if (!columns.containsKey(at)) continue;
+            int bottom = middle.world().minY() >> 4;
+            if (!columns.containsKey(at) || section.y() < bottom - 1
+                    || section.y() > bottom + middle.world().sectionCount()) continue;
             changed.add(at);
             layers.computeIfAbsent(at, ignored -> new TreeSet<>()).add(section.y());
         }
@@ -133,14 +200,19 @@ public final class LiveChunkEditor {
                 fields.put("Heightmaps", new CompoundTag(heights));
                 doc = doc.withTag(new CompoundTag(fields));
             }
-            var packet = ChunkPacket.fromWorld(at, chunk.world(), light.lightData(at), chunk.projected());
-            results.add(new Change(at, packet, doc));
+            var projected = chunk.projected();
+            var packet = ChunkPacket.fromWorld(at, chunk.world(), light.lightData(at), projected);
+            var result=new Change(at,packet,doc);
+            if(at.equals(center))result=projectEntityTransition(result,chunk,pos,old,state);
+            results.add(result);
         }
         int firstSection = (middle.world().minY() >> 4) - 1;
-        int highestMark = middle.world().sectionCount() + 2;
+        int highestMark = middle.world().sectionCount() + 1;
         var marks = new TreeMap<ChunkPos,Marks>(COLUMN_ORDER);
-        markLightUpdates(columns, marks, update.block().notificationTargets(), firstSection, highestMark, false);
-        update.sky().ifPresent(s -> markLightUpdates(columns, marks, s.notificationTargets(), firstSection, highestMark, true));
+        for (var update : publications) {
+            markLightUpdates(columns, marks, update.block().notificationTargets(), firstSection, highestMark, false);
+            update.sky().ifPresent(s -> markLightUpdates(columns, marks, s.notificationTargets(), firstSection, highestMark, true));
+        }
         var lights = new ArrayList<LightChange>(marks.size());
         marks.forEach((column, mark) -> lights.add(new LightChange(column, light.lightData(column), mark.sky(), mark.block())));
         return Optional.of(new Edit(new PlayBlockActionPackets.Update(pos.pack(), state), results, lights));

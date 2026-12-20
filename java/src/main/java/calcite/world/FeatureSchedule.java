@@ -16,28 +16,37 @@ final class FeatureSchedule {
     private final List<List<String>> steps;
     private final Map<String,List<List<String>>> selectors;
     private final Map<String,Set<String>> memberships;
+    private final Map<String,Object> inline;
 
     static FeatureSchedule stock(FeatureFacts facts,List<String> sources) {
         var byBiome=new java.util.LinkedHashMap<String,List<List<String>>>();
+        var inline=new HashMap<String,Object>();
         for(String biome:sources) {
             var steps=new ArrayList<List<String>>();
             for(var raw:facts.biomeSteps(biome)) {
                 if(raw instanceof List<?> list) {
                     var entries=new ArrayList<String>();
                     for(var entry:list) {
-                        if(!(entry instanceof String name))
-                            throw new UnsupportedOperationException("stock inline feature identities not yet ported");
-                        entries.add(ClimateRouter.qualified(name));
+                        if(entry instanceof String name) entries.add(ClimateRouter.qualified(name));
+                        else if(entry instanceof Map<?,?>) {
+                            // Each direct holder has its own identity, even when its JSON is equal.
+                            String key="@"+biome+"/"+steps.size()+"/"+entries.size();
+                            inline.put(key,entry);
+                            entries.add(key);
+                        } else throw new IllegalArgumentException("invalid stock placed feature holder");
                     }
                     steps.add(List.copyOf(entries));
                 } else if(raw instanceof String tag&&tag.startsWith("#")) steps.add(facts.resolve("worldgen/placed_feature",tag));
             }
             byBiome.put(biome,List.copyOf(steps));
         }
-        return new FeatureSchedule(byBiome);
+        return new FeatureSchedule(byBiome,inline);
     }
 
-    FeatureSchedule(Map<String,List<List<String>>> sourceOrder) {
+    FeatureSchedule(Map<String,List<List<String>>> sourceOrder) { this(sourceOrder,Map.of()); }
+
+    private FeatureSchedule(Map<String,List<List<String>>> sourceOrder,Map<String,Object> inline) {
+        this.inline=Map.copyOf(inline);
         var id=new HashMap<String,Integer>();
         var names=new ArrayList<String>();
         var graph=new TreeMap<Long,TreeSet<Long>>();
@@ -90,6 +99,7 @@ final class FeatureSchedule {
     }
 
     List<List<String>> order() { return steps; }
+    Object placement(String key) { return inline.getOrDefault(key,key); }
     boolean enabled(String biome,String name) { return memberships.getOrDefault(biome,Set.of()).contains(name); }
 
     List<Entry> forBiomes(Set<String> local) {

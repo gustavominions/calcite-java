@@ -1,0 +1,126 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.game.FlowingFluid.Direction;
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.*;
+
+/** Hopper transfers between live block containers, with saved cooldowns and comparator notices. */
+final class LiveHoppers {
+    private final LivePlayWorld world;
+    private final LiveBlockUpdates blocks;
+    private final Map<BlockPos,Long> readyAt=new HashMap<>();
+    LiveHoppers(LivePlayWorld world,LiveBlockUpdates blocks) { this.world=world;this.blocks=blocks; }
+    private record Store(BlockPos pos,String kind,CompoundTag[] slots) {}
+    private static int number(Tag tag,int fallback) {
+        return tag instanceof IntTag i?i.value():tag instanceof ByteTag b?b.value():
+                tag instanceof ShortTag s?s.value():fallback;
+    }
+    private String path(int state) {
+        String name=blocks.name(state);return name.startsWith("minecraft:")?name.substring(10):name;
+    }
+    private Store store(BlockPos p) {
+        var state=world.state(p);var entity=world.blockEntity(p);
+        if(state.isEmpty()||entity.isEmpty())return null;
+        String name=path(state.getAsInt());
+        int size=switch(name) {
+            case "hopper","brewing_stand"->5;case "chest","trapped_chest","barrel"->27;
+            case "dispenser","dropper"->9;case "furnace","blast_furnace","smoker"->3;
+            default->name.endsWith("shulker_box")?27:0;
+        };
+        if(size==0)return null;
+        var fields=entity.get().children();
+        String id=name.endsWith("shulker_box")?"minecraft:shulker_box":blocks.name(state.getAsInt());
+        if(!new StringTag(id).equals(fields.get("id"))||fields.containsKey("LootTable"))return null;
+        CompoundTag[] slots=new CompoundTag[size];
+        if(fields.get("Items") instanceof ListTag list)for(var t:list.elements())if(t instanceof CompoundTag item) {
+            int slot=number(item.children().get("Slot"),0)&255;
+            if(slot<size&&item.children().get("id") instanceof StringTag
+                    &&number(item.children().get("count"),1)>0)slots[slot]=item;
+        }
+        return new Store(p,name,slots);
+    }
+    private static int count(CompoundTag stack) { return number(stack.children().get("count"),1); }
+    private static Map<String,Tag> itemFields(CompoundTag stack) {
+        var f=new LinkedHashMap<>(stack.children());f.remove("Slot");f.remove("count");return f;
+    }
+    private static boolean same(CompoundTag a,CompoundTag b) { return itemFields(a).equals(itemFields(b)); }
+    private static CompoundTag stack(CompoundTag from,int count,int slot) {
+        var fields=new LinkedHashMap<>(from.children());fields.put("count",new IntTag(count));
+        fields.put("Slot",new ByteTag((byte)slot));return new CompoundTag(fields);
+    }
+    private boolean mayInsert(Store target,int slot,CompoundTag item,Direction side) {
+        return switch(target.kind) {
+            case "furnace","blast_furnace","smoker" -> side==Direction.UP&&slot==0;
+            // Brewing recipes require the recipe registry; ordinary containers accept all stacks.
+            case "brewing_stand" -> false;
+            default -> !(target.kind.endsWith("shulker_box") && item.children().get("id") instanceof StringTag id
+                    && id.value().endsWith("shulker_box"));
+        };
+    }
+    private boolean mayExtract(Store source,int slot,Direction side) {
+        return switch(source.kind) {
+            case "furnace","blast_furnace","smoker" -> side==Direction.DOWN && (slot==2||slot==1);
+            case "brewing_stand" -> side==Direction.DOWN && slot!=4;
+            default -> true;
+        };
+    }
+    private boolean transfer(Store from,Store into,Direction fromSide,Direction intoSide) throws IOException {
+        if(from==null||into==null||from.pos.equals(into.pos))return false;
+        boolean empty=Arrays.stream(into.slots).allMatch(Objects::isNull);
+        for(int i=0;i<from.slots.length;i++) {
+            var item=from.slots[i];if(item==null||!mayExtract(from,i,fromSide))continue;
+            for(int j=0;j<into.slots.length;j++) {
+                if(!mayInsert(into,j, item,intoSide))continue;
+                var prior=into.slots[j];int limit=LiveAnalogOutputs.maximumStack(item);
+                if(prior!=null&&(!same(prior,item)||count(prior)>=limit))continue;
+                into.slots[j]=stack(item,prior==null?1:count(prior)+1,j);
+                from.slots[i]=count(item)<=1?null:stack(item,count(item)-1,i);
+                save(into);save(from);
+                blocks.analogChanged(into.pos);blocks.analogChanged(from.pos);
+                if(empty&&into.kind.equals("hopper")) {
+                    readyAt.put(into.pos,world.gameTime()+8);
+                    world.blockEntityField(into.pos,"TransferCooldown",new IntTag(8));
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    private void save(Store store) throws IOException {
+        var list=new ArrayList<Tag>();for(int i=0;i<store.slots.length;i++)if(store.slots[i]!=null)list.add(store.slots[i]);
+        world.blockEntityField(store.pos,"Items",new ListTag(list.isEmpty()?0:10,list));
+    }
+    void resume(CompoundTag entity) {
+        var f=entity.children();
+        if(!new StringTag("minecraft:hopper").equals(f.get("id")) || !(f.get("x") instanceof IntTag x)
+                || !(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return;
+        var p=new BlockPos(x.value(),y.value(),z.value());var s=world.state(p);
+        if(s.isPresent()&&path(s.getAsInt()).equals("hopper")) {
+            int delay=Math.max(1,number(f.get("TransferCooldown"),0));
+            readyAt.put(p,world.gameTime()+delay);
+            if("true".equals(blocks.prop(s.getAsInt(),"enabled")))world.scheduleBlock(blocks.blockKind(s.getAsInt()),p,delay,0);
+        }
+    }
+    void enabled(BlockPos p,int state) {
+        if("true".equals(blocks.prop(state,"enabled")))world.scheduleBlock(blocks.blockKind(state),p,1,0);
+    }
+    void unload(BlockPos.ChunkPos chunk) { readyAt.keySet().removeIf(p->p.chunk().equals(chunk)); }
+    void tick(BlockPos p,int state) {
+        if(!"true".equals(blocks.prop(state,"enabled")))return;
+        long now=world.gameTime(),ready=readyAt.getOrDefault(p,now);
+        if(ready>now) {world.scheduleBlock(blocks.blockKind(state),p,(int)Math.min(Integer.MAX_VALUE,ready-now),0);return;}
+        var facing=blocks.facing(state);if(facing==null)return;
+        try {
+            var self=store(p);if(self==null)return;
+            boolean pushed=transfer(self,store(facing.move(p)),Direction.DOWN,facing.opposite());
+            boolean pulled=transfer(store(Direction.UP.move(p)),self,Direction.DOWN,Direction.UP);
+            boolean changed=pushed||pulled;
+            readyAt.put(p,now+(changed?8:1));
+            world.blockEntityField(p,"TransferCooldown",new IntTag(changed?8:0));
+            world.scheduleBlock(blocks.blockKind(state),p,changed?8:1,0);
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
+    }
+}

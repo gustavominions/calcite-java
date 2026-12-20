@@ -8,11 +8,14 @@ import calcite.world.FreshStockLighting;
 import calcite.world.LiveChunkEditor;
 import calcite.world.SavedChunkFeed.LoadedChunk;
 import calcite.world.SavedChunkTicks;
+import calcite.world.ChunkPacket;
+import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -26,12 +29,14 @@ public final class LivePlayWorld {
     private final boolean sky;
     private final Consumer<LiveChunkEditor.Edit> changed;
     private final LinkedHashMap<ChunkPos, FreshStockLighting.Full> pending = new LinkedHashMap<>();
-    private record Publication(LiveChunkEditor.Edit edit, int flags) {}
+    private record Publication(LiveChunkEditor.Edit edit, int flags, int previousState) {}
     private final ArrayDeque<Publication> publications = new ArrayDeque<>();
     private int updateFlags = 3;
+    private int previousState;
     private long order;
     private TicketedStockSimulation simulation;
     private Supplier<TicketedStockSimulation> simulationSource;
+    private String dimension = "minecraft:overworld";
 
     public LivePlayWorld(TicketedStockLevel level, boolean sky, Consumer<LiveChunkEditor.Edit> changed) {
         this.level = Objects.requireNonNull(level);
@@ -40,8 +45,15 @@ public final class LivePlayWorld {
     }
     public LivePlayWorld(TicketedStockWorld dimension, boolean sky, Consumer<LiveChunkEditor.Edit> changed) {
         this(dimension.level(), sky, changed);
+        this.dimension = dimension.dimension();
         simulationSource = dimension::simulation;
     }
+    String dimension() { return dimension; }
+    boolean hasSky() { return sky; }
+    boolean loadedColumn(int x,int z) { check(); return level.loadedColumn(x,z); }
+    boolean fluidSections(int x,int z,int minY,int maxY) { check(); return level.fluidSections(x,z,minY,maxY); }
+    int light(BlockPos pos, boolean sky) { check(); return level.light(pos, sky); }
+    boolean hasBlockTick(int kind, BlockPos pos) { check(); return simulation().hasBlockTick(kind, pos); }
     /** Bind once after the dimension's simulation has been constructed. */
     public void bind(TicketedStockSimulation simulation) {
         check();
@@ -51,7 +63,57 @@ public final class LivePlayWorld {
     private TicketedStockSimulation simulation() {
         return simulation != null ? simulation : Objects.requireNonNull(simulationSource, "simulation is not bound").get();
     }
+    long gameTime() { check(); return simulation().gameTime(); }
     public OptionalInt state(BlockPos pos) { check(); return level.block(pos); }
+    /** Read the saved block entity from the currently held column. */
+    public Optional<CompoundTag> blockEntity(BlockPos pos) {
+        check();
+        var full = level.full(new ChunkPos(pos.x() >> 4, pos.z() >> 4));
+        if (full.isEmpty() || full.get().document() == null) return Optional.empty();
+        var entries = full.get().document().tag().children().get("block_entities");
+        if (entries instanceof ListTag list) for (var tag : list.elements())
+            if (tag instanceof CompoundTag entity && new IntTag(pos.x()).equals(entity.children().get("x"))
+                    && new IntTag(pos.y()).equals(entity.children().get("y"))
+                    && new IntTag(pos.z()).equals(entity.children().get("z"))) return Optional.of(entity);
+        return Optional.empty();
+    }
+    /** Update an existing block entity without changing its position or block state. */
+    public boolean blockEntityField(BlockPos pos, String field, Tag value) throws IOException {
+        return blockEntityFields(pos,Map.of(field,value));
+    }
+    /** Persist a group of block-entity fields in one column write. */
+    public boolean blockEntityFields(BlockPos pos, Map<String,Tag> changes) throws IOException {
+        return blockEntityFields(pos,changes,java.util.Set.of());
+    }
+    /** Persist field replacements and removals together. */
+    public boolean blockEntityFields(BlockPos pos, Map<String,Tag> changes, java.util.Set<String> removals) throws IOException {
+        check();
+        if (changes.keySet().stream().anyMatch(List.of("id", "x", "y", "z")::contains)
+                ||removals.stream().anyMatch(List.of("id", "x", "y", "z")::contains))
+            throw new IllegalArgumentException("block entity identity");
+        var at = new ChunkPos(pos.x() >> 4, pos.z() >> 4);
+        var full = level.full(at);
+        var entity = blockEntity(pos);
+        if (full.isEmpty() || entity.isEmpty()) return false;
+        var before = full.get();
+        var fields = new LinkedHashMap<>(entity.get().children());
+        removals.forEach(fields::remove);
+        fields.putAll(changes);
+        if (fields.equals(entity.get().children())) return false;
+        var updated = new CompoundTag(fields);
+        var root = new LinkedHashMap<>(before.document().tag().children());
+        var list = (ListTag) root.get("block_entities");
+        var entries = new ArrayList<Tag>(list.elements());
+        entries.set(entries.indexOf(entity.get()), updated);
+        root.put("block_entities", new ListTag(10, entries));
+        var packet = before.packet();
+        var projected = new ArrayList<>(packet.blockEntities());
+        projected.removeIf(e -> e.x() == (pos.x() & 15) && e.y() == pos.y() && e.z() == (pos.z() & 15));
+        FreshStockLighting.project(at, updated).ifPresent(projected::add);
+        var next = new ChunkPacket(at, packet.heightmaps(), packet.sections(), projected, packet.light());
+        level.save(at, new FreshStockLighting.Full(next, before.ticks(), before.document().withTag(new CompoundTag(root))));
+        return true;
+    }
     /** Verify a trusted plugin binding refers to this live level. */
     public boolean owns(TicketedStockLevel candidate) { check(); return level == candidate; }
     private static calcite.world.BlockPos position(BlockPos pos) {
@@ -67,22 +129,85 @@ public final class LivePlayWorld {
         if ((flags & ~3) != 0) throw new IllegalArgumentException("unsupported block update flags");
         flush();
         var center = new ChunkPos(pos.x() >> 4, pos.z() >> 4);
-        var neighborhood = new LinkedHashMap<ChunkPos, LoadedChunk>();
-        for (int x = center.x() - 1; x <= center.x() + 1; x++) for (int z = center.z() - 1; z <= center.z() + 1; z++) {
-            var at = new ChunkPos(x, z);
-            var loaded = level.editable(at);
-            if (loaded.isEmpty()) return Optional.empty();
-            neighborhood.put(at, loaded.orElseThrow());
-        }
-        var edit = LiveChunkEditor.replace(neighborhood, position(pos), state, sky);
+        var loaded = level.editable(center);
+        if (loaded.isEmpty() || !LiveChunkEditor.canReplace(loaded.orElseThrow(), position(pos), state))
+            return Optional.empty();
+        int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
+        var edit = level.lighting().replace(position(pos), state);
         if (edit.isEmpty()) return Optional.empty();
-        for (var delta : edit.orElseThrow().changes()) {
-            var before = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
-            pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), before.ticks(), delta.document()));
-        }
-        publications.addLast(new Publication(edit.orElseThrow(), flags));
-        flush();
+        finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
+    }
+
+    private static boolean movingPiston(int state) {
+        String text = calcite.world.VanillaWorldRegistries.v26_4_1().commandText(state);
+        return text.equals("minecraft:moving_piston") || text.startsWith("minecraft:moving_piston[");
+    }
+
+    /**
+     * Install or finish a moving piston together with its block entity. The supplied entity
+     * belongs to the new moving state. A null entity removes the previous moving entity.
+     */
+    public Optional<LiveChunkEditor.Edit> replaceMoving(BlockPos pos, int state, CompoundTag entity, int flags)
+            throws IOException {
+        check();
+        if ((flags & ~3) != 0) throw new IllegalArgumentException("unsupported block update flags");
+        flush();
+        var at = new ChunkPos(pos.x() >> 4, pos.z() >> 4);
+        var loaded = level.editable(at);
+        var previous = level.block(pos);
+        if (loaded.isEmpty() || previous.isEmpty() || state < 0
+                || state >= calcite.world.LightStates.vanilla26_4_1().stateCount()) return Optional.empty();
+        int old = previous.getAsInt();
+        if (old == state || (!movingPiston(old) && !movingPiston(state))) return Optional.empty();
+        if (movingPiston(state) != (entity != null)) throw new IllegalArgumentException("moving piston entity required");
+        if (entity != null && (!new StringTag("minecraft:piston").equals(entity.children().get("id"))
+                || !new IntTag(pos.x()).equals(entity.children().get("x"))
+                || !new IntTag(pos.y()).equals(entity.children().get("y"))
+                || !new IntTag(pos.z()).equals(entity.children().get("z"))))
+            throw new IllegalArgumentException("invalid moving piston entity");
+        var existing = blockEntity(pos);
+        if (movingPiston(old) && (existing.isEmpty()
+                || !new StringTag("minecraft:piston").equals(existing.get().children().get("id"))))
+            return Optional.empty();
+        if (!movingPiston(old) && existing.isPresent()) return Optional.empty();
+        if ((!movingPiston(old) && calcite.world.BlockEntityStates.hasBlockEntity(old))
+                || (!movingPiston(state) && calcite.world.BlockEntityStates.hasBlockEntity(state))) return Optional.empty();
+        var edit = level.lighting().replaceMoving(position(pos), state);
+        if (edit.isEmpty()) return Optional.empty();
+        var result = edit.orElseThrow();
+        var changes = new ArrayList<LiveChunkEditor.Change>();
+        for (var change : result.changes()) {
+            if (!change.position().equals(at)) { changes.add(change); continue; }
+            var fields = new LinkedHashMap<>(change.document().tag().children());
+            var entries = new ArrayList<Tag>();
+            if (fields.get("block_entities") instanceof ListTag list) for (var tag : list.elements()) {
+                if (tag instanceof CompoundTag prior && new IntTag(pos.x()).equals(prior.children().get("x"))
+                        && new IntTag(pos.y()).equals(prior.children().get("y"))
+                        && new IntTag(pos.z()).equals(prior.children().get("z"))) continue;
+                entries.add(tag);
+            }
+            if (entity != null) entries.add(entity);
+            fields.put("block_entities", new ListTag(entries.isEmpty() ? 0 : 10, entries));
+            var packet = change.packet();
+            var projected = new ArrayList<>(packet.blockEntities());
+            projected.removeIf(e -> e.x() == (pos.x() & 15) && e.y() == pos.y() && e.z() == (pos.z() & 15));
+            if (entity != null) FreshStockLighting.project(at, entity).ifPresent(projected::add);
+            var next = new ChunkPacket(at, packet.heightmaps(), packet.sections(), projected, packet.light());
+            changes.add(new LiveChunkEditor.Change(at, next, change.document().withTag(new CompoundTag(fields))));
+        }
+        var updated = new LiveChunkEditor.Edit(result.block(), changes, result.lights());
+        finishReplacement(updated, old, flags);
+        return Optional.of(updated);
+    }
+
+    private void finishReplacement(LiveChunkEditor.Edit edit, int before, int flags) throws IOException {
+        for (var delta : edit.changes()) {
+            var prior = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
+            pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), prior.ticks(), delta.document()));
+        }
+        publications.addLast(new Publication(edit, flags, before));
+        flush();
     }
     /** Retry outstanding writes before releasing the owner. Failed entries remain pending. */
     public void flush() throws IOException {
@@ -95,13 +220,16 @@ public final class LivePlayWorld {
         while (!publications.isEmpty()) {
             var publication = publications.removeFirst();
             int previous = updateFlags;
+            int oldState = previousState;
             updateFlags = publication.flags();
+            previousState = publication.previousState();
             try { changed.accept(publication.edit()); }
-            finally { updateFlags = previous; }
+            finally { updateFlags = previous; previousState = oldState; }
         }
     }
     /** Flags for the publication currently being delivered to the live simulation hooks. */
     public int updateFlags() { check(); return updateFlags; }
+    int previousState() { check(); return previousState; }
     public void scheduleBlock(int kind, BlockPos pos, int delay, int priority) {
         check();
         var ticks = simulation();

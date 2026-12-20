@@ -23,7 +23,7 @@ public final class CalciteV1InventoryClick {
     public static final class SnapshotSequence {
         private final AtomicLong serial;
         public SnapshotSequence(long previous) { serial = new AtomicLong(previous & SERIAL_MASK); }
-        private long next() {
+        long next() {
             long next = serial.updateAndGet(prior -> (prior + 1L) & SERIAL_MASK);
             return CalciteV1.Handle.make(INVENTORY_KIND, next, ((int) (next >>> 32)) | 0x80_0000).raw();
         }

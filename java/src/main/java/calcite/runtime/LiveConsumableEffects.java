@@ -54,9 +54,9 @@ final class LiveConsumableEffects implements PlayerEffects.State {
 
     static boolean supported(MobEffects.Kind kind) {
         return switch (kind) {
-            case REGENERATION, ABSORPTION, HUNGER, POISON, INSTANT_HEALTH, SATURATION,
+            case REGENERATION, ABSORPTION, HUNGER, POISON, WITHER, INSTANT_HEALTH, INSTANT_DAMAGE, SATURATION,
                     RESISTANCE, FIRE_RESISTANCE, WATER_BREATHING, NAUSEA, HASTE, MINING_FATIGUE, CONDUIT_POWER,
-                    NIGHT_VISION, DARKNESS -> true;
+                    NIGHT_VISION, DARKNESS, STRENGTH, WEAKNESS, BLINDNESS -> true;
             default -> false;
         };
     }
@@ -87,6 +87,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     void instant(MobEffects.Active effect) {
         int amp = effect.amplifier();
         if (effect.kind() == MobEffects.Kind.INSTANT_HEALTH) vitals.status().heal(Math.max(0, 4 << amp), 20);
+        else if (effect.kind() == MobEffects.Kind.INSTANT_DAMAGE) vitals.effectHit(6 << amp, false);
         else if (effect.kind() == MobEffects.Kind.SATURATION) vitals.status().eat(amp + 1, 1);
         else throw new IllegalArgumentException("unsupported instant effect");
     }
@@ -96,8 +97,8 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         for (int i = 0; i < effects.effects().size();) {
             long revision = effects.modCount();
             var action = effects.act(i, this, ticks, false, false, false);
-            if (action.hurt() == PlayerEffects.Hurt.MAGIC)
-                vitals.effectHit(action.amount(), true);
+            if (action.hurt() == PlayerEffects.Hurt.MAGIC || action.hurt() == PlayerEffects.Hurt.WITHER)
+                vitals.effectHit(action.amount(), effects.effects().get(i).kind() == MobEffects.Kind.POISON);
             else if (action.hurt() != PlayerEffects.Hurt.NONE)
                 throw new IllegalStateException("unsupported effect damage");
             if (revision != effects.modCount()) continue;

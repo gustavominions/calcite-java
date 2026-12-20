@@ -13,10 +13,16 @@ final class StockTemplateEntities {
     private StockTemplateEntities() {}
 
     static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn) {
+        place(entity,region,x,y,z,turn,true);
+    }
+
+    static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
+                      boolean finalize) {
         var source=entity.data().children();
         if(!(source.get("id") instanceof StringTag id))return;
         boolean mob=StockStructureMobs.supports(id.value());
-        if(!mob&&!SUPPORTED.contains(id.value()))throw new UnsupportedOperationException("template mob finalization: "+id.value());
+        if(!mob&&!SUPPORTED.contains(id.value())&&!( !finalize&&id.value().equals("minecraft:zombie_villager")))
+            throw new UnsupportedOperationException("template mob finalization: "+id.value());
         double px=entity.px(),pz=entity.pz();
         double rx=switch(turn){case 1 -> 1-pz;case 2 -> 1-px;case 3 -> pz;default -> px;};
         double rz=switch(turn){case 1 -> px;case 2 -> 1-pz;case 3 -> 1-px;default -> pz;};
@@ -61,7 +67,8 @@ final class StockTemplateEntities {
         }
         tags.put("Pos",new ListTag(6,List.of(new DoubleTag(rx),new DoubleTag(ry),new DoubleTag(rz))));
         tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
-        UUID uuid=mob?StockStructureMobs.finish(id.value(),tags,region,rx,ry,rz):UUID.randomUUID();long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
+        UUID uuid=mob&&finalize?StockStructureMobs.finish(id.value(),tags,region,rx,ry,rz):UUID.randomUUID();
+        long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
         tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));
         region.addEntity(at,new CompoundTag(tags));
     }

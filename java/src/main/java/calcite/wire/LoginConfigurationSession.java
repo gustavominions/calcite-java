@@ -49,6 +49,15 @@ public final class LoginConfigurationSession {
     private final UUID serverSessionId;
     private final int compressionThreshold;
     private final boolean verifyAddress;
+    @FunctionalInterface public interface ResourcePackObserver {
+        void received(ConfigurationPackets.ResourcePackReply reply) throws IOException;
+    }
+    private ResourcePackObserver resourcePackObserver = reply -> {};
+
+    /** Bind before running this connection. Reports precede required-pack policy. */
+    public void observeResourcePacks(ResourcePackObserver observer) {
+        resourcePackObserver = Objects.requireNonNull(observer);
+    }
 
     /**
      * Profiles must come from an authoritative verifier for production use, not the UUID claimed
@@ -203,6 +212,37 @@ public final class LoginConfigurationSession {
             resourcePack=null;
             resourcePackInPlay=null;
         }
+
+        private Configuration(Configuration base,List<Conduct> conduct,
+                Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
+            checkedVanilla=base.checkedVanilla;
+            offeredPacks=base.offeredPacks;
+            knownRegistryPackets=base.knownRegistryPackets;
+            fullRegistryPackets=base.fullRegistryPackets;
+            tags=base.tags;
+            this.conduct=List.copyOf(conduct);
+            var languages=new HashSet<String>();
+            for(var code:this.conduct)if(!languages.add(code.language()))
+                throw new IllegalArgumentException("duplicate conduct language");
+            resourcePackRequired=pack.isPresent()&&pack.orElseThrow().required();
+            resourcePack=pack.isPresent()?ConfigurationPackets.writeResourcePackOffer(pack.orElseThrow()):null;
+            resourcePackInPlay=pack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,pack.orElseThrow()):null;
+            var start=new ArrayList<byte[]>();
+            start.add(base.opening.getFirst());
+            if(!links.isEmpty())start.add(ServerLinkPackets.write(CONFIGURATION,links));
+            start.add(base.opening.get(base.opening.size()-2));
+            start.add(base.opening.getLast());
+            opening=List.copyOf(start);
+            linksInPlay=ServerLinkPackets.write(PLAY,links);
+        }
+
+        /** Apply operator settings while retaining the same verified registry data. */
+        public Configuration withServerOptions(List<Conduct> conduct,
+                Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
+            return new Configuration(this,conduct,pack,List.copyOf(links));
+        }
+
+        public boolean resourcePackRequired(){return resourcePackRequired;}
 
         private static List<byte[]> opening(String brand, List<String> features, byte[] packOffer,
                                             List<ServerLinkPackets.Link> links) throws IOException {
@@ -375,6 +415,8 @@ public final class LoginConfigurationSession {
     @FunctionalInterface public interface StopPlayRead {
         /** Promptly end pending and future reads across threads; leave the writer open to drain. */
         void stopReading() throws IOException;
+        /** Release the login read deadline once Play liveness takes over. */
+        default void beginPlay() throws IOException {}
     }
 
     /** Only this verifier's committed preparation gets the private post-prelude reader/writer. */
@@ -387,6 +429,11 @@ public final class LoginConfigurationSession {
             this.finish=finish;this.channel=channel;this.stop=stop;
         }
         public VerifiedFinish finish() { return finish; }
+        public boolean resourcePackRequired() { return channel.resourcePackRequired; }
+        /** Bind chat to this verified Play conversation before transferring reader ownership. */
+        public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
+            return channel.bindChat(trustedCertificateKeys);
+        }
         public byte[] receive() throws IOException { return channel.receive(); }
         public void send(byte[] body) throws IOException { channel.send(body); }
         public void stopReading() throws IOException {
@@ -407,14 +454,14 @@ public final class LoginConfigurationSession {
      */
     public Result runWithPreparedLoopback(Socket accepted,VerifiedSpawnPreparation preparation)throws IOException {
         try(var transport=PreparedLoopbackTransport.claim(accepted)) {
-            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport::stopReading);
+            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport);
         }
     }
 
     /** The explicitly bound cohort listener owns this directly verified connection. */
     Result runWithPreparedConnection(Socket accepted,VerifiedSpawnPreparation preparation)throws IOException {
         try(var transport=PreparedLoopbackTransport.claim(accepted,false)) {
-            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport::stopReading);
+            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport);
         }
     }
 
@@ -425,10 +472,12 @@ public final class LoginConfigurationSession {
         private volatile boolean ended;
         private final Result authenticated;
         private final boolean secureChat;
+        private final boolean resourcePackRequired;
         private RegistryReconfiguration reload;
         private boolean chatBound,pinned;
-        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla) {
+        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla,boolean resourcePackRequired) {
             this.channel=channel;this.authenticated=authenticated;this.secureChat=secureChat;this.pinned=verifiedVanilla;
+            this.resourcePackRequired=resourcePackRequired;
         }
         @Override public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             if (Thread.currentThread()!=reader || ended || chatBound) {
@@ -476,7 +525,7 @@ public final class LoginConfigurationSession {
         @Override public void close() throws IOException { if (spawn != null) spawn.close(); }
 
         private void completePlay(Channel channel,Result result,PlayPrefixSource source,PlayConversation play,
-                                  StopPlayRead stopReading,boolean online,boolean pinned)throws IOException {
+                                  StopPlayRead stopReading,boolean online,boolean pinned,boolean resourcePackRequired)throws IOException {
             if(stopReading!=null&&!(spawn instanceof VerifiedScope))
                 throw new ProtocolException("active prepared Play requires a verified spawn");
             List<byte[]> bodies = List.of();
@@ -503,9 +552,12 @@ public final class LoginConfigurationSession {
             }
             for (byte[] packet : bodies) channel.send(packet);
             if (play!=null||stopReading!=null) {
-                var scoped = new ScopedPlayChannel(channel,result,secureChat,pinned);
+                var scoped = new ScopedPlayChannel(channel,result,secureChat,pinned,resourcePackRequired);
                 try {
-                    if (stopReading!=null) ((VerifiedScope)spawn).runPlay(result,scoped,stopReading);
+                    if (stopReading!=null) {
+                        stopReading.beginPlay();
+                        ((VerifiedScope)spawn).runPlay(result,scoped,stopReading);
+                    }
                     else play.run(result,scoped);
                 }
                 finally { scoped.ended=true; }
@@ -574,7 +626,8 @@ public final class LoginConfigurationSession {
         if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
         try (var prepared = new PreparedScope(preparation)) {
             Result result = configure(channel, profile, prepared, address);
-            prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,configuration.checkedVanilla!=null);
+            prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,configuration.checkedVanilla!=null,
+                    configuration.resourcePackRequired());
             return result;
         }
     }
@@ -683,7 +736,8 @@ public final class LoginConfigurationSession {
                 }
                 case "accept_code_of_conduct" -> {
                     ConfigurationPackets.readAcceptedCodeOfConduct(packet);
-                    if (!awaitingConduct) throw new ProtocolException("unexpected code of conduct acknowledgement");
+                    // An acknowledgement for a task that is not current is suppressed.
+                    if (!awaitingConduct) continue;
                     awaitingConduct = false;
                     if (configuration.resourcePack != null) {
                         channel.send(configuration.resourcePack);
@@ -695,6 +749,7 @@ public final class LoginConfigurationSession {
                 }
                 case "resource_pack" -> {
                     var reply = ConfigurationPackets.readResourcePackReply(packet);
+                    resourcePackObserver.received(reply);
                     if (reply.action()==ConfigurationPackets.ResourcePackAction.DECLINED && configuration.resourcePackRequired) {
                         disconnect(channel,"multiplayer.requiredTexturePrompt.disconnect");
                         throw new ProtocolException("required resource pack declined");
@@ -708,14 +763,16 @@ public final class LoginConfigurationSession {
                     }
                 }
                 case "select_known_packs" -> {
-                    if (replied) throw new ProtocolException("unexpected second known packs response");
                     var reply = ConfigurationPackets.readKnownPacks(SERVERBOUND, packet);
                     accepted = configuration.offeredPacks.equals(reply);
-                    replied = true;
                     for (byte[] registry : accepted ? configuration.knownRegistryPackets : configuration.fullRegistryPackets) {
                         channel.send(registry);
                     }
                     channel.send(configuration.tags);
+                    // Registry synchronization is answered for each reply. Only the first
+                    // completes the active synchronization task and starts the next task.
+                    if (replied) continue;
+                    replied = true;
                     if (!configuration.conduct.isEmpty()) {
                         channel.send(ConfigurationPackets.writeCodeOfConduct(codeFor(configuration.conduct,information.language())));
                         awaitingConduct = true;
@@ -728,7 +785,6 @@ public final class LoginConfigurationSession {
                     }
                 }
                 case "finish_configuration" -> {
-                    if (!replied) throw new ProtocolException("configuration finished before registry synchronization");
                     ConfigurationPackets.readAcceptedFinish(packet);
                     // The upstream logs an out-of-order JoinWorld completion while this task is
                     // pending and keeps serving configuration.

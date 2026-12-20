@@ -13,11 +13,14 @@ import calcite.world.SavedWorldClocks;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntSupplier;
+import java.util.random.RandomGenerator;
 
 /** Owner-thread scheduled work for a ticketed level. Block and fluid callbacks mutate the live level. */
 public final class TicketedStockSimulation implements AutoCloseable {
@@ -26,6 +29,10 @@ public final class TicketedStockSimulation implements AutoCloseable {
         default void beginTick() throws IOException {}
         void block(Owned tick);
         void fluid(Owned tick);
+        /** Run the selected block and fluid random ticks at this position. */
+        default void randomTick(calcite.game.BlockPos pos,RandomGenerator random) {}
+        /** Tick block entities only in the currently block-ticking columns. */
+        default void blockEntities(Set<ChunkPos> columns) throws IOException {}
         /** Persist dirty world data and these queues before the holder is released. */
         void save(ChunkPos chunk,SavedChunkTicks.Queues queues,long gameTime)throws IOException;
         default void beforeUnpack(ChunkPos chunk) {}
@@ -33,13 +40,17 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     private final Thread owner=Thread.currentThread();
     private final TicketedStockLevel level;
+    private final PlayerChunkWorkQueue chunkWork;
     private final Hooks hooks;
     private final ScheduledBlockTicks blocks=new ScheduledBlockTicks(),fluids=new ScheduledBlockTicks();
     private final PreparedTickChecks checks=new PreparedTickChecks(blocks,fluids);
     private final PreparedOverworldTick clock;
     private final java.util.function.LongSupplier sharedTime;
     private final Set<ChunkPos> registered=new LinkedHashSet<>();
-    private final Map<ChunkPos,Demand> prepared=new HashMap<>();
+    private final Map<ChunkPos,Demand> prepared=new LinkedHashMap<>();
+    private IntSupplier randomTickSpeed=()->3;
+    private RandomGenerator levelRandom=new java.util.Random();
+    private int blockRandom=levelRandom.nextInt();
     private boolean closed;
 
     public TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks){
@@ -48,12 +59,19 @@ public final class TicketedStockSimulation implements AutoCloseable {
     TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks,
                             java.util.function.LongSupplier sharedTime){
         this.level=Objects.requireNonNull(level);this.hooks=Objects.requireNonNull(hooks);
+        chunkWork=new PlayerChunkWorkQueue(level);
         clock=new PreparedOverworldTick(metadata,clocks,blocks,fluids);
         this.sharedTime=sharedTime;
     }
     public long gameTime(){return sharedTime==null?clock.gameTime():sharedTime.getAsLong();}
+    /** Bind the level random stream and the current game rule before the first tick. */
+    public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
+        check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
+        blockRandom=levelRandom.nextInt();
+    }
     public boolean scheduleBlock(Tick tick){check();return blocks.schedule(tick);}
     public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}
+    boolean hasBlockTick(int kind,calcite.game.BlockPos pos){check();return blocks.has(kind,pos);}
 
     /** Run dimension work against the shared world's already advanced game time. */
     public void tickAt(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
@@ -72,12 +90,8 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private void tickWork(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
         hooks.beginTick();
         var full=new LinkedHashSet<ChunkPos>();
-        for(var at:level.fullDemand()){
-            try{
-                if(level.startWork(at,newWorkBudget>0))newWorkBudget--;
-                if(level.available(at))full.add(new ChunkPos(at.x(),at.z()));
-            }catch(IOException unavailable){hooks.unavailable(at,unavailable);}
-        }
+        for(var at:chunkWork.advance(newWorkBudget,hooks::unavailable))
+            full.add(new ChunkPos(at.x(),at.z()));
         level.promoteWaitingBodies();
         for(var old:List.copyOf(registered))if(!full.contains(old))release(old,gameTime);
         for(var at:full)if(!registered.contains(at))checks.note(at);
@@ -102,12 +116,49 @@ public final class TicketedStockSimulation implements AutoCloseable {
             blocks.collect(gameTime,65_536,tickingNow()).forEach(hooks::block);
             checks.check(gameTime,work);
             fluids.collect(gameTime,65_536,tickingNow()).forEach(hooks::fluid);
+            hooks.blockEntities(tickingNow());
+            randomTicks(tickingNow());
         }
     }
     private Set<ChunkPos> tickingNow(){
-        var ticking=new HashSet<ChunkPos>();
+        var ticking=new LinkedHashSet<ChunkPos>();
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         return ticking;
+    }
+    private void randomTicks(Set<ChunkPos> columns)throws IOException {
+        int speed=randomTickSpeed.getAsInt();
+        if(speed<=0)return;
+        var properties=calcite.world.ChunkProperties.vanilla26_4_1();
+        for(var column:columns){
+            var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
+            if(chunk.isEmpty())continue;
+            var world=chunk.orElseThrow().world();
+            for(int section=0;section<world.sectionCount();section++){
+                var counts=world.counts(section);
+                if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
+                int baseY=world.minY()+section*16;
+                for(int roll=0;roll<speed;roll++){
+                    blockRandom=blockRandom*3+1013904223;
+                    int bits=blockRandom>>2;
+                    int x=bits&15,y=baseY+((bits>>16)&15),z=(bits>>8)&15;
+                    int state=world.block(x,y,z);
+                    if(properties.ticking(state)||properties.tickingFluid(state))
+                        hooks.randomTick(new calcite.game.BlockPos((column.x()<<4)+x,y,(column.z()<<4)+z),levelRandom);
+                }
+            }
+        }
+    }
+    /** Persist live scheduled work at the checkpoint time without releasing its containers. */
+    void checkpoint(long gameTime)throws IOException {
+        check();
+        for(var at:List.copyOf(registered)){
+            var b=blocks.save(at,gameTime).orElseThrow();
+            var f=fluids.save(at,gameTime).orElseThrow();
+            var pos=new calcite.world.ChunkPos(at.x(),at.z());
+            var previous=level.full(pos).orElseThrow(()->new IOException("checkpoint tick column is no longer held")).ticks();
+            if(b.isEmpty()&&f.isEmpty()&&previous.blocks().isEmpty()&&previous.fluids().isEmpty())continue;
+            hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime);
+        }
     }
     private void release(ChunkPos at,long gameTime)throws IOException{
         var b=blocks.save(at,gameTime).orElseThrow();

@@ -1,21 +1,19 @@
 package calcite.world;
 
-import calcite.wire.NbtCodec.StringTag;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.HashSet;
 import java.util.function.Supplier;
 
-import static calcite.world.SurfaceAssets.bool;
-import static calcite.world.SurfaceAssets.i;
 import static calcite.world.SurfaceAssets.map;
-import static calcite.world.SurfaceAssets.number;
 import static calcite.world.SurfaceAssets.state;
 import static calcite.world.SurfaceAssets.text;
+import static calcite.world.SurfaceRuleCodec.bool;
+import static calcite.world.SurfaceRuleCodec.integer;
+import static calcite.world.SurfaceRuleCodec.number;
 
 /** Pinned surface material interpreter; detached from the live chunk scheduler. */
 public final class SurfaceTerrain {
@@ -26,14 +24,17 @@ public final class SurfaceTerrain {
     private static final int WS=WorldChunk.Heightmap.WORLD_SURFACE.mask();
     private static final int OF=WorldChunk.Heightmap.OCEAN_FLOOR.mask();
     private static final int BOTTOM_CEILING=-32512;
+    // ClimateRouter's chunk_surface_level field.
+    private static final int PRELIMINARY_SURFACE=7;
     @FunctionalInterface private interface Rule { int choose(Cursor cursor); }
     @FunctionalInterface private interface Condition { boolean matches(Cursor cursor); }
     @FunctionalInterface private interface Positional { WorldgenRandomBits at(int x,int y,int z); }
 
     private final SurfaceAssets assets;
     private final SurfaceAssets.Settings settings;
+    private final int defaultBlock;
     private final NoiseTerrain terrain;
-    private final TerrainDensity density;
+    private final ClimateRouter density;
     private final ClimateBiomeSource.Resolver climate;
     private final long seed;
     private final BiomeZoom zoom;
@@ -49,9 +50,14 @@ public final class SurfaceTerrain {
     public SurfaceTerrain(SurfaceAssets assets,String name,long seed,ClimateBiomeSource source,Object custom) {
         this.assets=java.util.Objects.requireNonNull(assets,"verified surface assets");
         settings=assets.readSettings(name);
+        defaultBlock=switch(settings.name()) {
+            case "minecraft:nether" -> state("minecraft:netherrack");
+            case "minecraft:end" -> state("minecraft:end_stone");
+            default -> STONE;
+        };
         this.seed=seed;
         terrain=new NoiseTerrain(name,seed);
-        density=new TerrainDensity(name,seed);
+        density=new ClimateRouter(name,seed,true);
         climate=source.resolver(new ClimateRouter(name,seed));
         zoom=BiomeZoom.forSeed(seed);
         legacy=settings.legacy()?new WorldgenRandom.Legacy(seed).forkPositional():null;
@@ -108,7 +114,8 @@ public final class SurfaceTerrain {
         Map<BiomeZoom.Quart,String> biomes=new HashMap<>();
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
-        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup);
+        var preliminaryVolume=new TerrainNoise.Volume(16,1,16,cx<<4,0,cz<<4,1,1,1);
+        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume);
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
@@ -201,7 +208,7 @@ public final class SurfaceTerrain {
             if(water(id)) return height;
         }
         for(int y=start;y>=lo&&BLOCKS.air(at(blocks,column,y,level));y--) {
-            blocks[((y-level.minY())<<8)|column]=STONE;
+            blocks[((y-level.minY())<<8)|column]=defaultBlock;
             height=Math.max(height,y+1);
         }
         return height;
@@ -249,11 +256,13 @@ public final class SurfaceTerrain {
         final Map<BiomeZoom.Quart,String> biomeCache;
         final int lowQuart,highQuart;
         final QuartLookup quartLookup;
+        final TerrainNoise.Volume preliminaryVolume;
         final Map<TerrainNoise,Double> noise2=new HashMap<>();
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
-               QuartLookup quartLookup) {
+               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume) {
+            this.preliminaryVolume=preliminaryVolume;
             this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
             this.quartLookup=quartLookup;
         }
@@ -264,7 +273,7 @@ public final class SurfaceTerrain {
             noise2.clear();
         }
         double noise(TerrainNoise n,boolean threeD) {
-            return threeD?n.sample(x,y,z):noise2.computeIfAbsent(n,k->(double)k.sample(x,0,z));
+            return threeD?n.volumePoint(x,y,z,1.0,1.0,1f):noise2.computeIfAbsent(n,k->(double)k.sample(x,0,z));
         }
         String biome() {
             BiomeZoom.Quart corner=zoom.corner(x,y,z);
@@ -273,7 +282,12 @@ public final class SurfaceTerrain {
             return biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
         }
         int preliminary() {
-            if(minSurface==Integer.MIN_VALUE) minSurface=(int)Math.floor(density.preliminaryForTerrain(densityScratch,x,z))+surfaceDepth-8;
+            if(minSurface==Integer.MIN_VALUE) {
+                // The preliminary surface is filled over a chunk volume in the original.
+                // Bulk interpolation can differ from the scalar path at cell boundaries.
+                float value=density.terrainBulkValue(densityScratch,PRELIMINARY_SURFACE,x,0,z,preliminaryVolume);
+                minSurface=(int)Math.floor(value)+surfaceDepth-8;
+            }
             return minSurface;
         }
     }
@@ -282,7 +296,7 @@ public final class SurfaceTerrain {
         if(recursion>96) throw new IllegalArgumentException("surface rule too deep");
         if(value instanceof String key) return compileRule(assets.rules.get(ClimateRouter.qualified(key)),recursion+1);
         var fields=map(value);
-        return switch(text(fields.get("type"))) {
+        return switch(SurfaceRuleCodec.type(fields)) {
             case "minecraft:block","block" -> {
                 int id=state(fields.get("result_state"));
                 yield cursor->id;
@@ -318,8 +332,7 @@ public final class SurfaceTerrain {
                 var richness=fieldsReader.read(fields.get("richness"),recursion+1);
                 var gap=fieldsReader.read(fields.get("filler_gap"),recursion+1);
                 int ore=state(fields.get("ore_block")), raw=state(fields.get("raw_ore_block")), filler=state(fields.get("filler_block"));
-                float chance=(float)number(fields.get("raw_ore_chance"));
-                if(chance<0f||chance>1f) throw new IllegalArgumentException("raw ore chance");
+                float chance=SurfaceRuleCodec.floatRange(fields.get("raw_ore_chance"),0f,1f);
                 Positional rnd=factory("minecraft:ore");
                 yield cursor->{
                     int x=cursor.x,y=cursor.y,z=cursor.z;
@@ -345,25 +358,15 @@ public final class SurfaceTerrain {
         if(recursion>96) throw new IllegalArgumentException("surface condition too deep");
         if(value instanceof String key) return compileCondition(assets.conditions.get(ClimateRouter.qualified(key)),recursion+1);
         var f=map(value);
-        return switch(text(f.get("type"))) {
+        return switch(SurfaceRuleCodec.type(f)) {
             case "minecraft:biome","biome" -> {
-                Set<String> names=new HashSet<>();
-                Object biomes=f.get("biome_is");
-                for(var name:biomes instanceof List<?> list?list:List.of(biomes)) {
-                    String id=text(name);
-                    if(id.startsWith("#")) names.addAll(ClimateRouter.biomeTag(id.substring(1)));
-                    else {
-                        String key=ClimateRouter.qualified(id);
-                        VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag(key));
-                        names.add(key);
-                    }
-                }
+                Set<String> names=SurfaceRuleCodec.biomes(f.get("biome_is"));
                 yield cursor->names.contains(cursor.biome());
             }
             case "minecraft:noise_threshold","noise_threshold" -> {
                 String key=ClimateRouter.qualified(text(f.get("noise")));
                 double lo=number(f.get("min_threshold")),hi=number(f.get("max_threshold"));
-                boolean threeD=f.containsKey("is_3d")&&bool(f.get("is_3d"));
+                boolean threeD=f.get("is_3d")!=null&&bool(f.get("is_3d"));
                 if(!assets.noises.containsKey(key)) {
                     if(missingRuleNoise==null) missingRuleNoise=key;
                     yield cursor->false;
@@ -384,7 +387,7 @@ public final class SurfaceTerrain {
                 yield cursor->cursor.y+(add?cursor.above:0)>=at+m*cursor.surfaceDepth;
             }
             case "minecraft:water","water" -> {
-                int at=i(f.get("offset")),m=multiplier(f.get("surface_depth_multiplier"));
+                int at=integer(f.get("offset")),m=multiplier(f.get("surface_depth_multiplier"));
                 boolean add=bool(f.get("add_stone_depth"));
                 yield cursor->cursor.water==Integer.MIN_VALUE
                         || cursor.y+(add?cursor.above:0)>=cursor.water+at+m*cursor.surfaceDepth;
@@ -399,7 +402,7 @@ public final class SurfaceTerrain {
                 yield cursor->!inner.matches(cursor);
             }
             case "minecraft:stone_depth","stone_depth" -> {
-                int offset=i(f.get("offset")),range=i(f.get("secondary_depth_range"));
+                int offset=integer(f.get("offset")),range=integer(f.get("secondary_depth_range"));
                 boolean add=bool(f.get("add_surface_depth"));
                 String kind=text(f.get("surface_type"));
                 boolean ceiling=kind.equals("ceiling");
@@ -461,15 +464,15 @@ public final class SurfaceTerrain {
     }
 
     private static int multiplier(Object v) {
-        int n=i(v);
+        int n=integer(v);
         if(n<-20||n>20) throw new IllegalArgumentException("surface depth multiplier out of range");
         return n;
     }
 
     private int anchor(Object value) {
         Map<?,?> f=map(value);
-        Integer a=anchorPart(f.get("absolute")),b=anchorPart(f.get("above_bottom"));
-        Integer t=anchorPart(f.get("below_top")),w=anchorPart(f.get("relative_to_sea_level"));
+        Integer a=SurfaceRuleCodec.anchorPart(f.get("absolute")),b=SurfaceRuleCodec.anchorPart(f.get("above_bottom"));
+        Integer t=SurfaceRuleCodec.anchorPart(f.get("below_top")),w=SurfaceRuleCodec.anchorPart(f.get("relative_to_sea_level"));
         Integer inner=t!=null?w==null?Integer.valueOf(settings.minY()+settings.height()-1-t):null
                 :w==null?null:Integer.valueOf(settings.sea()+w);
         Integer middle=b!=null?inner==null?Integer.valueOf(settings.minY()+b):null:inner;
@@ -478,8 +481,4 @@ public final class SurfaceTerrain {
         throw new IllegalArgumentException("invalid vertical anchor");
     }
 
-    private static Integer anchorPart(Object value) {
-        if(value instanceof Long n&&n>=-2032&&n<=2031) return n.intValue();
-        return null;
-    }
 }

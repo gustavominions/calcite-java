@@ -28,7 +28,7 @@ public final class LivePlayerCombat {
         PlayerHurt.Result hurt(float damage) throws ProtocolException;
         /** Apply knockback, publish hurt animation and handle death using the target's owner. */
         void damaged(Fighter source, PlayerAttack.Swing swing, PlayerHurt.Result result) throws ProtocolException;
-        default void swung(Fighter target, PlayerAttack.Swing swing) throws ProtocolException {}
+        default void swung(Fighter target, PlayerAttack.Swing swing) throws java.io.IOException {}
     }
     private final Thread owner = Thread.currentThread();
     private final Fighter player;
@@ -41,14 +41,14 @@ public final class LivePlayerCombat {
     }
     public void tick() { check(); attack.tick(); }
     public void reset() { check(); attack.reset(); }
-    Optional<PlayerAttack.Swing> swingResident(calcite.game.Aabb box) {
+    Optional<PlayerAttack.Swing> swingResident(calcite.game.Aabb box,float enchantmentBonus) {
         check();
         var source=player.motion();var mode=source.profile().mode();
         if(!player.alive()||!source.loaded()||source.awaitingTeleport()||
                 mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR)return Optional.empty();
         var a=player.attackAttributes();var feet=source.position();
         if(!PlayerAttack.inRange(new Vec3(feet.x(),feet.y()+a.eyeHeight(),feet.z()),box,a.range()))return Optional.empty();
-        return attack.swing(a.speed(),a.damage(),a.enchantedDelta(),a.smashBonus(),a.conditions());
+        return attack.swing(a.speed(),a.damage(),a.enchantedDelta()+enchantmentBonus,a.smashBonus(),a.conditions());
     }
     /** Relative direction used by the clientbound hurt animation. */
     public static float hurtYaw(Snapshot source, Snapshot target) {
@@ -57,14 +57,15 @@ public final class LivePlayerCombat {
         return (float)(Math.toDegrees(Math.atan2(dz, dx)) - target.facing().yaw());
     }
     /** The interaction has passed the plugin cancellation gate on this same owner. */
-    public boolean interact(PlayPeerInteraction.Request request) throws ProtocolException {
+    public boolean interact(PlayPeerInteraction.Request request) throws java.io.IOException {
         check();
         if (request.kind() != PlayPeerInteraction.Kind.ATTACK || request.entity() == player.entity()) return false;
         var found = targets.apply(request.entity());
         if (found.isEmpty()) return false;
         var target = found.orElseThrow();
         var source = player.motion();
-        if (!player.alive() || !target.alive() || !source.loaded() || source.awaitingTeleport() || !player.mayHarm(target))
+        if (!player.alive() || !target.alive() || !source.loaded() || source.awaitingTeleport()
+                ||source.profile().mode()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR||!player.mayHarm(target))
             return false;
         var a = player.attackAttributes();
         Vec3 feet = source.position();

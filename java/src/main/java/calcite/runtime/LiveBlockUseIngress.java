@@ -49,6 +49,7 @@ public final class LiveBlockUseIngress {
     private final int craftingTable,observerItem;
     private final PlayBlockUseBinding<Stack,Void> binding;
     private PreparedWorldPlay.BlockPlacementHandler placement;
+    private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
     private Consumer<byte[]> output;
     private Predicate<calcite.world.ChunkPos> sent;
     private int pending = -1;
@@ -85,6 +86,10 @@ public final class LiveBlockUseIngress {
         binding = new PlayBlockUseBinding<>(new PlayerBlockUse<>(new World()));
     }
     public static boolean supports(int id) { return id == PlayBlockUsePackets.USE_ITEM_ON_PACKET_ID; }
+    void withBedUse(Predicate<PlayerBlockUse.Interaction<Stack>> handler) {
+        check();if(bedUse!=null)throw new IllegalStateException("bed use already bound");
+        bedUse=Objects.requireNonNull(handler);
+    }
     void withPlacement(PreparedWorldPlay.BlockPlacementHandler handler) {
         check();if(placement!=null)throw new IllegalStateException("placement already bound");
         placement=Objects.requireNonNull(handler);
@@ -205,6 +210,7 @@ public final class LiveBlockUseIngress {
             return BlockResult.EMPTY;
         }
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(bedUse!=null&&bedUse.test(click))return BlockResult.DONE;
             if (click.state() == craftingTable) {
                 var pos = click.hit().pos();
                 try {
@@ -212,7 +218,10 @@ public final class LiveBlockUseIngress {
                 } catch (calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
             }
             var pos=click.hit().pos();
-            return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) ? BlockResult.DONE : BlockResult.PASS;
+            try {
+                if(openStorage(pos,click.state()))return BlockResult.DONE;
+            } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
+            return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean blockItem(Stack stack) {
             return stack != null && (cubes.containsKey(stack.item()) || ordinaryObserver(stack)
@@ -324,11 +333,68 @@ public final class LiveBlockUseIngress {
         return sent.test(new calcite.world.ChunkPos(at.x() >> 4, at.z() >> 4));
     }
     private boolean tableValid(BlockPos at) {
+        return blockValid(at,craftingTable);
+    }
+    private boolean blockValid(BlockPos at,int expected) {
         var m = motion.get(); var body = m.profile().body();
         return m.loaded() && !m.awaitingTeleport() && body.alive()
                 && m.profile().mode() != calcite.game.AuthoritativeMovement.Mode.SPECTATOR
-                && world.state(at).orElse(-1) == craftingTable
+                && world.state(at).orElse(-1) == expected
                 && Mining.blockInReach(at, m.position(), body.pose(), body.scale(), 4.5, 1.0);
+    }
+    private static String property(String state,String key) {
+        int at=state.indexOf(key+"=");
+        if(at<0)return "";
+        int start=at+key.length()+1,end=start;
+        while(end<state.length()&&state.charAt(end)!=','&&state.charAt(end)!=']')end++;
+        return state.substring(start,end);
+    }
+    private boolean openStorage(BlockPos pos,int state)throws ProtocolException {
+        var registry=VanillaWorldRegistries.v26_4_1();
+        String text=registry.commandText(state);
+        String block=text.split("\\[",2)[0];
+        StockStorageMenu.Kind kind=switch(block) {
+            case "minecraft:chest","minecraft:trapped_chest" -> StockStorageMenu.Kind.CHEST;
+            case "minecraft:barrel" -> StockStorageMenu.Kind.BARREL;
+            case "minecraft:hopper" -> StockStorageMenu.Kind.HOPPER;
+            case "minecraft:dispenser" -> StockStorageMenu.Kind.DISPENSER;
+            case "minecraft:dropper" -> StockStorageMenu.Kind.DROPPER;
+            default -> block.endsWith("shulker_box")?StockStorageMenu.Kind.SHULKER:null;
+        };
+        if(kind==null)return false;
+        var parts=new java.util.ArrayList<BlockPos>();
+        var states=new java.util.ArrayList<Integer>();
+        parts.add(pos);states.add(state);
+        if(kind==StockStorageMenu.Kind.CHEST) {
+            String type=property(text,"type"),facing=property(text,"facing");
+            if(type.equals("left")||type.equals("right")) {
+                int dx=0,dz=0;
+                switch(facing) {
+                    case "north" -> dx=1;
+                    case "south" -> dx=-1;
+                    case "east" -> dz=1;
+                    case "west" -> dz=-1;
+                    default -> {return false;}
+                }
+                if(type.equals("right")){dx=-dx;dz=-dz;}
+                var neighbor=pos.offset(dx,0,dz);
+                var other=world.state(neighbor);
+                if(other.isEmpty())return false;
+                String otherText=registry.commandText(other.getAsInt());
+                if(!otherText.split("\\[",2)[0].equals(block)||!property(otherText,"facing").equals(facing)
+                        ||!property(otherText,"type").equals(type.equals("left")?"right":"left"))return false;
+                if(type.equals("left")) {parts.add(neighbor);states.add(other.getAsInt());}
+                else {parts.add(0,neighbor);states.add(0,other.getAsInt());}
+                kind=StockStorageMenu.Kind.DOUBLE_CHEST;
+            }
+        }
+        var expected=List.copyOf(states);
+        var positions=List.copyOf(parts);
+        return inventory.openStorage(world,positions,kind,()->{
+            if(!blockValid(pos,state))return false;
+            for(int n=0;n<positions.size();n++)if(world.state(positions.get(n)).orElse(-1)!=expected.get(n))return false;
+            return true;
+        },output);
     }
     private static boolean air(int state) {
         String text = VanillaWorldRegistries.v26_4_1().commandText(state);

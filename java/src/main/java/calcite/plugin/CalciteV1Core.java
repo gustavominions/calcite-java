@@ -98,6 +98,7 @@ public final class CalciteV1Core implements AutoCloseable {
 
     interface EventState {
         byte[] input();
+        default int eventId() { return -1; }
         default int cancel(boolean value) { return DENIED; }
         default int cancelled() { return 0; }
         int set(String name, byte[] memory, long ptr, long length);
@@ -118,6 +119,13 @@ public final class CalciteV1Core implements AutoCloseable {
     /** Local stage only: no world clock or other world service is installed in the default core. */
     interface EventClock extends EventState {
         int proposeTime(long world, int ticks);
+    }
+
+    /** The host lends its recorded tick clock and this plugin/place's deterministic random stream. */
+    public interface ClockRandom {
+        long tick();
+        long nowMillis();
+        long nextLong();
     }
 
     record SessionRead(int status, byte[] bytes) {}
@@ -145,6 +153,39 @@ public final class CalciteV1Core implements AutoCloseable {
     private CalciteV1WorldBlocks.Region worldBlocks;
     private CalciteV1Moderation.Transaction moderation;
     private CalciteV1WorldLifecycle.Transaction worldLifecycle;
+    private CalciteV1CustomEvents.Stage customEvents;
+    private CalciteV1CustomEvents.Fire customFire;
+    private CalciteV1Registry.Stage registryStage;
+    private CalciteV1Providers.Stage providerStage;
+    private ClockRandom clockRandom;
+
+    public void bindClockRandom(ClockRandom service) {
+        requireActive();
+        if (clockRandom != null) throw new IllegalStateException("clock already bound");
+        clockRandom = Objects.requireNonNull(service);
+    }
+
+    /** Attach the host's load-local event definitions or the current published firing view. */
+    public void bindCustomEvents(CalciteV1CustomEvents.Stage stage, CalciteV1CustomEvents.Fire fire) {
+        requireActive();
+        if (customEvents != null || customFire != null) throw new IllegalStateException("custom events already bound");
+        if (stage != null && !stage.owner().equals(new String(pluginId, StandardCharsets.UTF_8)))
+            throw new IllegalArgumentException("custom event stage belongs to another plugin");
+        customEvents = stage;
+        customFire = fire;
+    }
+
+    void bindRegistry(CalciteV1Registry.Stage stage) {
+        requireActive();
+        if (registryStage != null) throw new IllegalStateException("registry already bound");
+        registryStage = Objects.requireNonNull(stage);
+    }
+
+    void bindProviders(CalciteV1Providers.Stage stage) {
+        requireActive();
+        if (providerStage != null) throw new IllegalStateException("providers already bound");
+        providerStage = Objects.requireNonNull(stage);
+    }
 
     void bindCommands(CalciteV1Commands.Loan loan) {
         requireActive();
@@ -356,6 +397,7 @@ public final class CalciteV1Core implements AutoCloseable {
             return CalciteV1.STALE_CONTEXT;
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
+        if ((id == 10 || id == 11 || id == 16 || id == 17) && clockRandom == null) return CalciteV1.UNSUPPORTED;
         if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory)) return CalciteV1.UNSUPPORTED;
         if (id == 196 && !(eventEdits instanceof EventClock)) return CalciteV1.UNSUPPORTED;
         if (id >= 85 && id <= 87 && sessionRecords == null) return CalciteV1.UNSUPPORTED;
@@ -366,18 +408,22 @@ public final class CalciteV1Core implements AutoCloseable {
         if ((id == 83 || id == 84 || id == 171) && permissionRecords == null) return CalciteV1.UNSUPPORTED;
         if (id >= 199 && id <= 201 && worldLifecycle == null) return CalciteV1.UNSUPPORTED;
         if (id >= 202 && id <= 204 && moderation == null) return CalciteV1.UNSUPPORTED;
+        if ((id == 78 || id == 156) && customEvents == null) return CalciteV1.UNSUPPORTED;
+        if (id == 79 && !token.inLoad() && customFire == null) return CalciteV1.UNSUPPORTED;
+        if ((id == 97 || id == 98) && registryStage == null || (id == 99 || id == 161) && providerStage == null)
+            return CalciteV1.UNSUPPORTED;
         int arity = switch (id) {
-            case 0, 1, 2, 9, 14, 29, 68, 75, 91, 199, 200, 201 -> 1;
+            case 0, 1, 2, 9, 10, 11, 14, 16, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
-            case 8, 55, 59, 60, 62, 73, 87, 109 -> 5;
-            case 61, 64, 72 -> 6;
+            case 8, 55, 59, 60, 62, 73, 78, 79, 87, 109, 156 -> 5;
+            case 61, 64, 72, 97, 99 -> 6;
             case 65 -> 7;
             case 58 -> 4;
             case 85, 86, 202 -> 7;
             case 90 -> 8;
-            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 170, 174, 196, 198 -> 2;
-            case 4, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
-            case 18, 66, 69, 70, 77, 203, 204 -> 4;
+            case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 161, 170, 174, 196, 198 -> 2;
+            case 4, 17, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
+            case 18, 66, 69, 70, 77, 98, 203, 204 -> 4;
             default -> -1;
         };
         if (arity < 0) return CalciteV1.UNSUPPORTED;
@@ -393,6 +439,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 7 -> setOutput(memory, args[0], args[1]);
             case 8 -> scratchRead(memory, args[0], args[1], args[2], args[3], args[4]);
             case 9 -> scratchFree(args[0]);
+            case 10, 11, 16, 17 -> clockRandom(id, memory, args);
             case 12 -> serverPlayers(memory, args[0], args[1]);
             case 14 -> serverProtocol(memory, args[0]);
             case 18 -> registryResolve(memory, args[0], args[1], args[2], args[3]);
@@ -430,11 +477,14 @@ public final class CalciteV1Core implements AutoCloseable {
             case 76 -> eventEdits != null ? eventEdits.cancelled()
                     : joinQuitEvent ? 0 : CalciteV1.WRONG_PHASE;
             case 77 -> eventEdits == null ? CalciteV1.UNSUPPORTED : eventSetField(memory, args[0], args[1], args[2], args[3]);
+            case 78, 156 -> customEventRegistration(id, memory, args);
+            case 79 -> token.inLoad() ? CalciteV1.WRONG_PHASE : customEventFire(memory, args);
             case 80 -> commandRegister(memory, args[0], args[1], args[2]);
             case 81 -> commandReply(memory, args[0], args[1], args[2]);
             case 83, 84, 171 -> permissionRecord(id, memory, args);
             case 85, 86, 87 -> sessionRecord(id, memory, args);
             case 90 -> scheduleTask(memory, args);
+            case 97, 98, 99, 161 -> registryProvider(id, memory, args);
             case 91 -> {
                 var task = new CalciteV1.Handle(args[0]);
                 yield !task.isKind(TASK_KIND) ? BAD_HANDLE
@@ -618,6 +668,29 @@ public final class CalciteV1Core implements AutoCloseable {
         return Integer.compareUnsigned(u32, Long.SIZE) < 0 ? (int) ((mask >>> u32) & 1L) : 0;
     }
 
+    private int clockRandom(int id, byte[] memory, long[] args) {
+        if (id != 17) {
+            if (!fits(memory, args[0], Long.BYTES)) return BAD_ARGUMENT;
+            long value = switch (id) {
+                case 10 -> clockRandom.tick();
+                case 11 -> clockRandom.nowMillis();
+                default -> clockRandom.nextLong();
+            };
+            writeWord(memory, args[0], value);
+            return CalciteV1.OK;
+        }
+        if (!fits(memory, args[1], args[2])) return BAD_ARGUMENT;
+        long length = Integer.toUnsignedLong((int)args[0]);
+        if (length > 65_536) return BAD_ARGUMENT;
+        byte[] bytes = new byte[(int)length];
+        for (int at = 0; at < bytes.length;) {
+            long word = clockRandom.nextLong();
+            for (int i = 0; i < Long.BYTES && at < bytes.length; i++, at++)
+                bytes[at] = (byte)(word >>> (i * Byte.SIZE));
+        }
+        return give(memory, args[1], args[2], bytes);
+    }
+
     private int give(byte[] memory, long pointer, long capacity, byte[] data) {
         return give(memory, pointer, capacity, data, 0, data.length);
     }
@@ -711,7 +784,70 @@ public final class CalciteV1Core implements AutoCloseable {
             return BAD_UTF8;
         }
         if (!fits(memory, valuePtr, valueLen)) return BAD_ARGUMENT;
+        if (eventEdits.eventId() == 11 && invocation.token().scope() == CalciteV1.Scope.GLOBAL.code()
+                && name.equals("command") && (invocation.granted() & (1L << 12)) == 0)
+            return CalciteV1.MISSING_CAPABILITY;
         return eventEdits.set(name, memory, valuePtr, valueLen);
+    }
+
+    private int customEventRegistration(int id, byte[] memory, long[] args) {
+        if (!fits(memory, args[0], args[1])) return BAD_ARGUMENT;
+        final String first, second;
+        try { first = decodeUtf8(memory, args[0], args[1]); }
+        catch (CharacterCodingException invalid) { return BAD_UTF8; }
+        if (!fits(memory, args[2], args[3])) return BAD_ARGUMENT;
+        if (id == 156) {
+            try { second = decodeUtf8(memory, args[2], args[3]); }
+            catch (CharacterCodingException invalid) { return BAD_UTF8; }
+        } else second = null;
+        if (!fits(memory, args[4], Integer.BYTES)) return BAD_ARGUMENT;
+        var result = id == 156 ? customEvents.lookup(first, second)
+                : customEvents.define(first, args[3] == 0 ? new byte[0]
+                    : Arrays.copyOfRange(memory, (int)args[2], (int)(args[2] + args[3])));
+        if (result.status() == CalciteV1.OK)
+            ByteBuffer.wrap(memory, (int)args[4], Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt((int)result.id());
+        return result.status();
+    }
+
+    private int customEventFire(byte[] memory, long[] args) {
+        if (!fits(memory, args[1], args[2]) || !fits(memory, args[3], args[4])) return BAD_ARGUMENT;
+        if (args[2] > 1_048_576) return BAD_ARGUMENT;
+        byte[] payload = args[2] == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int)args[1], (int)(args[1] + args[2]));
+        int[] status = { INTERNAL };
+        byte[] answer = customFire.fire(new String(pluginId, StandardCharsets.UTF_8), Integer.toUnsignedLong((int)args[0]), payload, status);
+        return status[0] < 0 ? status[0] : give(memory, args[3], args[4], answer);
+    }
+
+    private int registryProvider(int id, byte[] memory, long[] args) {
+        if (id == 161) {
+            if (!new CalciteV1.Handle(args[0]).isKind(15)) return BAD_HANDLE;
+            return providerStage.limit(args[0], (int)args[1]);
+        }
+        if (id == 98) {
+            if (!new CalciteV1.Handle(args[0]).isKind(REGISTRY_ENTRY_KIND)) return BAD_HANDLE;
+            if (!fits(memory, args[1], args[2]) || !fits(memory, args[3], Integer.BYTES)) return BAD_ARGUMENT;
+            byte[] properties = args[2] == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int)args[1], (int)(args[1]+args[2]));
+            return registryStage.blockStates(args[0], properties);
+        }
+        if (id == 97) {
+            if (args[0] < 0 || args[0] >= REGISTRY_COUNT || !fits(memory, args[1], args[2])) return BAD_ARGUMENT;
+            final String name;
+            try { name = decodeUtf8(memory, args[1], args[2]); }
+            catch (CharacterCodingException invalid) { return BAD_UTF8; }
+            if (!fits(memory, args[3], args[4]) || !fits(memory, args[5], Long.BYTES)) return BAD_ARGUMENT;
+            byte[] definition = args[4] == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int)args[3], (int)(args[3]+args[4]));
+            var result = registryStage.register((int)args[0], name, definition);
+            if (result.status() == CalciteV1.OK) writeWord(memory, args[5], result.handle());
+            return result.status();
+        }
+        if (args[0] < 0 || args[0] >= CalciteV1Catalog.PROVIDERS.size() || !fits(memory, args[1], args[2])) return BAD_ARGUMENT;
+        final String target;
+        try { target = decodeUtf8(memory, args[1], args[2]); }
+        catch (CharacterCodingException invalid) { return BAD_UTF8; }
+        if (args[3] < 0 || args[3] > 1 || !fits(memory, args[5], Long.BYTES)) return BAD_ARGUMENT;
+        var result = providerStage.claim((int)args[0], target, (int)args[3], (int)args[4]);
+        if (result.status() == CalciteV1.OK) writeWord(memory, args[5], result.handle());
+        return result.status();
     }
 
     private boolean playerDirectoryAvailable() {
@@ -961,12 +1097,16 @@ public final class CalciteV1Core implements AutoCloseable {
         };
     }
 
-    private static int registryResolve(byte[] memory, long registry, long ptr, long length, long out) {
+    private int registryResolve(byte[] memory, long registry, long ptr, long length, long out) {
         if (registry < 0 || registry >= REGISTRY_COUNT || !fits(memory, ptr, length)) return BAD_ARGUMENT;
         final String text;
         try { text = decodeUtf8(memory, ptr, length); }
         catch (CharacterCodingException invalid) { return BAD_UTF8; }
         if (!fits(memory, out, Long.BYTES)) return BAD_ARGUMENT;
+        if (registryStage != null) {
+            Long custom = registryStage.resolve((int)registry, text);
+            if (custom != null) { writeWord(memory, out, custom); return CalciteV1.OK; }
+        }
         String name = registryKey(text);
         int id;
         if (registry == BLOCK_ENTITY_REGISTRY) {
@@ -998,6 +1138,10 @@ public final class CalciteV1Core implements AutoCloseable {
         var handle = new CalciteV1.Handle(raw);
         if (!handle.isKind(REGISTRY_ENTRY_KIND)) return BAD_HANDLE;
         if (!fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        if (registryStage != null) {
+            String custom = registryStage.name(raw);
+            if (custom != null) return give(memory, ptr, capacity, utf8(custom));
+        }
         int registry = handle.generation() - 1;
         if (registry < 0 || registry >= REGISTRY_COUNT) return BAD_HANDLE;
         if (handle.index() > Integer.MAX_VALUE) return BAD_HANDLE;

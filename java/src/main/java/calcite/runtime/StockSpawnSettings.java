@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.data.JsonReader;
+import calcite.world.StockClimateNoise;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -13,10 +14,12 @@ public final class StockSpawnSettings {
     private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
     private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     record Entry(String type,int weight,int min,int max) {}
+    private record Climate(boolean precipitation,float temperature,boolean frozen) {}
     private final Map<String,Map<String,List<Entry>>> biomes;
     private final Map<String,String> categories;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories){
-        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);
+    private final Map<String,Climate> climates;
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates){
+        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         byte[] outer=Files.readAllBytes(bundle);
@@ -29,6 +32,7 @@ public final class StockSpawnSettings {
         }
         if(server==null||server.length>32<<20||!sha(server).equals(INNER))throw new IOException("unverified spawn settings archive");
         var biomes=new HashMap<String,Map<String,List<Entry>>>();var categories=new HashMap<String,String>();
+        var climates=new HashMap<String,Climate>();
         String prefix="data/minecraft/worldgen/biome/";
         try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
@@ -63,15 +67,36 @@ public final class StockSpawnSettings {
                         }
                         groups.put(category,List.copyOf(list));
                     }
-                    biomes.put("minecraft:"+name.substring(prefix.length(),name.length()-5),Map.copyOf(groups));
+                    String biome="minecraft:"+name.substring(prefix.length(),name.length()-5);
+                    biomes.put(biome,Map.copyOf(groups));
+                    if(!(map.get("has_precipitation") instanceof Boolean precipitation)
+                            || !(map.get("temperature") instanceof JsonReader.NumberToken temperature))
+                        throw new IOException("missing biome climate "+name);
+                    climates.put(biome,new Climate(precipitation,Float.parseFloat(temperature.text()),
+                            "frozen".equals(map.get("temperature_modifier"))));
                 }catch(IllegalArgumentException failure){throw new IOException("invalid biome spawn settings "+name,failure);}
             }
         }
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories);
+        return new StockSpawnSettings(biomes,categories,climates);
     }
     List<Entry> entries(String biome,String category){return biomes.getOrDefault(biome,Map.of()).getOrDefault(category,List.of());}
     String category(String type){return categories.get(type);}
+    /** Whether precipitation falls as rain at the supplied position. */
+    boolean rains(String biome,int x,int y,int z,int seaLevel){
+        var climate=climates.get(biome);
+        if(climate==null||!climate.precipitation())return false;
+        float temperature=climate.temperature();
+        if(climate.frozen()){
+            double frozen=StockClimateNoise.frozen(x*.05,z*.05)*7+StockClimateNoise.info(x*.2,z*.2);
+            if(frozen<.3 && StockClimateNoise.frozen(x*.09,z*.09)<.8)temperature=.2f;
+        }
+        if(y>seaLevel+17){
+            float noise=(float)(StockClimateNoise.temperature(x/8.0,z/8.0)*8);
+            temperature-=(noise+y-(seaLevel+17))*.05f/40f;
+        }
+        return temperature>=.15f;
+    }
     private static int number(Object n){if(n instanceof JsonReader.NumberToken t)return Integer.parseInt(t.text());throw new IllegalArgumentException("number");}
     private static String sha(byte[] bytes){
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}

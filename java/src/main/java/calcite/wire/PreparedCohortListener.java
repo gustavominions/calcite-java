@@ -1,6 +1,9 @@
 package calcite.wire;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.PushbackInputStream;
+import java.io.SequenceInputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -10,9 +13,12 @@ import java.util.Set;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.function.BooleanSupplier;
+import java.nio.ByteBuffer;
 
 /** An explicitly bound listener for independently verified connections. */
 public final class PreparedCohortListener implements AutoCloseable {
+    private static final int MAX_PENDING_HANDSHAKES=32;
     /** The listening socket is healthy, but one accepted socket could not be admitted. */
     public static final class RejectedConnection extends IOException {
         private RejectedConnection(IOException cause) { super("cohort connection rejected",cause); }
@@ -20,13 +26,15 @@ public final class PreparedCohortListener implements AutoCloseable {
     private final ServerSocket listener;
     private final Set<Connection> connections = new HashSet<>();
     private final int readTimeout, capacity;
-    private final boolean loopbackOnly;
+    private final boolean loopbackOnly,acceptsTransfers;
     private final Optional<Supplier<WireServer.Status>> status;
+    private int admitted;
     private boolean closed;
 
-    private PreparedCohortListener(ServerSocket listener,int readTimeout,int capacity,boolean loopbackOnly,
+    private PreparedCohortListener(ServerSocket listener,int readTimeout,int capacity,boolean loopbackOnly,boolean acceptsTransfers,
             Optional<Supplier<WireServer.Status>> status) {
-        this.listener=listener;this.readTimeout=readTimeout;this.capacity=capacity;this.loopbackOnly=loopbackOnly;this.status=status;
+        this.listener=listener;this.readTimeout=readTimeout;this.capacity=capacity;this.loopbackOnly=loopbackOnly;
+        this.acceptsTransfers=acceptsTransfers;this.status=status;
     }
 
     public static PreparedCohortListener bind(PreparedLoopbackLauncher.Family family,int port,
@@ -49,15 +57,26 @@ public final class PreparedCohortListener implements AutoCloseable {
         return bind(address,acceptTimeout,readTimeout,capacity,false,Optional.of(Objects.requireNonNull(status)));
     }
 
+    /** Accept transfer intents only when explicitly enabled. They still require direct verification. */
+    public static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
+            Supplier<WireServer.Status> status,boolean acceptsTransfers)throws IOException {
+        return bind(address,acceptTimeout,readTimeout,capacity,false,acceptsTransfers,Optional.of(Objects.requireNonNull(status)));
+    }
+
     private static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
             boolean loopbackOnly,Optional<Supplier<WireServer.Status>> status)throws IOException {
+        return bind(address,acceptTimeout,readTimeout,capacity,loopbackOnly,false,status);
+    }
+
+    private static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
+            boolean loopbackOnly,boolean acceptsTransfers,Optional<Supplier<WireServer.Status>> status)throws IOException {
         if(address==null||address.isUnresolved()||acceptTimeout<1||readTimeout<1||capacity<2||capacity>4096)
             throw new IllegalArgumentException("invalid cohort listener limits or address");
         var socket=new ServerSocket();
         try {
             socket.setSoTimeout(acceptTimeout);
             socket.bind(address,capacity);
-            return new PreparedCohortListener(socket,readTimeout,capacity,loopbackOnly,status);
+            return new PreparedCohortListener(socket,readTimeout,capacity,loopbackOnly,acceptsTransfers,status);
         } catch(IOException|RuntimeException failure) {
             try { socket.close(); } catch(IOException close) { failure.addSuppressed(close); }
             throw failure;
@@ -74,8 +93,10 @@ public final class PreparedCohortListener implements AutoCloseable {
         var socket=listener.accept();
         try {
             socket.setSoTimeout(readTimeout);
+            socket.setTcpNoDelay(true);
             synchronized(this) {
-                if(closed||connections.size()>=capacity||loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
+                if(closed||connections.size()-admitted>=MAX_PENDING_HANDSHAKES||
+                        loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
                     throw new IOException("cohort listener cannot admit this connection");
                 var connection=new Connection(socket);
                 connections.add(connection);
@@ -92,33 +113,99 @@ public final class PreparedCohortListener implements AutoCloseable {
 
     public final class Connection implements AutoCloseable {
         private final Socket socket;
-        private boolean used;
+        private boolean used,loginAdmitted;
         private Connection(Socket socket){this.socket=socket;}
 
         /** Returns null for a status-only connection, which never enters login. */
         public LoginConfigurationSession.Result run(LoginConfigurationSession session,
                 LoginConfigurationSession.VerifiedSpawnPreparation preparation)throws IOException {
+            return run(session,preparation,()->true);
+        }
+
+        /** Status probes do not consume player capacity. The callback reserves a service slot for login. */
+        public LoginConfigurationSession.Result run(LoginConfigurationSession session,
+                LoginConfigurationSession.VerifiedSpawnPreparation preparation,BooleanSupplier reserveLogin)throws IOException {
+            Objects.requireNonNull(reserveLogin);
             synchronized(this){
                 if(used)throw new IOException("cohort connection already used");
                 used=true;
             }
             try(var lifetime=this){
                 if(!session.usesDirectVerifier())throw new IOException("cohort requires a direct verifier");
-                var handshake=PreparedLoopbackLauncher.readHandshake(socket.getInputStream());
+                var handshake=readHandshake();
+                if(handshake==null)return null;
                 if(handshake.intent()==MinecraftProtocol.Intent.STATUS&&status.isPresent()){
                     WireServer.serveStatus(socket.getInputStream(),socket.getOutputStream(),status.orElseThrow());
                     return null;
                 }
-                if(handshake.intent()!=MinecraftProtocol.Intent.LOGIN||handshake.protocolVersion()!=MinecraftProtocol.PROTOCOL_VERSION)
-                    throw new ProtocolException("cohort requires a supported login handshake");
+                if(handshake.intent()==MinecraftProtocol.Intent.TRANSFER&&!acceptsTransfers){
+                    refuse("multiplayer.disconnect.transfers_disabled");
+                    throw new ProtocolException("transfers are disabled");
+                }
+                if(handshake.intent()!=MinecraftProtocol.Intent.LOGIN&&handshake.intent()!=MinecraftProtocol.Intent.TRANSFER)
+                    throw new ProtocolException("cohort requires a login handshake");
+                if(handshake.protocolVersion()!=MinecraftProtocol.PROTOCOL_VERSION){
+                    refuse(handshake.protocolVersion()<754 ? "multiplayer.disconnect.outdated_client" : "multiplayer.disconnect.incompatible",
+                            MinecraftProtocol.VERSION_NAME);
+                    throw new ProtocolException("unsupported protocol version");
+                }
+                boolean accepted;
+                synchronized(PreparedCohortListener.this){
+                    accepted=!closed&&admitted<capacity&&reserveLogin.getAsBoolean();
+                    if(accepted){loginAdmitted=true;admitted++;}
+                }
+                if(!accepted){
+                    refuse("multiplayer.disconnect.server_full");
+                    throw new ProtocolException("server is full");
+                }
                 return loopbackOnly ? session.runWithPreparedLoopback(socket,preparation)
                         : session.runWithPreparedConnection(socket,preparation);
             }
         }
 
+        /** Classify the first read as the native legacy handler does, then replay modern bytes. */
+        private MinecraftProtocol.Handshake readHandshake()throws IOException {
+            var input=socket.getInputStream();
+            if(status.isEmpty())return PreparedLoopbackLauncher.readHandshake(input);
+            int first=input.read();
+            if(first<0)throw new java.io.EOFException("connection closed before handshake");
+            if(first!=0xfe)return PreparedLoopbackLauncher.readHandshake(
+                    new SequenceInputStream(new ByteArrayInputStream(new byte[]{(byte)first}),input));
+            var probe=new PushbackInputStream(input,8192);
+            byte[] bytes=new byte[8192];
+            bytes[0]=(byte)first;
+            int size=1;
+            // A modern frame starting FE must have the next length byte and packet ID.
+            int available=Math.min(probe.available(),2);
+            if(available>0)size+=probe.readNBytes(bytes,size,available);
+            if(size==3&&(bytes[1]&255)==1&&(bytes[2]&255)==0xfa){
+                // FA cannot be the packet ID of a modern handshake.
+                available=Math.min(probe.available(),bytes.length-size);
+                if(available>0)size+=probe.readNBytes(bytes,size,available);
+            }
+            var kind=LegacyStatus.classify(ByteBuffer.wrap(bytes,0,size)).kind();
+            if(kind!=LegacyStatus.Kind.MODERN){
+                var output=socket.getOutputStream();
+                output.write(LegacyStatus.response(kind,status.orElseThrow().get()));
+                output.flush();
+                return null;
+            }
+            probe.unread(bytes,0,size);
+            // The probe reads no bytes past a modern handshake, so the session can take the socket.
+            return PreparedLoopbackLauncher.readHandshake(probe);
+        }
+
+        private void refuse(String key,String... arguments)throws IOException {
+            var output=socket.getOutputStream();
+            TcpFrameCodec.uncompressed().write(output,LoginPackets.writeTranslatedDisconnect(key,arguments));
+            output.flush();
+        }
+
         @Override public void close()throws IOException {
             try { socket.close(); }
-            finally { synchronized(PreparedCohortListener.this){connections.remove(this);} }
+            finally { synchronized(PreparedCohortListener.this){
+                if(connections.remove(this)&&loginAdmitted)admitted--;
+            } }
         }
     }
 

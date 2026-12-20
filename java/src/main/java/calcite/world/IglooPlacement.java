@@ -38,11 +38,6 @@ final class IglooPlacement {
         var old=piece.box();
         var bounds=new StructureStarts.Box(old.minX(),y,old.minZ(),old.maxX(),y+old.maxY()-old.minY(),old.maxZ());
         var template=templates.template(name);
-        for(var entity:template.entityAnchors()) {
-            int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,px,pz);
-            if(inside(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1])))
-                throw new UnsupportedOperationException("igloo template entities require finalized entity handoff: "+name);
-        }
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var markers=new ArrayList<FeatureRegion.Pos>();
@@ -59,20 +54,23 @@ final class IglooPlacement {
                     continue;
                 }
                 if(kind.equals("minecraft:jigsaw")) throw new UnsupportedOperationException("igloo jigsaw marker");
-                if(facts.blockEntity(block.state())&&!kind.equals("minecraft:chest"))
-                    throw new UnsupportedOperationException("igloo block entity requires projection: "+kind);
                 int state=StructureTemplatePlacement.rotate(block.state(),turn);
+                if(block.data()!=null)region.set(p,SurfaceAssets.state("minecraft:barrier"),820);
                 if(!region.set(p,state,2)) throw new UnsupportedOperationException("igloo write outside region");
-                if(kind.equals("minecraft:chest")&&region.blockEntity(p,kind)) {
-                    long lootSeed=block.data()==null?0:random.nextLong();
-                    region.templateChest(p,block.data(),lootSeed);
-                }
+                if(facts.blockEntity(state))region.templateEntity(p,state,block.data(),random);
             }
             for(var p:markers) {
                 region.set(p,AIR,3);
                 var chest=p.move(0,-1,0);
                 if(region.blockEntity(chest,"minecraft:chest"))
                     region.lootChest(chest,"minecraft:chests/igloo_chest",random.nextLong());
+            }
+        }
+        for(var entity:template.entityAnchors()) {
+            int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,px,pz);
+            if(inside(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1]))) {
+                int[] origin=StructureStarts.transform(0,0,turn,px,pz);
+                StockTemplateEntities.place(entity,region,x+origin[0],y,z+origin[1],turn,false);
             }
         }
         if(name.equals("minecraft:igloo/top")) {

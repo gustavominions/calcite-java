@@ -9,6 +9,7 @@ import calcite.plugin.CalciteV1Catalog;
 import calcite.plugin.CalciteV1Core;
 import calcite.plugin.CalciteV1EndpointSession;
 import calcite.plugin.CalciteV1EventRegistration;
+import calcite.plugin.CalciteV1PluginRuntime;
 import calcite.plugin.CalciteV1WasmImportContract;
 import calcite.plugin.CalciteV1WasmExportPreview.AbiMarker;
 import com.dylibso.chicory.runtime.ByteArrayMemory;
@@ -37,6 +38,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private final String id;
     private final Instance instance;
     private final boolean canUnload;
+    private final int abi;
     private final CalciteV1EndpointSession session;
     // Scratch is reused. Only the validated guest range is transferred across the ABI.
     private final byte[] scratch = new byte[StraightLineProfile.PAGE];
@@ -115,7 +117,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
             }
         }
         fuel = GeneralWasmProfile.CALL_FUEL;
-        int abi = (int) instance.export(StraightLineProfile.ABI).apply()[0];
+        abi = (int) instance.export(StraightLineProfile.ABI).apply()[0];
         if (!new AbiMarker(abi).hasKnownMajor()) throw new IllegalArgumentException("unsupported ABI major");
         session = services == null ? null : new CalciteV1EndpointSession(id, granted, features, registration,
                 new CalciteV1EndpointSession.Hooks(
@@ -123,6 +125,41 @@ public final class ChicoryEndpoint implements AutoCloseable {
                     (call, core) -> guest(StraightLineProfile.CALL, call, core),
                     canUnload ? java.util.Optional.of((call, core) -> guest(StraightLineProfile.UNLOAD, call, core))
                               : java.util.Optional.empty()), services);
+    }
+
+    /** Open a metered Wasm backend for the shared plugin runtime after its admission checks. */
+    public static CalciteV1PluginRuntime.Factory module(String id, byte[] bytes) {
+        Objects.requireNonNull(id);
+        byte[] module = Objects.requireNonNull(bytes).clone();
+        if (module.length > GeneralWasmProfile.MAX_BYTES) throw new IllegalArgumentException("module byte limit");
+        return () -> new Backend(new ChicoryEndpoint(id, module, 0, 0, null, null, true));
+    }
+
+    private static final class Backend implements CalciteV1PluginRuntime.Module {
+        private final ChicoryEndpoint endpoint;
+        private State state = State.NEW;
+        Backend(ChicoryEndpoint endpoint) { this.endpoint = endpoint; }
+        @Override public int abiVersion() { return endpoint.abi; }
+        @Override public int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) {
+            if (state != State.NEW) throw new IllegalStateException("module already loaded");
+            int status = endpoint.guest(StraightLineProfile.LOAD,
+                    new CalciteV1EndpointSession.Invocation(CalciteV1EndpointSession.Phase.LOAD, token, 0, 0, 0), core);
+            state = status >= 0 ? State.LOADED : State.CLOSED;
+            return status;
+        }
+        @Override public int onCall(CalciteV1.ContextToken token, int kind, long target, int inputLength, CalciteV1Core core) {
+            if (state != State.LOADED) throw new IllegalStateException("module is not loaded");
+            return endpoint.guest(StraightLineProfile.CALL,
+                    new CalciteV1EndpointSession.Invocation(CalciteV1EndpointSession.Phase.CALL, token, kind, target, inputLength), core);
+        }
+        @Override public int onUnload(CalciteV1.ContextToken token, CalciteV1Core core) {
+            if (state != State.LOADED) throw new IllegalStateException("module is not loaded");
+            try {
+                return endpoint.canUnload ? endpoint.guest(StraightLineProfile.UNLOAD,
+                        new CalciteV1EndpointSession.Invocation(CalciteV1EndpointSession.Phase.UNLOAD, token, 0, 0, 0), core) : 0;
+            } finally { state = State.CLOSED; }
+        }
+        @Override public void close() { state = State.CLOSED; endpoint.close(); }
     }
 
     public Result load(byte[] input) {
@@ -166,6 +203,14 @@ public final class ChicoryEndpoint implements AutoCloseable {
             if (session.state() != CalciteV1EndpointSession.State.CLOSED) session.close();
             throw failure;
         }
+    }
+
+    public calcite.plugin.CalciteV1Chat.Decision chat(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            long subject,String message,calcite.plugin.CalciteV1Chat.Decision initial,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,long tick) {
+        check(State.LOADED);
+        if(session==null)throw new IllegalStateException("no managed session");
+        return session.chat(region,players,subject,message,initial,priority,subscriptions,tick);
     }
 
     public boolean cancelConsumption(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,

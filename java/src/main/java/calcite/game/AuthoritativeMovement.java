@@ -69,6 +69,13 @@ public final class AuthoritativeMovement {
     public record Proposed(Snapshot original, Snapshot simulated, Vec3 destination, Angles facing,
                            boolean reportsPosition, boolean crossesBlock, boolean changesView) {}
 
+    /** Owner-bound plugin gate for client movement. */
+    public interface MoveGate {
+        boolean listensForMove();
+        boolean listensForMoveBlock();
+        Cancel cancel(Proposed plan);
+    }
+
     /**
      * Integration seam for authoritative entity physics, pre-move collision context, block support,
      * and ordered plugin callbacks. Every method runs on the owner thread.
@@ -90,6 +97,8 @@ public final class AuthoritativeMovement {
     }
 
     private World world;
+    private MoveGate moveGate;
+    public void moveGate(MoveGate gate) { moveGate = Objects.requireNonNull(gate); }
     private Physics physics;
     private Profile profile;
     private Angles facing;
@@ -117,7 +126,8 @@ public final class AuthoritativeMovement {
     public void profile(Profile next) { profile = Objects.requireNonNull(next); }
     /** Enter the ordinary death screen while retaining the authoritative position. */
     public void die() {
-        if(profile.mode()!=Mode.SURVIVAL||!profile.body().alive())throw new IllegalStateException("not a living survival player");
+        if((profile.mode()!=Mode.SURVIVAL&&profile.mode()!=Mode.ADVENTURE)||!profile.body().alive())
+            throw new IllegalStateException("not a living vulnerable player");
         var b=profile.body();
         profile=new Profile(profile.mode(),profile.abilities(),new Posture(false,true,false,false,false),
                 new Body(b.pose(),b.scale(),b.stepHeight(),b.noPhysics(),false,false,false,0,b.gravity(),false));
@@ -259,13 +269,16 @@ public final class AuthoritativeMovement {
         return result;
     }
 
-    /** A new ordinary survival body, retaining the connection's next teleport ID and tick counter. */
+    /** A new player body, retaining the mode, connection teleport ID and tick counter. */
     public Teleport respawn(World destination,Vec3 to,Angles look){
         Objects.requireNonNull(destination);Objects.requireNonNull(to);Objects.requireNonNull(look);
-        if(disconnected!=null||profile.body().alive()||profile.mode()!=Mode.SURVIVAL||
+        if(disconnected!=null||profile.body().alive()||(profile.mode()!=Mode.SURVIVAL&&profile.mode()!=Mode.ADVENTURE)||
                 !profile.posture().waitingForRespawn()||invalid(to,look))
             throw new IllegalStateException("movement owner does not have a normal dead survival player");
-        world=destination;profile=Profile.SURVIVAL;resetClientLoadTimer();
+        var body=profile.body();
+        world=destination;profile=new Profile(profile.mode(),profile.abilities(),Posture.ON_FOOT,
+                new Body(PlayerPose.STANDING,body.scale(),body.stepHeight(),false,false,false,false,0,body.gravity(),true));
+        resetClientLoadTimer();
         physics=new Physics(physics.position(),ZERO,false,false,false,false,null,false);
         knownMovement=ZERO;positionThisClientTick=false;movedThisClientTick=false;floating=false;floatingTicks=0;
         var result=teleport(to,look);
@@ -355,8 +368,10 @@ public final class AuthoritativeMovement {
         Vec3 wanted = delta(target, lastGood == null ? start : lastGood);
         boolean stoodOnSomething = physics.verticalBelow();
         Angles normalized = normalized(turned);
-        boolean crosses = walk && world.listensForMoveBlock() && !containing(start).equals(containing(target));
-        boolean changes = packet && world.listensForMove() && (!same(start, target) || !same(facing, normalized));
+        boolean crosses = walk && (world.listensForMoveBlock() || moveGate != null && moveGate.listensForMoveBlock())
+                && !containing(start).equals(containing(target));
+        boolean changes = packet && (world.listensForMove() || moveGate != null && moveGate.listensForMove())
+                && (!same(start, target) || !same(facing, normalized));
         physics = Objects.requireNonNull(world.simulate(before, wanted, ground));
         Snapshot simulated = snapshot();
         double wx = target.x() - physics.position().x(), wz = target.z() - physics.position().z();
@@ -368,7 +383,9 @@ public final class AuthoritativeMovement {
             return reject(start, turned, ground, Outcome.BLOCKED, wrong);
         }
         if (changes || crosses) {
-            Cancel cancellation = world.cancel(new Proposed(before, simulated, target, normalized, walk, crosses, changes));
+            var plan = new Proposed(before, simulated, target, normalized, walk, crosses, changes);
+            Cancel cancellation = world.cancel(plan);
+            if (cancellation == Cancel.NONE && moveGate != null) cancellation = moveGate.cancel(plan);
             if (cancellation != Cancel.NONE) {
                 boolean whole = cancellation == Cancel.MOVE;
                 Result rejected = reject(start, whole ? before.facing() : turned, ground,

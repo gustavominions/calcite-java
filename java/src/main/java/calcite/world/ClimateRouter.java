@@ -185,7 +185,12 @@ public final class ClimateRouter {
             case "n0" -> {
                 var noise=noise(integer(n.get(1)));
                 double xz=decimal(n,2), ys=decimal(n,3);
-                yield (c,x,y,z)->c.isVolume?noise.volumePoint(x,y,z,xz,ys,1f):noise.sample(x*xz,y*ys,z*xz);
+                yield (c,x,y,z)->{
+                    if (!c.isVolume) return noise.sample(x*xz,y*ys,z*xz);
+                    if (ys!=0.0 && c.bulk!=null && c.bulk.height()>1)
+                        return noise.volumePoint3d(x,y,z,xz,ys,1f);
+                    return noise.volumePoint(x,y,z,xz,ys,1f);
+                };
             }
             case "n" -> {
                 var noise=noise(integer(n.get(1)));
@@ -196,7 +201,7 @@ public final class ClimateRouter {
             case "a","b" -> {
                 var noise=noise(integer(n.get(1)));
                 var shift = op.equals("a") ? DensityNoise.Shift.A : DensityNoise.Shift.B;
-                yield (c,x,y,z)->shift.point(noise,x,y,z);
+                yield (c,x,y,z)->c.isVolume?shift.volume(noise,x,y,z):shift.point(noise,x,y,z);
             }
             case "g" -> {
                 var gradient = DensityGradient.resolved(integer(n.get(1)), integer(n.get(6)),

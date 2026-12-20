@@ -54,7 +54,8 @@ public final class BoundedPlayTranscript {
         }
     }
     private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation"),
-            CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information"),
+            CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information"), CUSTOM_PAYLOAD=id("custom_payload"),
+            RESOURCE_PACK=id("resource_pack"), CUSTOM_CLICK=id("custom_click_action"),
             LATENCY=id("ping_request"), PONG=id("pong"), COOKIE_REPLY=id("cookie_response");
     private static final int CONFIG_COOKIE_REPLY=PacketRegistry.id(MinecraftProtocol.State.CONFIGURATION,
             PacketRegistry.Direction.SERVERBOUND,"cookie_response");
@@ -65,6 +66,7 @@ public final class BoundedPlayTranscript {
     public interface PacketChannel {
         byte[] receive() throws IOException; // null = a clean frame-boundary EOF
         void send(byte[] body) throws IOException;
+        default boolean resourcePackRequired(){return false;}
         /** Must unblock receive, without closing the writer unless the transport itself failed. */
         void stopReading() throws IOException;
     }
@@ -92,6 +94,16 @@ public final class BoundedPlayTranscript {
     private record OptionsSetup(Result verified,PlayerPlacement.Join joined,PlayOptionsAudience audience,
                                 int serverView,int forcedView) {}
     public static final class Session implements AutoCloseable {
+        /** Optional owner for common Play responses and virtual dialog actions. */
+        public interface CommonEvents {
+            default void resourcePack(calcite.wire.ConfigurationPackets.ResourcePackReply reply)throws IOException {}
+            default void customClick(calcite.wire.ConfigurationPackets.CustomClickAction action)throws IOException {}
+        }
+        private CommonEvents commonEvents;
+        public Session withCommonEvents(CommonEvents events){
+            if(commonEvents!=null)throw new IllegalStateException("common Play events already bound");
+            commonEvents=Objects.requireNonNull(events);return this;
+        }
         private final PlayMotionBinding motion;
         private PlayerChunkView view;
         private SavedChunkViewSource saved;
@@ -121,6 +133,7 @@ public final class BoundedPlayTranscript {
         private PlayOptionsAudience.Member optionsMember;
         private boolean tickTimeRequested;
         private PeerInput peerInput;
+        private java.util.function.Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
         private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
         private LiveGliding gliding;
@@ -272,6 +285,12 @@ public final class BoundedPlayTranscript {
 
         @FunctionalInterface interface PeerInput {
             void receive(calcite.wire.PlayPeerInteraction.Request request)throws IOException;
+        }
+
+        Session withResourcePackStatus(java.util.function.Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> listener) {
+            if (resourcePackStatus != null) throw new IllegalStateException("resource-pack status already bound");
+            resourcePackStatus = Objects.requireNonNull(listener);
+            return this;
         }
 
         Session withPreparedPeerInput(PeerInput input)throws ProtocolException{
@@ -504,6 +523,23 @@ public final class BoundedPlayTranscript {
     private final AtomicReference<Thread> owner=new AtomicReference<>();
     private final AtomicReference<Exchange> lease=new AtomicReference<>();
     private volatile boolean stopped;
+    private java.util.function.Consumer<byte[]> ownerPacketObserver;
+    private java.util.function.Consumer<byte[]> ownerOutputObserver;
+
+    /** Bind before the verified transport starts. The callback runs on the Play owner. */
+    void observeOwnerPackets(java.util.function.Consumer<byte[]> observer){
+        if(owner.get()!=null||lease.get()!=null||ownerPacketObserver!=null)
+            throw new IllegalStateException("Play packet observer already bound or started");
+        ownerPacketObserver=Objects.requireNonNull(observer);
+    }
+    void observeOwnerOutput(java.util.function.Consumer<byte[]> observer){
+        if(owner.get()!=null||lease.get()!=null||ownerOutputObserver!=null)
+            throw new IllegalStateException("Play output observer already bound or started");
+        ownerOutputObserver=Objects.requireNonNull(observer);
+    }
+    private void observePacket(byte[] packet){
+        if(ownerPacketObserver!=null)ownerPacketObserver.accept(packet.clone());
+    }
 
     /** An opaque sink for transient swings for one live connection, not for a profile or future lease. */
     public static final class SwingViewer {
@@ -528,6 +564,7 @@ public final class BoundedPlayTranscript {
         final AtomicLong outboundBytes=new AtomicLong();
         final CountDownLatch done=new CountDownLatch(1);
         final AtomicReference<IOException> reported=new AtomicReference<>();
+        final java.util.function.Consumer<byte[]> outputObserver;
         volatile boolean eof,finished,transportLeft;
         // Single small owner-selected terminal body; no ordinary traffic can occupy this reservation.
         // Once installed, the writer drains previously published groups then owns the terminal write.
@@ -540,8 +577,10 @@ public final class BoundedPlayTranscript {
         boolean closing, reloadRequested, reconfiguring;
         long reconfigurationBegan;
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
-        Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup){
+        Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup,
+                 java.util.function.Consumer<byte[]> outputObserver){
             authenticated=auth;this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
+            this.outputObserver=outputObserver;
             inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
         void stopInput(IOException e){
@@ -556,6 +595,7 @@ public final class BoundedPlayTranscript {
                 outboundBytes.addAndGet(-bytes);
                 throw new IOException("Play transcript egress limit exceeded");
             }
+            if(outputObserver!=null)for(byte[] body:bodies)outputObserver.accept(body);
         }
     }
 
@@ -804,7 +844,8 @@ public final class BoundedPlayTranscript {
 
     private void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload,ChatSetup chatSetup)throws IOException {
         if(Thread.currentThread()==owner.get())throw new IllegalStateException("world owner cannot run socket I/O");
-        var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload,chatSetup);
+        var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload,chatSetup,
+                packet->{if(Thread.currentThread()==owner.get()&&ownerOutputObserver!=null)ownerOutputObserver.accept(packet.clone());});
         if(stopped||!lease.compareAndSet(null,e))throw new IOException("Play transcript already stopped or occupied");
         if(stopped){lease.compareAndSet(e,null);throw new IOException("Play transcript stopped");}
         Thread writer=Thread.ofVirtual().name("calcite-play-transcript-writer").start(()->send(e));
@@ -869,6 +910,18 @@ public final class BoundedPlayTranscript {
         catch(InterruptedException stop){Thread.currentThread().interrupt();}
     }
 
+    private static calcite.wire.ConfigurationPackets.ResourcePackReply readPlayResourcePack(byte[] packet)
+            throws ProtocolException {
+        var reader = new PacketReader(packet);
+        if (reader.varInt() != id("resource_pack")) throw new ProtocolException("expected Play resource pack reply");
+        var pack = reader.uuid();
+        int action = reader.varInt();
+        reader.finish();
+        var actions = calcite.wire.ConfigurationPackets.ResourcePackAction.values();
+        if (action < 0 || action >= actions.length) throw new ProtocolException("invalid resource pack action");
+        return new calcite.wire.ConfigurationPackets.ResourcePackReply(pack, actions[action]);
+    }
+
     private void bindOwner(){
         Thread t=Thread.currentThread();if(!owner.compareAndSet(null,t)&&owner.get()!=t)
             throw new IllegalStateException("Play transcript owner thread changed");
@@ -915,6 +968,7 @@ public final class BoundedPlayTranscript {
                 if(metadata.isPresent())e.emit(List.of(metadata.orElseThrow()));
             }
             var outputs=new TickOutput();s.motion.beginOwnerTick();
+            if(e.chat!=null)e.chat.tick();
             if(s.liveDigging!=null)s.liveDigging.beginTick();
             if(s.blockUse!=null)s.blockUse.beginTick(outputs::add);
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
@@ -923,6 +977,7 @@ public final class BoundedPlayTranscript {
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
                 byte[] packet=e.inbound.poll();if(packet==null)break;
+                observePacket(packet);
                 var packetReader=new PacketReader(packet);
                 int id=packetReader.varInt();
                 // A reload-capable connection has reached this branch only while in Play.
@@ -966,6 +1021,9 @@ public final class BoundedPlayTranscript {
                     if(response.isPresent())for(var body:response.orElseThrow())outputs.add(body);
                     else outputs.add(new calcite.wire.PlayChatPresentation.SystemMessage(
                             new calcite.wire.TranslatableText("command.unknown.command").toNbt(),false).encode());
+                    if(e.chat!=null&&!e.chat.commandProcessed()){
+                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
+                    }
                 }else if(s.ordinaryHelp!=null&&id==PreparedOrdinaryHelp.PACKET){
                     String refusal=s.ordinaryHelp.receive(packet,outputs::add);
                     if(refusal!=null){
@@ -981,14 +1039,30 @@ public final class BoundedPlayTranscript {
                         endWithTranslation(e,outputs.bodies,step.terminal().orElseThrow(),CloseReason.REJECTED_PACKET);
                         return;
                     }
-                }else if(id==CLIENT_INFORMATION&&s.options!=null){
-                    var immediately=s.options.accept(packet);
-                    if(e.chat!=null)e.chat.preferences(s.options.information());
+                }else if(s.resourcePackStatus!=null && id==id("resource_pack")){
+                    var reply=readPlayResourcePack(packet);
+                    s.resourcePackStatus.accept(reply);
+                }else if(id==CLIENT_INFORMATION){
+                    var information=calcite.wire.PlayClientInformationPacket.read(packet);
+                    if(e.chat!=null)e.chat.preferences(information);
+                    var immediately=s.options==null?Optional.<PlayPlayerListPacket.Update>empty():s.options.accept(packet);
                     if(immediately.isPresent()){
                         var body=PlayPlayerListPacket.writeUpdate(immediately.orElseThrow());
                         outputs.add(body);
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
+                    }else if(id==CUSTOM_PAYLOAD){
+                    calcite.wire.PlayClientInformationPacket.readPayload(packet);
+                }else if(id==RESOURCE_PACK){
+                    var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
+                    if(reply.action()==calcite.wire.ConfigurationPackets.ResourcePackAction.DECLINED&&e.channel.resourcePackRequired()){
+                        endWithTranslation(e,outputs.bodies,"multiplayer.requiredTexturePrompt.disconnect",CloseReason.REJECTED_PACKET);
+                        return;
+                    }
+                    if(s.commonEvents!=null)s.commonEvents.resourcePack(reply);
+                }else if(id==CUSTOM_CLICK){
+                    var action=calcite.wire.ConfigurationPackets.readCustomClickAction(PLAY,packet);
+                    if(s.commonEvents!=null)s.commonEvents.customClick(action);
                 }else if(id==calcite.wire.PlayTickDebugPackets.SUBSCRIPTION_REQUEST&&s.ticketLevel!=null){
                     s.tickTimeRequested=calcite.wire.PlayTickDebugPackets.requestsTickTime(packet);
                 }else if(id==CLIENT_COMMAND&&(s.statistics!=null||s.stockOwner!=null||s.respawn!=null)){
@@ -1015,6 +1089,8 @@ public final class BoundedPlayTranscript {
                     if(s.gliding!=null)s.gliding.use(packet,s.motion,outputs::add);
                 }
                 else if(s.itemUse!=null&&s.itemUse.release(id,packet)){}
+                else if(s.stockOwner!=null&&id==calcite.wire.PlayCreativeSlotPackets.CREATIVE_SLOT)
+                    s.stockOwner.receiveCreative(packet,outputs::add);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {
                     if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.receiveTable(id,packet,outputs::add);
                     else s.inventory.receive(id,packet,outputs::add);
@@ -1055,6 +1131,7 @@ public final class BoundedPlayTranscript {
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
             if(s.ticketPlaced)s.ticketLevel.moved(s.ticketEntity,end.snapshot());
             if(s.inventory!=null) {
+                if(s.stockOwner!=null)s.stockOwner.tickCreative();
                 if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.broadcastTable(outputs::add);
                 else s.inventory.broadcast(outputs::add);
             }
@@ -1199,6 +1276,7 @@ public final class BoundedPlayTranscript {
         if(now-e.reconfigurationBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
         for(int i=0;i<inboundCount;i++){
             var packet=e.inbound.poll();if(packet==null)break;
+            observePacket(packet);
             var step=machine.receive(packet);
             e.emit(step.packets());
             if(step.closeKey().isPresent()){

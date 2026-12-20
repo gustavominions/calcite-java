@@ -268,6 +268,8 @@ public final class ChunkDistanceManager {
         return distance<=5 ? Proximity.YES : distance>SPAWN_RADIUS ? Proximity.NO : Proximity.CHECK;
     }
     public int loadingLevel(long chunk) { return holders.level(chunk); }
+    /** Distance from the nearest player ticket, after the distance pass settles. */
+    public int playerDistance(long chunk) { return playerLevels.level(chunk); }
     public int simulationLevel(long chunk) { return simulated.level(chunk); }
 
     /** The current uninterrupted full-chunk demand, not a claim that its body has arrived. */

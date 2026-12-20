@@ -137,7 +137,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     @Override public void beforeTick(long tick) throws IOException {
         init(tick);
         this.tick = tick;
-        host.tick(tick, tick);
+        host.beginTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         next.beforeTick(tick);
     }
 
@@ -204,8 +204,13 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     }
 
     private CalciteV1PlayerView view(Set<UUID> departing, CalciteV1PlayerView.EntityLoan resident) {
+        return view(departing,resident,List.copyOf(online.values()));
+    }
+
+    private CalciteV1PlayerView view(Set<UUID> departing, CalciteV1PlayerView.EntityLoan resident,
+                                     List<PreparedCohortService.Player> present) {
         var players = new ArrayList<CalciteV1PlayerView.Player>();
-        for (var p : online.values()) {
+        for (var p : present) {
             long h = handle(p.id());
             var pos = p.motion().position();
             var facing = p.motion().facing();
@@ -293,6 +298,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             boolean joined = online.put(p.id(), p) == null;
             if (joined) presence(p, false);
         }
+        host.endTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         return next.continuePlaying(tick, players);
     }
 
@@ -392,6 +398,37 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         return next.allowConsumption(player,item);
     }
 
+    @Override public void configurationResourcePackStatus(long connection,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
+        if (host != null) host.resourcePackStatus(new CalciteV1AdmissionView.Net(connection, 3), reply, tick);
+        next.configurationResourcePackStatus(connection, reply);
+    }
+
+    @Override public void resourcePackStatus(PreparedCohortService.Player player,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
+        if (host != null && ownsSession(player)) {
+            online.put(player.id(), player);
+            var region = CalciteV1AdmissionView.Region.forOwner(0, world(player.dimension()));
+            host.resourcePackStatus(region, view(Set.of()), handle(player.id()), reply, tick);
+        }
+        next.resourcePackStatus(player, reply);
+    }
+
+    @Override public boolean listensForMovement(boolean block) {
+        return host != null && host.listensForMovement(block) || next.listensForMovement(block);
+    }
+
+    @Override public calcite.game.AuthoritativeMovement.Cancel cancelMovement(PreparedCohortService.Player player,
+            calcite.game.AuthoritativeMovement.Proposed move) throws IOException {
+        if (host != null && ownsSession(player)) {
+            online.put(player.id(), player);
+            var region = CalciteV1AdmissionView.Region.forOwner(0, world(player.dimension()));
+            var decision = host.cancelMovement(region, view(Set.of()), handle(player.id()), move, tick);
+            if (decision != calcite.game.AuthoritativeMovement.Cancel.NONE) return decision;
+        }
+        return next.cancelMovement(player, move);
+    }
+
     @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int previous,int requested)
             throws IOException {
         if(host!=null&&host.listensForHeldSelection()&&ownsSession(player)){
@@ -400,6 +437,27 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             if(host.cancelHeldSelection(region,view(Set.of()),handle(player.id()),previous,requested,tick))return false;
         }
         return next.allowHeldSelection(player,previous,requested);
+    }
+
+    @Override public Optional<calcite.runtime.PlaySignedChatAudience.Moderation> moderateChat(
+            PreparedCohortService.Player sender,calcite.wire.AuthenticatedPlayChat.MessageAccepted message,
+            List<PreparedCohortService.Player> players)throws IOException {
+        var downstream=next.moderateChat(message);
+        if(downstream.isEmpty()||host==null||!host.listensForChat())return downstream;
+        var rule=downstream.orElseThrow();
+        var excluded=new LinkedHashSet<Long>();
+        for(var id:rule.excluded())if(players.stream().anyMatch(p->p.id().equals(id)))excluded.add(handle(id));
+        var directory=view(Set.of(),null,players);
+        var region=CalciteV1AdmissionView.Region.forOwner(0,world(sender.dimension()));
+        var initial=new CalciteV1Chat.Decision(false,rule.filter(),rule.forceFilter(),excluded);
+        var result=host.chat(region,directory,handle(sender.id()),message.content(),initial,tick);
+        if(result.cancelled())return Optional.empty();
+        var ids=new LinkedHashSet<UUID>();
+        for(long h:result.excluded()){
+            UUID id=identities.get(h);
+            if(id!=null&&players.stream().anyMatch(p->p.id().equals(id)))ids.add(id);
+        }
+        return Optional.of(new calcite.runtime.PlaySignedChatAudience.Moderation(result.filter(),result.forceFilter(),ids));
     }
 
     @Override public void changedWorld(PreparedCohortService.Player player,String from)throws IOException {

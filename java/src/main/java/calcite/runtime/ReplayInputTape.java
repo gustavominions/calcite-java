@@ -1,0 +1,265 @@
+package calcite.runtime;
+
+import calcite.wire.PacketReader;
+import calcite.wire.PacketWriter;
+import calcite.wire.ProtocolException;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.LongSupplier;
+
+/** Owner-thread input and output tape using the Calx version 9 framing. */
+public final class ReplayInputTape implements AutoCloseable {
+    public static final int ACCEPTED=1, RECEIVED=2, CLOSED=3, TICK=4, SWEEP=5,
+            CLOCK=6, COMMAND=7, HALT=8, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33;
+    /** Java extension for a decoded Play body consumed by the world owner. */
+    public static final int JAVA_PLAY_PACKET=240;
+    public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242;
+
+    public enum Mode { LIVE, RECORD, REPLAY }
+    public record Input(int tag, long connection, long time, String command) {}
+    public record Difference(long tick, String message) {}
+    public record PlayEvent(int tag,long connection,java.util.UUID player,byte[] packet){
+        public PlayEvent{packet=packet.clone();}
+        @Override public byte[] packet(){return packet.clone();}
+    }
+    /** A detached owner must consume events and random draws at their original points in the tick. */
+    @FunctionalInterface public interface ReplayOwner {
+        void tick(long recordedMillis,ReplayInputTape input)throws IOException;
+    }
+
+    private final Mode mode;
+    private final CalciteInputLog.Recording recording;
+    private final OutputStream output;
+    private final ArrayDeque<CalciteInputLog.Record> inputs=new ArrayDeque<>();
+    private final ArrayDeque<CalciteInputLog.Record> packets=new ArrayDeque<>();
+    private final ArrayDeque<CalciteInputLog.Record> lines=new ArrayDeque<>();
+    private final SecureRandom random=new SecureRandom();
+    private final Optional<List<ReplayPluginRoster.Plugin>> plugins;
+    private final List<CalciteInputLog.PlayerFile> playerFiles;
+    private final int torn;
+    private Thread owner;
+    private long ticks, compared, differences;
+    private Difference first;
+    private boolean closed;
+
+    private ReplayInputTape(Mode mode, OutputStream output, CalciteInputLog.Read read) {
+        this.mode=mode; this.output=output;
+        recording=mode==Mode.RECORD?new CalciteInputLog.Recording():null;
+        plugins=read==null?Optional.empty():read.startupPlugins();
+        playerFiles=read==null?List.of():read.playerFiles();
+        torn=read==null?0:read.torn();
+        if(read!=null)for(var record:read.records()){
+            if(record.tag()==SENT)packets.add(record);
+            else if(record.tag()==LOGGED)lines.add(record);
+            else inputs.add(record);
+        }
+    }
+
+    public static ReplayInputTape live(){return new ReplayInputTape(Mode.LIVE,null,null);}
+    /** Creates a new file; never truncates an existing recording. */
+    public static ReplayInputTape record(Path path)throws IOException{
+        var tape=new ReplayInputTape(Mode.RECORD,Files.newOutputStream(path,
+                StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE),null);
+        try{tape.flush();return tape;}catch(RuntimeException failure){
+            try{tape.close();}catch(RuntimeException close){failure.addSuppressed(close);}throw failure;
+        }
+    }
+    public static ReplayInputTape replay(Path path)throws IOException{
+        return new ReplayInputTape(Mode.REPLAY,null,CalciteInputLog.decode(Files.readAllBytes(path)));
+    }
+    public Mode mode(){return mode;}
+    public Optional<List<ReplayPluginRoster.Plugin>> startupPlugins(){return plugins;}
+    public List<CalciteInputLog.PlayerFile> playerFiles(){return playerFiles;}
+    public int tornBytes(){return torn;}
+    public long ticks(){return ticks;}
+    public long compared(){return compared;}
+    public long differences(){return differences;}
+    public Optional<Difference> firstDifference(){return Optional.ofNullable(first);}
+
+    private void owner(){
+        if(closed)throw new IllegalStateException("input tape is closed");
+        if(owner==null)owner=Thread.currentThread();
+        if(owner!=Thread.currentThread())throw new IllegalStateException("input tape requires its owning thread");
+    }
+    private void add(int tag,byte[] body){
+        if(recording!=null)recording.add(new CalciteInputLog.Record(tag,body));
+    }
+    private byte[] answer(int tag){
+        var record=inputs.poll();
+        if(record==null)throw new IllegalStateException("replay ended at tick "+ticks+" while requesting "+tag);
+        if(record.tag()!=tag)throw new IllegalStateException("replay diverged at tick "+ticks+": requested "+tag+", recorded "+record.tag());
+        return record.body();
+    }
+
+    /** Record only after the runtime owner has accepted this event into its ordering. */
+    public void event(int tag,long connection,long time){
+        owner();
+        if(tag!=ACCEPTED&&tag!=RECEIVED&&tag!=CLOSED)throw new IllegalArgumentException("not a connection event");
+        if(mode==Mode.REPLAY)throw new IllegalStateException("replay events come from nextInput");
+        add(tag,new PacketWriter().varLong(connection).varLong(time).toByteArray());
+    }
+    public void tick(long time){
+        owner();
+        if(mode==Mode.REPLAY)throw new IllegalStateException("replay ticks come from nextInput");
+        ticks++;add(TICK,new PacketWriter().varLong(time).toByteArray());
+    }
+    public void sweep(long time){owner();if(mode==Mode.REPLAY)throw new IllegalStateException("replay sweeps come from nextInput");
+        add(SWEEP,new PacketWriter().varLong(time).toByteArray());}
+    public void command(String command){owner();if(mode==Mode.REPLAY)throw new IllegalStateException("replay commands come from nextInput");
+        add(COMMAND,command.getBytes(StandardCharsets.UTF_8));}
+    /** Consume the next loop input only. A pending answer or unsupported tag is left untouched. */
+    public Optional<Input> nextInput() throws ProtocolException {
+        owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
+        var record=inputs.peek();if(record==null||record.tag()<ACCEPTED||record.tag()>HALT)return Optional.empty();
+        inputs.remove();var r=new PacketReader(record.body());int tag=record.tag();
+        long connection=0,time=0;String command=null;
+        if(tag<=CLOSED){connection=r.varLong();time=r.varLong();r.finish();}
+        else if(tag<=CLOCK){time=r.varLong();r.finish();if(tag==TICK)ticks++;}
+        else if(tag==COMMAND){
+            try{command=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(record.body())).toString();}
+            catch(java.nio.charset.CharacterCodingException bad){throw new ProtocolException("invalid replay command",bad);}
+        }else r.finish();
+        return Optional.of(new Input(tag,connection,time,command));
+    }
+
+    /** Wall-clock milliseconds, sampled only in live/record mode. */
+    public long clock(LongSupplier live){
+        owner();
+        if(mode==Mode.REPLAY)try{var r=new PacketReader(answer(CLOCK));long n=r.varLong();r.finish();return n;}
+        catch(ProtocolException bad){throw new IllegalStateException("invalid replay clock",bad);}
+        long n=live.getAsLong();add(CLOCK,new PacketWriter().varLong(n).toByteArray());return n;
+    }
+    /** System random bytes are recorded at the point they enter the owner. */
+    public byte[] random(int size){
+        owner();if(size<0)throw new IllegalArgumentException("negative random size");
+        if(mode==Mode.REPLAY){byte[] bytes=answer(RANDOM);if(bytes.length!=size)
+            throw new IllegalStateException("replay requested "+size+" random bytes, recorded "+bytes.length);return bytes;}
+        byte[] bytes=new byte[size];random.nextBytes(bytes);add(RANDOM,bytes);return bytes;
+    }
+    public long randomLong(){return ByteBuffer.wrap(random(Long.BYTES)).order(ByteOrder.BIG_ENDIAN).getLong();}
+
+    /** Record or replay plaintext socket bytes at the same read boundary. */
+    public byte[] read(byte[] live){
+        owner();if(mode==Mode.REPLAY)return answer(READ);
+        byte[] bytes=Objects.requireNonNull(live).clone();add(READ,bytes);return bytes;
+    }
+
+    /** Capture a decoded packet at the owner boundary. This is not a raw Calx socket read. */
+    public void playPacket(long connection,byte[] packet){
+        owner();
+        if(mode==Mode.REPLAY){
+            byte[] body=new PacketWriter().varLong(connection).raw(packet).toByteArray();
+            if(!Arrays.equals(answer(JAVA_PLAY_PACKET),body))throw new IllegalStateException("Play packet differs at tick "+ticks);
+        }else add(JAVA_PLAY_PACKET,new PacketWriter().varLong(connection).raw(packet).toByteArray());
+    }
+    /** Records the verified Play owner, without authentication tokens or encryption keys. */
+    public void playJoined(long connection,java.util.UUID player){
+        owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        add(JAVA_PLAY_JOIN,new PacketWriter().varLong(connection).uuid(player).toByteArray());
+    }
+    public void playLeft(long connection){
+        owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        add(JAVA_PLAY_LEAVE,new PacketWriter().varLong(connection).toByteArray());
+    }
+
+    /** Take the next Java Play event, leaving answers and the next tick untouched. */
+    public Optional<PlayEvent> nextPlayEvent()throws ProtocolException{
+        owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
+        var record=inputs.peek();if(record==null||record.tag()<JAVA_PLAY_PACKET||record.tag()>JAVA_PLAY_LEAVE)
+            return Optional.empty();
+        inputs.remove();var r=new PacketReader(record.body());long connection=r.varLong();
+        java.util.UUID player=null;byte[] packet=new byte[0];
+        if(record.tag()==JAVA_PLAY_PACKET)packet=r.rest(Integer.MAX_VALUE);
+        else if(record.tag()==JAVA_PLAY_JOIN)player=r.uuid();
+        r.finish();return Optional.of(new PlayEvent(record.tag(),connection,player,packet));
+    }
+    /** Drive a detached owner. This does not authenticate clients or open a world or listener. */
+    public void replayTicks(ReplayOwner target)throws IOException{
+        owner();Objects.requireNonNull(target);
+        if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
+        while(!inputs.isEmpty()){
+            var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
+            target.tick(now,this);
+        }
+        finishReplay();
+    }
+
+    public void sent(long connection,byte[] packet)throws ProtocolException{
+        owner();if(mode==Mode.LIVE)return;
+        int id=new PacketReader(packet).varInt();
+        byte[] body=new PacketWriter().varLong(connection).varInt(id).varInt(packet.length)
+                .i32(xxh32(packet)).toByteArray();
+        if(mode==Mode.RECORD)add(SENT,body);else compare(packets,body,"packet on connection "+connection);
+    }
+    /** Level follows Calx's info=0, warning=1, error=2 encoding. */
+    public void logged(int level,String thread,String message){
+        owner();if(mode==Mode.LIVE)return;
+        if(level<0||level>2)throw new IllegalArgumentException("invalid log level");
+        var body=new PacketWriter().u8(level).bool(thread!=null);
+        if(thread!=null)text(body,thread);text(body,message);
+        if(mode==Mode.RECORD)add(LOGGED,body.toByteArray());else compare(lines,body.toByteArray(),"log line "+message);
+    }
+    private static void text(PacketWriter w,String text){byte[] b=text.getBytes(StandardCharsets.UTF_8);w.varInt(b.length).raw(b);}
+    private void compare(ArrayDeque<CalciteInputLog.Record> queue,byte[] body,String what){
+        compared++;var expected=queue.poll();
+        if(expected==null||!Arrays.equals(expected.body(),body))difference("different "+what);
+    }
+    private void difference(String message){differences++;if(first==null)first=new Difference(ticks,message);}
+
+    /** Flush after a completed owner pass. Metadata is written once before normal records. */
+    public void startupPlugins(List<ReplayPluginRoster.Plugin> roster){
+        if(closed||owner!=null)throw new IllegalStateException("startup roster must precede owner activity");
+        if(recording==null)throw new IllegalStateException("not recording");recording.startupPlugins(roster);
+    }
+    public void playerFile(CalciteInputLog.PlayerFile file){
+        owner();if(recording==null)throw new IllegalStateException("not recording");recording.playerFile(file);
+    }
+    public void flush(){
+        if(recording==null)return;
+        try{output.write(recording.take());output.flush();}catch(IOException bad){throw new UncheckedIOException(bad);}
+    }
+    /** Count unproduced output and reject unconsumed input rather than claiming a match. */
+    public void finishReplay(){
+        owner();if(mode!=Mode.REPLAY)return;
+        while(!packets.isEmpty()){packets.remove();compared++;difference("missing packet");}
+        while(!lines.isEmpty()){lines.remove();compared++;difference("missing log line");}
+        if(!inputs.isEmpty())difference("unconsumed input record "+inputs.peek().tag());
+        if(torn!=0)difference("truncated input log tail ("+torn+" bytes)");
+    }
+    /** Close after the owner has stopped. */
+    @Override public void close(){
+        if(closed)return;
+        try{flush();}finally{
+            closed=true;
+            if(output!=null)try{output.close();}catch(IOException bad){throw new UncheckedIOException(bad);}
+        }
+    }
+
+    // xxHash32 with seed zero, as used by Calx SENT records.
+    private static int xxh32(byte[] data){
+        final int p1=0x9E3779B1,p2=0x85EBCA77,p3=0xC2B2AE3D,p4=0x27D4EB2F,p5=0x165667B1;
+        var b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);int h;
+        if(data.length>=16){int v1=p1+p2,v2=p2,v3=0,v4=-p1;
+            while(b.remaining()>=16){v1=round(v1,b.getInt());v2=round(v2,b.getInt());v3=round(v3,b.getInt());v4=round(v4,b.getInt());}
+            h=Integer.rotateLeft(v1,1)+Integer.rotateLeft(v2,7)+Integer.rotateLeft(v3,12)+Integer.rotateLeft(v4,18);
+        }else h=p5;
+        h+=data.length;
+        while(b.remaining()>=4){h+=b.getInt()*p3;h=Integer.rotateLeft(h,17)*p4;}
+        while(b.hasRemaining()){h+=Byte.toUnsignedInt(b.get())*p5;h=Integer.rotateLeft(h,11)*p1;}
+        h^=h>>>15;h*=p2;h^=h>>>13;h*=p3;return h^(h>>>16);
+    }
+    private static int round(int a,int b){return Integer.rotateLeft(a+b*0x85EBCA77,13)*0x9E3779B1;}
+}

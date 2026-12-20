@@ -38,6 +38,13 @@ public record SavedPlayerPosition(Optional<String> dimension, Optional<Position>
     /** Stock Entity.load state, before the initial absolute Play teleport. */
     static AuthoritativeMovement stockJoinMotion(AuthoritativeMovement.World world, Vec3 pos,
                                                AuthoritativeMovement.Angles facing, CompoundTag saved) {
+        return stockJoinMotion(world,pos,facing,saved,calcite.wire.PlayJoinPackets.GameMode.SURVIVAL,
+                calcite.wire.PlayJoinPackets.Abilities.of(calcite.wire.PlayJoinPackets.GameMode.SURVIVAL));
+    }
+
+    static AuthoritativeMovement stockJoinMotion(AuthoritativeMovement.World world, Vec3 pos,
+            AuthoritativeMovement.Angles facing, CompoundTag saved,calcite.wire.PlayJoinPackets.GameMode mode,
+            calcite.wire.PlayJoinPackets.Abilities abilities) {
         var fields = saved == null ? Map.<String,Tag>of() : saved.children();
         Vec3 velocity = new Vec3(0,0,0);
         if (fields.get("Motion") instanceof ListTag list && list.elements().size() == 3) {
@@ -49,7 +56,13 @@ public record SavedPlayerPosition(Optional<String> dimension, Optional<Position>
         boolean grounded = n != null && (ground instanceof FloatTag || ground instanceof DoubleTag
                 ? (byte)Math.clamp(Math.floor(n.doubleValue()), -128, 127) : n.byteValue()) != 0;
         var physics = new AuthoritativeMovement.Physics(pos, velocity, grounded, false, false, false, null, false);
-        return new AuthoritativeMovement(world, physics, facing, AuthoritativeMovement.Profile.SURVIVAL);
+        var body=AuthoritativeMovement.Body.PLAYER;
+        if(mode==calcite.wire.PlayJoinPackets.GameMode.SPECTATOR)
+            body=new AuthoritativeMovement.Body(body.pose(),body.scale(),body.stepHeight(),true,false,false,false,0,body.gravity(),true);
+        var profile=new AuthoritativeMovement.Profile(PlayerModes.toMovement(mode),
+                new AuthoritativeMovement.Abilities(abilities.flying(),abilities.mayFly(),abilities.flyingSpeed()),
+                AuthoritativeMovement.Posture.ON_FOOT,body);
+        return new AuthoritativeMovement(world, physics, facing, profile);
     }
 
     private static double motionAxis(Tag tag) {

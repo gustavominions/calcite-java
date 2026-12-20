@@ -25,7 +25,7 @@ public final class RegionScheduler<M> implements AutoCloseable {
         private final Deque<Mail<M>> inbox;
         private final ArrayList<Delivery<M>> outbox=new ArrayList<>();
         private final ArrayList<Escalation<M>> escalated=new ArrayList<>();
-        private boolean active;
+        private Thread activeThread;
         private Turn(long actor,RegionLayout.Snapshot layout,List<Mail<M>> inbox) {
             this.actor=actor;this.layout=layout;this.inbox=new ArrayDeque<>(inbox);
         }
@@ -34,25 +34,50 @@ public final class RegionScheduler<M> implements AutoCloseable {
         /** Copy of the unread notes. Taking a snapshot does not consume them. */
         public List<Mail<M>> inbox(){return List.copyOf(inbox);}
         public Optional<Mail<M>> nextMail(){
-            if(!active)throw new IllegalStateException("take mail only during an actor turn");
+            requireActive();
             return Optional.ofNullable(inbox.pollFirst());
         }
-        public void send(long target,M message){outbox.add(new Delivery<>(target,Objects.requireNonNull(message)));}
+        void requireActive(){
+            if(Thread.currentThread()!=activeThread)throw new IllegalStateException("operation requires the actor's active turn");
+        }
+        public void send(long target,M message){requireActive();outbox.add(new Delivery<>(target,Objects.requireNonNull(message)));}
         public void escalate(long sequence,M message){
-            if(!active)throw new IllegalStateException("escalate only during an actor turn");
+            requireActive();
             escalated.add(new Escalation<>(sequence,actor,Objects.requireNonNull(message)));
         }
         private void run(java.util.function.Consumer<Turn<M>> action){
-            active=true;
-            try{action.accept(this);}finally{active=false;}
+            activeThread=Thread.currentThread();
+            try{action.accept(this);}finally{activeThread=null;}
+        }
+    }
+    /** The coordinator can append to actor outboxes during the global or barrier phase. */
+    public static final class Global<M>{
+        private final List<Turn<M>> turns;
+        private final Thread thread=Thread.currentThread();
+        private boolean active=true;
+        private Global(List<Turn<M>> turns){this.turns=turns;}
+        public void send(long from,long to,M note){
+            if(!active||Thread.currentThread()!=thread)throw new IllegalStateException("coordinator phase has ended or belongs to another thread");
+            int lo=0,hi=turns.size();
+            while(lo<hi){
+                int mid=(lo+hi)>>>1;var turn=turns.get(mid);
+                if(turn.actor<from)lo=mid+1;
+                else if(turn.actor>from)hi=mid;
+                else{turn.outbox.add(new Delivery<>(to,Objects.requireNonNull(note)));return;}
+            }
+            throw new IllegalArgumentException("unknown actor "+from);
         }
     }
     public interface Work<M> {
         void packets(Turn<M> turn);
         void global(List<Escalation<M>> ordered, RegionLayout.Snapshot layout);
+        default void global(List<Escalation<M>> ordered,RegionLayout.Snapshot layout,Global<M> actors){
+            global(ordered,layout);
+        }
         void world(Turn<M> turn);
         /** Called after all worlds complete, before relayout. May run console commands. */
         Placement barrier();
+        default Placement barrier(Global<M> actors){return barrier();}
         /** Called on the coordinator after the new ownership map is published. */
         default void migrated(RegionLayout.Snapshot before,RegionLayout.Snapshot after){}
     }
@@ -94,9 +119,14 @@ public final class RegionScheduler<M> implements AutoCloseable {
             escalations.sort((a,b)->{
                 int c=Long.compareUnsigned(a.sequence,b.sequence);return c==0?Long.compare(a.from,b.from):c;
             });
-            work.global(List.copyOf(escalations),before);
+            var global=new Global<M>(turns);
+            try{work.global(List.copyOf(escalations),before,global);}
+            finally{global.active=false;}
             phase(turns,work::world);
-            Placement placement=Objects.requireNonNull(work.barrier());
+            var barrierActors=new Global<M>(turns);
+            Placement placement;
+            try{placement=Objects.requireNonNull(work.barrier(barrierActors));}
+            finally{barrierActors.active=false;}
             var delivered=new TreeMap<Long,List<Mail<M>>>();
             for(var t:turns)delivered.put(t.actor,new ArrayList<>(t.inbox));
             for(var t:turns)for(var e:t.outbox)

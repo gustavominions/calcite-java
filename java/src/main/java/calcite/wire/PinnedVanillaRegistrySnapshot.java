@@ -1,5 +1,9 @@
 package calcite.wire;
 
+import calcite.pack.PackResourceStacks;
+import calcite.pack.ServerDataPacks;
+import calcite.registry.RegistryTags;
+import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -71,6 +75,103 @@ public final class PinnedVanillaRegistrySnapshot {
     public byte[] tagPacket() { return tags.clone(); }
     List<byte[]> compactPackets() { return compact.stream().map(byte[]::clone).toList(); }
     List<byte[]> fullPackets() { return complete.stream().map(byte[]::clone).toList(); }
+
+    /** Overlay server-owned dimension types while retaining all existing network IDs. */
+    public PinnedVanillaRegistrySnapshot withDimensionTypes(Map<String, NbtCodec.CompoundTag> types) throws IOException {
+        return types.isEmpty() ? this : withRegistryEntries(Map.of("minecraft:dimension_type", types));
+    }
+
+    /** Overlay decoded server entries while retaining the IDs of existing entries. */
+    public PinnedVanillaRegistrySnapshot withRegistryEntries(Map<String, Map<String, NbtCodec.CompoundTag>> registries)
+            throws IOException {
+        if (registries.isEmpty()) return this;
+        var small = new ArrayList<>(compact);
+        var large = new ArrayList<>(complete);
+        var indexes = new LinkedHashMap<>(index);
+        for (var registry : registries.entrySet()) {
+        int slot = REGISTRY_ORDER.indexOf(registry.getKey());
+        if (slot < 0) throw new ProtocolException("unknown synchronized registry " + registry.getKey());
+        var original = ConfigurationPackets.readRegistry(complete.get(slot));
+        var values = new ArrayList<ConfigurationPackets.RegistryEntry>();
+        var compactValues = new ArrayList<ConfigurationPackets.RegistryEntry>();
+        var remaining = new java.util.TreeMap<>(registry.getValue());
+        for (var entry : original.entries()) {
+            var replacement = remaining.remove(entry.id());
+            values.add(replacement == null ? entry : new ConfigurationPackets.RegistryEntry(entry.id(), replacement));
+            compactValues.add(replacement == null
+                    ? new ConfigurationPackets.RegistryEntry(entry.id(), null)
+                    : new ConfigurationPackets.RegistryEntry(entry.id(), replacement));
+        }
+        remaining.forEach((id, data) -> {
+            values.add(new ConfigurationPackets.RegistryEntry(id, data));
+            compactValues.add(new ConfigurationPackets.RegistryEntry(id, data));
+        });
+        small.set(slot, ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(original.id(), compactValues)));
+        large.set(slot, ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(original.id(), values)));
+        var ids = new LinkedHashMap<String, Integer>();
+        for (int i = 0; i < values.size(); i++) ids.put(values.get(i).id(), i);
+        indexes.put(original.id(), Map.copyOf(ids));
+        }
+        return new PinnedVanillaRegistrySnapshot(offer, tags, small, large, indexes, verified);
+    }
+
+    /** Bind world tag declarations against the same IDs sent in the registry packets. */
+    public PinnedVanillaRegistrySnapshot withDataPackTags(ServerDataPacks packs) throws IOException {
+        var original = ConfigurationPackets.readTags(tags);
+        var groups = new LinkedHashMap<String, ConfigurationPackets.RegistryTags>();
+        for (var group : original) groups.put(group.registry(), group);
+        var registryNames = new java.util.LinkedHashSet<>(REGISTRY_ORDER);
+        registryNames.add("minecraft:block");
+        boolean changed = false;
+        for (String registry : registryNames) {
+            String group = registry.substring(registry.indexOf(':') + 1);
+            var supplied = packs.tagFragments(group);
+            var old = groups.get(registry);
+            if (old == null && supplied.isEmpty()) continue;
+            List<String> names;
+            if (registry.equals("minecraft:block")) {
+                var blocks = VanillaWorldRegistries.v26_4_1();
+                names = java.util.stream.IntStream.range(0, blocks.blockTypeCount()).mapToObj(blocks::blockName).toList();
+            } else {
+                var index = index().get(registry);
+                if (index == null) continue;
+                var ordered = new String[index.size()];
+                index.forEach((name, id) -> ordered[id] = name);
+                names = List.of(ordered);
+            }
+            var fragments = new ArrayList<RegistryTags.Fragment>();
+            if (old != null) for (var tag : old.tags()) {
+                var name = resourceId(tag.name());
+                String tagPath = "tags/" + group + "/" + name.path() + ".json";
+                if (!packs.includesStock(name.namespace(), tagPath)) { changed = true; continue; }
+                var entries = new ArrayList<RegistryTags.Entry>();
+                for (int id : tag.ids()) {
+                    if (id < 0 || id >= names.size()) throw new ProtocolException("stock tag ID outside " + registry);
+                    entries.add(new RegistryTags.Entry(resourceId(names.get(id)), false, true));
+                }
+                fragments.add(new RegistryTags.Fragment(name, new RegistryTags.Declaration(entries, false), "vanilla"));
+            }
+            if (supplied.isEmpty() && (old == null || fragments.size() == old.tags().size())) continue;
+            changed = true;
+            fragments.addAll(supplied);
+            var bound = RegistryTags.merge(fragments).bind(names.stream().map(PinnedVanillaRegistrySnapshot::resourceId).toList(), true);
+            if (!bound.unbound().isEmpty())
+                throw new ProtocolException("unbound values in " + registry + " tags: " + bound.unbound());
+            var result = new ArrayList<ConfigurationPackets.TagIds>();
+            for (var tag : bound.tags())
+                result.add(new ConfigurationPackets.TagIds(tag.name().namespace() + ":" + tag.name().path(), tag.values()));
+            groups.put(registry, new ConfigurationPackets.RegistryTags(registry, result));
+        }
+        if (!changed) return this;
+        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(List.copyOf(groups.values())),
+                compact, complete, index, verified);
+    }
+
+    private Map<String,Map<String,Integer>> index() { return index; }
+    private static PackResourceStacks.Id resourceId(String id) {
+        int colon = id.indexOf(':');
+        return new PackResourceStacks.Id(colon < 0 ? "minecraft" : id.substring(0, colon), id.substring(colon + 1));
+    }
 
     // Also tested directly with deliberately invalid and synthetic bytes; load() authenticates the
     // export first and foreign/custom pack data is not admitted through the pinned public factory.

@@ -69,8 +69,12 @@ public final class LevelDatFile {
         Path dir = directory(world);
         Path main = dir.resolve("level.dat");
         boolean existing = !Files.notExists(main, LinkOption.NOFOLLOW_LINKS);
-        if (existing) readData(main); // Refuse to overwrite a malformed, outdated or incompatible source.
-        byte[] payload = NbtCodec.writeNamed(new Named("", new CompoundTag(Map.of("Data", data.write(lastPlayed)))));
+        CompoundTag previous=existing ? readData(main) : null; // Validate before replacing an existing source.
+        Named document=existing ? WorldTimeFiles.document(WorldTimeFiles.Image.capture(main))
+                : new Named("",new CompoundTag(Map.of()));
+        var rootFields=new java.util.LinkedHashMap<>(((CompoundTag)document.tag()).children());
+        rootFields.put("Data",previous==null ? data.write(lastPlayed) : data.writePreserving(previous,lastPlayed));
+        byte[] payload=NbtCodec.writeNamed(new Named(document.name(),new CompoundTag(rootFields)));
         if (payload.length > NbtCodec.DEFAULT_LIMITS.bytes()) {
             throw new IOException("level.dat exceeds the current NBT byte budget");
         }
@@ -81,10 +85,10 @@ public final class LevelDatFile {
             }
             force(replacement.path);
             if (existing) {
-                try (Stage previous = new Stage(dir)) {
-                    Files.copy(main, previous.path, StandardCopyOption.REPLACE_EXISTING, LinkOption.NOFOLLOW_LINKS);
-                    force(previous.path);
-                    previous.publish(dir.resolve("level.dat_old"));
+                try (Stage prior = new Stage(dir)) {
+                    Files.copy(main, prior.path, StandardCopyOption.REPLACE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+                    force(prior.path);
+                    prior.publish(dir.resolve("level.dat_old"));
                 }
             }
             replacement.publish(main);

@@ -106,9 +106,6 @@ public final class OfflineWorldRecovery {
             throw new IOException("source world, journal directory and new world must be separate");
         if (attributes(copy) != null) throw new IOException("destination already exists: " + copy);
         var destinationStore = Files.getFileStore(copy.getParent());
-        if (!destinationStore.supportsFileAttributeView("posix")
-                || !destinationStore.supportsFileAttributeView("unix"))
-            throw new IOException("offline recovery requires a POSIX filesystem");
 
         var sourceLock = source.resolve("session.lock");
         try (var channel = openSourceLock(source); var held = readLock(channel)) {
@@ -122,7 +119,7 @@ public final class OfflineWorldRecovery {
             if (RescueJournalPlan.plan(level, levelBytes, logs).batches() == 0)
                 throw new IOException("no complete stock journal batches to replay");
 
-            Files.createDirectory(copy, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            createPrivateDirectory(copy);
             var incomplete = copy.resolve(INCOMPLETE);
             Files.createFile(incomplete);
             try {
@@ -153,10 +150,6 @@ public final class OfflineWorldRecovery {
         directories(source);
         directories(copy.getParent());
         if(attributes(copy)!=null)throw new IOException("destination already exists: "+copy);
-        var store=Files.getFileStore(copy.getParent());
-        if(!Files.getFileStore(source).supportsFileAttributeView("unix")
-                || !store.supportsFileAttributeView("posix") || !store.supportsFileAttributeView("unix"))
-            throw new IOException("offline recovery requires a POSIX filesystem");
 
         try(var channel=openSourceLock(source);var held=readLock(channel)){
             requireFinishedCopy(source);
@@ -181,21 +174,25 @@ public final class OfflineWorldRecovery {
         }
     }
 
+    private static void createPrivateDirectory(Path path) throws IOException {
+        if (Files.getFileStore(path.getParent()).supportsFileAttributeView("posix"))
+            Files.createDirectory(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        else
+            Files.createDirectory(path); // Inherit the destination directory's Windows ACL.
+    }
+
     private static void checkInputs(Path source, Path journal, String level) throws IOException {
         if (level.isEmpty() || source.getParent() == null || journal.getParent() == null)
             throw new IOException("choose a level and two non-root input paths");
         directories(source);
         directories(journal);
         if (overlap(source, journal)) throw new IOException("source world and journal directory must be separate");
-        if (!Files.getFileStore(source).supportsFileAttributeView("unix"))
-            throw new IOException("offline recovery requires a POSIX filesystem");
     }
 
     private static FileChannel openSourceLock(Path source) throws IOException {
         var lock = source.resolve("session.lock");
         requireRegular(lock);
-        if (!Integer.valueOf(1).equals(Files.getAttribute(lock, "unix:nlink", NOFOLLOW_LINKS)))
-            throw new IOException("source session.lock has more than one link");
+        // This handle is read-only. A linked lock still protects the same file.
         return FileChannel.open(lock, StandardOpenOption.READ, NOFOLLOW_LINKS);
     }
 
@@ -204,9 +201,13 @@ public final class OfflineWorldRecovery {
             throw new IOException("this save is an unfinished Java recovery copy");
     }
 
-    private static Map<String, byte[]> journals(Path folder) throws IOException {
+    static Map<String, byte[]> journals(Path folder) throws IOException {
+        return journals(folder,MAX_JOURNAL_BYTES);
+    }
+
+    static Map<String, byte[]> journals(Path folder,int byteLimit) throws IOException {
         var result = new LinkedHashMap<String, byte[]>();
-        int remaining = MAX_JOURNAL_BYTES;
+        int remaining = byteLimit;
         try (var names = Files.newDirectoryStream(folder)) {
             for (Path item : names) {
                 String name = leaf(item);

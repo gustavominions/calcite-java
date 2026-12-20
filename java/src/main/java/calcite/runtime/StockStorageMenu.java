@@ -1,0 +1,91 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayContainerPackets;
+import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.StockItemLock;
+import calcite.world.StockItemData;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/** A live view of ordinary block inventory slots. Saved block entities remain authoritative. */
+final class StockStorageMenu {
+    enum Kind {
+        CHEST(27,2,"chest"), DOUBLE_CHEST(54,5,"chestDouble"), BARREL(27,2,"barrel"),
+        HOPPER(5,16,"hopper"), DISPENSER(9,6,"dispenser"), DROPPER(9,6,"dropper"),
+        SHULKER(27,21,"shulkerBox");
+        final int size,menu;
+        final String title;
+        Kind(int size,int menu,String title) { this.size=size;this.menu=menu;this.title=title; }
+    }
+    private final LivePlayWorld world;
+    private final List<BlockPos> parts;
+    final Kind kind;
+    private final Stack[] slots;
+
+    StockStorageMenu(LivePlayWorld world,List<BlockPos> parts,Kind kind,Stack key) throws ProtocolException {
+        this.world=Objects.requireNonNull(world);this.parts=List.copyOf(parts);this.kind=Objects.requireNonNull(kind);
+        if(parts.size()!=(kind==Kind.DOUBLE_CHEST?2:1))throw new IllegalArgumentException("invalid storage parts");
+        slots=new Stack[kind.size];
+        for(var pos:parts) {
+            var entity=world.blockEntity(pos).orElseThrow(()->new ProtocolException("missing storage block entity"));
+            if(entity.children().containsKey("LootTable"))throw new ProtocolException("unresolved storage loot");
+            var lock=entity.children().get("lock");
+            if(lock!=null) {
+                var parsed=lock instanceof CompoundTag c?StockItemLock.fromFields(c.children()):null;
+                if(parsed==null||!parsed.matches(key))throw new ProtocolException("storage is locked");
+            }
+        }
+        refresh();
+    }
+    int size() { return slots.length; }
+    Stack slot(int n) { return slots[n]; }
+    void set(int n,Stack stack) { slots[n]=stack; }
+    byte[] open(int id)throws ProtocolException {
+        return PlayContainerPackets.writeOpenScreen(new PlayContainerPackets.OpenScreen(id,kind.menu,
+                new PlayContainerPackets.TranslatedTitle("container."+kind.title)));
+    }
+    void refresh() throws ProtocolException {
+        java.util.Arrays.fill(slots,null);
+        int width=slots.length/parts.size();
+        for(int p=0;p<parts.size();p++) {
+            var entity=world.blockEntity(parts.get(p)).orElseThrow(()->new ProtocolException("storage block entity disappeared"));
+            var raw=entity.children().get("Items");
+            if(raw==null)continue;
+            if(!(raw instanceof ListTag list))throw new ProtocolException("invalid storage item list");
+            boolean[] seen=new boolean[width];
+            for(var row:list.elements()) {
+                if(!(row instanceof CompoundTag item)||!(item.children().get("Slot") instanceof ByteTag slot))
+                    throw new ProtocolException("invalid storage item slot");
+                int n=Byte.toUnsignedInt(slot.value());
+                if(n>=width||seen[n])throw new ProtocolException("duplicate or invalid storage slot");
+                seen[n]=true;
+                var decoded=StockItemData.fromSavedPlay(item);
+                if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null)
+                    throw new ProtocolException("unsupported storage stack");
+                slots[p*width+n]=decoded.stack();
+            }
+        }
+    }
+    void save() throws IOException {
+        int width=slots.length/parts.size();
+        for(int p=0;p<parts.size();p++) {
+            var rows=new ArrayList<Tag>();
+            for(int n=0;n<width;n++) {
+                Stack stack=slots[p*width+n];if(stack==null)continue;
+                var saved=StockItemData.toSavedPlay(stack);
+                if(saved==null)throw new ProtocolException("empty storage stack");
+                var fields=new java.util.LinkedHashMap<>(saved.children());
+                fields.put("Slot",new ByteTag((byte)n));rows.add(new CompoundTag(fields));
+            }
+            world.blockEntityField(parts.get(p),"Items",new ListTag(rows.isEmpty()?0:10,rows));
+        }
+    }
+    boolean mayPlace(Stack stack) {
+        return kind!=Kind.SHULKER || !StockItemData.name(stack.item()).endsWith("shulker_box");
+    }
+}

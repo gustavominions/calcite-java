@@ -25,8 +25,14 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         default void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot ownership,C globalContents){
             global(commands,ownership);
         }
+        /** Coordinator-only access to every actor during the global phase. */
+        default void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot ownership,Coordinator<C,I,M> actors){
+            global(commands,ownership,actors.contents(RegionLayout.GLOBAL));
+        }
         void world(Actor<C,I,M> actor);
         RegionScheduler.Placement barrier();
+        /** Console and other coordinator work before mail delivery and relayout. */
+        default RegionScheduler.Placement barrier(Coordinator<C,I,M> actors){return barrier();}
     }
     private static final class State<C,I>{
         final C contents;
@@ -34,6 +40,37 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         RegionCounters.IdBlock entityIds;
         RegionCounters.Drawn maps;
         State(C contents){this.contents=Objects.requireNonNull(contents);}
+    }
+    /** A borrow valid only on the coordinator thread during the global or barrier callback. Actor contents
+     * and counter shares must not be retained or used after the callback returns. */
+    public static final class Coordinator<C,I,M>{
+        private final NavigableMap<Long,State<C,I>> actors;
+        private final RegionScheduler.Global<M> mail;
+        private final Thread thread=Thread.currentThread();
+        private boolean active=true;
+        private Coordinator(NavigableMap<Long,State<C,I>> actors,RegionScheduler.Global<M> mail){this.actors=actors;this.mail=mail;}
+        private void check(){
+            if(!active||Thread.currentThread()!=thread)throw new IllegalStateException("coordinator phase has ended or belongs to another thread");
+        }
+        private State<C,I> state(long id){
+            check();var state=actors.get(id);
+            if(state==null)throw new IllegalArgumentException("unknown actor "+id);
+            return state;
+        }
+        public List<Long> ids(){check();return List.copyOf(actors.keySet());}
+        public C contents(long id){return state(id).contents;}
+        public RegionCounters.IdBlock entityIds(long id){
+            var share=state(id).entityIds;
+            if(share==null)throw new IllegalStateException("entity IDs not lent");
+            return share;
+        }
+        public RegionCounters.Drawn maps(long id){
+            var share=state(id).maps;
+            if(share==null)throw new IllegalStateException("map counter not lent");
+            return share;
+        }
+        public void send(long from,long to,M note){check();mail.send(from,to,note);}
+        public void handOff(long from,long to,I item){check();state(from).sent.add(new Handoff<>(to,item));}
     }
     /** An actor borrowed for one callback only. The mutable contents must never escape to another worker. */
     public static final class Actor<C,I,M>{
@@ -55,7 +92,7 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         public List<RegionScheduler.Mail<M>> inbox(){return turn.inbox();}
         public Optional<RegionScheduler.Mail<M>> nextMail(){return turn.nextMail();}
         public void send(long to,M message){turn.send(to,message);}
-        public void handOff(long to,I item){state.sent.add(new Handoff<>(to,item));}
+        public void handOff(long to,I item){turn.requireActive();state.sent.add(new Handoff<>(to,item));}
         public void escalate(long sequence,M message){turn.escalate(sequence,message);}
     }
     private final RegionScheduler<M> scheduler;
@@ -93,12 +130,23 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         scheduler.tick(new RegionScheduler.Work<>(){
             public void packets(RegionScheduler.Turn<M> turn){work.packets(new Actor<>(actors.get(turn.actor()),turn));}
             public void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot map){
-                work.global(commands,map,actors.get(RegionLayout.GLOBAL).contents);
+                throw new IllegalStateException("global phase requires coordinator");
+            }
+            public void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot map,RegionScheduler.Global<M> mail){
+                var coordinator=new Coordinator<C,I,M>(actors,mail);
+                try{work.global(commands,map,coordinator);}
+                finally{coordinator.active=false;}
                 relendCounters(actors,map,map,false);
             }
             public void world(RegionScheduler.Turn<M> turn){work.world(new Actor<>(actors.get(turn.actor()),turn));}
             public RegionScheduler.Placement barrier(){
-                var placement=work.barrier(); // console work happens before explicit cross-region transfers
+                throw new IllegalStateException("barrier requires coordinator");
+            }
+            public RegionScheduler.Placement barrier(RegionScheduler.Global<M> mail){
+                var coordinator=new Coordinator<C,I,M>(actors,mail);
+                RegionScheduler.Placement placement;
+                try{placement=work.barrier(coordinator);}
+                finally{coordinator.active=false;}
                 for(var entry:actors.entrySet()){
                     var state=entry.getValue();if(state.sent.isEmpty())continue;
                     for(var item:state.sent)deliver(actors,entry.getKey(),item);

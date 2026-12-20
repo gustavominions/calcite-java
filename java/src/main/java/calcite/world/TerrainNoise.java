@@ -196,13 +196,28 @@ public final class TerrainNoise {
         return result;
     }
 
+    /** Two-dimensional simplex sample without narrowing its result to float. */
+    public double simplexSample(double x,double z) {
+        if(mode!=Mode.SIMPLEX)throw new IllegalStateException("not simplex noise");
+        return direct.simplexExact(x,z);
+    }
+
     /** Point from a volume; scaling and gradients use the original volume arithmetic. */
     float volumePoint(int bx,int by,int bz,double xz,double ys,float amplitude) {
+        return volumePoint(bx,by,bz,xz,ys,amplitude,true);
+    }
+
+    // The three-dimensional volume path adds gradient components in X/Y/Z order.
+    float volumePoint3d(int bx,int by,int bz,double xz,double ys,float amplitude) {
+        return volumePoint(bx,by,bz,xz,ys,amplitude,false);
+    }
+
+    private float volumePoint(int bx,int by,int bz,double xz,double ys,float amplitude,boolean xzFirst) {
         if (mode==Mode.SIMPLEX) return amplitude*direct.simplex(bx*xz,by*ys,bz*xz);
-        if (mode!=Mode.STACK) return amplitude*direct.perlin(bx*xz,by*ys,bz*xz,smeared,fudge,true);
+        if (mode!=Mode.STACK) return amplitude*direct.perlin(bx*xz,by*ys,bz*xz,smeared,fudge,xzFirst);
         float result=0f;
         for (Layer l : layers) result += (amplitude*l.amplitude)*l.lattice.perlin(bx*(xz*l.frequency),
-                by*(ys*l.frequency),bz*(xz*l.frequency),smeared,l.fudge,true);
+                by*(ys*l.frequency),bz*(xz*l.frequency),smeared,l.fudge,xzFirst);
         return result;
     }
 

@@ -9,29 +9,40 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
 import java.util.random.RandomGenerator;
 
 /** Connect scheduled block and fluid work to a live ticketed dimension. */
 public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks {
+    private final TicketedStockLevel level;
     private final LivePlayWorld world;
     private final LiveFluidWorld fluids;
     private final LiveBlockUpdates blocks;
+    private final LiveFluidCurrents currents;
+    private final LiveRandomBlockTicks randomBlocks;
     private final SavedChunkTicks codec;
     private final LiveBlockUpdates.BlockIds ids;
     private final IntUnaryOperator fluidFamily;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
+    private LiveStockStations stations;
 
     public LiveSimulationHooks(TicketedStockWorld dimension, boolean sky, MovementShapeCatalog shapes,
+            calcite.world.StockFluidFacts fluidFacts,
             SavedChunkTicks codec, LiveBlockUpdates.BlockIds ids, IntUnaryOperator fluidFamily,
             int water, int lava, boolean fastLava, boolean waterSources, boolean lavaSources,
             RandomGenerator random, LiveFluidWorld.Effects effects, Consumer<LiveChunkEditor.Edit> published) {
+        this.level = dimension.level();
         this.codec = Objects.requireNonNull(codec); this.ids = Objects.requireNonNull(ids);
         this.fluidFamily = Objects.requireNonNull(fluidFamily);
         Objects.requireNonNull(published);
+        dimension.level().onLightPublished(published);
         world = new LivePlayWorld(dimension, sky, edit -> publish(published, edit));
-        fluids = new LiveFluidWorld(world, shapes, effects, random, water, lava, fastLava, waterSources, lavaSources);
+        fluids = new LiveFluidWorld(world, shapes, fluidFacts, effects, random, water, lava, fastLava, waterSources, lavaSources);
+        currents = new LiveFluidCurrents(world, fluids);
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
+        randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
     }
     private void publish(Consumer<LiveChunkEditor.Edit> published, LiveChunkEditor.Edit edit) {
         int flags = world.updateFlags();
@@ -39,9 +50,34 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.changed(edit, flags);
     }
     public LivePlayWorld world() { return world; }
+    /** Bind the shared stock recipe catalog before the dimension starts ticking. */
+    public void bindStations(StockStationRecipes recipes) {
+        if(stations!=null)throw new IllegalStateException("stations already bound");
+        stations=new LiveStockStations(world,level,blocks,Objects.requireNonNull(recipes));
+    }
+    public LiveStockStations stations() {
+        return Objects.requireNonNull(stations,"station recipes are not bound");
+    }
     public LiveBlockUpdates blocks() { return blocks; }
+    public calcite.game.FluidCurrents.Blocks currents() { return currents; }
+
+    /** Bind the current weather, sky darkening and entity displacement for random block ticks. */
+    public void randomEnvironment(Predicate<BlockPos> rainingAt, IntSupplier skyDarken, Consumer<BlockPos> pushUp) {
+        randomBlocks.environment(rainingAt, skyDarken, pushUp);
+    }
+
+    public void randomTick(BlockPos pos, RandomGenerator random) { randomBlocks.tick(pos, random); }
 
     @Override public void beginTick() throws IOException { world.flush(); }
+
+    @Override public void beforeUnpack(BlockPos.ChunkPos chunk) {
+        var full=level.full(new calcite.world.ChunkPos(chunk.x(),chunk.z()));
+        if(full.isEmpty()||full.get().document()==null)return;
+        var entities=full.get().document().tag().children().get("block_entities");
+        if(entities instanceof calcite.wire.NbtCodec.ListTag list)
+            for(var tag:list.elements())if(tag instanceof calcite.wire.NbtCodec.CompoundTag entity)
+                blocks.resumeBlockEntity(entity);
+    }
 
     @Override public void block(Owned owned) {
         var tick = owned.tick();
@@ -58,7 +94,11 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         int family = fluidFamily.applyAsInt(tick.kind());
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
+    @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
+        if(stations!=null)stations.tick(columns);
+    }
     @Override public void save(BlockPos.ChunkPos chunk, SavedChunkTicks.Queues queues, long gameTime) throws IOException {
         world.saveTicks(chunk, queues, gameTime, codec);
+        blocks.unloadBlockEntities(chunk);
     }
 }

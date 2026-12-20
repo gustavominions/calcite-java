@@ -21,10 +21,13 @@ import java.util.function.Consumer;
 final class LiveGliding {
     static final int COMMAND=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,"player_command");
     @FunctionalInterface interface Items { LiveItemEntities get()throws IOException; }
+    @FunctionalInterface interface Wake { void run()throws IOException; }
     private final StockPlayInventoryOwner inventory;
     private final StockPlayVitals vitals;
     private final Items items;
     private final int entity;
+    private Wake wake=()->{};
+    LiveGliding withWake(Wake wake){this.wake=java.util.Objects.requireNonNull(wake);return this;}
     LiveGliding(StockPlayInventoryOwner inventory,StockPlayVitals vitals,Items items,int entity){
         this.inventory=inventory;this.vitals=vitals;this.items=items;this.entity=entity;
     }
@@ -33,6 +36,7 @@ final class LiveGliding {
         r.varInt();int action=r.varInt();r.varInt();r.finish();
         if(action<0||action>6)throw new IOException("invalid player command action");
         var p=motion.snapshot();if(!p.loaded()||p.awaitingTeleport()||!p.profile().body().alive())return;
+        if(action==2&&p.profile().posture().sleeping()){wake.run();return;}
         if(action==6)set(motion,!p.profile().body().gliding()&&canGlide(p,level),out);
     }
     private boolean canGlide(AuthoritativeMovement.Snapshot p,TicketedStockLevel level){

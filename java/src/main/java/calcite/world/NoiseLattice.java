@@ -61,6 +61,10 @@ final class NoiseLattice {
     }
 
     float simplex(double x, double y) {
+        return (float) simplexExact(x,y);
+    }
+
+    double simplexExact(double x, double y) {
         double xin = x + dx, yin = y + dy, s = (xin + yin) * F2;
         int i = floor(xin + s), j = floor(yin + s);
         double t = (i + j) * G2, x0 = xin - (i - t), y0 = yin - (j - t);
@@ -70,7 +74,7 @@ final class NoiseLattice {
         double n0 = corner(p(i + p(j)) % 12, x0, y0, 0.0, 0.5);
         double n1 = corner(p(i + i1 + p(j + j1)) % 12, x1, y1, 0.0, 0.5);
         double n2 = corner(p(i + 1 + p(j + 1)) % 12, x2, y2, 0.0, 0.5);
-        return (float) (70.0 * (n0 + n1 + n2));
+        return 70.0 * (n0 + n1 + n2);
     }
 
     float simplex(double x, double y, double z) {

@@ -37,29 +37,38 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final CarverAssets carvers;
     private final StockWorldGeneration.Structures structures;
     private final Path facts;
+    private final calcite.world.StockFluidFacts fluidFacts;
     private final MovementShapeCatalog shapes = MovementShapeCatalog.builtin();
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final SavedChunkTicks ticks;
     private final StockCraftingRecipes crafting;
+    private final calcite.runtime.StockAdvancementCatalog advancements;
     private final calcite.runtime.StockBlockLoot blockLoot;
     private final calcite.runtime.StockSpawnSettings spawnSettings;
+    private final calcite.world.EnvironmentOracle spawnEnvironment;
     private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
+    private final calcite.runtime.LiveBlockPublications publications;
     private final java.util.function.BooleanSupplier runsNormally;
     private final boolean broadcastConsoleToOps;
 
-    OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,BiConsumer<String,LiveChunkEditor.Edit> publish,
+    OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
+                       BiConsumer<String,LiveChunkEditor.Edit> publish,
                        java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps)throws IOException {
         this.publish=publish;
+        this.publications=java.util.Objects.requireNonNull(publications);
         this.runsNormally=java.util.Objects.requireNonNull(runsNormally);
         this.broadcastConsoleToOps=broadcastConsoleToOps;
         surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         facts = assets.resolve("features.gz");
+        fluidFacts = calcite.world.StockFluidFacts.open(facts);
         var bundle = assets.resolve("server-26.4.1.jar");
         crafting = StockCraftingRecipes.load(bundle, wireRegistry);
+        advancements = calcite.runtime.StockAdvancementCatalog.load(bundle, wireRegistry);
         blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
         spawnSettings = calcite.runtime.StockSpawnSettings.load(bundle);
+        spawnEnvironment = calcite.world.EnvironmentOracle.open(bundle);
         miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
@@ -114,15 +123,25 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     public boolean displace(BlockPos pos,int state,int limit) {
                         return owner.displaceFluid(pos,state,blockLoot);
                     }
-                    public void event(BlockPos pos, int id, int data) {}
-                    public void sound(BlockPos pos, String id) {}
-                    public void blockChanged(BlockPos pos) {}
+                    public void event(BlockPos pos, int id, int data) { publications.levelEvent(dimension,pos,id,data); }
+                    public void sound(BlockPos pos, String id) { sound(pos,id,1,1); }
+                    public void sound(BlockPos pos,String id,float volume,float pitch) {
+                        publications.sound(dimension,pos,id,volume,pitch,levelRandom.nextLong());
+                    }
+                    public void blockChanged(BlockPos pos) {
+                        owner.liveHooks().ifPresent(live -> {
+                            var state=live.world().state(pos);
+                            if(state.isPresent())publications.blockChanged(dimension,pos,state.getAsInt());
+                        });
+                    }
                 };
-                return new LiveSimulationHooks(owner, generation.sky(), shapes, ticks,
+                var live = new LiveSimulationHooks(owner, generation.sky(), shapes, fluidFacts, ticks,
                         blocksId -> ticksBlockId(blocksId), id -> id == 1 || id == 2 ? id : 0,
-                        1, 2, dimension.equals("minecraft:the_nether"),
-                        !dimension.equals("minecraft:the_nether"), false, levelRandom, effects,
+                        1, 2, realm.type().equals("minecraft:the_nether"),
+                        !realm.type().equals("minecraft:the_nether"), false, levelRandom, effects,
                         edit -> publish.accept(dimension, edit));
+                live.bindStations(crafting.stations());
+                return live;
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
                     runsNormally, time -> {}));
         }
@@ -137,6 +156,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
+            public calcite.world.PreparedWorldBorder border(String dimension) { return world.border(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
             public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension) {
@@ -167,6 +187,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Map<String,byte[]> drainClockUpdates(PinnedVanillaRegistrySnapshot registry)throws IOException {
                 return world.drainClockUpdates(registry);
             }
+            public java.util.Map<String,List<byte[]>> drainBorderUpdates()throws IOException {
+                return world.drainBorderUpdates();
+            }
             public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
                 return world.difficulty();
             }
@@ -178,34 +201,54 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {
                 world.bindItems(save,ids);
                 world.spawnSettings(spawnSettings);
+                world.spawnSky(save,spawnEnvironment,weather,spawnSettings);
+            }
+            public void bindPlayerPushUp(java.util.function.BiConsumer<String,BlockPos> pushUp) {
+                world.bindPlayerPushUp(pushUp);
             }
             public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }
             public void flushItemTransfers(String dimension)throws IOException {world.flushItemTransfers(dimension);}
             public java.util.Optional<StockCraftingRecipes> crafting() { return java.util.Optional.of(crafting); }
+            public java.util.Optional<calcite.runtime.StockAdvancementCatalog> advancements(){return java.util.Optional.of(advancements);}
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void settleBeforeGlobalPhase() {world.settleBeforeGlobalPhase();}
+            public void changeWeather(String dimension,calcite.runtime.StockWeatherCommands.Kind kind,java.util.OptionalInt duration) {
+                weather.changeWeather(dimension,kind,duration);
+            }
             public java.util.Optional<calcite.world.PreparedOverworldEnvironment.Levels> weatherLevels(String dimension) {
                 return weather.levels(dimension);
             }
             public java.util.Map<String,List<byte[]>> drainWeatherUpdates(){return weather.drain();}
-            public void tick() throws IOException {world.tickSettled(weather::advance);}
+            public void tick() throws IOException {
+                world.tickSettled((dimension,normal)->{
+                    if(dimension.equals("minecraft:overworld"))
+                        save.rescueTick(world.gameTime()+(normal?1:0));
+                    weather.advance(dimension,normal);
+                });
+            }
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
-            public void completedTick(int nextAutosaveInterval)throws IOException {
-                if(metadataCheckpoint.due(nextAutosaveInterval)){
+            public boolean completedTick(int nextAutosaveInterval)throws IOException {
+                boolean due=metadataCheckpoint.due(nextAutosaveInterval);
+                if(due){
+                    world.checkpointChunks();
                     world.checkpointEntities();
                     world.checkpointTickets();
+                    save.checkpointStockPois();
                     clockSave.checkpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
-                            world.difficulty().orElseThrow().difficulty());
+                            world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
                 }
+                return due;
             }
             public void close() throws IOException {
                 long time = world.gameTime();
                 var clocks = world.clocks();
                 var difficulty=world.difficulty().orElseThrow().difficulty();
-                world.close();
-                clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty);
+                var finalWeather=weather.snapshot();
+                var finalBorders=save.borderSettings();
+                try(world){save.checkpointStockPois();}
+                clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty,finalWeather,finalBorders);
             }
         };
     }

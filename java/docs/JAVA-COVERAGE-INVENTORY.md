@@ -13,7 +13,8 @@ Após preparar as classes e os replays, em `java/` no PowerShell
 ```powershell
 python tools/coverage_inventory.py --reference faf2c24c `
   --upstream $Upstream --report $LinuxReport $WindowsReport `
-  --cases-out target/coverage-cases.jsonl --summary-out target/coverage-summary.json
+  --cases-out target/coverage-cases.jsonl --summary-out target/coverage-summary.json `
+  --gate both-full
 ```
 
 Também é possível omitir `--report` para exportar apenas o
@@ -29,6 +30,15 @@ aplicáveis e resultados por eixo e plataforma.
 * `failed` inclui divergência, erro ou evidências contraditórias.
 * `unverified` indica falta de evidência aplicável. Uma exclusão por plataforma
   ou probe não selecionado não conta como correspondência.
+
+O inventário verifica os 40 probes e 85.976 casos do corpus selado. O resumo
+inclui `probe_count`, `by_platform` e `gates`. `native-full` exige
+todos os casos no eixo Calcite nativo, `vanilla-full` exige todos no eixo dos
+hashes Vanilla e `both-full` exige os dois. Cada caso portátil precisa de
+evidência Linux e Windows. Sem `--gate`, a execução é apenas observacional.
+O código de saída é 1 quando o gate solicitado permanece incompleto ou falha,
+e 2 quando os dados de entrada são inválidos. O JSONL registra os índices dos
+recibos que sustentam cada resultado por eixo e plataforma.
 
 Os grupos `_windows_specific` e `_nbt_or_migration` são recortes e se
 sobrepõem aos totais por probe. O segundo reúne `nbt`, `chunk_nbt`,
@@ -67,6 +77,8 @@ O roteiro chama o gate para os 381 casos de `allow_list` e quatro de
 matches tanto com Calcite quanto com os hashes Vanilla. O relatório conserva
 também os casos portáteis desses probes. O código de saída é 0 para aprovação,
 1 para divergência ou pendência e 2 para erro de configuração ou execução.
+O resumo impresso inclui `gaps` com os IDs e estados dos casos Windows que
+precisam de atenção em cada eixo.
 Guarde o relatório mesmo quando houver falhas. Repita com o checkout e o
 adaptador de `baseline` para registrar a outra referência. WSL fornece
 evidência Linux.

@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.dont_write_bytecode = True
-from windows_parity_gate import AXES, PROBES, summarize
+from windows_parity_gate import AXES, PROBES, summarize, windows_results
 
 
 class WindowsGateTest(unittest.TestCase):
@@ -23,6 +23,14 @@ class WindowsGateTest(unittest.TestCase):
         summary = summarize(report, cases)
         self.assertEqual(summary["original_calcite"]["allow_list"], {"match": 1, "mismatch": 1})
         self.assertEqual(summary["vanilla_goldens"]["packs"], {"match": 1})
+
+    def test_gaps_name_only_windows_cases_on_each_axis(self):
+        report = self.report()
+        report["axes"]["vanilla_goldens"]["remaining_cases"] = {
+            "packs": {"mismatch": [{"case_id": "win", "detail": "different"}], "platform_excluded": ["linux"]}}
+        _, gaps = windows_results(report, {"allow_list": {"a"}, "packs": {"win"}})
+        self.assertEqual(gaps["vanilla_goldens"]["packs"], {"win": "mismatch"})
+        self.assertEqual(gaps["original_calcite"]["packs"], {})
 
     def test_rejects_non_windows_or_unverified_native_evidence(self):
         for field, value in (("platform", "Linux"), ("native_build_receipt_verified", False),

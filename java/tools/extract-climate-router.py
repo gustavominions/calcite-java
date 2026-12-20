@@ -12,7 +12,7 @@ BUNDLE_SHA1 = '20079a472e74225dc17f924ae69eb7710b372f58'
 FIELDS = ('temperature', 'vegetation', 'continents', 'erosion', 'depth', 'ridges')
 
 
-def compile_archive(server, terrain=False):
+def compile_archive(server, terrain=False, blend=False):
     root = 'data/minecraft/worldgen/'
     tag_root = 'data/minecraft/tags/worldgen/biome/'
     noise, noise_index, nodes, interned, known = [], {}, [], {}, {}
@@ -70,9 +70,9 @@ def compile_archive(server, terrain=False):
         if t == 'lerp':
             return register(['l',node(v['alpha']),node(v['first']),node(v['second'])])
         if t == 'blend_alpha':
-            return node(1.0)
+            return register(['ba']) if terrain and blend else node(1.0)
         if t == 'blend_offset':
-            return node(0.0)
+            return register(['bo']) if terrain and blend else node(0.0)
         if t == 'spline':
             return spline(v['spline'])
         if t in ('add','sub','max','mul','div'):
@@ -92,7 +92,7 @@ def compile_archive(server, terrain=False):
             if t == 'beardifier':
                 return node(0.0)
             if t == 'blend_density':
-                return node(v['input'])
+                return register(['bd',node(v['input'])]) if blend else node(v['input'])
             if t in ('squeeze','cube','square','half_negative','quarter_negative'):
                 return register([t,node(v['input'])])
             if t == 'min':
@@ -159,12 +159,13 @@ def main():
     p.add_argument('bundle',type=Path)
     p.add_argument('output',type=Path)
     p.add_argument('--terrain',action='store_true',help='also compile the pinned final density and preliminary surface graphs')
+    p.add_argument('--blend',action='store_true',help='retain blending markers for the experimental legacy graph')
     a = p.parse_args()
     with a.bundle.open('rb') as stream:
         if hashlib.file_digest(stream,'sha1').hexdigest()!=BUNDLE_SHA1:
             raise ValueError('incorrect 26.4.1 server bundle')
     with ZipFile(a.bundle) as outer, ZipFile(io.BytesIO(outer.read('META-INF/versions/26.4.1/server-26.4.1.jar'))) as server:
-        data = compile_archive(server, a.terrain)
+        data = compile_archive(server, a.terrain, a.blend)
     with a.output.open('wb') as stream, gzip.GzipFile(filename='',mode='wb',fileobj=stream,mtime=0) as zipped:
         zipped.write(json.dumps(data,ensure_ascii=True,separators=(',',':')).encode('utf-8'))
 

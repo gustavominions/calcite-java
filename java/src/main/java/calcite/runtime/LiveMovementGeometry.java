@@ -13,12 +13,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /** Collision geometry read from the same owner as block edits and chunk publication. */
 public final class LiveMovementGeometry implements MovementCollisionWorld.Geometry {
     private final Function<BlockPos, OptionalInt> blocks;
     private final MovementShapeCatalog shapes;
-    private final BlockRaycast.Border border;
+    private final Supplier<BlockRaycast.Border> border;
     private final int minY, maxY;
 
     public LiveMovementGeometry(Function<BlockPos, OptionalInt> blocks, MovementShapeCatalog shapes,
@@ -27,6 +28,11 @@ public final class LiveMovementGeometry implements MovementCollisionWorld.Geomet
     }
     public LiveMovementGeometry(Function<BlockPos, OptionalInt> blocks, MovementShapeCatalog shapes,
                                 BlockRaycast.Border border, int minY, int maxY) {
+        this(blocks, shapes, () -> border, minY, maxY);
+        Objects.requireNonNull(border);
+    }
+    public LiveMovementGeometry(Function<BlockPos, OptionalInt> blocks, MovementShapeCatalog shapes,
+                                Supplier<BlockRaycast.Border> border, int minY, int maxY) {
         this.blocks = Objects.requireNonNull(blocks);
         this.shapes = Objects.requireNonNull(shapes);
         this.border = Objects.requireNonNull(border);
@@ -34,7 +40,7 @@ public final class LiveMovementGeometry implements MovementCollisionWorld.Geomet
         this.minY = minY; this.maxY = maxY;
     }
 
-    @Override public BlockRaycast.Border border(Snapshot state) { return border; }
+    @Override public BlockRaycast.Border border(Snapshot state) { return border.get(); }
     @Override public boolean isAir(Snapshot state, BlockPos at) {
         return at.y() < minY || at.y() >= maxY || blocks.apply(at).orElse(-1) == 0;
     }

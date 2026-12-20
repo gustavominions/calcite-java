@@ -12,6 +12,7 @@ import java.util.Map;
 public final class EnvironmentOracle {
     private static final int LIMIT = 32 << 20;
     private final EnvironmentAssets assets;
+    private final Map<String,EnvironmentAttributes.Sampler> skySamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private EnvironmentOracle(EnvironmentAssets assets) { this.assets=assets; }
 
     public static EnvironmentOracle open(Path verifiedLocalBundle) throws IOException {
@@ -27,6 +28,16 @@ public final class EnvironmentOracle {
     }
 
     public StockDensityAssets stockDensity() { return assets.stockDensity(); }
+
+    /** Sample the dimension's gameplay sky light using its clock and current weather. */
+    public int skyDarken(String type,long ticks,float rain,float thunder) {
+        var sampler=skySamplers.computeIfAbsent(type,key->{
+            var dimension=assets.dimension(key);
+            return EnvironmentAttributes.compile("minecraft:gameplay/sky_light_level",dimension.attributes(),
+                    dimension.timelines(),true,assets::validClock);
+        });
+        return (int)(15f-sampler.at(ticks,rain,thunder).number());
+    }
 
     public BundledJsonTree componentJson() { return assets.componentJson(); }
 

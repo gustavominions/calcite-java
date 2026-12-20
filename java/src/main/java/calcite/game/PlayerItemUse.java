@@ -51,6 +51,11 @@ public final class PlayerItemUse<S> {
         default void used(S stack) {}
         /** Potion, stew and other listeners, in their component iteration order. */
         default void otherConsumeListeners(S stack) {}
+        default void consumeListeners(S stack, Consumable consumable) {
+            FoodValue food = consumable.food();
+            if (food != null) status().addFood(food.nutrition(), food.saturation());
+            otherConsumeListeners(stack);
+        }
         default void instantEffect(MobEffects.Active effect, S source) {}
         default void removeEffectTag(String tag) {}
         default void teleport(float diameter, boolean directionalParticles) {}
@@ -130,11 +135,7 @@ public final class PlayerItemUse<S> {
         if (duration > 0) world.finishedAnimation();
         world.emit(c, 16);
         world.used(stack);
-        if (c.food() != null) {
-            FoodValue f = c.food();
-            world.status().addFood(f.nutrition(), f.saturation());
-        }
-        world.otherConsumeListeners(stack);
+        world.consumeListeners(stack, c);
         for (ConsumeEffects.Effect effect : c.effects()) apply(effect, stack);
         world.gameEvent(c.drinks());
         S left = stack;

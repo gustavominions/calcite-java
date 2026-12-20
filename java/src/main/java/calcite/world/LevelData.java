@@ -154,6 +154,22 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         return new CompoundTag(tags);
     }
 
+    /** Preserve fields belonging to other readers when updating an existing level. */
+    CompoundTag writePreserving(CompoundTag previous,long lastPlayed) {
+        var updated=write(lastPlayed);
+        var fields=new LinkedHashMap<>(previous.children());
+        for (String key:List.of("removed_features","singleplayer_uuid","DataPacks","enabled_features"))
+            if (!updated.children().containsKey(key)) fields.remove(key);
+        updated.children().forEach((key,value)->{
+            if (value instanceof CompoundTag replacement && fields.get(key) instanceof CompoundTag old) {
+                var nested=new LinkedHashMap<>(old.children());
+                nested.putAll(replacement.children());
+                fields.put(key,new CompoundTag(nested));
+            } else fields.put(key,value);
+        });
+        return new CompoundTag(fields);
+    }
+
     public static int dataVersion(CompoundTag data) {
         return integer(fromTagOrNull(data.children().get("DataVersion")), -1);
     }

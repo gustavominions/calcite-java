@@ -28,7 +28,19 @@ public final class CarvingGeometry {
             this.levelMin=levelMin; this.levelHeight=levelHeight;
             cells=new BitSet(256*levelHeight);
         }
+        private Mask(int levelMin,int levelHeight,BitSet cells) {
+            this.levelMin=levelMin; this.levelHeight=levelHeight; this.cells=cells;
+        }
         private void add(int x,int y,int z) { cells.set(index(x,y,z)); }
+        Mask filtered(LegacyCarvingFilter filter) {
+            if(filter==null) return this;
+            var kept=(BitSet)cells.clone();
+            for(int bit=kept.nextSetBit(0);bit>=0;bit=kept.nextSetBit(bit+1)) {
+                int x=bit&15,z=(bit>>4)&15,y=levelMin+(bit>>8);
+                if(!filter.carves(x,y,z)) kept.clear(bit);
+            }
+            return new Mask(levelMin,levelHeight,kept);
+        }
         public boolean carved(int x,int y,int z) {
             return x>=0&&x<16&&z>=0&&z<16&&y>=levelMin&&y<levelMin+levelHeight&&cells.get(index(x,y,z));
         }

@@ -58,8 +58,15 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
 
     public record OwnerView(WireServer.Status advertised,int permissionLevel,int simulationDistance,int latencyMillis,
                             TickRate.Snapshot ticking,Recipes recipes,PlayerEffectPresentation.Snapshot effects,
-                            PreparedOverworldEnvironment.Levels weather,PlayLevelInfoPackets.Content inventory) {
+                            PreparedOverworldEnvironment.Levels weather,PlayLevelInfoPackets.Content inventory,
+                            List<byte[]> initialState) {
+        public OwnerView(WireServer.Status advertised,int permissionLevel,int simulationDistance,int latencyMillis,
+                TickRate.Snapshot ticking,Recipes recipes,PlayerEffectPresentation.Snapshot effects,
+                PreparedOverworldEnvironment.Levels weather,PlayLevelInfoPackets.Content inventory) {
+            this(advertised,permissionLevel,simulationDistance,latencyMillis,ticking,recipes,effects,weather,inventory,List.of());
+        }
         public OwnerView {
+            initialState=List.copyOf(initialState);
             Objects.requireNonNull(advertised,"advertised status");Objects.requireNonNull(ticking,"owner tick snapshot");
             Objects.requireNonNull(recipes,"owner recipe snapshot");Objects.requireNonNull(effects,"owner effect snapshot");
             Objects.requireNonNull(weather,"owner weather levels");Objects.requireNonNull(inventory,"owner inventory");
@@ -75,10 +82,17 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
 
     private final PinnedVanillaRegistrySnapshot registries;
     private final OwnerSource source;
+    private final boolean signedChat;
 
     public PreparedJoinPresentation(PinnedVanillaRegistrySnapshot registries,OwnerSource source) {
+        this(registries,source,false);
+    }
+
+    /** Enable secure chat only when the same cohort installs a verified chat owner. */
+    public PreparedJoinPresentation(PinnedVanillaRegistrySnapshot registries,OwnerSource source,boolean signedChat) {
         this.registries=Objects.requireNonNull(registries);
         this.source=Objects.requireNonNull(source);
+        this.signedChat=signedChat;
     }
 
     @Override public PreparedWorldPlay.Presentation snapshot(Result acknowledged,SavedWorldStart.Prepared saved,
@@ -90,9 +104,10 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
             throw new ProtocolException("prepared join position differs from placement");
         var level=saved.joinLevelInfo(registries,acknowledged,placed);
         var owner=Objects.requireNonNull(source.capture(acknowledged,placed));
-        if(owner.advertised().enforcesSecureChat())throw new ProtocolException("prepared presentation has no signed-chat owner");
+        if(owner.advertised().enforcesSecureChat()!=signedChat)
+            throw new ProtocolException("prepared presentation and signed-chat owner disagree");
         var prefix=saved.prefix(registries,acknowledged,placed,owner.advertised().maxPlayers(),
-                PreparedWorldPlay.VIEW_RADIUS,owner.simulationDistance(),false);
+                PreparedWorldPlay.VIEW_RADIUS,owner.simulationDistance(),signedChat);
         var display=PreparedJoinDisplay.freshSolo(owner.advertised(),acknowledged,placed,owner.latencyMillis());
         var commands=StockCommandTree.player(owner.permissionLevel());
         var permission=new PlayJoinBootstrap.EntityEvent(placed.entityId(),(byte)(24+owner.permissionLevel()));
@@ -105,7 +120,7 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
                 level.defaultSpawn(),joiningWeather(owner.weather()),new PlayLevelInfoPackets.TickingState(tick.rate(),tick.frozen()),
                 tick.stepsRemaining(),new PlayWorldPackets.ChunkCenter(center.x(),center.z()),owner.effects().active(),
                 owner.effects().post(),owner.inventory());
-        return new PreparedWorldPlay.Presentation(bootstrap,tail);
+        return new PreparedWorldPlay.Presentation(bootstrap,tail,owner.initialState());
     }
 
     static List<PlayLevelInfoPackets.GameEvent> joiningWeather(PreparedOverworldEnvironment.Levels weather) {

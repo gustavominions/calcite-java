@@ -351,6 +351,17 @@ public final class HistoricalComponentItems {
         } catch (IllegalArgumentException invalid) { return ""; }
     }
     static void middle(Map<String,Tag> c,String kind,int from,int to) {
+        if (crosses(from,to,3820)) {
+            HistoricalComponentPatches.remap(c,"minecraft:lodestone_target",List.of("minecraft:lodestone_tracker"),false);
+            Tag old = c.remove("minecraft:lodestone_target");
+            if (old instanceof CompoundTag target) {
+                var fields = new LinkedHashMap<>(target.children());
+                Tag pos = fields.remove("pos"), dimension = fields.remove("dimension");
+                if (pos != null && dimension != null)
+                    fields.put("target",new CompoundTag(Map.of("pos",pos,"dimension",dimension)));
+                c.put("minecraft:lodestone_tracker",new CompoundTag(fields));
+            } else if (old != null) c.put("minecraft:lodestone_tracker",old);
+        }
         if (crosses(from,to,3825) && (kind.equals("minecraft:white_banner") || kind.equals("minecraft:filled_map"))) {
             String key = translation(c.get("minecraft:custom_name"));
             boolean banner = kind.equals("minecraft:white_banner");
@@ -376,6 +387,12 @@ public final class HistoricalComponentItems {
             lock(c);
         }
         if (crosses(from,to,4175)) {
+            if (c.get("minecraft:equippable") instanceof CompoundTag equippable) {
+                var fields = new LinkedHashMap<>(equippable.children());
+                Tag model = fields.remove("model");
+                if (model != null) fields.put("asset_id",model);
+                c.put("minecraft:equippable",new CompoundTag(fields));
+            }
             Tag value = c.remove("minecraft:custom_model_data");
             if (value != null) {
                 Number n = ChunkSidecarNbt.number(value);

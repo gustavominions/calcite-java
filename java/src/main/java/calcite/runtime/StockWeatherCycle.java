@@ -4,6 +4,7 @@ import calcite.world.PreparedOverworldEnvironment;
 import calcite.world.PreparedOverworldEnvironment.Levels;
 import calcite.world.PreparedOverworldEnvironment.Weather;
 import calcite.world.SavedWorldStart;
+import calcite.world.SavedWorldWeather;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,9 +21,10 @@ public final class StockWeatherCycle {
     private final Map<String,Levels> levels=new LinkedHashMap<>();
     private final Map<String,List<byte[]>> packets=new LinkedHashMap<>();
     private final SavedWorldStart.StockWeatherStart start;
+    private boolean advanceWeather;
 
     public StockWeatherCycle(SavedWorldStart.StockWeatherStart start,Map<String,RandomGenerator> randoms) {
-        this.start=start;this.shared=start.shared();
+        this.start=start;this.shared=start.shared();this.advanceWeather=start.advanceWeather();
         this.local=new LinkedHashMap<>(start.overrides());
         this.randoms=Map.copyOf(randoms);
         for(var dimension:randoms.keySet())levels.put(dimension,start.initialLevels(dimension));
@@ -33,7 +35,7 @@ public final class StockWeatherCycle {
         if(!runs||!start.weathered().contains(dimension))return;
         boolean override=local.containsKey(dimension);
         var step=PreparedOverworldEnvironment.stepWeather(override?local.get(dimension):shared,
-                levels.get(dimension),start.advanceWeather(),randoms.get(dimension)::nextInt);
+                levels.get(dimension),advanceWeather,randoms.get(dimension)::nextInt);
         levels.put(dimension,step.levels());
         if(override)local.put(dimension,step.weather());
         else shared=step.weather();
@@ -51,6 +53,27 @@ public final class StockWeatherCycle {
             }
         }
     }
+
+    /** The live advance_weather game rule gates timer advancement. */
+    public void advanceWeather(boolean enabled){check();advanceWeather=enabled;}
+
+    /** WeatherCommand always changes the shared bank, even from an override dimension. */
+    public void changeWeather(String dimension,StockWeatherCommands.Kind kind,java.util.OptionalInt duration) {
+        check();
+        var random=randoms.get(dimension);
+        if(random==null)throw new IllegalArgumentException("unknown weather source dimension");
+        java.util.Objects.requireNonNull(kind);
+        java.util.Objects.requireNonNull(duration);
+        if(duration.isPresent()&&duration.getAsInt()<1)throw new IllegalArgumentException("invalid weather duration");
+        int ticks=duration.isPresent()?duration.getAsInt():random.nextInt(kind.maximum-kind.minimum+1)+kind.minimum;
+        shared=switch(kind){
+            case CLEAR->new Weather(ticks,0,0,false,false,true);
+            case RAIN->new Weather(0,ticks,ticks,true,false,true);
+            case THUNDER->new Weather(0,ticks,ticks,true,true,true);
+        };
+    }
+
+    public SavedWorldWeather.Banks snapshot(){check();return new SavedWorldWeather.Banks(shared,local);}
 
     public Optional<Levels> levels(String dimension){check();return Optional.ofNullable(levels.get(dimension));}
 

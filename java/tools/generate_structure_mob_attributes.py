@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 SOURCE_SHA = "bbcb6ad56e5291cc45cc99fd786047565ba4e66a43b7b4210adf95b9f5c85888"
-TYPES = ("villager", "iron_golem", "shulker", "evoker", "vindicator", "allay")
+TYPES = ("villager", "iron_golem", "shulker", "evoker", "vindicator", "allay", "elder_guardian", "drowned",
+         "piglin", "hoglin", "piglin_brute", "cat", "cow", "horse", "pig", "sheep", "camel", "zombie_villager")
 
 
 def array(source, name):

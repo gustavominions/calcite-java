@@ -235,7 +235,7 @@ public final class PlayerPlacement {
     public boolean committed(Join joined){owner();return committed!=null&&committed==joined;}
 
     private static Optional<GameMode> mode(Number id) {
-        if (id == null) return Optional.empty();
+        if (id == null || id.intValue()<0 || id.intValue()>3) return Optional.empty();
         return Optional.of(switch(id.intValue()) {
             case 1 -> GameMode.CREATIVE; case 2 -> GameMode.ADVENTURE; case 3 -> GameMode.SPECTATOR; default -> GameMode.SURVIVAL;
         });

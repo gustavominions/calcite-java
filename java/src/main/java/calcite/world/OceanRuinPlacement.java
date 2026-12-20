@@ -120,7 +120,10 @@ final class OceanRuinPlacement {
                     if(region.blockEntity(p,"minecraft:chest"))
                         region.lootChest(p,ruinChestTable(data),random.nextLong());
                 } else if(marker.name().equals("drowned")) {
-                    throw new UnsupportedOperationException("ocean ruin drowned requires finalized structure mob handoff");
+                    StockStructureMobs.spawn(region,p,"minecraft:drowned",true);
+                    int replacement=p.y()>region.seaLevel()?SurfaceAssets.state("minecraft:air"):
+                            SurfaceAssets.state("minecraft:water");
+                    region.set(p,replacement,2);
                 }
             }
         }

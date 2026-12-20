@@ -51,13 +51,15 @@ public final class StockCraftingRecipes {
     private final Map<Recipe<Stack>,String> names;
     private final List<DynamicEntry> dynamic;
     private final int unsupported;
+    private final StockStationRecipes stations;
 
     private StockCraftingRecipes(List<Recipe<Stack>> recipes, Map<Recipe<Stack>,String> names,
-            List<DynamicEntry> dynamic, int unsupported) {
+            List<DynamicEntry> dynamic, int unsupported, StockStationRecipes stations) {
         this.recipes = List.copyOf(recipes);
         this.names = Collections.unmodifiableMap(new IdentityHashMap<>(names));
         this.dynamic = List.copyOf(dynamic);
         this.unsupported = unsupported;
+        this.stations = stations;
     }
 
     public static StockCraftingRecipes load(Path bundle, PinnedVanillaRegistrySnapshot registry) throws IOException {
@@ -211,10 +213,11 @@ public final class StockCraftingRecipes {
                 names.put(recipe,id);
             } catch (Unsupported | IllegalArgumentException unavailable) { unsupported++; }
         }
-        return new StockCraftingRecipes(recipes, names, dynamic, unsupported);
+        return new StockCraftingRecipes(recipes, names, dynamic, unsupported, StockStationRecipes.load(bundle,registry));
     }
 
     public List<Recipe<Stack>> recipes() { return recipes; }
+    public StockStationRecipes stations() { return stations; }
     String recipeId(Recipe<Stack> recipe) { return names.get(recipe); }
     public int unsupportedOrdinaryRecipes() { return unsupported; }
 
@@ -470,7 +473,7 @@ public final class StockCraftingRecipes {
         }
     }
 
-    private static Ingredient<Stack> ingredient(Object value, Map<String,List<Integer>> tags) throws Unsupported {
+    static Ingredient<Stack> ingredient(Object value, Map<String,List<Integer>> tags) throws Unsupported {
         var ids = new HashSet<Integer>();
         collect(value, tags, ids);
         if (ids.isEmpty()) throw new Unsupported();
@@ -494,7 +497,7 @@ public final class StockCraftingRecipes {
             } else out.add(StockItemData.id(name));
         }
     }
-    private static Stack result(Object value) throws Unsupported {
+    static Stack result(Object value) throws Unsupported {
         if (value instanceof String name) return new Stack(StockItemData.id(name), 1, List.of());
         if (!(value instanceof Map<?,?> fields) || !fields.keySet().stream().allMatch(Set.of("id", "item", "count", "components")::contains)
                 || fields.containsKey("components") && !(fields.get("components") instanceof Map<?,?>))
@@ -512,11 +515,11 @@ public final class StockCraftingRecipes {
         catch(ProtocolException invalid){throw new Unsupported();}
         return decoded.stack();
     }
-    private static String string(Object value) throws Unsupported {
+    static String string(Object value) throws Unsupported {
         if (value instanceof String s) return s;
         throw new Unsupported();
     }
-    private static int integer(Object value) throws Unsupported {
+    static int integer(Object value) throws Unsupported {
         if (value instanceof JsonReader.NumberToken n) {
             try { return Integer.parseInt(n.text()); } catch (NumberFormatException invalid) { throw new Unsupported(); }
         }
@@ -526,5 +529,5 @@ public final class StockCraftingRecipes {
         if (value instanceof List<?> l) return l;
         throw new Unsupported();
     }
-    private static final class Unsupported extends Exception {}
+    static final class Unsupported extends Exception {}
 }

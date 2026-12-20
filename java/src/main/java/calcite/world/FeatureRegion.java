@@ -42,7 +42,7 @@ final class FeatureRegion {
     static final int AIR=SurfaceAssets.state("minecraft:air"),VOID=SurfaceAssets.state("minecraft:void_air");
     private static final int UPDATE_KNOWN_SHAPE=16;
     private static final Set<String> WHOLE_STRUCTURED_ENTITIES=Set.of(
-            "minecraft:witch","minecraft:villager","minecraft:zombie_villager","minecraft:cow",
+            "minecraft:witch","minecraft:villager","minecraft:zombie_villager","minecraft:drowned","minecraft:cow",
             "minecraft:pig","minecraft:sheep","minecraft:chicken","minecraft:horse","minecraft:donkey",
             "minecraft:chest_minecart","minecraft:item_frame","minecraft:elder_guardian","minecraft:evoker",
             "minecraft:vindicator","minecraft:shulker","minecraft:iron_golem","minecraft:cat",

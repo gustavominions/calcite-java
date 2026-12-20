@@ -30,6 +30,7 @@ final class LivePlayerEnvironment {
     private static final Map<Integer,Cell> CELLS = new ConcurrentHashMap<>();
     private int fire, sentAir=300;
     private boolean sentBurning;
+    private boolean inWater,climbing;
     private double fall;
     private Double previousY;
     private TicketedStockLevel previousLevel;
@@ -168,7 +169,18 @@ final class LivePlayerEnvironment {
                 new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
-    void reset() { fire=-20;fall=0;previousY=null;previousLevel=null;sentAir=300;sentBurning=false; }
+    void reset() { fire=-20;fall=0;previousY=null;previousLevel=null;sentAir=300;sentBurning=false;inWater=false;climbing=false; }
+    double fallDistance(){return fall;}
+    void resetFall(){fall=0;}
+    boolean inWater(){return inWater;}
+    boolean climbing(){return climbing;}
+    /** The projectile sets fire before damage, restoring the old value if the hit is rejected. */
+    int ignite(int ticks) {
+        int previous=fire;
+        fire=Math.max(fire,Math.clamp(ticks,0,Short.MAX_VALUE));
+        return previous;
+    }
+    void restoreFire(int previous) { fire=previous; }
     CompoundTag write(CompoundTag prior) {
         var fields=new LinkedHashMap<>(prior.children());
         fields.put("Fire",new ShortTag((short)fire));fields.put("fall_distance",new DoubleTag(fall));
@@ -196,12 +208,20 @@ final class LivePlayerEnvironment {
                         contacts.add(c.contact());
                     }
                 }
+        inWater=water;
+        var feetState=level.block(new BlockPos(floor(motion.position().x()),floor(motion.position().y()),floor(motion.position().z())));
+        String feetBlock=feetState.isPresent()?blockName(VanillaWorldRegistries.v26_4_1().commandText(feetState.getAsInt())):"";
+        climbing=feetBlock.equals("minecraft:ladder")||feetBlock.equals("minecraft:vine")
+                ||feetBlock.equals("minecraft:scaffolding")||feetBlock.equals("minecraft:twisting_vines")
+                ||feetBlock.equals("minecraft:twisting_vines_plant")||feetBlock.equals("minecraft:weeping_vines")
+                ||feetBlock.equals("minecraft:weeping_vines_plant")||feetBlock.equals("minecraft:cave_vines")
+                ||feetBlock.equals("minecraft:cave_vines_plant");
         var packets=new ArrayList<byte[]>();
         boolean full=false, hurt=false;
         boolean protectedFire=vitals.effects().chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE);
         if(fire>0) {
             if(fire%20==0&&!lava&&rules.fire()&&!protectedFire) {
-                var hit=vitals.environmentHit(1,inventory,false,true);hurt|=hit.accepted();full|=hit.full();
+                var hit=vitals.environmentHit(1,inventory,LiveCombatEnchantments.Source.ON_FIRE,false);hurt|=hit.accepted();full|=hit.full();
             }
             fire--;
         } else if(fire<0)fire++;
@@ -240,7 +260,7 @@ final class LivePlayerEnvironment {
                 tracked.accept(bubbles);
                 packets.add(bubbles);
                 if(rules.drowning()) {
-                    var hit=vitals.environmentHit(2,inventory,false,false);
+                    var hit=vitals.environmentHit(2,inventory,LiveCombatEnchantments.Source.DROWN,false);
                     hurt|=hit.accepted();full|=hit.full();
                 }
             }
@@ -257,14 +277,14 @@ final class LivePlayerEnvironment {
             if(motion.physics().onGround()) {
                 int damage=fallDamage(level,motion,inventory,fall);
                 if(rules.fall()&&damage>0) {
-                    var hit=vitals.environmentHit(damage,inventory,false,false);
+                    var hit=vitals.environmentHit(damage,inventory,LiveCombatEnchantments.Source.FALL,false);
                     hurt|=hit.accepted();full|=hit.full();
                 }
                 fall=0;
             }
         }
         previousY=y;previousLevel=level;
-        if(contactHurt)inventory.broadcastCommandInventory(packets::add);
+        if(hurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
         if(hurt)packets.add(vitals.healthPacket());
         boolean burning=fire>0;

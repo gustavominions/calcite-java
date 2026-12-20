@@ -1,5 +1,9 @@
 package calcite.world;
 
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.LongArrayTag;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -18,6 +22,20 @@ public final class ChunkRetrogen {
 
     private ChunkRetrogen(NoiseTerrain.Level level,int[] original,BitSet holes) {
         this.level=level; this.original=original; this.holes=holes;
+    }
+
+    /** Read a saved below-zero retrogen chunk without discarding its existing block states. */
+    public static ChunkRetrogen read(ChunkNbtDocument document,NoiseTerrain.Level level) {
+        if(!(document.tag().children().get("retrogen") instanceof CompoundTag retro)
+                ||!(retro.children().get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0)
+            throw new IllegalArgumentException("chunk does not contain below-zero retrogen");
+        int[] blocks=SavedTerrainColumns.blocks(document,level);
+        var missing=retro.children().get("missing_bedrock");
+        if(missing!=null&&!(missing instanceof LongArrayTag))
+            throw new IllegalArgumentException("missing_bedrock must be a long array");
+        var holes=missing instanceof LongArrayTag words?BitSet.valueOf(words.value()):new BitSet();
+        if(holes.length()>256) throw new IllegalArgumentException("missing_bedrock exceeds chunk columns");
+        return new ChunkRetrogen(level,blocks,holes);
     }
 
     static ChunkRetrogen read(Object value,NoiseTerrain.Level level) {
@@ -67,7 +85,11 @@ public final class ChunkRetrogen {
         var marks=new ArrayList<List<Integer>>();
         for(int section=0;section<level.height()/16;section++) {
             int y=level.minY()+section*16;
-            marks.add(y>=low&&y<high?generated.fluidUpdates(y>>4):List.of());
+            if(y>=low&&y<high) {
+                var kept=generated.fluidUpdates(y>>4).stream()
+                        .filter(off->!holes.get((off&15)|(((off>>8)&15)<<4))).toList();
+                marks.add(kept);
+            } else marks.add(List.of());
             int start=section*4096,end=start+4096;
             boolean empty=true;
             for(int j=start;j<end&&empty;j++) empty=PROPERTIES.air(blocks[j]);

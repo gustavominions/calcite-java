@@ -1,0 +1,50 @@
+# Optional plugin bindings
+
+`CalciteV1EndpointSession.Services` accepts optional registry, provider and custom
+event hosts. Pass the same instances to sessions belonging to one owner-thread
+plugin host. The existing constructors leave these bindings disabled. The host
+still supplies the ABI feature and capability gates for each plugin.
+
+## Registry
+
+`CalciteV1Registry` appends custom data entries after a host-supplied, complete
+stock ID table. `builtinData()` supplies the fixed recipe type, potion,
+attribute, game event and villager profession tables. Other supported data
+registries require an authoritative table from the host. Definitions are
+bounded unnamed-root NBT compounds. Entries are staged during load and become
+visible only after a successful callback. A failed load discards them. The
+host can freeze registration when loading ends.
+
+Typed blocks, items, entities, fluids and other typed registries are excluded.
+Block state numbering, world persistence, client synchronization and registry
+remapping are unbound. These data entries alone do not provide the complete
+`custom_registries` feature.
+
+## Providers
+
+`CalciteV1Providers` stages the exclusive permissions replacement claim. The
+highest priority wins, with the earliest successful load breaking ties. The
+host can specify an operator override. `permissions(override, invoker)` bridges
+to `CalciteV1PermissionService` using the ABI's operation, player and UTF-8 node
+input. The supplied invoker must enter the selected plugin in an authorized
+region invocation and return its status and output. Failures and unrecognized
+answers produce the default permission decision. Recursive permission checks
+also fall back to the default. Other provider kinds and continuation calls are
+unbound, so this is not a complete `providers` feature.
+
+## Custom events
+
+`CalciteV1CustomEvents.Host` publishes definitions and subscriptions after a
+successful load. Its optional router must perform synchronous, authorized
+subscriber invocations and report their statuses. Without a router, firing is
+denied. The host must provide safe nested service loans for routed calls; the
+ordinary endpoint services permit one active loan at a time. Closing a session
+retires its definitions and subscriptions.
+
+## Wasm backend
+
+The optional Chicory module exposes `ChicoryEndpoint.module(id, bytes)` as a
+`CalciteV1PluginRuntime.Factory`. The shared runtime performs admission before
+opening the factory. The backend uses the metered interpreter and bounded
+memory profile. Native dynamic libraries and the native host-table ABI remain
+unavailable in this backend.

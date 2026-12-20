@@ -88,18 +88,38 @@ public final class PlayerProgressFiles {
 
     /** Publish a complete ordered advancement snapshot. Caller holds the exclusive world save owner. */
     public synchronized void saveAdvancements(UUID player,Map<String,?> members)throws IOException {
-        var players=world.resolve("players");
-        var folder=players.resolve(Kind.ADVANCEMENTS.folder);
-        var file=folder.resolve(Objects.requireNonNull(player)+".json");
         byte[] bytes;
         try { bytes=ProgressJson.advancements(Objects.requireNonNull(members),MinecraftProtocol.DATA_VERSION,BYTES_LIMIT); }
         catch(IllegalArgumentException bad) { throw new IOException("invalid advancement snapshot",bad); }
+        saveAdvancementsSnapshot(player,bytes,body->{});
+    }
+
+    @FunctionalInterface public interface BeforePublish { void accept(byte[] bytes)throws IOException; }
+
+    public synchronized void saveAdvancementsSnapshot(UUID player,byte[] bytes,BeforePublish witness)throws IOException {
+        var players=world.resolve("players");
+        var folder=players.resolve(Kind.ADVANCEMENTS.folder);
+        var file=folder.resolve(Objects.requireNonNull(player)+".json");
+        if(bytes.length>BYTES_LIMIT)throw new IOException("advancement snapshot exceeds limit");
+        Object parsed;
+        try{
+            parsed=JsonReader.parseDocument(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+            if(!Objects.equals(HistoricalPlayerProgress.version(parsed),MinecraftProtocol.DATA_VERSION))
+                throw new IllegalArgumentException("invalid advancement version");
+            SavedAdvancementProgress.read(parsed);
+        }catch(IllegalArgumentException bad){throw new IOException("invalid advancement snapshot",bad);}
         if (!directory(world)) throw new IOException("world folder does not exist");
         if (!directory(players)) Files.createDirectory(players);
         if (!directory(folder)) Files.createDirectory(folder);
         var before=readJson(file);
-        if(before.isPresent() && !(before.get().value() instanceof Map<?,?>))
-            throw new IOException("existing advancements are not a JSON object; original retained");
+        if(before.isPresent()){
+            var loaded=HistoricalPlayerProgress.load(false,before.get().value());
+            if(loaded.fallback()!=HistoricalPlayerProgress.Fallback.NONE||loaded.version()==null
+                    ||loaded.version()>MinecraftProtocol.DATA_VERSION)
+                throw new IOException("existing advancements cannot be upgraded; original retained");
+            try{SavedAdvancementProgress.read(loaded.data());}
+            catch(IllegalArgumentException bad){throw new IOException("existing advancements invalid; original retained",bad);}
+        }
 
         var staged=Files.createTempFile(folder,"advancements-",".pending");
         try {
@@ -108,6 +128,7 @@ public final class PlayerProgressFiles {
                 while(body.hasRemaining())out.write(body);
                 out.force(true);
             }
+            Objects.requireNonNull(witness).accept(bytes);
             Files.move(staged,file,ATOMIC_MOVE,REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(staged);

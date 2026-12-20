@@ -45,9 +45,11 @@ final class PlayItemUseIngress {
         check();
         var packet = PlayItemUsePackets.read(body);
         if (packet.hand() < 0 || packet.hand() > 1) throw new ProtocolException("invalid use-item hand");
-        if (!motion.snapshot().loaded() || packet.sequence() < 0) return;
+        var current = motion.snapshot();
+        if (!current.loaded() || packet.sequence() < 0) return;
         if (digging != null) digging.acknowledgeUse(packet.sequence());
         else pending = Math.max(pending, packet.sequence());
+        if (!current.profile().body().alive() || current.awaitingTeleport()) return;
         Hand hand = packet.hand() == 1 ? Hand.OFF : Hand.MAIN;
         if (world.held(hand) == null) return;
         motion.useItemRotation(packet.yaw(), packet.pitch());
@@ -71,7 +73,11 @@ final class PlayItemUseIngress {
     void tick() {
         check();
         for(String group:world.cooldowns().tick())world.cooldownEnded(group);
-        if(use.active())use.tick();
+        if(use.active()) {
+            var profile=motion.snapshot().profile();
+            if(!profile.body().alive()||world.spectator())use.stop();
+            else use.tick();
+        }
     }
     void close() { check(); use.stop(); attached = false; }
 }

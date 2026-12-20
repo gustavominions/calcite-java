@@ -174,6 +174,7 @@ public final class PlayerCrafting<S> {
             S offhand = table ? world.craftingTableOffhand() : null;
             if (table) next.add(offhand);
             S result = match.result(), cursor = world.carried();
+            var overflow = new ArrayList<S>();
             int counted = count(result);
             // ResultContainer takes the whole result; removeCount sees the requested half.
             if (input == Input.PICKUP && button == 1 && cursor == null)
@@ -193,8 +194,11 @@ public final class PlayerCrafting<S> {
                 if (cursor != null && !world.sameComponents(cursor, result)) break;
                 if ((long)count(cursor) + count(result) > world.itemMaximum(result)) break;
                 cursor = size(result, count(cursor) + count(result));
-            } else if (!insert(next, result, true)) break;
-            boolean fits = true;
+            } else {
+                int left = insert(next, result, true);
+                if (left == count(result)) break;
+                if (left > 0) overflow.add(size(result, left));
+            }
             var receipt = match.special()
                     ? match.specialRecipe() == null ? null : stacks.specialReceipt(match.specialRecipe())
                     : stacks.recipeReceipt(match.ordinary());
@@ -211,14 +215,17 @@ public final class PlayerCrafting<S> {
                     else if (left != null && world.sameComponents(left, remainder)
                             && count(left) + count(remainder) <= Math.min(world.itemMaximum(left), world.slotMaximum(n, left)))
                         next.set(n, size(left, count(left) + count(remainder)));
-                    else if (!(match.special() || !stockLayout()
-                            ? insert(next, remainder, false) : insertRemainder(next, remainder, table))) {
-                        fits = false;
-                        break;
+                    else {
+                        int remaining = match.special() || !stockLayout()
+                                ? insert(next, remainder, false) : insertRemainder(next, remainder, table);
+                        if (remaining > 0) overflow.add(size(remainder, remaining));
                     }
                 }
             }
-            if (!fits || throwing && !world.commitCraftingThrow(result)) break;
+            if (throwing && !overflow.isEmpty()) overflow.add(result);
+            if (!overflow.isEmpty()) {
+                if (!world.commitCraftingOverflow(overflow)) break;
+            } else if (throwing && !world.commitCraftingThrow(result)) break;
             for (int n = 1; n < layout.slotCount(); n++) {
                 if (!world.sameStack(world.slot(n), next.get(n))) {
                     world.setSlot(n, next.get(n));
@@ -248,7 +255,7 @@ public final class PlayerCrafting<S> {
     }
 
     // Inventory.add for plain crafting remainders that could not stay in the grid.
-    private boolean insertRemainder(List<S> next, S stack, boolean table) {
+    private int insertRemainder(List<S> next, S stack, boolean table) {
         int pending = count(stack);
         int selected = world.craftingSelectedHotbar();
         if (resultHotkey(selected))
@@ -266,7 +273,7 @@ public final class PlayerCrafting<S> {
                 pending -= moved;
             }
         }
-        return pending == 0;
+        return pending;
     }
 
     private int mergeRemainder(List<S> next, int slot, S incoming, int pending) {
@@ -280,9 +287,9 @@ public final class PlayerCrafting<S> {
         return pending - moved;
     }
 
-    /** Insert into ordinary inventory only. A failed plan leaves the supplied snapshot unchanged. */
-    private boolean insert(List<S> slots, S stack, boolean reverse) {
-        var planned = new ArrayList<>(slots);
+    /** Insert into ordinary inventory, returning the number that did not fit. */
+    private int insert(List<S> slots, S stack, boolean reverse) {
+        var planned = slots;
         int left = count(stack);
         int end = layout.equals(Layout.PLAYER) ? layout.slotCount() - 1 : layout.slotCount();
         for (int pass = 0; pass < 2; pass++) for (int i = 0; i < end - layout.inventoryStart() && left > 0; i++) {
@@ -298,8 +305,6 @@ public final class PlayerCrafting<S> {
                 left -= moved;
             }
         }
-        if (left != 0) return false;
-        for (int n = layout.inventoryStart(); n < layout.slotCount(); n++) slots.set(n, planned.get(n));
-        return true;
+        return left;
     }
 }

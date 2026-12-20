@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Owner-thread pairing and position updates for the explicitly prepared peer cohort. */
 final class PreparedPeerTracking {
@@ -35,6 +36,7 @@ final class PreparedPeerTracking {
         }
     }
     private final Map<Integer,Map<Integer,Seen>> viewers=new HashMap<>();
+    private final Map<UUID,java.util.Set<UUID>> tabEntries=new HashMap<>();
     private final int playerType=StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
 
     private final LinkedHashSet<PreparedWorldPlay> joined=new LinkedHashSet<>();
@@ -74,6 +76,11 @@ final class PreparedPeerTracking {
 
     void update(List<PreparedWorldPlay> owners)throws IOException {update(owners,WORLD_PLAY);}
 
+    /** Whether the recipient's successfully queued tab list contains the subject. */
+    boolean knowsTab(UUID subject,UUID recipient) {
+        return subject.equals(recipient)||tabEntries.getOrDefault(recipient,java.util.Set.of()).contains(subject);
+    }
+
     <P> void update(List<P> owners,PeerView<P> views)throws IOException {
         var active=new LinkedHashMap<Integer,PreparedWorldPlay.PeerState>();
         var placed=new HashSet<Integer>();
@@ -86,6 +93,7 @@ final class PreparedPeerTracking {
             });
         }
         viewers.keySet().retainAll(placed);
+        tabEntries.keySet().retainAll(active.values().stream().map(s->s.tab().id()).toList());
         for(int id:placed)if(!active.containsKey(id))resetSpawned(id);
         for(var viewer:owners){
             var self=views.state(viewer).orElse(null);
@@ -123,6 +131,8 @@ final class PreparedPeerTracking {
                 next.put(target.entity(),new Seen(target,visible,motion));
             }
             if(views.send(viewer,packets)){known.clear();known.putAll(next);}
+            tabEntries.put(self.tab().id(),known.values().stream().map(s->s.state().tab().id())
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet()));
         }
     }
 
