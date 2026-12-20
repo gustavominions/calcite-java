@@ -131,7 +131,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         var packed = calcite.world.BlockPos.unpack(edit.block().packedPosition());
         var pos = new BlockPos(packed.x(), packed.y(), packed.z());
         if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
-        for (var d : Direction.values()) neighbors.shape(d.move(pos), d.opposite(), edit.block().stateId(), 3, 511);
+        for (var d : Direction.values()) neighbors.shape(d.move(pos), d.opposite(), edit.block().stateId(), flags & 2, 511);
     }
     /** Called after the ordinary use gate and reach checks. */
     public boolean useLever(BlockPos pos) {
@@ -358,11 +358,75 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 || name(s).endsWith("copper_bulb");
     }
     @Override public boolean needsShape(int s) {
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null;
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
+                ||snowyGround(s)||hugeMushroom(s)||fenceGate(s);
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
+    private boolean snowyGround(int s) {
+        return is(s,"grass_block")||is(s,"podzol")||is(s,"mycelium");
+    }
+    private boolean hugeMushroom(int s) {
+        return is(s,"brown_mushroom_block")||is(s,"red_mushroom_block")||is(s,"mushroom_stem");
+    }
+    private boolean fenceGate(int s) {
+        return switch(name(s)) {
+            case "minecraft:oak_fence_gate","minecraft:spruce_fence_gate","minecraft:birch_fence_gate",
+                 "minecraft:jungle_fence_gate","minecraft:acacia_fence_gate","minecraft:cherry_fence_gate",
+                 "minecraft:dark_oak_fence_gate","minecraft:pale_oak_fence_gate","minecraft:mangrove_fence_gate",
+                 "minecraft:poplar_fence_gate","minecraft:bamboo_fence_gate","minecraft:crimson_fence_gate",
+                 "minecraft:warped_fence_gate" -> true;
+            default -> false;
+        };
+    }
+    private boolean snowCover(int s) {
+        return is(s,"snow")||is(s,"snow_block")||is(s,"powder_snow");
+    }
+    private boolean stockWall(int s) {
+        return switch(name(s)) {
+            case "minecraft:cobblestone_wall","minecraft:mossy_cobblestone_wall","minecraft:brick_wall",
+                 "minecraft:prismarine_wall","minecraft:red_sandstone_wall","minecraft:mossy_stone_brick_wall",
+                 "minecraft:granite_wall","minecraft:stone_brick_wall","minecraft:nether_brick_wall",
+                 "minecraft:andesite_wall","minecraft:red_nether_brick_wall","minecraft:sandstone_wall",
+                 "minecraft:end_stone_brick_wall","minecraft:diorite_wall","minecraft:blackstone_wall",
+                 "minecraft:polished_blackstone_brick_wall","minecraft:polished_blackstone_wall",
+                 "minecraft:cobbled_deepslate_wall","minecraft:polished_deepslate_wall","minecraft:deepslate_tile_wall",
+                 "minecraft:deepslate_brick_wall","minecraft:mud_brick_wall","minecraft:tuff_wall",
+                 "minecraft:polished_tuff_wall","minecraft:tuff_brick_wall","minecraft:resin_brick_wall",
+                 "minecraft:cinnabar_wall","minecraft:polished_cinnabar_wall","minecraft:cinnabar_brick_wall",
+                 "minecraft:sulfur_wall","minecraft:polished_sulfur_wall","minecraft:sulfur_brick_wall",
+                 "minecraft:packed_ice_brick_wall","minecraft:snow_brick_wall","minecraft:calcite_wall",
+                 "minecraft:polished_calcite_wall","minecraft:polished_calcite_brick_wall" -> true;
+            default -> false;
+        };
+    }
+    private void shapeFlag(BlockPos pos,int s,String key,boolean value,int flags) {
+        if(flag(s,key)==value)return;
+        try { world.replace(pos,with(s,key,Boolean.toString(value)),flags & 2); }
+        catch(IOException failure) { throw new UncheckedIOException(failure); }
+    }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(snowyGround(s)) {
+            if(direction==Direction.UP)shapeFlag(pos,s,"snowy",snowCover(neighbor),flags);
+            return;
+        }
+        if(hugeMushroom(s)) {
+            if(name(s).equals(name(neighbor)))shapeFlag(pos,s,side(direction),false,flags);
+            return;
+        }
+        if(fenceGate(s)) {
+            var facing=facing(s);
+            if(facing==null||direction==Direction.DOWN||direction==Direction.UP
+                    ||direction==facing||direction==facing.opposite())return;
+            boolean inWall=stockWall(neighbor);
+            if(!inWall) {
+                var opposite=state(direction.opposite().move(pos));
+                if(opposite.isEmpty())return;
+                inWall=stockWall(opposite.getAsInt());
+            }
+            shapeFlag(pos,s,"in_wall",inWall,flags);
+            return;
+        }
         if(leaves(s)) {
             if(flag(s,"waterlogged"))fluids.scheduleDefault(pos,fluids.waterFluid());
             if(leafDistance(neighbor)+1!=leafDistance(s))world.scheduleBlock(blockKind(s),pos,1,0);
