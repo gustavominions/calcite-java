@@ -83,6 +83,7 @@ final class LiveResidentMobTracker {
     private byte[] metadata(LiveResidentMobs.View mob)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+        if(mob.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
         if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(mob.baby())));
             fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Flag(mob.ageLocked())));

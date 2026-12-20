@@ -7,9 +7,11 @@ import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.world.ChunkPos;
 import calcite.world.ItemEntityAnvil;
+import calcite.world.StockItemData;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,12 +70,51 @@ public final class ResidentDeathLifecycleTest {
                 equal(watcher.refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true),List.of());
             }
             equal(newcomer.refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true),List.of());
+            checkNoAi(Files.createDirectory(directory.resolve("no-ai")),registry);
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
             }
         }
         System.out.println("Saved resident death: frozen tick, 18→19 on disk, reopen, then event 60 and remove for paired viewers");
+    }
+
+    private static void checkNoAi(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var chicken=new UUID(4,3);
+        var fields=new LinkedHashMap<String,Tag>(row(chicken,false).children());
+        fields.put("id",new StringTag("minecraft:chicken"));
+        fields.put("Health",new FloatTag(4));
+        fields.remove("DeathTime");
+        fields.put("Motion",new ListTag(6,List.of(new DoubleTag(.125),new DoubleTag(-.25),new DoubleTag(.002))));
+        fields.put("NoAI",new IntTag(1));
+        fields.put("LeftHanded",new ByteTag((byte)1));
+        fields.put("HurtTime",new IntTag(2));
+        fields.put("EggLayTime",new IntTag(1));
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields)),1,()->{});
+        var owner=owner(store);
+        owner.activate(COLUMN);
+        var tracker=new LiveResidentMobTracker(registry);
+        var seen=tracker.refresh(owner.mobViews(),owner.mobDeaths(),POSITION,c->true);
+        var metadata=PlayEntityMetadata.read(seen.getLast());
+        equal(metadata.fields().contains(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny((byte)3))),true);
+        owner.tick(List.of(),1,2);
+        owner.flush(2,()->{});
+        equal(field(store,chicken,"HurtTime"),new IntTag(2));
+        equal(owner.views(),List.of());
+        owner.tick(List.of(COLUMN),2,2);
+        owner.flush(3,()->{});
+        var body=owner.mobViews().getFirst();
+        equal(body.position(),POSITION);
+        equal(body.velocity(),new Vec3(.125,-.15,0));
+        equal(field(store,chicken,"NoAI"),new ByteTag((byte)1));
+        equal(field(store,chicken,"HurtTime"),new ShortTag((short)1));
+        equal(owner.views().getFirst().stack().item(),StockItemData.id("minecraft:egg"));
+        equal(owner.views().size(),1);
+        var reopened=owner(store);
+        reopened.activate(COLUMN);
+        equal(reopened.mobViews().getFirst().flags(),(byte)3);
+        equal(reopened.mobViews().getFirst().position(),POSITION);
     }
 
     private static Tag field(ItemEntityAnvil store,UUID id,String name)throws Exception {
@@ -101,7 +142,7 @@ public final class ResidentDeathLifecycleTest {
 
     private static final class Floor implements LiveItemEntities.World,ExperienceOrb.World {
         public boolean available(ChunkPos pos){return pos.equals(COLUMN);}
-        public LiveItemEntities.Move move(Vec3 at,Vec3 motion){throw new AssertionError("death tick ran movement");}
+        public LiveItemEntities.Move move(Vec3 at,Vec3 motion){throw new AssertionError("resident must not travel in this tick");}
         public LiveItemEntities.Fluid fluid(Vec3 at){return LiveItemEntities.Fluid.NONE;}
         public double groundFriction(Vec3 at){return .6;}
         public int minY(){return -64;}
