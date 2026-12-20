@@ -67,6 +67,7 @@ final class StockTemplateEntities {
         }
         tags.put("Pos",new ListTag(6,List.of(new DoubleTag(rx),new DoubleTag(ry),new DoubleTag(rz))));
         tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+        if(finalize&&mob&&StockStructureMobs.placeSavedStockMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch))return;
         UUID uuid=mob&&finalize?StockStructureMobs.finish(id.value(),tags,region,rx,ry,rz):UUID.randomUUID();
         long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
         tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));

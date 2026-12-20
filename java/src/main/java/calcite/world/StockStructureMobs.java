@@ -159,14 +159,202 @@ final class StockStructureMobs {
         region.addEntity(at,new CompoundTag(tags));
     }
 
+    static boolean placeSavedStockMob(FeatureRegion region,FeatureRegion.Pos at,String id,Map<String,Tag> source,
+                                      double x,double y,double z,float yaw,float pitch) {
+        int kind=switch(id) {
+            case "minecraft:iron_golem" -> 73;
+            case "minecraft:villager" -> 145;
+            case "minecraft:cat" -> 21;
+            case "minecraft:pig" -> 103;
+            default -> -1;
+        };
+        if(kind<0||source.containsKey("Passengers")||source.containsKey("equipment")||source.containsKey("active_effects")
+                ||source.containsKey("leash")||source.containsKey("CustomName"))return false;
+        var instances=new ArrayList<Tag>();
+        boolean hasBonus=false;
+        if(source.get("attributes") instanceof ListTag raw) {
+            for(Tag tag:raw.elements()) {
+                if(!(tag instanceof CompoundTag attribute)||!(attribute.children().get("id") instanceof StringTag attr)
+                        ||!(attribute.children().get("base") instanceof DoubleTag base))return false;
+                var mods=new ArrayList<Tag>();
+                if(attribute.children().get("modifiers") instanceof ListTag modifiers){
+                    for(Tag m:modifiers.elements()) {
+                        if(!(m instanceof CompoundTag mod)||!(mod.children().get("id") instanceof StringTag modId)
+                                ||!(mod.children().get("amount") instanceof DoubleTag amount)
+                                ||!(mod.children().get("operation") instanceof StringTag op))return false;
+                        if(attr.value().equals("minecraft:follow_range")&&modId.value().equals(BONUS))hasBonus=true;
+                        mods.add(savedModifier(modId.value(),amount.value(),op.value()));
+                    }
+                }
+                instances.add(savedAttribute(attr.value(),base.value(),mods));
+            }
+        }
+        var random=region.regionRandom();
+        String pigVariant=null,pigSound=null;
+        if(kind==103) {
+            String biome=region.biome(at);
+            pigVariant=pigVariant(biome);
+            random.nextInt(1);
+            pigSound=List.of("big","classic","mini").get(random.nextInt(3));
+        }
+        if(!hasBonus) {
+            double amount=random.triangle(0,0.11485000000000001);
+            var bonus=savedModifier(BONUS,amount,"add_multiplied_base");
+            boolean found=false;
+            for(int i=0;i<instances.size();i++) {
+                var attr=(CompoundTag)instances.get(i);
+                if(!new StringTag("minecraft:follow_range").equals(attr.children().get("id")))continue;
+                var mods=new ArrayList<Tag>();
+                if(attr.children().get("modifiers") instanceof ListTag list)mods.addAll(list.elements());
+                mods.add(bonus);
+                instances.set(i,savedAttribute("minecraft:follow_range",((DoubleTag)attr.children().get("base")).value(),mods));
+                found=true;
+                break;
+            }
+            if(!found)instances.add(savedAttribute("minecraft:follow_range",16,List.of(bonus)));
+        }
+        boolean left=random.nextFloat()<.05f;
+        var tags=freshEntity(id,x,y,z,yaw);
+        if(source.get("Motion") instanceof ListTag motion&&motion.elements().size()==3) {
+            var speeds=new ArrayList<Tag>();
+            for(Tag axis:motion.elements()) {
+                double v=number(axis,0).doubleValue();
+                speeds.add(new DoubleTag(Math.abs(v)>10?0:v));
+            }
+            tags.put("Motion",new ListTag(6,speeds));
+        }
+        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+        tags.put("fall_distance",new DoubleTag(number(source.get("fall_distance"),0).doubleValue()));
+        tags.put("Fire",new ShortTag(number(source.get("Fire"),0).shortValue()));
+        tags.put("Air",new ShortTag(number(source.get("Air"),300).shortValue()));
+        tags.put("OnGround",savedFlag(source,"OnGround"));
+        tags.put("Invulnerable",savedFlag(source,"Invulnerable"));
+        tags.put("PortalCooldown",new IntTag(number(source.get("PortalCooldown"),0).intValue()));
+        assignUuid(region,at,kind,tags);
+        for(String key:List.of("CustomNameVisible","Silent","NoGravity","Glowing","HasVisualFire")) {
+            if(savedFlag(source,key).value()!=0)tags.put(key,flag(true));
+        }
+        for(String key:List.of("Tags","data"))if(source.containsKey(key))tags.put(key,source.get(key));
+        float health=kind==73?100:kind==145?20:10;
+        addLiving(tags,Math.clamp(number(source.get("Health"),health).floatValue(),0,health),
+                new ListTag(instances.isEmpty()?0:10,instances),savedFlag(source,"PersistenceRequired").value()!=0,left);
+        tags.put("HurtTime",new ShortTag(number(source.get("HurtTime"),0).shortValue()));
+        tags.put("DeathTime",new ShortTag(number(source.get("DeathTime"),0).shortValue()));
+        tags.put("AbsorptionAmount",new FloatTag(number(source.get("AbsorptionAmount"),0).floatValue()));
+        tags.put("current_impulse_context_reset_grace_time",new IntTag(number(source.get("current_impulse_context_reset_grace_time"),0).intValue()));
+        tags.put("FallFlying",savedFlag(source,"FallFlying"));
+        tags.put("CanPickUpLoot",savedFlag(source,"CanPickUpLoot"));
+        if(kind==73) {
+            tags.put("PlayerCreated",savedFlag(source,"PlayerCreated"));
+            tags.put("anger_end_time",new LongTag(number(source.get("anger_end_time"),-1).longValue()));
+            if(source.get("angry_at") instanceof IntArrayTag angry&&angry.value().length==4)tags.put("angry_at",angry);
+        } else {
+            for(String name:List.of("Age","ForcedAge"))tags.put(name,new IntTag(number(source.get(name),0).intValue()));
+            tags.put("AgeLocked",savedFlag(source,"AgeLocked"));
+            if(kind!=145) {
+                tags.put("InLove",new IntTag(number(source.get("InLove"),0).intValue()));
+                if(source.get("LoveCause") instanceof IntArrayTag love&&love.value().length==4)tags.put("LoveCause",love);
+            }
+            if(kind==145) {
+                tags.put("CanPickUpLoot",flag(!source.containsKey("CanPickUpLoot")||savedFlag(source,"CanPickUpLoot").value()!=0));
+                if(source.get("Offers") instanceof CompoundTag offers)tags.put("Offers",offers);
+                tags.put("Inventory",source.get("Inventory") instanceof ListTag inv?inv:new ListTag(0,List.of()));
+                var v=new HashMap<String,Tag>();
+                var data=source.get("VillagerData") instanceof CompoundTag c?c.children():Map.<String,Tag>of();
+                v.put("type",data.getOrDefault("type",new StringTag("minecraft:"+villagerType(region.biome(at)))));
+                v.put("profession",data.getOrDefault("profession",new StringTag("minecraft:none")));
+                v.put("level",new IntTag(number(data.get("level"),1).intValue()));
+                tags.put("VillagerData",new CompoundTag(v));
+                tags.put("VillagerDataFinalized",flag(true));
+                tags.put("FoodLevel",new ByteTag(number(source.get("FoodLevel"),0).byteValue()));
+                tags.put("Gossips",source.get("Gossips") instanceof ListTag g?g:new ListTag(0,List.of()));
+                tags.put("Xp",new IntTag(number(source.get("Xp"),0).intValue()));
+                tags.put("LastRestock",new LongTag(number(source.get("LastRestock"),0).longValue()));
+                tags.put("LastGossipDecay",new LongTag(number(source.get("LastGossipDecay"),0).longValue()));
+                tags.put("RestocksToday",new IntTag(number(source.get("RestocksToday"),0).intValue()));
+            } else if(kind==21) {
+                if(source.get("Owner") instanceof IntArrayTag owner&&owner.value().length==4)tags.put("Owner",owner);
+                tags.put("Sitting",savedFlag(source,"Sitting"));
+                tags.put("CollarColor",new ByteTag(number(source.get("CollarColor"),14).byteValue()));
+                String name=List.of("all_black","black","british_shorthair","calico","jellie","persian",
+                        "ragdoll","red","siamese","tabby","white").get(random.nextInt(11));
+                tags.put("variant",new StringTag("minecraft:"+name));
+                tags.put("sound_variant",new StringTag(random.nextInt(2)==0?"minecraft:classic":"minecraft:royal"));
+            } else {
+                tags.put("variant",new StringTag("minecraft:"+pigVariant));
+                tags.put("sound_variant",new StringTag("minecraft:"+pigSound));
+                var steering=new HashMap<String,Tag>();
+                var data=source.get("item_based_steering") instanceof CompoundTag c?c.children():Map.<String,Tag>of();
+                steering.put("boosting",savedFlag(data,"boosting"));
+                steering.put("boost_time",new IntTag(number(data.get("boost_time"),0).intValue()));
+                steering.put("boost_time_total",new IntTag(number(data.get("boost_time_total"),0).intValue()));
+                tags.put("item_based_steering",new CompoundTag(steering));
+            }
+        }
+        region.addEntity(at,new CompoundTag(tags));
+        return true;
+    }
+
+    // Expanded 26.4.1 stock warm/cold farm-animal biome tags.
+    private static String pigVariant(String biome) {
+        if(biome==null||!biome.startsWith("minecraft:"))return "temperate";
+        return switch(biome.substring(10)) {
+            case "cold_ocean","dappled_forest","deep_cold_ocean","deep_dark","deep_frozen_ocean",
+                 "end_barrens","end_highlands","end_midlands","frozen_ocean","frozen_peaks",
+                 "frozen_river","grove","ice_caves","ice_spikes","jagged_peaks",
+                 "old_growth_pine_taiga","old_growth_spruce_taiga","small_end_islands","snowy_beach","snowy_plains",
+                 "snowy_slopes","snowy_taiga","stony_peaks","taiga","the_end",
+                 "windswept_forest","windswept_gravelly_hills","windswept_hills" -> "cold";
+            case "badlands","bamboo_jungle","basalt_deltas","crimson_forest","deep_lukewarm_ocean",
+                 "desert","eroded_badlands","jungle","lukewarm_ocean","mangrove_swamp",
+                 "nether_wastes","savanna","savanna_plateau","soul_sand_valley","sparse_jungle",
+                 "warm_ocean","warped_forest","windswept_savanna","wooded_badlands" -> "warm";
+            default -> "temperate";
+        };
+    }
+
+    private static Number number(Tag t,Number fallback) {
+        var n=ChunkSidecarNbt.number(t);
+        return n==null?fallback:n;
+    }
+
+    private static ByteTag savedFlag(Map<String,Tag> source,String key) {
+        return flag(number(source.get(key),0).byteValue()!=0);
+    }
+
+    private static CompoundTag savedModifier(String id,double amount,String operation) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("id",new StringTag(id));
+        fields.put("amount",new DoubleTag(amount));
+        fields.put("operation",new StringTag(operation));
+        return new CompoundTag(fields);
+    }
+
+    private static CompoundTag savedAttribute(String id,double base,List<Tag> mods) {
+        var fields=new HashMap<String,Tag>();
+        fields.put("id",new StringTag(id));
+        fields.put("base",new DoubleTag(base));
+        if(!mods.isEmpty())fields.put("modifiers",new ListTag(10,mods));
+        return new CompoundTag(fields);
+    }
+
     private static HashMap<String,Tag> freshMob(FeatureRegion region,FeatureRegion.Pos at,String id,int type,
                                                 float health,ListTag attributes,boolean persistent,boolean left) {
         var tags=freshEntity(id,at.x()+.5,at.y(),at.z()+.5,0);
+        assignUuid(region,at,type,tags);
+        addLiving(tags,health,attributes,persistent,left);
+        return tags;
+    }
+
+    private static void assignUuid(FeatureRegion region,FeatureRegion.Pos at,int type,HashMap<String,Tag> tags) {
         long packed=((long)at.x()&0x3ffffffL)<<38|((long)at.z()&0x3ffffffL)<<12|((long)at.y()&0xfffL);
         int ordinal=region.nextStructureMobOrdinal(packed,type);
         var rng=WorldgenRandom.legacy(mix(mix(region.seed()^packed)+((long)ordinal<<32|Integer.toUnsignedLong(type))));
         long high=(rng.nextLong()&~0xf000L)|0x4000L,low=(rng.nextLong()&0x3fffffffffffffffL)|Long.MIN_VALUE;
         tags.put("UUID",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}));
+    }
+
+    private static void addLiving(HashMap<String,Tag> tags,float health,ListTag attributes,boolean persistent,boolean left) {
         tags.put("Health",new FloatTag(health));
         tags.put("HurtTime",new ShortTag((short)0));
         tags.put("DeathTime",new ShortTag((short)0));
@@ -178,7 +366,6 @@ final class StockStructureMobs {
         tags.put("CanPickUpLoot",flag(false));
         tags.put("PersistenceRequired",flag(persistent));
         tags.put("LeftHanded",flag(left));
-        return tags;
     }
 
     static void spawn(FeatureRegion region,FeatureRegion.Pos at,String id,boolean persistent) {

@@ -41,6 +41,7 @@ final class IglooPlacement {
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var markers=new ArrayList<FeatureRegion.Pos>();
+            var joins=new StockTemplateJoins(region,2);
             for(var block:template.palettes().get(palette)) {
                 int[] at=StructureStarts.transform(block.x(),block.z(),turn,px,pz);
                 var p=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
@@ -58,7 +59,9 @@ final class IglooPlacement {
                 if(block.data()!=null)region.set(p,SurfaceAssets.state("minecraft:barrier"),820);
                 if(!region.set(p,state,2)) throw new UnsupportedOperationException("igloo write outside region");
                 if(facts.blockEntity(state))region.templateEntity(p,state,block.data(),random);
+                joins.placed(p);
             }
+            joins.finish();
             for(var p:markers) {
                 region.set(p,AIR,3);
                 var chest=p.move(0,-1,0);

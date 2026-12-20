@@ -111,9 +111,16 @@ public final class BlockEntitySaveOracle {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();
         var data=new Reader(fields);
+        if(FURNACES.contains(type)) {
+            for(String key:List.of("cooking_time_spent","cooking_total_time","lit_time_remaining","lit_total_time"))
+                saved.put(key,new IntTag(0));
+            saved.put("speed_multiplier",new FloatTag(1));
+            saved.put("Items",new ListTag(0,List.of()));
+            saved.put("RecipesUsed",new CompoundTag(Map.of()));
+        }
         switch(type) {
             case "skull" -> skull(saved,data);
-            case "ender_chest" -> { /* no additional fields */ }
+            case "ender_chest","bell" -> { /* no additional fields */ }
             case "banner" -> {
                 component(saved,data,"CustomName");
                 // Template loads without item codecs keep the layers as stored.
@@ -142,7 +149,8 @@ public final class BlockEntitySaveOracle {
                 saved.put("components",kept);
             }
         }
-        if(type.equals("skull")||type.equals("ender_chest")||type.equals("banner")||type.equals("barrel")
+        if(FURNACES.contains(type)||type.equals("skull")||type.equals("ender_chest")||type.equals("bell")
+                ||type.equals("banner")||type.equals("barrel")
                 ||type.equals("sculk_sensor")||type.equals("calibrated_sculk_sensor")||type.equals("sculk_shrieker"))
             return saved;
         fields.clear();
