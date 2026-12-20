@@ -506,6 +506,8 @@ public final class StockItemData {
                 if (typed == null && tree.extended && type == Component.FIREWORK_EXPLOSION)
                     why = fireworkExplosionError(value, nbt);
                 if (typed == null && why == null) return Read.unsupported("unsupported stock firework component");
+                if (tree.savedCosmetics && itemName.equals("minecraft:firework_rocket")
+                        && Fireworks.STOCK_ROCKET.equals(typed)) continue;
             } else if (type == Component.POTION_CONTENTS) {
                 typed = parsePotion(value, nbt, tree.extended);
                 if (typed == null) {

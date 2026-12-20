@@ -343,7 +343,10 @@ public final class StockCraftingRecipes {
                     if (ScalarItemStacks.builtin().effective(stack, Component.FIREWORK_EXPLOSION) instanceof FireworkExplosion e) explosions.add(e);
                 } else return null;
             }
-            return foundShell && fuelCount > 0 ? componentResult(result, List.of(), Component.FIREWORKS, new Fireworks(fuelCount, explosions)) : null;
+            if (!foundShell || fuelCount == 0) return null;
+            var fireworks = new Fireworks(fuelCount, explosions);
+            return fireworks.equals(ScalarItemStacks.builtin().effective(result, Component.FIREWORKS)) ? result
+                    : componentResult(result, List.of(), Component.FIREWORKS, fireworks);
         }
     }
     private record Star(Map<FireworkShape,Ingredient<Stack>> shapes, Ingredient<Stack> trail, Ingredient<Stack> twinkle,

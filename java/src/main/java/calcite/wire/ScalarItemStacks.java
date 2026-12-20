@@ -189,6 +189,7 @@ public final class ScalarItemStacks {
         }
     }
     public record Fireworks(int flight, List<FireworkExplosion> explosions) implements Value {
+        public static final Fireworks STOCK_ROCKET = new Fireworks(1, List.of());
         public Fireworks {
             explosions = List.copyOf(explosions);
             if (flight < 0 || flight > 255 || explosions.size() > 256) throw new IllegalArgumentException("fireworks outside bounds");
@@ -1548,6 +1549,7 @@ public final class ScalarItemStacks {
                 switch (key) {
                     case "minecraft:debug_stick" -> defaults.put(Component.DEBUG_STICK_STATE, StockItemUtility.DebugProperties.EMPTY);
                     case "minecraft:elytra" -> defaults.put(Component.GLIDER, UnitValue.INSTANCE);
+                    case "minecraft:firework_rocket" -> defaults.put(Component.FIREWORKS, Fireworks.STOCK_ROCKET);
                     case "minecraft:lingering_potion" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.25F));
                     case "minecraft:tipped_arrow" -> defaults.put(Component.POTION_DURATION_SCALE, new DurationScale(0.125F));
                     case "minecraft:suspicious_stew" -> defaults.put(Component.SUSPICIOUS_STEW_EFFECTS, StewEffects.EMPTY);
