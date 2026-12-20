@@ -106,6 +106,27 @@ public final class TickLoopStopBoundaryTest {
         return trace;
     }
 
+    private static void stopBeforeFirstTick() throws InterruptedException {
+        var owner = new Thread[1];
+        var order = new ArrayList<String>();
+        try (var loop = new TickLoop(new TickRate(), ignored -> {
+            throw new AssertionError("owner started pacing after stop");
+        }, ignored -> {}, () -> {
+            eq(Thread.currentThread(), owner[0]);
+            order.add("stop");
+        })) {
+            loop.start(() -> {
+                owner[0] = Thread.currentThread();
+                order.add("start");
+                loop.requestStop();
+            });
+            loop.awaitStopped();
+            eq(loop.completedTicks(), 0L);
+            eq(loop.failure(), Optional.empty());
+            eq(order, List.of("start", "stop"));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var worldError = new IllegalStateException("world callback");
         var finishError = new IllegalStateException("finish callback");
@@ -123,5 +144,6 @@ public final class TickLoopStopBoundaryTest {
                 List.of("tick began", "stop requested"), 0, Optional.of(tickError)));
         eq(withOwnerHook(Exit.STOP_FAILED, stopError), new Result(
                 List.of("tick began", "stop requested", "tick returned", "stop hook sees 1"), 1, Optional.of(stopError)));
+        stopBeforeFirstTick();
     }
 }

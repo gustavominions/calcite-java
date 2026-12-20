@@ -103,8 +103,9 @@ public final class ServerMain {
                 if(!loaded.rejected().isEmpty())throw new IOException("Plugin startup rejected: "+loaded.rejected());
             }
             wire.start();started=true;
-            if(!options.trusted.isEmpty())plugins.dispatch(event("server_started",Map.of()));
-            loop.start();
+            loop.start(()->{
+                if(!options.trusted.isEmpty())plugins.dispatch(event("server_started",Map.of()));
+            });
         }
         private boolean tick(long now){
             if(wire.listenerFailure()!=null)throw new UncheckedIOException(wire.listenerFailure());

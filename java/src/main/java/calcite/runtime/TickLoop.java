@@ -111,9 +111,13 @@ public final class TickLoop implements AutoCloseable {
         };
     }
 
-    public synchronized void start() {
+    public void start() { start(() -> {}); }
+
+    /** Run the already-prepared server's start notification on the owner, before pacing. */
+    public synchronized void start(Runnable startOnOwner) {
         if (owner != null || stop) throw new IllegalStateException("tick loop already started or stopped");
-        owner = Thread.ofPlatform().name("calcite-tick").unstarted(this::run);
+        Objects.requireNonNull(startOnOwner);
+        owner = Thread.ofPlatform().name("calcite-tick").unstarted(() -> run(startOnOwner));
         owner.start();
     }
     public synchronized void requestStop() {
@@ -124,8 +128,9 @@ public final class TickLoop implements AutoCloseable {
     public long completedTicks() { return completed; }
     public Optional<Throwable> failure() { return Optional.ofNullable(failure); }
     public void awaitStopped() throws InterruptedException { stopped.await(); }
-    private void run() {
+    private void run(Runnable startOnOwner) {
         try {
+            startOnOwner.run();
             try(var watch=watchPolicy==null?null:new TickWatchdog(watchPolicy.maxLate(),Thread.currentThread(),hang->{
                 failure=new IllegalStateException("watchdog: tick passed its deadline by "+hang.lateNanos()/1_000_000+"ms");
                 requestStop();

@@ -31,14 +31,15 @@ public final class ServerOwnerStopTest {
         private final PluginDataKey saved=PluginDataKey.global(PluginDataKey.Lifetime.SAVED,"trace");
 
         @Override public void onLoad(PluginContext context){
+            var loader=Thread.currentThread();
             save(context);
             context.subscribe("server_started",PluginContext.Priority.NORMAL,start->{
                 lifecycle(start,"server_started");
-                trace.add("start "+start.tick());
+                owner=Thread.currentThread();
+                trace.add("start "+start.tick()+" "+(owner!=loader));
             });
             context.subscribe("tick_end",PluginContext.Priority.NORMAL,tick->{
-                if(owner==null)owner=Thread.currentThread();
-                trace.add("tick "+tick.tick());
+                trace.add("tick "+tick.tick()+" "+(Thread.currentThread()==owner));
             });
             context.subscribe("server_stopping",PluginContext.Priority.NORMAL,stop->{
                 lifecycle(stop,"server_stopping");
@@ -78,7 +79,7 @@ public final class ServerOwnerStopTest {
             var healthy=Files.createDirectory(dir.resolve("healthy"));
             runServer(cli,cp,plugin,healthy,0,0);
             var trace=trace(healthy);
-            eq(trace,"start 0\ntick 1\ntick 2\nstop 2 true\nunload true");
+            eq(trace,"start 0 true\ntick 1 true\ntick 2 true\nstop 2 true\nunload true");
             if(args.length==1&&args[0].equals("--trace"))System.out.println(trace+"\ndrained");
 
             var occupied=Files.createDirectory(dir.resolve("occupied"));
