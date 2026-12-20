@@ -596,7 +596,11 @@ final class LiveResidentMobs {
     void snowball(UUID uuid,boolean creative){
         var m=mobs.get(uuid);if(m==null||m.health<=0||m.protectsFromOrdinaryDamage()&&!creative)return;
         if(m.name.equals("minecraft:blaze")){
-            m.health=Math.max(0,m.health-3);m.hurtSequence++;dirty.add(m.column());
+            float incoming=3;
+            var timing=CombatRules.cooldown(incoming,m.lastHurt,m.damageCooldown,false);
+            if(timing.hit()==CombatRules.Hit.IGNORE)return;
+            recordDamage(m,incoming,timing.hit()==CombatRules.Hit.EXCESS?incoming-m.lastHurt:incoming,timing);
+            dirty.add(m.column());
         }
     }
     Strike planStrike(Target target,float amount){
@@ -619,17 +623,22 @@ final class LiveResidentMobs {
         if(!strike.equals(planStrike(strike.target(),strike.incoming())))
             throw new IllegalStateException("resident strike changed");
         var m=mobs.get(strike.target().uuid());
-        m.health=Math.max(0,m.health-strike.dealt());
-        m.lastHurt=strike.incoming();
+        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing());
         if(strike.timing().hit()==CombatRules.Hit.FULL){
-            m.damageCooldown=strike.timing().cooldown();
-            m.hurtTime=10;m.hurtSequence++;
             double dx=source.x()-m.pos.x(),dz=source.z()-m.pos.z();
             if(Math.hypot(dx,dz)>1e-5)m.velocity=CombatRules.knockMotion(
                     new CombatRules.Knock(CombatRules.Kind.HURT,.4F,0,new Vec3(dx,0,dz)),
                     m.velocity,m.ground).orElse(m.velocity);
         }
         dirty.add(m.column());return m.health;
+    }
+    private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing){
+        mob.health=Math.max(0,mob.health-dealt);
+        mob.lastHurt=incoming;
+        if(timing.hit()==CombatRules.Hit.FULL){
+            mob.damageCooldown=timing.cooldown();
+            mob.hurtTime=10;mob.hurtSequence++;
+        }
     }
     List<View> views(){return mobs.values().stream().map(Mob::view).toList();}
     List<CompoundTag> save(ChunkPos pos){
