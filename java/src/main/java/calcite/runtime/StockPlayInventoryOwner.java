@@ -627,6 +627,7 @@ public final class StockPlayInventoryOwner {
         @Override public int count(Stack stack) { return stack.count(); }
         @Override public boolean sameStack(Stack a, Stack b) { return sameMenuStack(a,b); }
         @Override public boolean sameComponents(Stack a, Stack b) { return sameMenuComponents(a,b); }
+        @Override public boolean sameItem(Stack a, Stack b) { return a.item() == b.item(); }
         @Override public boolean mayPickup(int n) { return n >= 0 && n < 46; }
         @Override public boolean mayPlace(int n, Stack stack) { return n >= 1 && n < 46; }
         @Override public boolean ordinaryPickup(int n) { return n >= 1 && n < 46; }
@@ -740,6 +741,7 @@ public final class StockPlayInventoryOwner {
         @Override public int count(Stack stack) { return stack.count(); }
         @Override public boolean sameStack(Stack a, Stack b) { return sameMenuStack(a,b); }
         @Override public boolean sameComponents(Stack a, Stack b) { return sameMenuComponents(a,b); }
+        @Override public boolean sameItem(Stack a, Stack b) { return a.item() == b.item(); }
         @Override public boolean mayPickup(int n) {
             return n >= 0 && n <= 45 && (StockEquipmentSlots.armorSlot(n) == null || !StockEquipmentSlots.bindingCurse(slot(n)));
         }

@@ -32,6 +32,8 @@ public final class InventoryMenu<S> {
         int count(S nonemptyStack);
         boolean sameStack(S a, S b);
         boolean sameComponents(S a, S b);
+        /** Stock owners compare item IDs; generic fixtures can use the conservative component check. */
+        default boolean sameItem(S a, S b) { return sameComponents(a, b); }
         boolean mayPickup(int n);
         boolean mayPlace(int n, S stack);
         int itemMaximum(S stack);

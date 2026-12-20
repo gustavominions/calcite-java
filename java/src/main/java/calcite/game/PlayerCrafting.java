@@ -212,6 +212,9 @@ public final class PlayerCrafting<S> {
             if (receipt != null) receipt.accept(usedGrid);
             refresh();
             if (input != Input.QUICK_MOVE) break;
+            // quick move repeats only for the same item, even if the patch changes.
+            S preview = world.slot(0);
+            if (preview == null || !world.sameItem(preview, result)) break;
         }
         return ActionOutcome.DONE;
     }
