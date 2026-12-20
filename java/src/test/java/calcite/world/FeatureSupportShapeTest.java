@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.test.StandaloneSkip;
+import calcite.data.JsonReader;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -41,6 +42,17 @@ public final class FeatureSupportShapeTest {
                 block("dirt",2,0),block("water",Map.of("level","8"),2,1,0),block("small_dripleaf",2,1),
                 block("dirt",4,0),block("water",4,1),block("small_dripleaf",4,1)),surfaces,caves,facts,16,"overlay",
                 55700,"c7a9d2f555e3c03842002a559cce992ea4fd253111866190a6763f36a6de74cc");
+        var iceberg = (Map<?,?>) JsonReader.parseFrame("""
+                {"seed":"1837523","settings":"minecraft:end","level":[-16,48],
+                 "source":{"type":"minecraft:fixed","biome":"minecraft:the_void"},
+                 "feature":{"feature":{"type":"minecraft:sequence","features":[
+                   {"feature":{"type":"minecraft:fill_layer","height":15,"state":"minecraft:water"},
+                    "placement":[{"type":"minecraft:offset","x":-8,"y":0,"z":-8}]},
+                   {"feature":"minecraft:iceberg_blue","placement":[]}]},"placement":[]},
+                 "ops":[["place",0,0,8,0,8,"19"]]}
+                """);
+        check(iceberg,surfaces,caves,facts,65924,
+                "b57b0af538c8c9ab837b825d51c977c0208dff7908d6f43a61e0f6631c22c3e1");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {
@@ -56,6 +68,10 @@ public final class FeatureSupportShapeTest {
         var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,height),
                 "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),"feature",seq,
                 "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
+        check(input,surfaces,caves,facts,length,expected);
+    }
+    private static void check(Map<?,?> input,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
+                              int length,String expected) throws Exception {
         var frame=PlacedFeatureOracle.run(input,surfaces,caves,facts);
         if(!frame.output().isEmpty()||frame.blobs().size()!=1)throw new AssertionError("missing support transcript");
         byte[] body=frame.blobs().getFirst();

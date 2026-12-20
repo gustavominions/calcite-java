@@ -33,6 +33,10 @@ final class IcebergDecoration {
         double p=(dx*cos-dz*sin)/a,q=(dx*sin+dz*cos)/c;
         return p*p+q*q-1;
     }
+    private static boolean inside(double distance) {
+        // a zero ellipse axis can produce nan; it never encloses that point
+        return distance<0.0;
+    }
     boolean place(FeatureRegion w,WorldgenRandom r,Pos origin) {
         x=origin.x();y=w.seaLevel();z=origin.z();
         snowTop=r.nextDouble()>.7;angle=r.nextDouble()*Math.PI*2;
@@ -59,7 +63,7 @@ final class IcebergDecoration {
     private void block(FeatureRegion w,WorldgenRandom r,int height,int dx,int dy,int dz,int rad,int span) {
         double d=ellipse?distance(dx,dz,0,0,span,ellipseC(dy,height),angle)
                 :10f*Math.clamp(r.nextFloat(),.2f,.8f)/rad+(double)dx*dx+(double)dz*dz-(double)rad*rad;
-        if(d>=0)return;
+        if(!inside(d))return;
         double compare=ellipse?-.5:-6-r.nextInt(3);
         if(d>compare&&r.nextDouble()>.9)return;
         Pos p=new Pos(x+dx,y+dy,z+dz);int s=w.state(p);boolean wet=named(s,"water");
@@ -98,7 +102,7 @@ final class IcebergDecoration {
     private void carve(FeatureRegion w,int rad,int dy,boolean below,double ang,int ox,int oz) {
         int span=rad+1+a/3,minor=Math.min(rad-3,3)+c/2-1;
         for(int dx=-span;dx<span;dx++)for(int dz=-span;dz<span;dz++) {
-            if(distance(dx,dz,ox,oz,span,minor,ang)>=0)continue;
+            if(!inside(distance(dx,dz,ox,oz,span,minor,ang)))continue;
             Pos p=new Pos(x+dx,y+dy,z+dz);int s=w.state(p);
             if(berg(s)||named(s,"snow_block")) {
                 w.set(p,below?water:air,3);
