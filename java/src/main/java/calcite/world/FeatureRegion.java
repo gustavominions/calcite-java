@@ -99,7 +99,6 @@ final class FeatureRegion {
         }
         int store(Pos at,int state) {
             int sy=at.y-level.minY(),local=(sy<<8)|((at.z&15)<<4)|(at.x&15),section=sy>>4;
-            if(nonAir[section]==0&&state==AIR) return AIR;
             int old=blocks[local];
             blocks[local]=state;
             nonAir[section]+= (PROPERTIES.air(old)?0:-1)+(PROPERTIES.air(state)?0:1);
@@ -147,12 +146,20 @@ final class FeatureRegion {
             }
             return finalHeights[i];
         }
-        void update(Pos p) {
+        void update(Pos p,int state) {
             int column=((p.z&15)<<4)|(p.x&15);
             for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}) {
                 var prior=finalHeights[kind.ordinal()];
-                if(prior==null) prime(kind);
-                else prior[column]=measure(kind,column);
+                if(prior==null) { prime(kind);continue; }
+                int first=prior[column];
+                if(p.y<first-1)continue;
+                if(PROPERTIES.height(state,kind.mask())) {
+                    if(p.y>=first)prior[column]=p.y+1;
+                } else if(p.y==first-1) {
+                    int y=p.y-1;
+                    while(y>=level.minY()&&!PROPERTIES.height(blocks[((y-level.minY())<<8)|column],kind.mask()))y--;
+                    prior[column]=y+1;
+                }
             }
         }
         void emit(DataOutputStream out,boolean structured) throws IOException {
@@ -317,8 +324,11 @@ final class FeatureRegion {
         boolean inHeight=!outside(at.y);
         int before=VOID;
         if(inHeight) {
-            before=c.store(at,state);
-            c.update(at);
+            if(state==AIR&&c.nonAir[(at.y-level.minY())>>4]==0)before=AIR;
+            else {
+                before=c.store(at,state);
+                c.update(at,state);
+            }
         }
         int oldPoi=facts.poi(before),newPoi=facts.poi(state);
         if(before!=state&&oldPoi!=newPoi) {

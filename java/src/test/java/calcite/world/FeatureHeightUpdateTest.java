@@ -1,0 +1,55 @@
+package calcite.world;
+
+import calcite.test.StandaloneSkip;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+
+public final class FeatureHeightUpdateTest {
+    public static void main(String[] args) throws Exception {
+        String features=System.getenv("CALCITE_TEST_FEATURE_FACTS"),surface=System.getenv("CALCITE_TEST_SURFACE_ASSETS"),
+                carvers=System.getenv("CALCITE_TEST_CARVER_ASSETS");
+        if(features==null||surface==null||carvers==null)StandaloneSkip.missing("feature facts, surface assets and carver assets");
+        var facts=FeatureFacts.open(Path.of(features));
+        var level=new NoiseTerrain.Level(-16,16);
+        var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
+        var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
+        var region=new FeatureRegion(0,0,facts,chunks,0L,null,null,0,16);
+        var center=chunks.get(4); var low=new FeatureRegion.Pos(2,-14,4);
+        int stone=SurfaceAssets.state("minecraft:stone"),air=FeatureRegion.AIR;
+        region.set(low,air,2);
+        if(Arrays.stream(center.finalHeights).anyMatch(h->h!=null))throw new AssertionError("empty air write primed maps");
+        region.direct(low.move(0,5,0),stone);
+        region.set(low,stone,2);
+        for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES)) {
+            if(region.height(kind,low.x(),low.z())!=-8)throw new AssertionError("first prime missed ore");
+        }
+        region.direct(low.move(0,9,0),stone);
+        region.set(low,air,2);
+        if(region.height(WorldChunk.Heightmap.WORLD_SURFACE,low.x(),low.z())!=-8)throw new AssertionError("low write rediscovered a higher ore");
+        region.set(low.move(0,5,0),air,2);
+        if(region.height(WorldChunk.Heightmap.WORLD_SURFACE,low.x(),low.z())!=-16)throw new AssertionError("clearing top must search below, not above");
+        region.set(low.move(0,9,0),stone,2);
+        if(region.height(WorldChunk.Heightmap.WORLD_SURFACE,low.x(),low.z())!=-4)throw new AssertionError("ordinary write did not raise height");
+
+        var empty=Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:air")),"placement",List.of());
+        var ore=Map.of("feature",Map.of("type","minecraft:ore","size",32L,"discard_chance_on_air_exposure",0.0,
+                "targets",List.of(Map.of("state",Map.of("id","minecraft:stone"),"target",Map.of("predicate_type","minecraft:always_true")))),
+                "placement",List.of());
+        var seq=Map.of("feature",Map.of("type","minecraft:sequence","features",List.of(empty,ore)),"placement",List.of());
+        var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,16L),"shared",true,"final",true,
+                "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),"feature",seq,
+                "ops",List.of(List.of("place",0L,0L,8L,322L,8L,"15"),List.of("place",0L,0L,8L,325L,8L,"1")));
+        var frame=PlacedFeatureOracle.run(input,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carvers)),facts);
+        if(!frame.output().isEmpty()||frame.blobs().size()!=1)throw new AssertionError("missing ore transcript");
+        byte[] body=frame.blobs().getFirst();
+        String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
+        if(body.length!=56560||!digest.equals("4685f190d1f4174a9986b59ecd498336b43f2417f4765a65f9db0732df0c210e"))
+            throw new AssertionError("shared ore transcript differs from faf2c24c: "+digest);
+    }
+}
