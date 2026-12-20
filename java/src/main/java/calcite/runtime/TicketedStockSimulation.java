@@ -74,6 +74,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
                 if(level.available(at))full.add(new ChunkPos(at.x(),at.z()));
             }catch(IOException unavailable){hooks.unavailable(at,unavailable);}
         }
+        level.promoteWaitingBodies();
         for(var old:List.copyOf(registered))if(!full.contains(old))release(old);
         for(var at:full)if(!registered.contains(at))checks.note(at);
         checks.check(gameTime,new PreparedTickChecks.Work(){
@@ -87,7 +88,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
         });
         var ticking=new HashSet<ChunkPos>();
-        for(var at:full)if(level.ticking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
+        for(var at:full)if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         if(runsNormally){
             blocks.collect(gameTime,65_536,ticking).forEach(hooks::block);
             fluids.collect(gameTime,65_536,ticking).forEach(hooks::fluid);
