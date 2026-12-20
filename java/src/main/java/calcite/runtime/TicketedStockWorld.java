@@ -360,9 +360,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(result==null)throw new IllegalArgumentException("dimension is not open: "+dimension);
             return result;
         }
-        @Override public void tick()throws IOException {
+        @Override public void settleBeforeGlobalPhase(){
             check();
             for(var world:dimensions.values())world.level.settleBetweenTicks();
+        }
+        @Override public void tick()throws IOException {
+            settleBeforeGlobalPhase();
+            tickSettled();
+        }
+        public void tickSettled()throws IOException {
+            check();
             var overworld=dimensions.get("minecraft:overworld");
             boolean normal=overworld.spec.runsNormally().getAsBoolean();
             timeline.advance(normal,overworld.spec.dueFunctions());

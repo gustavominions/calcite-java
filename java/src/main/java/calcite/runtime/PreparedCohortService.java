@@ -139,6 +139,7 @@ public final class PreparedCohortService {
         default ClockChange changeClock(String name,boolean add,int amount)throws IOException {
             throw new IOException("world clock writes are unavailable");
         }
+        default void settleBeforeGlobalPhase(){level().settleBetweenTicks();}
         /** Periodic age-only broadcast, captured before this tick's world simulation. */
         default Optional<byte[]> periodicTime(long serverTick)throws IOException { return Optional.empty(); }
         /** Time packets for dimensions that share the changed global clock bank. */
@@ -448,21 +449,15 @@ public final class PreparedCohortService {
                         var state=policy.rate().snapshot();
                         var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
                                 new calcite.wire.PlayLevelInfoPackets.TickingState(state.rate(),state.frozen())));
-                        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
-                            slot.owner.sendPeer(packet);
+                        broadcastActive(gates,afterTick,packet);
                         freezeSent.set(policy.rate().freezeRevision());
                         if(worldOwner!=null)worldOwner.bringAutosaveForward(policy.rate().autosaveInterval(false));
                     }
                     afterTick.beforeTick(number);
                     // Retire exits that arrived between ticks before levels use their previous positions.
                     for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
-                    Optional<byte[]> periodicTime=Optional.empty();
-                    if(worldFactory!=null){
-                        var shared=ticketed.getNow(null);
-                        shared.level().settleBetweenTicks();
-                        periodicTime=shared.periodicTime(number);
-                        shared.tick();
-                    }
+                    if(worldFactory!=null)runWorldPhase(ticketed.getNow(null),number,
+                            age->broadcastActive(gates,afterTick,age));
                     var live=new ArrayList<PreparedWorldPlay>();
                     for(var slot:gates.snapshot()){
                         if(slot.landing!=null&&(slot.finished||slot.closed||slot.landing.isDone())){
@@ -520,10 +515,6 @@ public final class PreparedCohortService {
                             var state=owner.peerState().orElse(null);
                             if(state!=null&&updates.containsKey(state.dimension()))
                                 owner.sendPeer(List.of(updates.get(state.dimension())));
-                        }
-                        if(periodicTime.isPresent()){
-                            var clock=List.of(periodicTime.orElseThrow());
-                            for(var owner:live)owner.sendPeer(clock);
                         }
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
                         if(difficulty.isPresent())for(var owner:live)owner.sendPeer(List.of(difficulty.orElseThrow()));
@@ -611,6 +602,20 @@ public final class PreparedCohortService {
     }
 
     /** Save each detached player in admission order before the shared world flush (CAL-1416). */
+    private static void broadcastActive(Gates gates,AfterTick actions,List<byte[]> packets) {
+        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                &&actions.allowPlayer(slot.owner.peerId())&&slot.owner.peerState().isPresent())
+            slot.owner.sendPeer(packets);
+    }
+
+    static void runWorldPhase(TicketedWorld world,long number,java.util.function.Consumer<List<byte[]>> broadcastAge)
+            throws IOException {
+        world.settleBeforeGlobalPhase();
+        var age=world.periodicTime(number);
+        if(age.isPresent())broadcastAge.accept(List.of(age.orElseThrow()));
+        world.tick();
+    }
+
     private static void reportSprint(TickRate.Report report,TicketedWorld world,AfterTick actions,Gates gates)throws IOException {
         System.out.println("Sprint completed with "+report.ticksPerSecond()+" ticks per second, or "
                 +report.millisecondsPerTick()+" ms per tick");
