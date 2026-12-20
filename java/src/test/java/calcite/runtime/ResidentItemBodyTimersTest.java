@@ -55,12 +55,41 @@ public final class ResidentItemBodyTimersTest {
                 if(!snapshot.digest().equals(store.read(COLUMN).digest()))throw new AssertionError("idle save changed");
                 items=owner(store);
             }
+            numericBodyFlags(new ItemEntityAnvil(folder.resolve("flags")));
         }finally{
             try(var paths=Files.walk(folder)){
                 for(var file:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
         }
         System.out.println("Resident item body timers: 9 native saves, expiry, inactive column and reopening");
+    }
+
+    private static void numericBodyFlags(ItemEntityAnvil store)throws Exception {
+        var inputs=List.of(new IntTag(257),new IntTag(256),new FloatTag(-0.5f),new StringTag("1"));
+        var expected=List.of(true,false,true,false);
+        var inputRows=new java.util.ArrayList<CompoundTag>();
+        for(int i=0;i<inputs.size();i++){
+            var fields=new LinkedHashMap<>(row(i+1,null,null).children());
+            fields.put("NoGravity",inputs.get(i));
+            fields.put("OnGround",inputs.get(i));
+            inputRows.add(new CompoundTag(fields));
+        }
+        store.initializeIfAbsent(COLUMN,inputRows,1,()->{});
+        var items=owner(store);
+        items.activate(COLUMN);
+        if(items.views().size()!=inputs.size())throw new AssertionError("lost item body");
+        for(var view:items.views()){
+            int i=(int)view.uuid().getLeastSignificantBits()-1;
+            if(view.onGround()!=expected.get(i))throw new AssertionError("wrong saved OnGround for "+inputs.get(i));
+        }
+        items.tick(List.of(COLUMN),1,2);
+        items.flush(2,()->{});
+        for(var item:store.read(COLUMN).entities()){
+            var fields=item.children();
+            int i=(int)LiveItemEntities.uuid(fields.get("UUID")).getLeastSignificantBits()-1;
+            if(fields.containsKey("NoGravity")!=expected.get(i))
+                throw new AssertionError("wrong saved NoGravity for "+inputs.get(i));
+        }
     }
 
     private static CompoundTag row(int id,Tag portal,Tag unhurt){

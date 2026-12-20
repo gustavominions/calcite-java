@@ -684,8 +684,8 @@ public final class LiveItemEntities {
         var rotation=ResidentRotation.load(f.get("Rotation"));
         if(rotation==null)return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
-        boolean gravity=f.get("NoGravity") instanceof ByteTag b && b.value()!=0;
-        boolean ground=f.get("OnGround") instanceof ByteTag b && b.value()!=0;
+        boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
+        boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground));
     }
     private static int maximum(CompoundTag tag) {
