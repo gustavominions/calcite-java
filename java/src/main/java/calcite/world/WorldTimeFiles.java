@@ -141,6 +141,7 @@ final class WorldTimeFiles {
         var levelFields=new LinkedHashMap<>(child(levelRoot,"Data").children());
         levelFields.put("Time",new calcite.wire.NbtCodec.LongTag(gameTime));
         levelFields.put("LastPlayed",new calcite.wire.NbtCodec.LongTag(lastPlayed));
+        levelFields.put("Version",LevelData.currentVersionTag(levelFields.get("Version")));
         levelFields.put("version_history",LevelData.currentHistoryTag(levelFields.get("version_history")));
         if(difficulty!=null) {
             var settings=levelFields.containsKey("difficulty_settings")

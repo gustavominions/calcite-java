@@ -113,12 +113,7 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         tags.put("ServerBrands", stringsTag(brands));
         tags.put("WasModded", flag(modded));
         if (!removedFeatures.isEmpty()) tags.put("removed_features", stringsTag(removedFeatures));
-        var version = new HashMap<String, Tag>();
-        version.put("Name", new StringTag(MinecraftProtocol.VERSION_NAME));
-        version.put("Id", new IntTag(MinecraftProtocol.DATA_VERSION));
-        version.put("Snapshot", flag(false));
-        version.put("Series", new StringTag("main"));
-        tags.put("Version", new CompoundTag(version));
+        tags.put("Version", currentVersionTag(null));
         tags.put("version_history", historyTag(versionHistory));
         tags.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
         tags.put("GameType", new IntTag(gameType));
@@ -285,6 +280,16 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         var result = new ArrayList<Integer>(versions.length);
         for (int version : versions) result.add(version);
         return result;
+    }
+
+    static CompoundTag currentVersionTag(Tag saved) {
+        Map<String,Tag> version = saved instanceof CompoundTag prior
+                ? new LinkedHashMap<>(prior.children()) : new HashMap<>();
+        version.put("Name", new StringTag(MinecraftProtocol.VERSION_NAME));
+        version.put("Id", new IntTag(MinecraftProtocol.DATA_VERSION));
+        version.put("Snapshot", flag(false));
+        version.put("Series", new StringTag("main"));
+        return new CompoundTag(version);
     }
 
     static ListTag currentHistoryTag(Tag saved) {

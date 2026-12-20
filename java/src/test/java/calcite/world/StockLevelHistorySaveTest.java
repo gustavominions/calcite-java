@@ -25,6 +25,8 @@ public final class StockLevelHistorySaveTest {
             var fields = new LinkedHashMap<>(LevelData.parse(new CompoundTag(Map.of("LevelName",new StringTag("fixture"))))
                     .write(100).children());
             fields.put("version_history",new IntArrayTag(new int[]{3839, 4802}));
+            fields.put("Version",new CompoundTag(Map.of("Name",new StringTag("26.3"),"Id",new IntTag(5120),
+                    "Snapshot",new ByteTag((byte)1),"Series",new StringTag("main"),"fixture_version_extra",EXTRA)));
             fields.put("fixture_extra",EXTRA);
             gzip(level,new CompoundTag(Map.of("Data",new CompoundTag(fields),"unknown_root",EXTRA)));
             var baseline = Files.readAllBytes(level);
@@ -56,14 +58,32 @@ public final class StockLevelHistorySaveTest {
                 equal(EXTRA,root.get("unknown_root"));
                 var data = ((CompoundTag)root.get("Data")).children();
                 equal(EXTRA,data.get("fixture_extra"));
+                var version = ((CompoundTag)data.get("Version")).children();
+                equal(new StringTag(MinecraftProtocol.VERSION_NAME),version.get("Name"));
+                equal(new IntTag(CURRENT),version.get("Id"));
+                equal(new ByteTag((byte)0),version.get("Snapshot"));
+                equal(new StringTag("main"),version.get("Series"));
+                equal(EXTRA,version.get("fixture_version_extra"));
                 equal(new ListTag(3,List.of(new IntTag(3839),new IntTag(4802),new IntTag(CURRENT))),data.get("version_history"));
             }
+            var backup = Files.readAllBytes(world.resolve("level.dat_old"));
+            fields.put("Version",new CompoundTag(Map.of("Series",new StringTag("another_series"))));
+            gzip(level,new CompoundTag(Map.of("Data",new CompoundTag(fields))));
+            var incompatible = Files.readAllBytes(level);
+            try (var unexpected = SavedWorldStart.open(world)) {
+                throw new AssertionError("incompatible version series reached a stock checkpoint owner");
+            } catch (IOException expected) {
+                if (!expected.getMessage().contains("incompatible version series")) throw expected;
+            }
+            if (!Arrays.equals(incompatible,Files.readAllBytes(level))
+                    || !Arrays.equals(backup,Files.readAllBytes(world.resolve("level.dat_old"))))
+                throw new AssertionError("refusing an incompatible series changed level metadata");
         } finally {
             try (var files = Files.walk(world)) {
                 for (var path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
-        System.out.println("Stock level checkpoints preserve one current version history entry");
+        System.out.println("Stock level checkpoints refresh the version stamp and history");
     }
 
     private static void gzip(Path file,CompoundTag root) throws IOException {
