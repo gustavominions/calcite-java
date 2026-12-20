@@ -24,13 +24,20 @@ public final class HistoricalItemText {
         if (value instanceof String s) return new StringTag(s);
         if (value instanceof Boolean b) return new ByteTag((byte)(b ? 1 : 0));
         if (value instanceof JsonReader.NumberToken n) {
-            BigDecimal number = new BigDecimal(n.text());
-            try { return new ByteTag(number.byteValueExact()); } catch (ArithmeticException ignored) { }
-            try { return new ShortTag(number.shortValueExact()); } catch (ArithmeticException ignored) { }
-            try { return new IntTag(number.intValueExact()); } catch (ArithmeticException ignored) { }
-            try { return new LongTag(number.longValueExact()); } catch (ArithmeticException ignored) { }
-            double d = number.doubleValue();
-            if (!Double.isFinite(d)) throw new UnsupportedOperationException("text number exceeds NBT range");
+            // The historical decimal reader limits both token length and scale.
+            // Avoid expanding enormous exponents when looking for an exact integer.
+            if (n.text().length() <= 10000) {
+                try {
+                    BigDecimal number = new BigDecimal(n.text());
+                    if (number.scale() > -10000 && number.scale() < 10000) {
+                        try { return new ByteTag(number.byteValueExact()); } catch (ArithmeticException ignored) { }
+                        try { return new ShortTag(number.shortValueExact()); } catch (ArithmeticException ignored) { }
+                        try { return new IntTag(number.intValueExact()); } catch (ArithmeticException ignored) { }
+                        try { return new LongTag(number.longValueExact()); } catch (ArithmeticException ignored) { }
+                    }
+                } catch (NumberFormatException ignored) { }
+            }
+            double d = Double.parseDouble(n.text());
             float f = (float)d;
             return (double)f == d ? new FloatTag(f) : new DoubleTag(d);
         }

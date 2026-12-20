@@ -264,7 +264,9 @@ public final class Main {
                     try {
                         if ((flatWorldgenFix || legacyWorldgenFix || noiseWorldgenFix) && "world_gen_settings".equals(input.get("type"))) {
                             var decoded = SavedDataFixOracle.decode(input, f.blobs);
-                            if (legacyWorldgenFix && decoded.version() < 2550)
+                            if (flatWorldgenFix && legacyWorldgenFix && noiseWorldgenFix)
+                                h.put("output", GeneralWorldgenDataFixOracle.run(decoded));
+                            else if (legacyWorldgenFix && decoded.version() < 2550)
                                 h.put("output", LegacyWorldgenDataFixOracle.run(decoded));
                             else if (noiseWorldgenFix && decoded.version() >= 2550) {
                                 try { h.put("output", NoiseWorldgenDataFixOracle.run(decoded)); }

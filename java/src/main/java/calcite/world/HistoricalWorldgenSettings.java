@@ -23,6 +23,11 @@ public final class HistoricalWorldgenSettings {
         private OldCustomWorld() { super("Unable load old custom worlds."); }
     }
 
+    /** The 2551 schema cannot read settings saved at 2550. */
+    public static final class UnreadableSettings extends UnsupportedOperationException {
+        private UnreadableSettings() { super("Could not read the new object in add types to WorldGenData"); }
+    }
+
     private record Dimensions(Map<String,Tag> typed,Map<String,Tag> unread) {}
 
     private static Map<String,Tag> merged(Dimensions dims) {
@@ -180,7 +185,7 @@ public final class HistoricalWorldgenSettings {
         if (from < 2550 && to >= 2550) root = LegacyWorldgenSettings.build(root);
         if (!(root.children().get("dimensions") instanceof CompoundTag dimensions)) {
             if (from == 2550 && to >= 2551)
-                throw new UnsupportedOperationException("Could not read the new object in add types to WorldGenData");
+                throw new UnreadableSettings();
             return root;
         }
         boolean active = from < 2551;

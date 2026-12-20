@@ -37,19 +37,19 @@ public final class HistoricalPlayerMigration {
             fields.put("Dimension",new StringTag(switch (dimension.intValue()) {
                 case -1 -> "minecraft:the_nether"; case 1 -> "minecraft:the_end"; default -> "minecraft:overworld";
             }));
-        if (target > 135) {
+        if (target >= 135) {
             if (fields.get("RootVehicle") instanceof CompoundTag vehicle) {
                 var body = new LinkedHashMap<>(vehicle.children());
-                field(body,"Entity",e -> entity(e,Math.max(135,from),target));
+                field(body,"Entity",e -> playerEntity(e,from,target,135));
                 fields.put("RootVehicle",new CompoundTag(body));
             }
-            field(fields,"ender_pearls",v -> mapped(v,e -> entity(e,Math.max(135,from),target)));
+            field(fields,"ender_pearls",v -> mapped(v,e -> playerEntity(e,from,target,135)));
         }
-        if (target > 1022) {
+        if (target >= 1022) {
             for (String side : List.of("ShoulderEntityLeft","ShoulderEntityRight"))
-                field(fields,side,e -> entity(e,Math.max(1022,from),target));
-            field(fields,"recipeBook",r -> recipes(r,from,target));
+                field(fields,side,e -> playerEntity(e,from,target,1022));
         }
+        if (target > 1022) field(fields,"recipeBook",r -> recipes(r,from,target));
         fields = new LinkedHashMap<>(inventory(new CompoundTag(fields),from,target).children());
         if (crosses(from,target,4303) && fields.containsKey("FallDistance"))
             fields.put("fall_distance",new DoubleTag(number(fields.remove("FallDistance")).floatValue()));
@@ -116,6 +116,38 @@ public final class HistoricalPlayerMigration {
         if (from >= to) return;
         for (String key : List.of("Inventory","EnderItems"))
             if (readsInventory(fields.get(key))) field(fields,key,v -> mapped(v,e -> item(e,from,to)));
+    }
+
+    // Player write-and-read fixes introduce the vehicle and shoulder schemas at 135
+    // and 1022. Re-read at each boundary so newly recognized entities and item
+    // payloads are interpreted using that schema before subsequent fixes run.
+    private static Tag playerEntity(Tag raw,int from,int to,int introduced) {
+        int start = Math.max(from,introduced);
+        if (from < introduced) raw = rereadEntity(raw,introduced,0);
+        if (start < 1022 && to >= 1022) {
+            raw = entity(raw,start,1022);
+            raw = rereadEntity(raw,1022,0);
+            start = 1022;
+        }
+        return entity(raw,start,to);
+    }
+
+    private static Tag rereadEntity(Tag raw,int schema,int depth) {
+        if (depth > 64) throw new IllegalArgumentException("historical entity tree exceeds depth budget");
+        if (!(raw instanceof CompoundTag record)) return raw;
+        var fields = new LinkedHashMap<>(record.children());
+        fields.remove("calcite:unread");
+        if (!(fields.get("id") instanceof StringTag id)) return new CompoundTag(fields);
+        String kind = schema < 705 ? id.value() : id.value().startsWith(":") ? "minecraft" + id.value()
+                : id.value().indexOf(':') < 0 ? "minecraft:" + id.value() : id.value();
+        if (!HistoricalFlattenedEntities.known(kind,schema)) return new CompoundTag(fields);
+        Tag passengers = fields.remove("Passengers");
+        var named = (CompoundTag)HistoricalItemNames.reread(new CompoundTag(fields),schema,false,0);
+        fields = new LinkedHashMap<>(named.children());
+        if (passengers instanceof ListTag)
+            fields.put("Passengers",mapped(passengers,v -> rereadEntity(v,schema,depth + 1)));
+        else if (passengers != null) fields.put("Passengers",passengers);
+        return new CompoundTag(fields);
     }
 
     private static Tag entity(Tag raw,int from,int to) {

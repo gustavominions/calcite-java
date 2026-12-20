@@ -20,7 +20,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -83,10 +82,6 @@ final class SavedDataFixOracle {
         if (type.equals("poi_chunk")) {
             var decoded = decode(input, blobs);
             var fixed = PoiChunkData.upgrade(decoded.root(), decoded.version());
-            var stampOnly = new HashMap<>(decoded.root().children());
-            stampOnly.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
-            if (fixed == decoded.root() || fixed.children().equals(stampOnly))
-                throw new UnsupportedOperationException("no historical POI section or record migration");
             return Map.of("snbt", CommandSnbtPrefix.print(fixed));
         }
         if (type.equals("saved_data_custom_boss_events")) {
@@ -96,8 +91,6 @@ final class SavedDataFixOracle {
         if (type.equals("saved_data_structure_feature_indices")) {
             var decoded = decode(input, blobs);
             var fixed = SavedStructureIndexMigration.upgrade(decoded.root(), decoded.version(), MinecraftProtocol.DATA_VERSION);
-            if (fixed.equals(decoded.root()))
-                throw new UnsupportedOperationException("no structure index migration in this slice");
             return Map.of("snbt", CommandSnbtPrefix.print(fixed));
         }
         if (!type.startsWith(PREFIX) || !SavedDataMigration.supports(type.substring(PREFIX.length())))

@@ -52,8 +52,11 @@ public final class SavedStructureIndexMigration {
         if (!(start instanceof CompoundTag compound)) return start;
         var children = ChunkSidecarNbt.elements(field(compound, "Children"));
         if (children == null) return start;
-        var kept = children.stream().filter(child -> !string(field(child, "id")).equals("Iglu")).toList();
-        if (!kept.isEmpty()) return with(compound, "Children", ChunkSidecarNbt.mixedList(kept));
+        boolean all = children.stream().allMatch(child -> string(field(child, "id")).equals("Iglu"));
+        if (!all) {
+            var kept = children.stream().filter(child -> !string(field(child, "id")).equals("Iglu")).toList();
+            return with(compound, "Children", ChunkSidecarNbt.mixedList(kept));
+        }
         var fields = new HashMap<>(compound.children());
         fields.put("id", new StringTag("Igloo"));
         fields.remove("Children");
@@ -95,10 +98,9 @@ public final class SavedStructureIndexMigration {
 
     static Tag village(Tag start) {
         if (!(start instanceof CompoundTag compound)) return start;
-        return switch (string(field(compound, "id"))) {
-            case "new_village", ":new_village", "minecraft:new_village" -> with(compound, "id", new StringTag("minecraft:village"));
-            default -> start;
-        };
+        String id = string(field(compound, "id"));
+        return Set.of("new_village", ":new_village", "minecraft:new_village").contains(id)
+                ? with(compound, "id", new StringTag("minecraft:village")) : start;
     }
 
     static Tag references(Tag start) {

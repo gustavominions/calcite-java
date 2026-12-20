@@ -145,12 +145,13 @@ final class HistoricalTextEvents {
         if (tag instanceof StringTag s) return quote(s.value());
         if (tag instanceof CompoundTag c) {
             var parts = new ArrayList<String>();
-            c.children().keySet().stream().sorted().forEach(k -> parts.add(quote(k) + ":" + stable(c.children().get(k))));
+            c.children().keySet().stream().sorted(HistoricalLenientText::compareKeys)
+                    .forEach(k -> parts.add(quote(k) + ":" + stable(c.children().get(k))));
             return "{" + String.join(",",parts) + "}";
         }
-        if (tag instanceof ListTag list) {
+        if (tag instanceof ListTag || tag instanceof ByteArrayTag || tag instanceof IntArrayTag || tag instanceof LongArrayTag) {
             var parts = new ArrayList<String>();
-            for (Tag v : ChunkSidecarNbt.elements(list)) parts.add(stable(v));
+            for (Tag v : ChunkSidecarNbt.elements(tag)) parts.add(stable(v));
             return "[" + String.join(",",parts) + "]";
         }
         Number n = ChunkSidecarNbt.number(tag);
@@ -165,7 +166,7 @@ final class HistoricalTextEvents {
                 case '"' -> out.append("\\\""); case '\\' -> out.append("\\\\");
                 case '\b' -> out.append("\\b"); case '\f' -> out.append("\\f");
                 case '\n' -> out.append("\\n"); case '\r' -> out.append("\\r"); case '\t' -> out.append("\\t");
-                default -> { if (ch < 32) out.append(String.format("\\u%04x",(int)ch)); else out.append(ch); }
+                default -> { if (ch < 32 || ch == '\u2028' || ch == '\u2029') out.append(String.format("\\u%04x",(int)ch)); else out.append(ch); }
             }
         }
         return out.append('"').toString();
