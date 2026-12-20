@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BlockPos;
+import calcite.game.MovementShapeCatalog;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayCombatPackets;
 import calcite.wire.PlayEntityMetadata;
@@ -17,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Environmental state of an ordinary ticketed player, sampled on the world owner. */
 final class LivePlayerEnvironment {
     record Rules(boolean drowning, boolean fire, boolean fall) {}
-    private record Cell(boolean water, boolean lava, boolean bubble, boolean flame, boolean soul, double height) {}
+    private record Cell(boolean water, boolean lava, boolean source, boolean bubble, boolean flame, boolean soul, float height) {}
     private static final Map<Integer,Cell> CELLS = new ConcurrentHashMap<>();
     private int fire, sentAir=300;
     private boolean sentBurning;
@@ -54,18 +55,40 @@ final class LivePlayerEnvironment {
                 int end=at+6;while(end<text.length()&&Character.isDigit(text.charAt(end)))end++;
                 try{level=Integer.parseInt(text.substring(at+6,end));}catch(NumberFormatException ignored){}
             }
-            double height=(water||lava)?(level==0||level>=8?8:8-level)/9.0:0;
-            return new Cell(water,lava,bubble,flame,soul,height);
+            boolean source=(water||lava)&&level==0;
+            float height=(water||lava)?(level==0||level>=8?8:8-level)/9F:0;
+            return new Cell(water,lava,source,bubble,flame,soul,height);
         });
     }
     private static Cell at(TicketedStockLevel level,int x,int y,int z) {
         OptionalInt state=level.block(new BlockPos(x,y,z));
-        return state.isEmpty()?new Cell(false,false,false,false,false,0):cell(state.getAsInt());
+        return state.isEmpty()?new Cell(false,false,false,false,false,false,0):cell(state.getAsInt());
     }
     private static int floor(double n){return (int)Math.floor(n);}
     private static boolean sameFluid(Cell a,Cell b,boolean water){return water?a.water()&&b.water():a.lava()&&b.lava();}
     private static double top(TicketedStockLevel level,int x,int y,int z,Cell c,boolean water) {
-        return y+(sameFluid(c,at(level,x,y+1,z),water)?1:c.height());
+        return (double)y+(sameFluid(c,at(level,x,y+1,z),water)?1.0:c.height());
+    }
+    private static double cameraWaterTop(TicketedStockLevel level,int x,int y,int z,Cell cell) {
+        if(cell.source()) {
+            var roof=level.block(new BlockPos(x,y+1,z));
+            if(roof.isPresent()) {
+                int state=roof.getAsInt();
+                String block=VanillaWorldRegistries.v26_4_1().commandText(state);
+                if(!block.startsWith("minecraft:moving_piston")&&!block.contains("shulker_box"))
+                    for(var shape:RoofShapes.CATALOG.byState(state).boxes())
+                        if(shape.minY()<=0&&shape.minX()<=0&&shape.maxX()>=1&&shape.minZ()<=0&&shape.maxZ()>=1)
+                            return y+1;
+            }
+        }
+        return top(level,x,y,z,cell,true);
+    }
+    private static final class RoofShapes {
+        static final MovementShapeCatalog CATALOG=load();
+        private static MovementShapeCatalog load() {
+            try{return MovementShapeCatalog.builtin();}
+            catch(IOException missing){throw new java.io.UncheckedIOException(missing);}
+        }
     }
     private byte flags(AuthoritativeMovement.Snapshot motion) {
         var pose=motion.profile().body().pose();
@@ -124,9 +147,9 @@ final class LivePlayerEnvironment {
         }
         var feet=motion.position();
         int ex=floor(feet.x()),ez=floor(feet.z());
-        double eye=feet.y()+motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
+        double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
         int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
-        boolean underwater=eyeCell.water()&&!eyeCell.bubble()&&eye<=top(level,ex,ey,ez,eyeCell,true);
+        boolean underwater=eyeCell.water()&&!eyeCell.bubble()&&eye<=cameraWaterTop(level,ex,ey,ez,eyeCell);
         var effects=vitals.effects().chain();
         boolean breathes=effects.has(calcite.game.MobEffects.Kind.CONDUIT_POWER)
                 ||effects.has(calcite.game.MobEffects.Kind.WATER_BREATHING);
@@ -140,7 +163,7 @@ final class LivePlayerEnvironment {
                 tracked.accept(bubbles);
                 packets.add(bubbles);
                 if(rules.drowning()) {
-                    var hit=vitals.environmentHit(2,inventory,false,true);
+                    var hit=vitals.environmentHit(2,inventory,false,false);
                     hurt|=hit.accepted();full|=hit.full();
                 }
             }
