@@ -35,9 +35,16 @@ public final class SavedBorderMigrationTest {
                     var expected=new PlayLevelInfoPackets.Border(40,-12,3000,3000,0,29_999_984,8,version==4656?140:7);
                     assert start.border("fixture:deep").equals(expected);
                     assert start.border().warningTime()==300;
+                    var save=start.prepareStockClockSave();
+                    save.flush(12345L+version,save.start().clocks(),221);
                 }
                 assert Arrays.equals(bytes,Files.readAllBytes(file));
+                try(var restarted=SavedWorldStart.open(root)) {
+                    assert restarted.metadata().time()==12345L+version;
+                    assert restarted.border("fixture:deep").warningTime()==(version==4656?140:7);
+                }
             }
+            refusesHistoricalClockOverride(root,file,data);
             checkStationaryTransition(root,file,data);
             Files.write(file,saved(data,MinecraftProtocol.DATA_VERSION+1));
             try(var ignored=SavedWorldStart.open(root)) {
@@ -50,6 +57,25 @@ public final class SavedBorderMigrationTest {
                 for(var file:all.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
             }
         }
+    }
+
+    private static void refusesHistoricalClockOverride(Path root,Path file,CompoundTag data) throws IOException {
+        var fields=new LinkedHashMap<>(data.children());
+        var bank=new CompoundTag(Map.of("minecraft:overworld",new CompoundTag(Map.of("total_ticks",new LongTag(2)))));
+        fields.put("calcite:world_settings",new CompoundTag(Map.of("clocks",bank)));
+        byte[] historical=saved(new CompoundTag(fields),4656);
+        Files.write(file,historical);
+        byte[] level=Files.readAllBytes(root.resolve("level.dat"));
+        try(var start=SavedWorldStart.open(root)) {
+            try {
+                start.prepareStockClockSave();
+                throw new AssertionError("prepared a clock writer over a historical border envelope");
+            } catch(IOException refused) {
+                if(!refused.getMessage().equals("saved data needs explicit migration: world_border.dat"))throw refused;
+            }
+        }
+        assert Arrays.equals(historical,Files.readAllBytes(file));
+        assert Arrays.equals(level,Files.readAllBytes(root.resolve("level.dat")));
     }
 
     private static void checkStationaryTransition(Path root,Path file,CompoundTag data) throws Exception {

@@ -479,11 +479,12 @@ public final class SavedWorldStart implements AutoCloseable {
             var image=WorldTimeFiles.Image.capture(path);
             borders.put(realm.name(),image);
             if(image.bytes()==null)continue;
-            // A stock clock write patches the original border envelope. Require its current
-            // version rather than publishing current fields under a historical stamp.
-            var border=readData(path,true);
+            // Historical borders can be read in memory and left untouched.
+            var border=readData(path,true,"world_border");
             if(border.children().get("calcite:world_settings") instanceof CompoundTag settings
                     &&settings.children().containsKey("clocks")){
+                // Only a clock override would patch the original border envelope.
+                readData(path,true);
                 if(!(settings.children().get("clocks") instanceof CompoundTag bank))
                     throw new IOException("invalid saved clock override for "+realm.name());
                 try{overrides.put(realm.name(),SavedWorldClocks.load(Optional.of(bank)));}
