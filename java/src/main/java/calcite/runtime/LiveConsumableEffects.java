@@ -55,7 +55,8 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     static boolean supported(MobEffects.Kind kind) {
         return switch (kind) {
             case REGENERATION, ABSORPTION, HUNGER, POISON, INSTANT_HEALTH, SATURATION,
-                    RESISTANCE, FIRE_RESISTANCE, WATER_BREATHING, NAUSEA, HASTE, MINING_FATIGUE, CONDUIT_POWER -> true;
+                    RESISTANCE, FIRE_RESISTANCE, WATER_BREATHING, NAUSEA, HASTE, MINING_FATIGUE, CONDUIT_POWER,
+                    NIGHT_VISION, DARKNESS -> true;
             default -> false;
         };
     }
@@ -109,7 +110,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
             switch (event) {
                 case PlayerEffects.Added<Stack> added -> {
                     effectRevisions.put(added.effect().kind().id(), ++revision);
-                    send.accept(update(entity, added.effect()));
+                    send.accept(update(entity,added.effect(),true));
                 }
                 case PlayerEffects.Updated<Stack> updated -> {
                     effectRevisions.put(updated.effect().kind().id(), ++revision);
@@ -165,8 +166,12 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     }
 
     static byte[] update(int entity, PlayerEffects.Snapshot effect) throws ProtocolException {
+        return update(entity,effect,false);
+    }
+
+    private static byte[] update(int entity,PlayerEffects.Snapshot effect,boolean blend) throws ProtocolException {
         var d = effect.now();
-        int flags = (d.ambient() ? 1 : 0) | (d.visible() ? 2 : 0) | (d.showIcon() ? 4 : 0);
+        int flags = (d.ambient() ? 1 : 0) | (d.visible() ? 2 : 0) | (d.showIcon() ? 4 : 0) | (blend ? 8 : 0);
         return PlayMobEffectPackets.write(new PlayMobEffectPackets.Update(entity, effect.kind().id(),
                 d.amplifier(), d.duration(), flags));
     }
