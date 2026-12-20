@@ -145,6 +145,30 @@ public final class StockDataCommands {
         fields.put("foodLevel",new IntTag(player.food()));fields.put("XpLevel",new IntTag(player.level()));
         return new CompoundTag(fields);
     }
+    /** Read a function macro's compound from the same storage and entity views as /data. */
+    public Optional<CompoundTag> functionArguments(String target, String path,
+            PreparedCohortService.Player source, List<PreparedCohortService.Player> players)throws IOException {
+        var in=new StockCommandInput(target);
+        try {
+            String kind=in.take(), name=in.take();
+            if(in.more())return Optional.empty();
+            Tag data;
+            if(kind.equals("storage"))data=read(Id.read(name));
+            else if(kind.equals("entity")) {
+                var selected=StockPlayerSelectors.select(name,source,players);
+                if(selected.size()!=1)return Optional.empty();
+                data=playerData(selected.getFirst());
+            } else return Optional.empty();
+            if(path!=null) {
+                var values=find(data,path);
+                if(values.size()!=1)return Optional.empty();
+                data=values.getFirst();
+            }
+            return data instanceof CompoundTag compound?Optional.of(compound):Optional.empty();
+        } catch(IllegalArgumentException | StockPlayerSelectors.UnsupportedOption invalid) {
+            return Optional.empty();
+        }
+    }
     public Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players)throws IOException {
         if(permission<2||permission>4||!command.startsWith("data "))return Optional.empty();

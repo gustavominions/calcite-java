@@ -1143,6 +1143,49 @@ public final class SavedWorldStart implements AutoCloseable {
         return new StockGameRules(rules,false);
     }
 
+    /** Own the scheduled-function file for the lifetime of the live world. */
+    public synchronized StockFunctionSchedule prepareStockFunctionSchedule()throws IOException {
+        active();requireKnownSave();
+        var path=directory("data/minecraft",true).resolve("scheduled_events.dat");
+        var image=WorldTimeFiles.Image.capture(path);
+        SavedScheduledFunctions events;
+        try {
+            events=SavedScheduledFunctions.load(image.bytes()==null?Optional.empty():
+                    Optional.of(readData(path,true,"scheduled_events")));
+        } catch(IllegalArgumentException invalid) {
+            throw new IOException("invalid saved function schedule",invalid);
+        }
+        image.verify();
+        return new StockFunctionSchedule(image,events);
+    }
+
+    public final class StockFunctionSchedule {
+        private WorldTimeFiles.Image image;
+        private final SavedScheduledFunctions events;
+        private StockFunctionSchedule(WorldTimeFiles.Image image,SavedScheduledFunctions events) {
+            this.image=image;this.events=events;
+        }
+        public SavedScheduledFunctions events(){return events;}
+        public void checkpoint()throws IOException {
+            synchronized(SavedWorldStart.this) {
+                active();requireKnownSave();
+                if(!events.dirty())return;
+                var publication=new SavePublication();
+                try {
+                    image=WorldTimeFiles.writeFunctionSchedule(image,events.packed(),stages->{
+                        rescueStages(stages);
+                        publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+                    });
+                    events.pack();
+                } catch(IOException|RuntimeException failure) {
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+    }
+
     public record LocalClockStart(LevelData metadata, SavedWorldClocks clocks, boolean advanceTime) {}
 
     /** Snapshot for the clock-only local owner. Never rewrites level data, clocks or schedules. */

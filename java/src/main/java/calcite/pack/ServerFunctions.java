@@ -27,9 +27,10 @@ public final class ServerFunctions {
         private Function(String id, List<Line> lines, Set<String> parameters) {
             this.id = id;
             this.lines = List.copyOf(lines);
-            this.parameters = Set.copyOf(parameters);
+            this.parameters = java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(parameters));
         }
         public String id() { return id; }
+        public boolean macro() { return !parameters.isEmpty(); }
 
         /** Expand a macro with a compound; plain functions need no arguments. */
         public List<String> instantiate(Optional<CompoundTag> arguments) {
@@ -95,6 +96,11 @@ public final class ServerFunctions {
         catch (IllegalArgumentException invalid) { return Optional.empty(); }
         if (!tag) return Optional.ofNullable(functions.get(key)).map(List::of);
         return tags.resolve(key, functions.keySet()).map(ids -> ids.stream().map(functions::get).toList());
+    }
+
+    public static String canonical(String name) {
+        Id id=id(name.startsWith("#")?name.substring(1):name);
+        return (name.startsWith("#")?"#":"")+id.namespace()+":"+id.path();
     }
 
     private static Function parse(String id, String source) {

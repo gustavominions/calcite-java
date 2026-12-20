@@ -108,6 +108,14 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var clockSave = save.prepareStockClockSave();
         var rules = save.stockGameRules();
         var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
+        var scheduleSave = save.prepareStockFunctionSchedule();
+        var schedule = scheduleSave.events();
+        var functionRunner = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld.FunctionRunner>();
+        java.util.function.Consumer<calcite.world.SavedScheduledFunctions.Callback> runFunction = callback -> {
+            var runner=java.util.Objects.requireNonNull(functionRunner.get(),"function runner is not bound");
+            try { runner.run(callback); }
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+        };
         clockSave.bindRules(rules);
         var weatherStart=save.stockWeatherStart();
         var levelRandoms=new java.util.LinkedHashMap<String,RandomGenerator>();
@@ -147,7 +155,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 live.bindStations(crafting.stations());
                 return live;
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
-                    runsNormally, time -> {}));
+                    runsNormally, time -> schedule.runDue(time,runFunction)));
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
@@ -159,6 +167,15 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             throw failure;
         }
         return new PreparedCohortService.TicketedWorld() {
+            private boolean postReload=true;
+            public void bindFunctionRunner(FunctionRunner runner) {
+                if(!functionRunner.compareAndSet(null,java.util.Objects.requireNonNull(runner)))
+                    throw new IllegalStateException("function runner already bound");
+            }
+            public java.util.Optional<calcite.world.SavedScheduledFunctions> scheduledFunctions() {
+                return java.util.Optional.of(schedule);
+            }
+            public long gameTime() { return world.gameTime(); }
             public java.util.Optional<calcite.pack.ServerFunctions> functions() { return java.util.Optional.of(functions); }
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
@@ -229,18 +246,30 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public java.util.Map<String,List<byte[]>> drainWeatherUpdates(){return weather.drain();}
             public void tick() throws IOException {
-                world.tickSettled((dimension,normal)->{
-                    if(dimension.equals("minecraft:overworld"))
-                        save.rescueTick(world.gameTime()+(normal?1:0));
-                    weather.advanceWeather(rules.flag("advance_weather"));
-                    weather.advance(dimension,normal);
-                });
+                try {
+                    if(runsNormally.getAsBoolean()) {
+                        if(postReload) {
+                            postReload=false;
+                            runFunction.accept(new calcite.world.SavedScheduledFunctions.Callback(
+                                    calcite.world.SavedScheduledFunctions.Kind.FUNCTION_TAG,"minecraft:load"));
+                        }
+                        runFunction.accept(new calcite.world.SavedScheduledFunctions.Callback(
+                                calcite.world.SavedScheduledFunctions.Kind.FUNCTION_TAG,"minecraft:tick"));
+                    }
+                    world.tickSettled((dimension,normal)->{
+                        if(dimension.equals("minecraft:overworld"))
+                            save.rescueTick(world.gameTime()+(normal?1:0));
+                        weather.advanceWeather(rules.flag("advance_weather"));
+                        weather.advance(dimension,normal);
+                    });
+                } catch(UncheckedIOException failure){throw failure.getCause();}
             }
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
+                    scheduleSave.checkpoint();
                     world.checkpointChunks();
                     world.checkpointEntities();
                     world.checkpointTickets();
@@ -257,6 +286,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
                 try(world){save.checkpointStockPois();}
+                scheduleSave.checkpoint();
                 clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty,finalWeather,finalBorders);
             }
         };

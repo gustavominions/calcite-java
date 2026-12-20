@@ -305,7 +305,55 @@ final class OnlineServer {
                     public Optional<ReplayInputTape> inputTape(){return Optional.ofNullable(tape);}
                     public void worldOpened(PreparedCohortService.TicketedWorld world) {
                         liveWorld.set(world);
+                        world.bindFunctionRunner(callback->functionCommands.scheduled(callback,
+                                world.functions().orElseThrow(),this::consoleCommand));
                         lifecycle.ready();
+                    }
+                    /** Game-loop function source, with no player entity or player-relative position. */
+                    private Optional<List<byte[]>> consoleCommand(String command,int permission)throws IOException {
+                        var world=java.util.Objects.requireNonNull(liveWorld.get());
+                        var function=functionCommands.execute(command,permission,false,world.functions(),this::consoleCommand,
+                                (target,path)->dataCommands.functionArguments(target,path,null,List.of()));
+                        if(function.isPresent())return function;
+                        var schedule=functionCommands.schedule(command,permission,false,world.functions(),
+                                world.scheduledFunctions(),world.gameTime());
+                        if(schedule.isPresent())return schedule;
+                        String[] parts=command.split(" ",-1);
+                        if(permission>=2&&parts.length>=2&&parts.length<=3&&parts[0].equals("gamerule")) {
+                            String name=parts[1].startsWith("minecraft:")?parts[1].substring(10):parts[1];
+                            var rules=world.stockGameRules();
+                            if(rules.known(name)) {
+                                if(parts.length==3) {
+                                    Integer value=rules.parse(name,parts[2]);
+                                    if(value==null)return Optional.empty();
+                                    world.setGameRule(name,value);
+                                }
+                                return Optional.of(List.of());
+                            }
+                        }
+                        var edit=StockPlayerCommands.timeEdit(command,permission);
+                        if(edit.isPresent()) {
+                            var clock=world.commandClock("minecraft:overworld");
+                            if(clock.isEmpty())return Optional.of(List.of());
+                            world.changeClock(clock.orElseThrow().name(),edit.orElseThrow().add(),edit.orElseThrow().amount());
+                            return Optional.of(List.of());
+                        }
+                        if(permission>=2&&parts.length>=2&&parts.length<=3&&parts[0].equals("weather")) {
+                            var kind=switch(parts[1]) {
+                                case "clear"->calcite.runtime.StockWeatherCommands.Kind.CLEAR;
+                                case "rain"->calcite.runtime.StockWeatherCommands.Kind.RAIN;
+                                case "thunder"->calcite.runtime.StockWeatherCommands.Kind.THUNDER;
+                                default->null;
+                            };
+                            var duration=parts.length==3?calcite.command.CommandParser.timeTicks(parts[2],1):
+                                    java.util.OptionalInt.empty();
+                            if(kind!=null&&(parts.length==2||duration.isPresent())) {
+                                world.changeWeather("minecraft:overworld",kind,duration);
+                                return Optional.of(List.of());
+                            }
+                        }
+                        System.err.println("Unsupported game-loop function command: "+command);
+                        return Optional.empty();
                     }
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
                     @Override public calcite.wire.LoginConfigurationSession.Configuration networkConfiguration(
@@ -375,8 +423,12 @@ final class OnlineServer {
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access,
                             int permission)throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
+                        var schedule=functionCommands.schedule(command,permission,commandFeedback.get(),
+                                world.functions(),world.scheduledFunctions(),world.gameTime());
+                        if(schedule.isPresent())return schedule;
                         var function=functionCommands.execute(command,permission,commandFeedback.get(),world.functions(),
-                                (nested,level)->dispatch(player,nested,players,access,level));
+                                (nested,level)->dispatch(player,nested,players,access,level),
+                                (target,path)->dataCommands.functionArguments(target,path,player,players));
                         if(function.isPresent())return function;
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,world,(nested,source,online)->dispatch(source,nested,online,access,permission));

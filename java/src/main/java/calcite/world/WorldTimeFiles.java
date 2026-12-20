@@ -395,6 +395,7 @@ final class WorldTimeFiles {
         if(source.bytes()!=null) {
             var doc=document(source);name=doc.name();root=(CompoundTag)doc.tag();
         } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
+        root=replace(root,"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
         try(var stage=Stage.gzip(source.path(),encode(name,replace(root,"data",data)))) {
             var expected=stage.image();source.verify();notifyStaged(observer,List.of(stage));
             stage.publish(ignored->{});return expected;

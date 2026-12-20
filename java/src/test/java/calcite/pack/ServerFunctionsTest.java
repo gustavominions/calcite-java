@@ -6,6 +6,7 @@ import calcite.runtime.StockFunctionCommands;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
+import calcite.world.SavedScheduledFunctions;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,6 +43,27 @@ public final class ServerFunctionsTest {
             return Optional.of(List.of());
         }).orElseThrow();
         assert seen.equals(List.of("say hello world"));
+        seen.clear();
+        commands.execute("function test:macro with storage test:args nested", 2, false, Optional.of(catalog),
+                (line, level) -> { seen.add(line); return Optional.of(List.of()); },
+                (target, path) -> {
+                    assert target.equals("storage test:args") && path.equals("nested");
+                    return Optional.of(new CompoundTag(Map.of("who", new StringTag("Steve"), "n", new IntTag(7))));
+                }).orElseThrow();
+        assert seen.equals(List.of("say Steve 7"));
+        var queue=SavedScheduledFunctions.load(Optional.empty());
+        commands.schedule("schedule function test:first 2t",2,false,Optional.of(catalog),Optional.of(queue),100).orElseThrow();
+        commands.schedule("schedule function test:first 3t append",2,false,Optional.of(catalog),Optional.of(queue),100).orElseThrow();
+        var restored=SavedScheduledFunctions.load(Optional.of(queue.packed()));
+        var due=new ArrayList<SavedScheduledFunctions.Callback>();
+        restored.runDue(102,due::add);
+        assert due.size()==1 && due.getFirst().id().equals("test:first");
+        commands.schedule("schedule clear test:first",2,false,Optional.of(catalog),Optional.of(queue),100).orElseThrow();
+        assert queue.ids().isEmpty();
+        seen.clear();
+        commands.scheduled(new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION_TAG,"test:group"),
+                catalog,(line,level)->{seen.add(line);return Optional.of(List.of());});
+        assert seen.equals(List.of("say hello world")); // a macro needs arguments
         assert commands.execute("function test:first", 1, false, Optional.of(catalog),
                 (line, level) -> { throw new AssertionError(); }).isEmpty();
         class Recursion {

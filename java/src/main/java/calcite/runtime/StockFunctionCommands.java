@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.pack.ServerFunctions;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.SavedScheduledFunctions;
 import calcite.wire.NbtCodec.CompoundTag;
 import java.io.IOException;
 import java.util.List;
@@ -14,18 +15,78 @@ public final class StockFunctionCommands {
     @FunctionalInterface public interface Dispatcher {
         Optional<List<byte[]>> run(String command, int permission) throws IOException;
     }
+    @FunctionalInterface public interface Arguments {
+        Optional<CompoundTag> read(String target, String path) throws IOException;
+    }
     private int depth;
     private int remaining;
 
+    /** Apply schedule commands to the world-owned timer queue. */
+    public Optional<List<byte[]>> schedule(String command,int permission,boolean feedback,
+            Optional<ServerFunctions> catalog,Optional<SavedScheduledFunctions> schedule,long now)throws IOException {
+        if(permission<2||permission>4||!command.startsWith("schedule ")||catalog.isEmpty()||schedule.isEmpty())
+            return Optional.empty();
+        var in=new StockCommandInput(command);
+        try {
+            in.take();String action=in.take();var queue=schedule.orElseThrow();
+            if(action.equals("clear")) {
+                String name=ServerFunctions.canonical(in.take());
+                if(in.more())return Optional.empty();
+                int count=queue.remove(name);
+                return count==0?reply(true,true,"commands.schedule.cleared.failure",text(name)):
+                        reply(feedback,false,"commands.schedule.cleared.success",number(count),text(name));
+            }
+            if(!action.equals("function"))return Optional.empty();
+            String name=ServerFunctions.canonical(in.take());
+            var resolved=catalog.orElseThrow().resolve(name);
+            boolean tag=name.startsWith("#");
+            if(!tag&&resolved.isEmpty())return reply(true,true,"arguments.function.unknown",text(name));
+            var ticks=calcite.command.CommandParser.timeTicks(in.take(),0);
+            if(ticks.isEmpty())return Optional.empty();
+            if(ticks.getAsInt()==0)return reply(true,true,"commands.schedule.same_tick");
+            if(!tag&&resolved.orElseThrow().getFirst().macro())return reply(true,true,"commands.schedule.macro");
+            String mode=in.more()?in.take():"replace";
+            if(in.more()||!mode.equals("replace")&&!mode.equals("append"))return Optional.empty();
+            long at=Math.addExact(now,ticks.getAsInt());
+            if(mode.equals("replace"))queue.remove(name);
+            queue.schedule(name,at,new SavedScheduledFunctions.Callback(tag?SavedScheduledFunctions.Kind.FUNCTION_TAG:
+                    SavedScheduledFunctions.Kind.FUNCTION,tag?name.substring(1):name));
+            return reply(feedback,false,tag?"commands.schedule.created.tag":"commands.schedule.created.function",
+                    text(tag?name.substring(1):name),number(ticks.getAsInt()),
+                    new calcite.wire.TranslatableText.Number(new calcite.wire.NbtCodec.LongTag(at)));
+        } catch(IllegalArgumentException | ArithmeticException invalid){return Optional.empty();}
+    }
+
+    /** Run a scheduled or lifecycle tag as the game-loop source; macros without arguments are skipped. */
+    public void scheduled(SavedScheduledFunctions.Callback callback,ServerFunctions catalog,Dispatcher dispatcher)throws IOException {
+        String name=(callback.kind()==SavedScheduledFunctions.Kind.FUNCTION_TAG?"#":"")+callback.id();
+        var resolved=catalog.resolve(name);
+        if(resolved.isEmpty())return;
+        for(var function:resolved.orElseThrow())if(!function.macro())
+            execute("function "+function.id(),2,false,Optional.of(catalog),dispatcher);
+    }
+
     public Optional<List<byte[]>> execute(String command, int permission, boolean feedback,
             Optional<ServerFunctions> catalog, Dispatcher dispatcher) throws IOException {
+        return execute(command,permission,feedback,catalog,dispatcher,(target,path)->Optional.empty());
+    }
+    public Optional<List<byte[]>> execute(String command, int permission, boolean feedback,
+            Optional<ServerFunctions> catalog, Dispatcher dispatcher, Arguments resolver) throws IOException {
         if (!command.startsWith("function ") || permission < 2 || catalog.isEmpty()) return Optional.empty();
         String rest = command.substring(9).stripLeading();
         int space = rest.indexOf(' ');
         String name = space < 0 ? rest : rest.substring(0, space);
         String tail = space < 0 ? "" : rest.substring(space + 1).strip();
         Optional<CompoundTag> arguments = Optional.empty();
-        if (!tail.isEmpty()) {
+        if (tail.startsWith("with ")) {
+            var in=new StockCommandInput(tail);
+            in.take();
+            if(in.remaining()<2)return Optional.empty();
+            String kind=in.take(), id=in.take(), path=in.more()?in.take():null;
+            if(in.more())return Optional.empty();
+            arguments=resolver.read(kind+" "+id,path);
+            if(arguments.isEmpty())return reply(feedback,true,"commands.function.error.argument_not_compound");
+        } else if (!tail.isEmpty()) {
             var parsed = CommandSnbtPrefix.read(tail, 0);
             if (parsed.isEmpty() || parsed.get().translation() != null
                     || parsed.get().end() != tail.length() || !(parsed.get().value() instanceof CompoundTag compound))
