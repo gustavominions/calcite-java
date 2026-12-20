@@ -38,7 +38,8 @@ final class EnvironmentAssets {
              "worldgen/biome","trim_pattern","trim_material","jukebox_song","test_instance","test_environment","trial_spawner",
             "cat_variant","cat_sound_variant","wolf_variant","wolf_sound_variant","pig_variant","pig_sound_variant",
             "cow_variant","cow_sound_variant","chicken_variant","chicken_sound_variant","frog_variant",
-            "zombie_nautilus_variant","painting_variant","banner_pattern","block_transformer","instrument","decorated_pot_pattern");
+            "zombie_nautilus_variant","painting_variant","banner_pattern","block_transformer","dispense_behavior",
+            "instrument","decorated_pot_pattern");
 
     record Dimension(Map<?,?> attributes, List<Map<?,?>> timelines) {}
 

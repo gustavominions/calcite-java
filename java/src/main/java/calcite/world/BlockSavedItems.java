@@ -6,6 +6,7 @@ package calcite.world;
 import calcite.command.BlockSavedText;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.ScalarItemStacks;
+import calcite.wire.StockDispenseName;
 import calcite.wire.StockEnchantmentRegistry;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -340,6 +341,7 @@ final class BlockSavedItems {
                 case ScalarItemStacks.EnchantmentValue v -> v.empty() && value.equals(EMPTY);
                 case ScalarItemStacks.ContainerValue v -> v.occupied().isEmpty() && value instanceof ListTag l && l.elements().isEmpty();
                 case ScalarItemStacks.BundleValue v -> v.contents().isEmpty() && value instanceof ListTag l && l.elements().isEmpty();
+                case StockDispenseName v -> v.saved().equals(value);
                 default -> false;
             };
         }

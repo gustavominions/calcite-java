@@ -2,6 +2,8 @@ package calcite.world;
 
 import calcite.command.BlockSavedText;
 import calcite.wire.ScalarItemStacks;
+import calcite.wire.StockDispenseName;
+import calcite.wire.StockItemTuning;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -206,6 +208,158 @@ final class SavedItemComponentCodecs {
                 return bad(either(error==null?"List must have contents":error+"; List must have contents",notMap(raw)));
             }
             return compact(items,join(errors),10);
+        };
+    }
+
+    private static final Set<String> UNIT_DISPENSE=Set.of(
+            "brush_armadillo","charge_respawn_anchor","convert_to_mud","drop_item","empty_bucket","equip",
+            "equip_chest","equip_sulfur_cube","fill_bottle","fill_bucket","grow_plant","ignite","insert_into_container",
+            "place_armor_stand","place_boat","place_minecart","place_block","shear","spawn_golem_from_carved_pumpkin",
+            "spawn_mob","spawn_tnt","spawn_wither_from_wither_skeleton_skull");
+
+    private Codec requiredRecord(Field... fields) {
+        Codec read=record(fields);
+        return raw->{
+            var result=read.read(raw);
+            if(result.value() instanceof CompoundTag values)
+                for(Field field:fields)
+                    if(field.required()&&!values.children().containsKey(field.key()))
+                        return new Decoded(null,result.error());
+            return result;
+        };
+    }
+    private static Decoded typedRecord(StringTag type,Decoded body) {
+        if(!(body.value() instanceof CompoundTag fields))return body;
+        var out=new LinkedHashMap<>(fields.children());
+        out.put("type",type);
+        return new Decoded(new CompoundTag(out),body.error());
+    }
+    private static Decoded thenError(String before,String next) {
+        return bad(before==null?next:before+"; "+next);
+    }
+    private static Decoded dispenseFloat(Tag raw) {
+        Number number=number(raw);
+        if(number==null)return bad("Not a number");
+        float value=number.floatValue();
+        return ok(new FloatTag(value==0f?0f:value));
+    }
+    private static Decoded dispenseDouble(Tag raw) {
+        Number number=number(raw);
+        if(number==null)return bad("Not a number");
+        double value=number.doubleValue();
+        return ok(new DoubleTag(value==0.0?0.0:value));
+    }
+    private static Decoded dispenseRange(Tag raw) {
+        Number number=number(raw);
+        if(number==null)return bad("Not a number");
+        float value=number.floatValue();
+        if(Float.compare(value,0f)<0||Float.compare(value,128f)>0)
+            return bad("Value must be within range [0.0;128.0]: "+value);
+        return ok(new FloatTag(value));
+    }
+    private static Decoded dispenseOffset(Tag raw) {
+        var values=elements(raw);
+        if(values==null)return bad("Not a list: "+print(raw));
+        var out=new ArrayList<Tag>();
+        var errors=new ArrayList<String>();
+        for(Tag value:values) {
+            var read=dispenseDouble(BlockSavedText.unwrap(value));
+            if(read.value()!=null)out.add(read.value());
+            if(read.error()!=null)errors.add(read.error());
+        }
+        String error=join(errors);
+        if(out.size()==3)return new Decoded(new ListTag(6,out),error);
+        String size="Input is not a list of 3 elements";
+        String problem=error==null?size:error+"; "+size;
+        return out.size()<3?bad(problem):new Decoded(new ListTag(6,out.subList(0,3)),problem);
+    }
+    private Codec dispenseFloatProvider() {
+        Codec f=SavedItemComponentCodecs::dispenseFloat;
+        Codec constant=requiredRecord(req("value",f));
+        Codec uniform=requiredRecord(req("min_inclusive",f),req("max_exclusive",f));
+        Codec clamped=requiredRecord(req("mean",f),req("deviation",f),req("min",f),req("max",f));
+        Codec trapezoid=requiredRecord(req("min",f),req("max",f),req("plateau",f));
+        return raw->{
+            var number=f.read(raw);
+            if(number.error()==null)return number;
+            if(!(raw instanceof CompoundTag row))return alternative(number,bad(notMap(raw)));
+            Tag rawType=row.children().get("type");
+            if(rawType==null)return alternative(number,bad(missing(row,"type")));
+            var type=ID.read(rawType);
+            if(!(type.value() instanceof StringTag name))return alternative(number,type);
+            var codec=switch(name.value()) {
+                case "minecraft:constant" -> constant;
+                case "minecraft:uniform" -> uniform;
+                case "minecraft:clamped_normal" -> clamped;
+                case "minecraft:trapezoid" -> trapezoid;
+                default -> null;
+            };
+            if(codec==null)return alternative(number,bad(unknown("minecraft:float_provider_type",name.value())));
+            var body=codec.read(raw);
+            if(!(body.value() instanceof CompoundTag values))return alternative(number,body);
+            var v=values.children();
+            if(codec==constant)return new Decoded(v.get("value"),body.error());
+            if(codec==uniform) {
+                float low=((FloatTag)v.get("min_inclusive")).value(),high=((FloatTag)v.get("max_exclusive")).value();
+                if(high<=low)return alternative(number,thenError(body.error(),"Max must be larger than min, min: "+low+", max: "+high));
+            }else {
+                float low=((FloatTag)v.get("min")).value(),high=((FloatTag)v.get("max")).value();
+                if(high<low)return alternative(number,thenError(body.error(),"Max must be larger than min: ["+low+", "+high+"]"));
+                if(codec==trapezoid&&((FloatTag)v.get("plateau")).value()>high-low)
+                    return alternative(number,thenError(body.error(),"Plateau can at most be the full span: ["+low+", "+high+"]"));
+            }
+            return typedRecord(name,body);
+        };
+    }
+    private Codec dispenseSound() {
+        Codec named=registry("sound_event");
+        Codec range=t->{
+            var value=dispenseFloat(t);
+            return value.error()==null?value:new Decoded(null,null);
+        };
+        Codec inline=requiredRecord(req("sound_id",ID),opt("range",range));
+        return raw->raw instanceof StringTag s&&parseId(s.value()).error()==null?named.read(raw):inline.read(raw);
+    }
+    private Codec dispenseTransformer() {
+        return raw->{
+            var id=ID.read(raw);
+            if(!(id.value() instanceof StringTag name))return id;
+            var known=authenticatedNames.apply("minecraft:block_transformer");
+            boolean present=known!=null?known.contains(name.value()):StockItemTuning.Transformer.parse(name.value())!=null;
+            return present?id:bad("Failed to get element "+name.value()+" from registry minecraft:block_transformer");
+        };
+    }
+    private Codec dispenseBehavior() {
+        Codec provider=dispenseFloatProvider();
+        Codec sound=requiredRecord(req("sound",dispenseSound()),req("volume",provider),req("pitch",provider));
+        Codec shoot=requiredRecord(req("offset",SavedItemComponentCodecs::dispenseOffset),
+                req("scale",SavedItemComponentCodecs::dispenseDouble),
+                req("uncertainty",SavedItemComponentCodecs::dispenseRange),req("power",SavedItemComponentCodecs::dispenseRange),
+                opt("sound",sound));
+        Codec transform=requiredRecord(req("transformer",dispenseTransformer()));
+        Codec actions=list(raw->{
+            Tag value=BlockSavedText.unwrap(raw);
+            if(!(value instanceof CompoundTag row))return bad(notMap(value));
+            var rawType=row.children().get("type");
+            if(rawType==null)return bad(missing(row,"type"));
+            var type=ID.read(rawType);
+            if(!(type.value() instanceof StringTag name))return type;
+            var id=name.value();
+            if(id.equals("minecraft:shoot_projectile"))return typedRecord(name,shoot.read(value));
+            if(id.equals("minecraft:transform_block"))return typedRecord(name,transform.read(value));
+            if(id.startsWith("minecraft:")&&UNIT_DISPENSE.contains(id.substring(10)))return typedRecord(name,ok(EMPTY));
+            return bad(unknown("minecraft:dispense_behavior_type",id));
+        });
+        return raw->{
+            if(raw instanceof StringTag s) {
+                var id=parseId(s.value());
+                if(id.error()==null) {
+                    var known=authenticatedNames.apply("minecraft:dispense_behavior");
+                    boolean present=known!=null?known.contains(id.id()):StockDispenseName.parse(id.id())!=null;
+                    return present?ok(new StringTag(id.id())):bad("Failed to get element "+id.id()+" from registry minecraft:dispense_behavior");
+                }
+            }
+            return actions.read(raw);
         };
     }
 
@@ -470,6 +624,7 @@ final class SavedItemComponentCodecs {
             case "provides_banner_patterns" -> holders("banner_pattern");
             case "recipes" -> list(ID);
             case "glider","intangible_projectile" -> BlockSavedItems::unit;
+            case "dispense_behavior" -> dispenseBehavior();
             case "compostable" -> record(req("layers",resolvable(INT)));
             case "cooking_fuel" -> record(req("burn_time",resolvable(INT)),req("speed_multiplier",resolvable(FLOAT)));
             case "brewing_fuel" -> record(req("uses",resolvable(INT)),req("speed_multiplier",resolvable(FLOAT)));
