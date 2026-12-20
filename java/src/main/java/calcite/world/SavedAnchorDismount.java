@@ -33,12 +33,15 @@ final class SavedAnchorDismount {
                 if(ChunkProperties.vanilla26_4_1().fluid(id)||!safeStatic(name))
                     throw new IOException("unsupported saved anchor collision state: "+name);
             }
-        // There are no dangerous states in this subset, so the native second pass adds no candidate.
-        for(int dy:new int[]{0,-1,1})for(var step:AROUND){
-            var safe=SavedBedDismount.safe(states,shapes,border,p,p.x()+step[0],p.y()+dy,p.z()+step[1]);
-            if(safe.isPresent())return Optional.of(new Stand(safe.orElseThrow(),before,after));
+        for(boolean avoidDanger:new boolean[]{true,false}){
+            for(int dy:new int[]{0,-1,1})for(var step:AROUND){
+                var safe=SavedBedDismount.safe(states,shapes,border,p,p.x()+step[0],p.y()+dy,p.z()+step[1],avoidDanger);
+                if(safe.isPresent())return Optional.of(new Stand(safe.orElseThrow(),before,after));
+            }
+            var above=SavedBedDismount.safe(states,shapes,border,p,p.x(),p.y()+1,p.z(),avoidDanger);
+            if(above.isPresent())return Optional.of(new Stand(above.orElseThrow(),before,after));
         }
-        return SavedBedDismount.safe(states,shapes,border,p,p.x(),p.y()+1,p.z()).map(s->new Stand(s,before,after));
+        return Optional.empty();
     }
     private static boolean safeStatic(String name){
         return SavedBedDismount.dryStatic(name)||name.equals("minecraft:netherrack")||

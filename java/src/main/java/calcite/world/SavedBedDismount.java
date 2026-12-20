@@ -13,9 +13,10 @@ final class SavedBedDismount {
     private static final double SINE_SCALE=10430.378350470453,FRAC_BIAS=0x1.0p44;
     private static final Set<String> DYES=Set.of("white","orange","magenta","light_blue","yellow","lime","pink","gray","light_gray",
             "cyan","purple","blue","brown","green","red","black");
+    private static final int MAGMA=SurfaceAssets.state("minecraft:magma_block");
     private static final Set<String> STATIC=Set.of("minecraft:air","minecraft:cave_air","minecraft:void_air","minecraft:stone",
             "minecraft:cobblestone","minecraft:dirt","minecraft:grass_block","minecraft:oak_planks","minecraft:glass",
-            "minecraft:smooth_stone_slab","minecraft:stone_slab","minecraft:oak_slab");
+            "minecraft:smooth_stone_slab","minecraft:stone_slab","minecraft:oak_slab","minecraft:magma_block");
 
     @FunctionalInterface interface States {int at(int x,int y,int z);}
     record Border(double west,double north,double east,double south) {
@@ -64,31 +65,37 @@ final class SavedBedDismount {
         int[][] around={{sx,sz},{sx-fx,sz-fz},{sx-2*fx,sz-2*fz},{-2*fx,-2*fz},{-sx-2*fx,-sz-2*fz},
                 {-sx-fx,-sz-fz},{-sx,-sz},{-sx+fx,-sz+fz},{fx,fz},{sx+fx,sz+fz}};
         int[][] above={{0,0},{-fx,-fz}};
-        var stand=atOffsets(states,shapes,border,head,head.y(),around);
-        if(stand.isPresent())return stand;
-        if(bunk){
-            stand=atOffsets(states,shapes,border,head,head.y()-1,around);
+        for(boolean avoidDanger:new boolean[]{true,false}){
+            var stand=atOffsets(states,shapes,border,head,head.y(),around,avoidDanger);
             if(stand.isPresent())return stand;
-        }
-        // No dangerous states in the inspected dry subset, so a second pass is identical.
-        return atOffsets(states,shapes,border,head,head.y(),above);
-    }
-    private static Optional<Stand> atOffsets(States states,MovementShapeCatalog shapes,Border border,
-                                            BlockPos origin,int y,int[][] offsets){
-        for(var offset:offsets){
-            var stand=safe(states,shapes,border,origin,origin.x()+offset[0],y,origin.z()+offset[1]);
+            if(bunk){
+                stand=atOffsets(states,shapes,border,head,head.y()-1,around,avoidDanger);
+                if(stand.isPresent())return stand;
+            }
+            stand=atOffsets(states,shapes,border,head,head.y(),above,avoidDanger);
             if(stand.isPresent())return stand;
         }
         return Optional.empty();
     }
-    static Optional<Stand> safe(States states,MovementShapeCatalog shapes,Border border,BlockPos origin,int x,int y,int z){
-        double floor=top(shapes,states.at(x,y,z));
+    private static Optional<Stand> atOffsets(States states,MovementShapeCatalog shapes,Border border,
+                                            BlockPos origin,int y,int[][] offsets,boolean avoidDanger){
+        for(var offset:offsets){
+            var stand=safe(states,shapes,border,origin,origin.x()+offset[0],y,origin.z()+offset[1],avoidDanger);
+            if(stand.isPresent())return stand;
+        }
+        return Optional.empty();
+    }
+    static Optional<Stand> safe(States states,MovementShapeCatalog shapes,Border border,BlockPos origin,
+                                int x,int y,int z,boolean avoidDanger){
+        int at=states.at(x,y,z);
+        if(avoidDanger&&at==MAGMA)return Optional.empty();
+        double floor=top(shapes,at);
         if(floor==Double.NEGATIVE_INFINITY){
             double below=top(shapes,states.at(x,y-1,z));
             if(below<1)return Optional.empty();
             floor=below-1;
         }
-        if(floor>=1)return Optional.empty();
+        if(floor>=1||avoidDanger&&floor<=0.0&&states.at(x,y-1,z)==MAGMA)return Optional.empty();
         double px=x+.5,py=y+floor,pz=z+.5;
         var volume=new Aabb(px-HALF,py,pz-HALF,px+HALF,py+HEIGHT,pz+HALF);
         if(!border.inside(volume.minX(),volume.minZ())||!border.inside(volume.maxX()-BORDER_EPS,volume.maxZ()-BORDER_EPS)||
