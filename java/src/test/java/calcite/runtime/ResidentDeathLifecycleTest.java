@@ -72,6 +72,7 @@ public final class ResidentDeathLifecycleTest {
             }
             equal(newcomer.refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true),List.of());
             checkNoAi(Files.createDirectory(directory.resolve("no-ai")),registry);
+            checkSnowballStep(Files.createDirectory(directory.resolve("snowball")));
             checkNoGravity(Files.createDirectory(directory.resolve("no-gravity")),registry);
         } finally {
             try(var paths=Files.walk(directory)){
@@ -147,7 +148,29 @@ public final class ResidentDeathLifecycleTest {
         equal(field(store,orb,"Health"),new ShortTag((short)5));
         equal(field(store,orb,"Count"),new IntTag(1));
         equal(field(store,ordinary,"NoGravity"),null);
-        equal(owner.snowballViews().getLast().velocity().y(),-.03D);
+        equal(owner.snowballViews().getLast().velocity().y(),-.03D*.99F);
+    }
+
+    private static void checkSnowballStep(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var ball=new UUID(6,1);var start=new Vec3(.9,64,.5);
+        store.initializeIfAbsent(COLUMN,List.of(floating(ball,"minecraft:snowball",start,"minecraft:snowball",0)),1,()->{});
+        var world=new RecordingAir();
+        var ids=new AtomicInteger();
+        var owner=new LiveItemEntities(world,store,ids::incrementAndGet,()->new UUID(7,ids.get()));
+        owner.activate(COLUMN);
+        owner.tick(List.of(COLUMN),1,2);
+        var speed=new Vec3(.2*.99F,-.03*.99F,0);
+        var end=new Vec3(start.x()+speed.x(),start.y()+speed.y(),start.z());
+        equal(world.start,start);equal(world.end,end);
+        equal(owner.snowballViews().getFirst().position(),end);
+        equal(owner.snowballViews().getFirst().velocity(),speed);
+        owner.tick(List.of(COLUMN),2,2);
+        var wet=new Vec3(speed.x()*.8F,(speed.y()-.03)*.8F,0);
+        var next=new Vec3(end.x()+wet.x(),end.y()+wet.y(),end.z());
+        equal(world.start,end);equal(world.end,next);
+        equal(owner.snowballViews().getFirst().position(),next);
+        equal(owner.snowballViews().getFirst().velocity(),wet);
     }
 
     private static boolean floatingFlag(byte[] packet)throws Exception {
@@ -200,13 +223,25 @@ public final class ResidentDeathLifecycleTest {
         public List<BodyKinematics.Contact> blocks(Aabb area){return List.of();}
     }
 
-    private static final class Air implements LiveItemEntities.World,ExperienceOrb.World {
+    private static class Air implements LiveItemEntities.World,ExperienceOrb.World {
         public boolean available(ChunkPos pos){return pos.equals(COLUMN);}
         public LiveItemEntities.Move move(Vec3 at,Vec3 motion){return new LiveItemEntities.Move(new Vec3(at.x()+motion.x(),at.y()+motion.y(),at.z()+motion.z()),motion,false);}
         public LiveItemEntities.Fluid fluid(Vec3 at){return LiveItemEntities.Fluid.NONE;}
         public double groundFriction(Vec3 at){return .6;}
         public int minY(){return -64;}
         public List<BodyKinematics.Contact> blocks(Aabb area){return List.of();}
+    }
+
+    private static final class RecordingAir extends Air {
+        Vec3 start,end;
+        @Override public LiveItemEntities.Fluid fluid(Vec3 at){
+            return at.x()>1?LiveItemEntities.Fluid.WATER:LiveItemEntities.Fluid.NONE;
+        }
+        @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
+            start=from;
+            end=to;
+            return null;
+        }
     }
 
     private static void equal(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}

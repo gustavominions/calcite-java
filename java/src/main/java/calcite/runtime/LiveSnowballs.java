@@ -21,6 +21,7 @@ final class LiveSnowballs {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
         final boolean noGravity;
         Vec3 pos,velocity;float yaw,pitch;int age;
+        boolean inWater;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,int age){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;this.age=age;
@@ -100,7 +101,9 @@ final class LiveSnowballs {
         var ticking=Set.copyOf(active);
         for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
-            var v=ball.velocity;
+            double inertia=ball.inWater?.8F:.99F;
+            var previous=ball.velocity;
+            var v=new Vec3(previous.x()*inertia,(previous.y()-(ball.noGravity?0:.03))*inertia,previous.z()*inertia);
             var end=new Vec3(ball.pos.x()+v.x(),ball.pos.y()+v.y(),ball.pos.z()+v.z());
             var block=world.traceProjectile(ball.pos,end);
             double nearest=block!=null&&!block.missed()?fractionAlong(ball.pos,end,block.point()):Double.POSITIVE_INFINITY;
@@ -126,8 +129,9 @@ final class LiveSnowballs {
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)){impact(ball,from);continue;}
             if(!from.equals(to))activate.at(to);
-            ball.pos=end;double drag=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER?.8:.99;
-            ball.velocity=new Vec3(v.x()*drag,v.y()*drag-(ball.noGravity?0:.03),v.z()*drag);
+            ball.pos=end;
+            ball.velocity=v;
+            ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
             double horizontal=Math.hypot(v.x(),v.z());
             ball.yaw=turn(ball.yaw,(float)Math.toDegrees(Math.atan2(v.x(),v.z())));
             ball.pitch=turn(ball.pitch,(float)Math.toDegrees(Math.atan2(v.y(),horizontal)));
