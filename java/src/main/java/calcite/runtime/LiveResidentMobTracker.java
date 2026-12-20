@@ -43,8 +43,14 @@ final class LiveResidentMobTracker {
                         ||!Objects.equals(old.appearance(),mob.appearance())){
                     out.add(metadata(mob,false));
                 }
-                if(!Objects.equals(old.presentation().name(),mob.presentation().name()))
-                    out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),List.of(name(mob)))));
+                boolean flagsChanged=old.sharedFlags()!=mob.sharedFlags();
+                boolean nameChanged=!Objects.equals(old.presentation().name(),mob.presentation().name());
+                if(flagsChanged||nameChanged){
+                    var fields=new ArrayList<PlayEntityMetadata.Field>(2);
+                    if(flagsChanged)fields.add(sharedFlags(mob));
+                    if(nameChanged)fields.add(name(mob));
+                    out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
+                }
                 if(old.health()!=mob.health()){
                     if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
@@ -86,7 +92,7 @@ final class LiveResidentMobTracker {
         var fields=new ArrayList<PlayEntityMetadata.Field>();
         if(pairing){
             var presentation=mob.presentation();
-            if(presentation.glowing())fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)64)));
+            if(mob.sharedFlags()!=0)fields.add(sharedFlags(mob));
             if(presentation.name()!=null)fields.add(name(mob));
             if(presentation.visible())fields.add(new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)));
             if(presentation.silent())fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));
@@ -119,6 +125,9 @@ final class LiveResidentMobTracker {
                     fields.add(new PlayEntityMetadata.Field(slot+1,new PlayEntityMetadata.IntegerField(serializer+1,id))));
         }
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
+    }
+    private static PlayEntityMetadata.Field sharedFlags(LiveResidentMobs.View mob) {
+        return new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(mob.sharedFlags()));
     }
     private static PlayEntityMetadata.Field name(LiveResidentMobs.View mob) {
         return new PlayEntityMetadata.Field(2,new PlayEntityMetadata.OptionalComponent(

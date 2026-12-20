@@ -88,6 +88,7 @@ public final class ResidentDeathLifecycleTest {
             checkFeeding(Files.createDirectory(directory.resolve("feeding")));
             checkAgeLock(Files.createDirectory(directory.resolve("age-lock")));
             checkBodyDimensions(Files.createDirectory(directory.resolve("body-dimensions")),registry);
+            checkVisualFire(Files.createDirectory(directory.resolve("visual-fire")),registry);
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -173,6 +174,42 @@ public final class ResidentDeathLifecycleTest {
         var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
         fields.put("CustomName",name);
         return new CompoundTag(fields);
+    }
+
+    private static void checkVisualFire(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var pig=new UUID(16,1);var cow=new UUID(16,2);
+        var fiery=new LinkedHashMap<String,Tag>(protectedMob(pig,"minecraft:pig",4.5,false,0).children());
+        fiery.put("Glowing",new ByteTag((byte)1));
+        fiery.put("HasVisualFire",new IntTag(1));
+        var plain=new LinkedHashMap<String,Tag>(protectedMob(cow,"minecraft:cow",6.5,false,0).children());
+        plain.put("HasVisualFire",new IntTag(256));
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fiery),new CompoundTag(plain)),1,()->{});
+        var residents=owner(store);residents.activate(COLUMN);
+        var tracker=new LiveResidentMobTracker(registry);
+        int entity=residents.mobViews().getFirst().entity();
+        var glow=new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)64));
+        var glowAndFire=new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)65));
+        var initial=tracker.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true);
+        equal(PlayEntityMetadata.read(initial.get(1)).fields().getFirst(),glow);
+        equal(PlayEntityMetadata.read(initial.get(3)).fields().stream().anyMatch(f->f.slot()==0),false);
+        residents.tick(List.of(),2,2);
+        equal(tracker.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true),List.of());
+        residents.tick(List.of(COLUMN),3,2);
+        var changed=tracker.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true);
+        equal(changed.size(),1);
+        equal(PlayEntityMetadata.read(changed.getFirst()),new PlayEntityMetadata.Update(entity,List.of(glowAndFire)));
+        equal(tracker.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true),List.of());
+        var late=new LiveResidentMobTracker(registry).refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true);
+        equal(PlayEntityMetadata.read(late.get(1)).fields().getFirst(),glowAndFire);
+        residents.flush(3,()->{});
+        equal(field(store,pig,"HasVisualFire"),new ByteTag((byte)1));
+        equal(field(store,cow,"HasVisualFire"),null);
+        equal(field(store,pig,"Fire"),null);
+        equal(field(store,pig,"Health"),new FloatTag(10));
+        var reopened=owner(store);reopened.activate(COLUMN);
+        var fresh=new LiveResidentMobTracker(registry).refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true);
+        equal(PlayEntityMetadata.read(fresh.get(1)).fields().getFirst(),glow);
     }
 
     private static void checkBodyDimensions(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {

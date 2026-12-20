@@ -29,13 +29,14 @@ final class LiveResidentMobs {
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,
-                float health,boolean noGravity,byte flags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
+                float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance,Presentation presentation) {}
-    record Presentation(Tag name,boolean visible,boolean silent,boolean glowing) {
+    record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
-                    EntityNumbers.byteOr(fields.get("Silent"),0)!=0,EntityNumbers.byteOr(fields.get("Glowing"),0)!=0);
+                    EntityNumbers.byteOr(fields.get("Silent"),0)!=0,EntityNumbers.byteOr(fields.get("Glowing"),0)!=0,
+                    EntityNumbers.byteOr(fields.get("HasVisualFire"),0)!=0);
         }
         private static Tag savedName(Tag name) {
             if(name instanceof CompoundTag compound&&compound.children().size()==1
@@ -49,6 +50,7 @@ final class LiveResidentMobs {
             flag(fields,"CustomNameVisible",visible);
             flag(fields,"Silent",silent);
             flag(fields,"Glowing",glowing);
+            flag(fields,"HasVisualFire",visualFire);
         }
         private static void flag(Map<String,Tag> fields,String key,boolean enabled) {
             if(enabled)fields.put(key,new ByteTag((byte)1));else fields.remove(key);
@@ -99,7 +101,7 @@ final class LiveResidentMobs {
         final SheepGrazing grazing;
         final Appearance appearance;
         Presentation presentation;
-        boolean namedPersistent;
+        boolean namedPersistent,visualFireShown;
         final String chickenEgg;
         final boolean jockey,noGravity,invulnerable;
         final byte flags;
@@ -147,7 +149,8 @@ final class LiveResidentMobs {
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,color,sheared,
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,
+                (byte)((presentation.glowing()?64:0)|(visualFireShown?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,appearance,presentation);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
@@ -278,7 +281,7 @@ final class LiveResidentMobs {
         var mob=mobs.get(target.uuid());
         if(mob==null||mob.id!=target.entity()||mob.health<=0)return false;
         var old=mob.presentation;
-        mob.presentation=new Presentation(name,old.visible(),old.silent(),old.glowing());
+        mob.presentation=new Presentation(name,old.visible(),old.silent(),old.glowing(),old.visualFire());
         mob.namedPersistent=true;dirty.add(mob.column());return true;
     }
     AnimalGrowth.Feeding feed(Target target,int item,UUID player){
@@ -336,6 +339,7 @@ final class LiveResidentMobs {
             m.growthParticles=List.of();
             m.eggSound=null;
             var from=m.column();if(!ticking.contains(from))continue;
+            m.visualFireShown=m.presentation.visualFire();
             if(m.invulnerableTime>0)m.invulnerableTime--;
             if(m.hurtTime>0)m.hurtTime--;
             if(m.health<=0){
