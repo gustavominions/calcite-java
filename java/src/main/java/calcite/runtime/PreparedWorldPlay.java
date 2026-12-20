@@ -29,6 +29,7 @@ import calcite.wire.ProtocolException;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.StockItemUseData;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.time.Duration;
@@ -1161,17 +1162,30 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
     void attackResident(int entity)throws IOException {
         bindOwner();
-        if(combat==null||stockInventory==null||!StockEquipmentSlots.simpleAttack(stockInventory.held())
-                ||residentTarget(entity).isEmpty())return;
+        if(combat==null||stockInventory==null)return;
+        var held=stockInventory.held();
+        if(!StockEquipmentSlots.simpleAttack(held)||residentTarget(entity).isEmpty())return;
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElseThrow();
         var target=items.mobTarget(entity).orElseThrow();
         var swing=combat.swingResident(target.box()).orElse(null);
         if(swing==null)return;
         var hit=items.prepareMobStrike(target,swing.damage(),entry.motion().snapshot().position());
         if(hit==null)return;
-        hit.run();stockInventory.wearHeld(stockInventory.held(),1);
-        play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
+        hit.run();
+        finishWeaponHit(held);
     }
+
+    private void finishWeaponHit(Stack held)throws ProtocolException {
+        if(held==null||!(ScalarItemStacks.builtin().effective(held,ScalarItemStacks.Component.WEAPON)
+                instanceof StockItemUseData.Weapon weapon))return;
+        stockInventory.countUsed(held.item());
+        if(entry.motion().snapshot().profile().mode()==AuthoritativeMovement.Mode.CREATIVE
+                ||!stockInventory.wearInHand(0,held,weapon.damage()))return;
+        var changes=new ArrayList<byte[]>();
+        stockInventory.broadcastCommandInventory(changes::add);
+        if(!changes.isEmpty())play.emitPreparedPeer(changes);
+    }
+
     LiveItemEntities.ResidentSound interactResident(int entity,int hand)throws IOException {
         bindOwner();
         if(stockInventory==null||residentTarget(entity).isEmpty())return null;
@@ -1382,9 +1396,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             byte[] body=event.encode();
             sendTransientPeer(body);
             if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));
-            if(motion().profile().mode()==AuthoritativeMovement.Mode.CREATIVE)return;
-            Stack held=stockInventory.held();
-            if(held!=null)stockInventory.wearHeld(held,StockEquipmentSlots.sword(held)?1:2);
+            finishWeaponHit(stockInventory.held());
         }
     }
 
