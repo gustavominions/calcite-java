@@ -30,7 +30,7 @@ final class LiveResidentMobTracker {
                 int type=StatisticRegistry.VANILLA_26_4_1.entityTypeId(mob.type());
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(mob.entity(),mob.uuid(),type,
                         vec(p),vec(mob.velocity()),(byte)0,angle(mob.yaw()),angle(mob.yaw()),0)));
-                out.add(metadata(mob));
+                out.add(metadata(mob,true));
             }else{
                 if(!old.position().equals(p)||old.ground()!=mob.ground()||old.yaw()!=mob.yaw())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(mob.entity(),
@@ -41,7 +41,7 @@ final class LiveResidentMobTracker {
                 if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
                         ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
                         ||!Objects.equals(old.appearance(),mob.appearance())){
-                    out.add(metadata(mob));
+                    out.add(metadata(mob,false));
                 }
                 if(old.health()!=mob.health()){
                     if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
@@ -80,8 +80,10 @@ final class LiveResidentMobTracker {
         }
         known.clear();known.putAll(visible);return List.copyOf(out);
     }
-    private byte[] metadata(LiveResidentMobs.View mob)throws IOException{
+    private byte[] metadata(LiveResidentMobs.View mob,boolean pairing)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();
+        if(pairing&&mob.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,
+                new PlayEntityMetadata.Flag(true)));
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
         if(mob.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
         if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){

@@ -68,9 +68,9 @@ public final class LiveItemEntities {
         int minY();
     }
     public record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround,
-                       Stack stack, Stack trackedStack, long stackRevision) {
+                       Stack stack, Stack trackedStack, long stackRevision, boolean noGravity) {
         public View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround, Stack stack) {
-            this(entity,uuid,position,velocity,yaw,onGround,stack,stack,0);
+            this(entity,uuid,position,velocity,yaw,onGround,stack,stack,0,false);
         }
     }
     record Pickup(long serial,UUID uuid,int entity,int collector,int amount) {}
@@ -520,7 +520,7 @@ public final class LiveItemEntities {
         var stack=decodeResidentStack(actual);
         // a count shrunk by a partial pickup does not replace the tracker's pairing data
         var tracked=i.trackedStack==actual ? stack : decodeResidentStack(i.trackedStack);
-        return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision);
+        return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision,i.noGravity);
     }
     private static Stack decodeResidentStack(CompoundTag tag) {
         var decoded=StockItemData.fromSavedPlay(tag);

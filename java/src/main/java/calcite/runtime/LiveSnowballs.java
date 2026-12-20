@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.EntityNumbers;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
@@ -14,17 +15,19 @@ import java.util.function.Supplier;
 
 /** Saved snowballs, advanced by the same dimension turn as loose items. */
 final class LiveSnowballs {
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch) {}
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity) {}
     record Burst(long serial,int entity,Vec3 position,boolean impact,float pitch) {}
     private static final class Ball {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
+        final boolean noGravity;
         Vec3 pos,velocity;float yaw,pitch;int age;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,int age){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;this.age=age;
+            noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
-        View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch);}
+        View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity);}
         CompoundTag save()throws IOException{
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("id",new StringTag("minecraft:snowball"));f.put("UUID",LiveItemEntities.uuidTag(uuid));
@@ -32,6 +35,7 @@ final class LiveSnowballs {
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             f.put("Item",StockItemData.toSavedPlay(stack));f.put("life",new IntTag(age));
+            if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             return new CompoundTag(f);
         }
     }
@@ -123,7 +127,7 @@ final class LiveSnowballs {
             if(!world.available(to)){impact(ball,from);continue;}
             if(!from.equals(to))activate.at(to);
             ball.pos=end;double drag=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER?.8:.99;
-            ball.velocity=new Vec3(v.x()*drag,v.y()*drag-.03,v.z()*drag);
+            ball.velocity=new Vec3(v.x()*drag,v.y()*drag-(ball.noGravity?0:.03),v.z()*drag);
             double horizontal=Math.hypot(v.x(),v.z());
             ball.yaw=turn(ball.yaw,(float)Math.toDegrees(Math.atan2(v.x(),v.z())));
             ball.pitch=turn(ball.pitch,(float)Math.toDegrees(Math.atan2(v.y(),horizontal)));

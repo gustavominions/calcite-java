@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.EntityNumbers;
 import calcite.game.ExperienceOrb;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
@@ -17,7 +18,7 @@ import java.util.function.Supplier;
 
 /** Experience residents sharing the loose-item entity sidecar owner. */
 final class LiveExperienceOrbs {
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,boolean ground,int value) {}
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,boolean ground,int value,boolean noGravity) {}
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
     private record Resident(ExperienceOrb orb,CompoundTag original) {
         ChunkPos column(){var p=orb.position();return ChunkPos.containing(p.x(),p.z());}
@@ -54,10 +55,10 @@ final class LiveExperienceOrbs {
         int id=ids.getAsInt();if(id<0||orbs.containsKey(uuid))throw new IOException("duplicate or invalid orb identity");
         float yaw=f.get("Rotation") instanceof ListTag r&&!r.elements().isEmpty()
                 &&r.elements().getFirst() instanceof FloatTag n?n.value():0;
-        boolean floating=f.get("NoGravity") instanceof ByteTag b&&b.value()!=0;
+        boolean floating=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         var orb=ExperienceOrb.restoreAirborne(id,uuid,yaw,p,v,new ExperienceOrb.Saved(
-                (short)number(f.get("Health"),5),(short)number(f.get("Age"),0),
-                (short)number(f.get("Value"),0),number(f.get("Count"),1)),floating);
+                EntityNumbers.shortOr(f.get("Health"),5),EntityNumbers.shortOr(f.get("Age"),0),
+                EntityNumbers.shortOr(f.get("Value"),0),EntityNumbers.intOr(f.get("Count"),1)),floating);
         orb.restoreGround(f.get("OnGround") instanceof ByteTag b&&b.value()!=0);
         orbs.put(uuid,new Resident(orb,tag));return true;
     }
@@ -132,12 +133,8 @@ final class LiveExperienceOrbs {
     }
     List<Pickup> collections(){return List.copyOf(collections);}
     List<View> views(){return orbs.values().stream().filter(r->!r.orb.removed()).map(r->view(r.orb)).toList();}
-    private static View view(ExperienceOrb o){return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),o.onGround(),o.value());}
+    private static View view(ExperienceOrb o){return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),o.onGround(),o.value(),o.noGravity());}
     List<CompoundTag> save(ChunkPos column){return orbs.values().stream().filter(r->r.column().equals(column))
             .map(Resident::save).toList();}
     void unload(ChunkPos pos){orbs.values().removeIf(r->r.column().equals(pos));}
-    private static int number(Tag t,int fallback){
-        return switch(t){case ByteTag n -> n.value();case ShortTag n -> n.value();
-            case IntTag n -> n.value();default -> fallback;};
-    }
 }

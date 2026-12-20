@@ -65,7 +65,7 @@ public final class LiveItemTracker {
                 byte yaw=angle(item.yaw());
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(item.entity(),item.uuid(),type,
                         vec(p),vec(item.velocity()),(byte)0,yaw,yaw,0)));
-                out.add(PlayItemEntityPackets.metadata(item.entity(),item.trackedStack()));
+                out.add(PlayItemEntityPackets.metadata(item.entity(),item.trackedStack(),item.noGravity()));
             }else{
                 if(!old.position().equals(p)||old.onGround()!=item.onGround()||old.yaw()!=item.yaw())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(item.entity(),

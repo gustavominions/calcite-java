@@ -24,7 +24,7 @@ final class LiveResidentMobs {
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,
-                float health,byte flags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
+                float health,boolean noGravity,byte flags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance) {}
     record Appearance(String family,String variant,String sound) {
@@ -72,7 +72,7 @@ final class LiveResidentMobs {
         final SheepGrazing grazing;
         final Appearance appearance;
         final String chickenEgg;
-        final boolean jockey,silent;
+        final boolean jockey,silent,noGravity;
         final byte flags;
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,wander,noAction,mateTicks,eggTime;
@@ -95,6 +95,7 @@ final class LiveResidentMobs {
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
+            noGravity=EntityNumbers.byteOr(fields.get("NoGravity"),0)!=0;
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
@@ -114,7 +115,7 @@ final class LiveResidentMobs {
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,flags,color,sheared,
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,appearance);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
@@ -123,6 +124,7 @@ final class LiveResidentMobs {
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(noAi())f.put("NoAI",new ByteTag((byte)1));else f.remove("NoAI");
+            if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             if(name.equals("minecraft:sheep")){
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
@@ -322,7 +324,7 @@ final class LiveResidentMobs {
                 if(speed>0)m.yaw=(float)Math.toDegrees(Math.atan2(-m.dx,m.dz));
             }
             var v=m.velocity;
-            double vy=m.type.flying()?Math.max(-.12,Math.min(.08,v.y()*.8+.015*Math.sin(m.age*.1))):v.y()-.08;
+            double vy=m.type.flying()?Math.max(-.12,Math.min(.08,v.y()*.8+.015*Math.sin(m.age*.1))):v.y()-(m.noGravity?0:.08);
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());

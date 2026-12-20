@@ -35,14 +35,14 @@ final class LiveOrbTracker {
             if(old==null){
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(orb.entity(),orb.uuid(),type,vec(p),
                         vec(orb.velocity()),(byte)0,angle(orb.yaw()),(byte)0,0)));
-                out.add(value(orb));
+                out.add(value(orb,true));
             }else{
                 if(!old.position().equals(p)||old.ground()!=orb.ground())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(orb.entity(),
                             new PlayEntityPackets.LinearPosition(vec(p)),new PlayEntityPackets.Angles(orb.yaw(),0,0),orb.ground())));
                 if(!old.velocity().equals(orb.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(orb.entity(),false,vec(orb.velocity()))));
-                if(old.value()!=orb.value())out.add(value(orb));
+                if(old.value()!=orb.value())out.add(value(orb,false));
             }
         }
         var removed=new ArrayList<Integer>();
@@ -53,9 +53,11 @@ final class LiveOrbTracker {
     static byte[] take(int orb,int player){
         return PlayItemEntityPackets.writeTake(new PlayItemEntityPackets.Take(orb,player,1));
     }
-    private static byte[] value(LiveExperienceOrbs.View o)throws IOException{
+    private static byte[] value(LiveExperienceOrbs.View o,boolean pairing)throws IOException{
+        var field=new PlayEntityMetadata.Field(8,new PlayEntityMetadata.IntegerField(1,o.value()));
+        if(!pairing||!o.noGravity())return PlayEntityMetadata.write(new PlayEntityMetadata.Update(o.entity(),List.of(field)));
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(o.entity(),List.of(
-                new PlayEntityMetadata.Field(8,new PlayEntityMetadata.IntegerField(1,o.value())))));
+                new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,new PlayEntityMetadata.Flag(true)),field)));
     }
     private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}
     private static byte angle(float n){return (byte)Math.floor(n*256/360);}

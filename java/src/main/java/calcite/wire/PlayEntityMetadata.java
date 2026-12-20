@@ -15,6 +15,7 @@ import static calcite.wire.PlayPacketSupport.*;
 public final class PlayEntityMetadata {
     private static final int ID=id(CLIENTBOUND,"set_entity_data");
     private static final int END=255;
+    public static final int NO_GRAVITY_SLOT=5;
     public static final int EFFECT_PARTICLES_SLOT=10, EFFECT_AMBIENCE_SLOT=11;
     private static final int PARTICLES_SERIALIZER=17;
     private static final int ENTITY_EFFECT=PlayParticlePackets.Type.ENTITY_EFFECT.ordinal();

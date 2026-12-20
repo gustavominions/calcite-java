@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayEntityMetadata;
+import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.world.ChunkPos;
 import calcite.world.ItemEntityAnvil;
@@ -71,6 +72,7 @@ public final class ResidentDeathLifecycleTest {
             }
             equal(newcomer.refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true),List.of());
             checkNoAi(Files.createDirectory(directory.resolve("no-ai")),registry);
+            checkNoGravity(Files.createDirectory(directory.resolve("no-gravity")),registry);
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -117,6 +119,55 @@ public final class ResidentDeathLifecycleTest {
         equal(reopened.mobViews().getFirst().position(),POSITION);
     }
 
+    private static void checkNoGravity(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var item=new UUID(5,1);var orb=new UUID(5,2);var cow=new UUID(5,3);
+        var snowball=new UUID(5,4);var ordinary=new UUID(5,5);
+        store.initializeIfAbsent(COLUMN,List.of(
+                floating(item,"minecraft:item",POSITION,"minecraft:apple",1),
+                floating(orb,"minecraft:experience_orb",new Vec3(.5,68,.5),null,1),
+                floating(cow,"minecraft:cow",new Vec3(4.5,72,4.5),null,1),
+                floating(snowball,"minecraft:snowball",new Vec3(.5,76,.5),"minecraft:snowball",1),
+                floating(ordinary,"minecraft:snowball",new Vec3(8.5,76,.5),"minecraft:snowball",256)),1,()->{});
+        var ids=new AtomicInteger();
+        var owner=new LiveItemEntities(new Air(),store,ids::incrementAndGet,()->new UUID(6,ids.get()));
+        owner.activate(COLUMN);
+        var items=new LiveItemTracker(1,64).refresh(owner.views(),POSITION,c->true);
+        var orbs=new LiveOrbTracker(1).refresh(owner.orbViews(),owner.orbCollections(),POSITION,c->true);
+        var mobs=new LiveResidentMobTracker(registry).refresh(owner.mobViews(),owner.mobDeaths(),POSITION,c->true);
+        var balls=new LiveSnowballTracker(1).refresh(owner.snowballViews(),owner.snowballBursts(),POSITION,c->true);
+        for(var packets:List.of(items,orbs,mobs,balls))equal(floatingFlag(packets.get(1)),true);
+        equal(floatingFlag(balls.get(3)),false);
+        owner.tick(List.of(COLUMN),1,2);
+        owner.flush(2,()->{});
+        for(var id:List.of(item,orb,cow,snowball))equal(field(store,id,"NoGravity"),new ByteTag((byte)1));
+        for(int entity:List.of(owner.views().getFirst().entity(),owner.orbViews().getFirst().entity(),
+                owner.mobViews().getFirst().entity(),owner.snowballViews().getFirst().entity()))
+            equal(owner.entityState(entity).orElseThrow().velocity().y(),0D);
+        equal(field(store,orb,"Health"),new ShortTag((short)5));
+        equal(field(store,orb,"Count"),new IntTag(1));
+        equal(field(store,ordinary,"NoGravity"),null);
+        equal(owner.snowballViews().getLast().velocity().y(),-.03D);
+    }
+
+    private static boolean floatingFlag(byte[] packet)throws Exception {
+        return PlayEntityMetadata.read(packet).fields().contains(
+                new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,new PlayEntityMetadata.Flag(true)));
+    }
+
+    private static CompoundTag floating(UUID uuid,String kind,Vec3 at,String item,int flag)throws Exception {
+        var map=new LinkedHashMap<String,Tag>();
+        map.put("UUID",LiveItemEntities.uuidTag(uuid));
+        map.put("id",new StringTag(kind));
+        map.put("Pos",new ListTag(6,List.of(new DoubleTag(at.x()),new DoubleTag(at.y()),new DoubleTag(at.z()))));
+        map.put("NoGravity",new IntTag(flag));
+        if(kind.equals("minecraft:experience_orb"))map.put("Value",new ShortTag((short)3));
+        if(item!=null)map.put("Item",StockItemData.toSavedPlay(new Stack(StockItemData.id(item),1,List.of())));
+        map.put("Motion",new ListTag(6,List.of(new DoubleTag(kind.equals("minecraft:snowball")?.2:0),
+                new DoubleTag(0),new DoubleTag(0))));
+        return new CompoundTag(map);
+    }
+
     private static Tag field(ItemEntityAnvil store,UUID id,String name)throws Exception {
         return store.read(COLUMN).entities().stream()
                 .filter(row->id.equals(LiveItemEntities.uuid(row.children().get("UUID"))))
@@ -143,6 +194,15 @@ public final class ResidentDeathLifecycleTest {
     private static final class Floor implements LiveItemEntities.World,ExperienceOrb.World {
         public boolean available(ChunkPos pos){return pos.equals(COLUMN);}
         public LiveItemEntities.Move move(Vec3 at,Vec3 motion){throw new AssertionError("resident must not travel in this tick");}
+        public LiveItemEntities.Fluid fluid(Vec3 at){return LiveItemEntities.Fluid.NONE;}
+        public double groundFriction(Vec3 at){return .6;}
+        public int minY(){return -64;}
+        public List<BodyKinematics.Contact> blocks(Aabb area){return List.of();}
+    }
+
+    private static final class Air implements LiveItemEntities.World,ExperienceOrb.World {
+        public boolean available(ChunkPos pos){return pos.equals(COLUMN);}
+        public LiveItemEntities.Move move(Vec3 at,Vec3 motion){return new LiveItemEntities.Move(new Vec3(at.x()+motion.x(),at.y()+motion.y(),at.z()+motion.z()),motion,false);}
         public LiveItemEntities.Fluid fluid(Vec3 at){return LiveItemEntities.Fluid.NONE;}
         public double groundFriction(Vec3 at){return .6;}
         public int minY(){return -64;}

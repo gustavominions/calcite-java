@@ -105,6 +105,7 @@ public final class ExperienceOrb {
     public Player following() { return following; }
     public BlockPos support() { return support; }
 
+    public boolean noGravity() { return noGravity; }
     public void setNoGravity(boolean value) { noGravity = value; }
     private double gravity() { return noGravity ? 0 : GRAVITY; }
 
