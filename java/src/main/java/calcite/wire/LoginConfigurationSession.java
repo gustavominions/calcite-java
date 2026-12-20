@@ -647,6 +647,7 @@ public final class LoginConfigurationSession {
                              Optional<VelocityForwarding.Address> address) throws IOException {
         for (byte[] packet : configuration.opening) channel.send(packet);
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
+        var debugInfo = new ClientDebugInfo();
         String brand = null;
         boolean replied = false, accepted = false, sentFinish = false;
         boolean awaitingConduct = false, awaitingPack = false;
@@ -659,6 +660,12 @@ public final class LoginConfigurationSession {
                     var message = ConfigurationPackets.readCustomPayload(SERVERBOUND, packet);
                     if (message.channel().equals("minecraft:brand")) {
                         brand = new PacketReader(message.bytes()).string(32767);
+                    } else if (message.channel().equals("minecraft:mod_list")) {
+                        try { debugInfo.append(message.bytes()); }
+                        catch (ProtocolException invalid) {
+                            disconnect(channel,"disconnect.packetError");
+                            throw invalid;
+                        }
                     }
                 }
                 case "pong" -> ConfigurationPackets.readPong(packet);
