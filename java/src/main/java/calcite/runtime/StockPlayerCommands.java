@@ -25,7 +25,7 @@ public final class StockPlayerCommands {
     /** CAL-360 controls with the cohort's existing operator policy. */
     public static Optional<List<byte[]>> tickControl(String command,int permission,boolean feedback,TickRate rate,
             java.util.function.IntConsumer publishStep,java.util.function.Consumer<TickRate.Snapshot> publishState,
-            SprintReporter reportSprint)throws IOException {
+            SprintReporter reportSprint,java.util.function.IntConsumer bringAutosaveForward)throws IOException {
         if(permission<3||permission>4)return Optional.empty();
         if(command.equals("tick query"))return Optional.of(feedback?tickQuery(rate.work()):List.of());
         if(command.startsWith("tick rate ")){
@@ -33,13 +33,13 @@ public final class StockPlayerCommands {
             if(parsed.isEmpty())return Optional.empty();
             float value=parsed.orElseThrow();
             rate.setRate(value);
+            bringAutosaveForward.accept(rate.autosaveInterval(false));
             publishState.accept(rate.snapshot());
             return tickReply(feedback,false,"commands.tick.rate.success",decimal(value));
         }
         if(command.equals("tick sprint stop")){
             if(!rate.sprintHasWork())return tickReply(true,true,"commands.tick.sprint.stop.fail");
-            reportSprint.finished(rate.finishSprint());
-            publishState.accept(rate.snapshot());
+            finishSprint(rate,reportSprint,publishState,bringAutosaveForward);
             return tickReply(feedback,false,"commands.tick.sprint.stop.success");
         }
         if(command.startsWith("tick sprint ")){
@@ -56,8 +56,7 @@ public final class StockPlayerCommands {
             boolean freeze=command.equals("tick freeze");
             if(freeze){
                 if(rate.sprintHasWork()){
-                    reportSprint.finished(rate.finishSprint());
-                    publishState.accept(rate.snapshot());
+                    finishSprint(rate,reportSprint,publishState,bringAutosaveForward);
                 }
                 if(rate.stopStepping())publishStep.accept(0);
             }
@@ -81,6 +80,14 @@ public final class StockPlayerCommands {
         publishStep.accept(ticks);
         return tickReply(feedback,false,"commands.tick.step.success",new TranslatableText.Number(new IntTag(ticks)));
     }
+    private static void finishSprint(TickRate rate,SprintReporter reportSprint,
+            java.util.function.Consumer<TickRate.Snapshot> publishState,
+            java.util.function.IntConsumer bringAutosaveForward)throws IOException {
+        reportSprint.finished(rate.finishSprint());
+        publishState.accept(rate.snapshot());
+        bringAutosaveForward.accept(rate.autosaveInterval(false));
+    }
+
     static byte[] sprintAdminReport(TickRate.Report report)throws IOException {
         var text=new TranslatableText("commands.tick.sprint.report",Optional.empty(),List.of(
                 new TranslatableText.Number(new IntTag(report.ticksPerSecond())),

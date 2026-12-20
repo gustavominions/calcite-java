@@ -23,7 +23,7 @@ public final class LiveTickStepTest {
             return StockPlayerCommands.tickControl(command,level,feedback,rate,steps->
                     packets.add(PlayLevelInfoPackets.writeTickingStep(steps)),state->states.add(
                             PlayLevelInfoPackets.writeTickingState(new PlayLevelInfoPackets.TickingState(state.rate(),state.frozen()))),
-                    ignored->{throw new AssertionError("reported sprint");}).orElse(null);
+                    ignored->{throw new AssertionError("reported sprint");},ignored->{}).orElse(null);
         }
         void packet(int ticks)throws Exception {
             eq(packets.size(),1);

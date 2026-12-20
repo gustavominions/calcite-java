@@ -1,25 +1,16 @@
 package calcite;
 
-/** Paced-tick deadline for the stock world's metadata checkpoint, independent of game-time freeze. */
+/** Server-tick deadline for the stock world's metadata checkpoint, independent of freeze. */
 final class StockMetadataCheckpoint {
-    private static final int SECONDS=300;
-    private float rate=20;
-    private int remaining=SECONDS*20;
+    private int remaining=6000;
 
-    void rateChanged(float currentRate){
-        if(currentRate==rate)return;
-        rate=currentRate;
-        remaining=Math.min(remaining,interval(rate));
+    void bringForward(int interval){
+        remaining=Math.min(remaining,interval);
     }
 
-    boolean due(float currentRate,boolean sprinting){
-        rateChanged(currentRate);
-        if(remaining>0)remaining--;
-        // Sprint cadence needs a measured tick average; defer the metadata write until pacing returns.
-        if(remaining!=0 || sprinting)return false;
-        remaining=interval(rate);
+    boolean due(int nextInterval){
+        if(--remaining>0)return false;
+        remaining=nextInterval;
         return true;
     }
-
-    private static int interval(float rate){return Math.max(100,(int)(rate*SECONDS));}
 }

@@ -18,9 +18,10 @@ public final class LiveTickSprintTest {
     private static final class Owner {
         final TickRate rate=new TickRate();
         final List<Object> updates=new ArrayList<>();
+        final List<Integer> intervals=new ArrayList<>();
         List<byte[]> run(String command,int level,boolean feedback)throws Exception {
             return StockPlayerCommands.tickControl(command,level,feedback,rate,updates::add,updates::add,
-                    updates::add).orElse(null);
+                    updates::add,intervals::add).orElse(null);
         }
     }
     private static CompoundTag text(byte[] packet)throws Exception {
@@ -59,6 +60,7 @@ public final class LiveTickSprintTest {
         r.setFrozen(true);r.tick();
         key(owner.run("tick sprint 0.2s",3,true).getFirst(),"commands.tick.status.sprinting");
         eq(owner.updates,List.of(new TickRate.Snapshot(20,false,0)));
+        eq(owner.intervals,List.of());
         eq(r.sprintTick(0),TickRate.Sprinting.WAITS);
         r.tick();
         eq(r.sprintTick(10*MS),TickRate.Sprinting.NOW);
@@ -66,6 +68,7 @@ public final class LiveTickSprintTest {
         key(owner.run("tick sprint stop",3,true).getFirst(),"commands.tick.sprint.stop.success");
         eq(owner.updates,List.of(new TickRate.Snapshot(20,false,0),new TickRate.Report(250,"4.00"),
                 new TickRate.Snapshot(20,true,0)));
+        eq(owner.intervals,List.of(6000));
         r.tick();
         eq(r.runs(),false);
 
@@ -83,6 +86,11 @@ public final class LiveTickSprintTest {
         r.endTickWork(2*MS);
 
         owner.updates.clear();
+        owner.intervals.clear();
+        r.recordWork(500*MS);
+        eq(owner.run("tick rate 20",4,false),List.of());
+        eq(owner.intervals,List.of(600));
+        owner.updates.clear();
         r.finishSprint();r.setFrozen(true);
         eq(owner.run("tick sprint 4t",4,false),List.of());
         r.tick();
@@ -90,6 +98,23 @@ public final class LiveTickSprintTest {
         eq(owner.run("tick freeze",4,false),List.of());
         eq(owner.updates,List.of(new TickRate.Snapshot(20,false,0),new TickRate.Report(200,"5.00"),
                 new TickRate.Snapshot(20,true,0),new TickRate.Snapshot(20,true,0)));
+        eq(owner.intervals,List.of(600,6000));
+    }
+    private static void autosaveIntervals(){
+        var r=new TickRate();
+        eq(r.autosaveInterval(false),6000);
+        r.setRate(1.25f);
+        eq(r.autosaveInterval(true),375);
+        r.sprint(20);
+        eq(r.autosaveInterval(false),Integer.MAX_VALUE);
+        r.recordWork(4*MS);
+        eq(r.autosaveInterval(false),74_999);
+        eq(r.autosaveInterval(true),149_999);
+        for(int i=0;i<100;i++)r.recordWork(10_000*MS);
+        eq(r.autosaveInterval(false),100);
+        eq(r.autosaveInterval(true),100);
+        r.finishSprint();
+        eq(r.autosaveInterval(false),375);
     }
     private static void actualLoop()throws Exception {
         var rate=new TickRate();
@@ -128,7 +153,7 @@ public final class LiveTickSprintTest {
         eq(((CommandTreePacket.Argument)tree.nodes().get(sprint.children().getLast()).kind()).name(),"time");
     }
     public static void main(String[] args)throws Exception {
-        tree();commands();actualLoop();
+        tree();commands();autosaveIntervals();actualLoop();
         System.out.println("live tick sprint: permissions, pacing, elapsed report, state and styled operator packet");
     }
 }

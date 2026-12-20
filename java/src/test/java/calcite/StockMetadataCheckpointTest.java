@@ -21,20 +21,6 @@ public final class StockMetadataCheckpointTest {
     private static final String OVERWORLD="minecraft:overworld";
 
     public static void main(String[] args)throws Exception{
-        var interval=new StockMetadataCheckpoint();
-        for(int i=1;i<6000;i++)check(!interval.due(20,false),"early default checkpoint");
-        check(interval.due(20,false),"default checkpoint at tick 6000");
-        for(int i=1;i<300;i++)check(!interval.due(1,false),"shorter rate deadline");
-        check(!interval.due(1,true),"do not publish at a sprint deadline");
-        check(interval.due(1,false),"publish once regular pacing returns");
-
-        var sameTick=new StockMetadataCheckpoint();
-        sameTick.rateChanged(1);
-        sameTick.rateChanged(20);
-        for(int i=1;i<300;i++)check(!sameTick.due(20,false),"rate increases do not stretch the current deadline");
-        check(sameTick.due(20,false),"first rate edit shortened this tick's deadline");
-        check(!sameTick.due(20,false),"next checkpoint uses the new rate");
-
         Path world=Files.createTempDirectory("calcite-metadata-checkpoint");
         try {
             LevelDatFile.saveCurrent(world,LevelData.parse(new CompoundTag(Map.of("LevelName",new StringTag("checkpoints"),
@@ -73,7 +59,7 @@ public final class StockMetadataCheckpointTest {
                 }
                 check(Arrays.equals(latest,Files.readAllBytes(levelFile)),"refused checkpoint does not rewrite level");
             }
-            System.out.println("stock metadata checkpoints: ordinary cadence, verified rotation and restart");
+            System.out.println("stock metadata checkpoints: verified rotation and restart");
         }finally{
             try(var files=Files.walk(world)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);

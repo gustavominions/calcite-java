@@ -29,8 +29,18 @@ public final class TickRate {
     synchronized Work work() {
         long[] sorted=work.clone();
         java.util.Arrays.sort(sorted);
-        return new Work(rate,frozen,sprinting(),nanos,Long.divideUnsigned(workSum,Math.max(1,sampleCount)),
+        return new Work(rate,frozen,sprinting(),nanos,averageWorkNanos(false),
                 sorted[50],sorted[95],sorted[99]);
+    }
+
+    /** The finishing tick counts toward the average before its elapsed work is known. */
+    private long averageWorkNanos(boolean finishingTick) {
+        return Long.divideUnsigned(workSum,Math.clamp(sampleCount+(finishingTick?1:0),1,work.length));
+    }
+
+    public synchronized int autosaveInterval(boolean finishingTick) {
+        float perSecond=sprinting()?1_000_000_000f/(float)(averageWorkNanos(finishingTick)+1):rate;
+        return Math.max(100,(int)(perSecond*300f));
     }
 
     public synchronized void setRate(float value) {

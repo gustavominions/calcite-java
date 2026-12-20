@@ -162,10 +162,10 @@ public final class PreparedCohortService {
         default Optional<StockMiningTools> miningTools() { return Optional.empty(); }
         /** Advance simulation after the ticket graph settles and before the peer turns. */
         void tick() throws IOException;
-        default void tickRateChanged(float rate) {}
+        default void bringAutosaveForward(int interval) {}
         default boolean sprintReportToOperators(){return false;}
         /** Work due only after a successful, nonterminal server tick. */
-        default void completedTick(float rate,boolean sprinting)throws IOException {}
+        default void completedTick(int nextAutosaveInterval)throws IOException {}
         @Override void close() throws IOException;
     }
 
@@ -451,7 +451,7 @@ public final class PreparedCohortService {
                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
                             slot.owner.sendPeer(packet);
                         freezeSent.set(policy.rate().freezeRevision());
-                        if(worldOwner!=null)worldOwner.tickRateChanged(state.rate());
+                        if(worldOwner!=null)worldOwner.bringAutosaveForward(policy.rate().autosaveInterval(false));
                     }
                     afterTick.beforeTick(number);
                     // Retire exits that arrived between ticks before levels use their previous positions.
@@ -556,7 +556,7 @@ public final class PreparedCohortService {
                     tracking.tickPlayerList(live);
                     if(!afterTick.continuePlaying(number,List.copyOf(players)))current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
-                    else if(worldFactory!=null)ticketed.getNow(null).completedTick(policy.rate().rate(),policy.rate().sprinting());
+                    else if(worldFactory!=null)ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true));
                     return true;
                 }catch(IOException|RuntimeException failure){
                     tickFailure.set(failure instanceof IOException io?io:new IOException("cohort owner failed",failure));

@@ -250,10 +250,7 @@ final class OnlineServer {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
                         int permission=operatorLevel(player.id());
                         var tick=StockPlayerCommands.tickControl(command,permission,commandFeedback.get(),rate,
-                                access::tickingStep,state->{
-                                    world.tickRateChanged(state.rate());
-                                    access.tickingState(state);
-                                },access::sprintFinished);
+                                access::tickingStep,access::tickingState,access::sprintFinished,world::bringAutosaveForward);
                         if(tick.isPresent())return tick;
                         var give=StockGiveCommand.execute(command,permission,commandFeedback.get(),player,players,access);
                         if(give.isPresent())return give;
