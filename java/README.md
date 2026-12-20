@@ -8,6 +8,9 @@ and targeting Minecraft Java Edition 26.4.1 (protocol 779).
 
 ## Build and run
 
+For a portable release ZIP, launcher configuration and diagnostics, see
+[building and operating a distribution](docs/JAVA-DISTRIBUTION.md).
+
 From this directory:
 
 ```sh
