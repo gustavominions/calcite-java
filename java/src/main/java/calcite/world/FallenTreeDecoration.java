@@ -89,7 +89,7 @@ final class FallenTreeDecoration {
             String kind=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
             if(kind.equals("minecraft:beehive"))
                 TreeDecoration.beehive(world,random,TreeDecorators.chance(m,"probability"),logs,leaves,decorations);
-            else TreeDecorators.place(m,providers,facts,world,random,logs,leaves,List.of(),decorations);
+            else TreeDecorators.place(m,providers,facts,world,random,logs,leaves,List.of(),decorations,null);
         }
     }
 }

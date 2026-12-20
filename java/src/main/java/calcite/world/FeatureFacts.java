@@ -134,8 +134,12 @@ final class FeatureFacts {
         return ClimateRouter.list(SurfaceAssets.map(tags.get("biome_features")).get(ClimateRouter.qualified(biome)));
     }
 
+    Object findDefinition(String type,String name) {
+        return SurfaceAssets.map(tags.get(type)).get(ClimateRouter.qualified(name));
+    }
+
     Object definition(String type,String name) {
-        var result=SurfaceAssets.map(tags.get(type)).get(ClimateRouter.qualified(name));
+        var result=findDefinition(type,name);
         if(result==null) throw new IllegalArgumentException("no "+type+" named "+name);
         return result;
     }

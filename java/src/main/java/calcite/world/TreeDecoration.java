@@ -7,13 +7,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** Detached tree placement from stock trunk, foliage and root definitions. */
 final class TreeDecoration {
     private static final int FLAGS=19;
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private final FeatureProviders.Provider trunk,soil,leaf;
-    private final FeaturePredicates predicates;
+    private final PlacedBlockFeature.Builder mossPatch;
     private final Set<String> replaces,logs;
     private final Set<String> trunkThrough;
     private final int base,randA,randB,height,limit,upperLimit,lower,upper,middle,clipped;
@@ -26,8 +27,8 @@ final class TreeDecoration {
     private final FeatureProviders providers;
     private final FeatureFacts facts;
 
-    TreeDecoration(Map<?,?> raw,FeatureProviders providers,FeaturePredicates predicates,FeatureFacts facts) {
-        this.predicates=predicates;this.providers=providers;this.facts=facts;
+    TreeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts,Supplier<PlacedBlockFeature.Builder> readMossPatch) {
+        this.providers=providers;this.facts=facts;
         var tr=SurfaceAssets.map(raw.get("trunk_placer"));
         var fo=SurfaceAssets.map(raw.get("foliage_placer"));
         var size=SurfaceAssets.map(raw.get("minimum_size"));
@@ -77,6 +78,7 @@ final class TreeDecoration {
             parsed.add(dec);
         }
         decorators=List.copyOf(parsed);
+        mossPatch=decorators.stream().anyMatch(d->kind(d).equals("minecraft:pale_moss"))?readMossPatch.get():null;
     }
 
     boolean place(FeatureRegion world,WorldgenRandom random,Pos p) {
@@ -117,7 +119,7 @@ final class TreeDecoration {
             for(var decorator:decorators) {
                 if(kind(decorator).equals("minecraft:beehive"))
                     beehive(world,random,TreeDecorators.chance(decorator,"probability"),logs,foliage,decorations);
-                else TreeDecorators.place(decorator,providers,facts,world,random,logs,foliage,roots,decorations);
+                else TreeDecorators.place(decorator,providers,facts,world,random,logs,foliage,roots,decorations,mossPatch);
             }
         }
         finish(world,trunks,leaves,rootBlocks,decorations);

@@ -36,6 +36,14 @@ public final class TreeCrownRowsTest {
         check(surfaces,caves,facts,List.of(beside(partner,1,0),tree("straight","spruce",0,0,
                 Map.of("trunk_height",2L),Map.of("trunk_provider",log))),57588,
                 "b7118eb88392e03ecc124567cd7ef3dd5db37a7da82e1e72fed93972e7369c0b");
+        var ground=Map.of("feature",Map.of("type","minecraft:fill_layer","height",0L,"state","minecraft:grass_block"),
+                "placement",List.of());
+        var patch=Map.of("type","minecraft:pale_moss","leaves_probability",.5,"trunk_probability",.75,"ground_probability",1L);
+        var fallen=Map.of("feature",Map.of("type","minecraft:fallen_tree","trunk_provider",Map.of("id","minecraft:oak_log"),
+                "log_length",7L,"stump_decorators",List.of(patch),"log_decorators",List.of(patch)),
+                "placement",List.of(Map.of("type","minecraft:offset","x",0L,"y",1L,"z",0L)));
+        check(surfaces,caves,facts,List.of(ground,fallen,tree("straight","spruce",9,0,Map.of("trunk_height",2L),
+                Map.of("decorators",List.of(patch)))),58236,"93e8c5a998998c7dd35a35e184ad4d1914f713d13ee26820d72b13e614a751a3");
     }
 
     private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,List<? extends Map<?,?>> trees,

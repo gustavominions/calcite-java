@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 final class PlacedBlockFeature {
     @FunctionalInterface private interface Yield { void visit(Pos p); }
     @FunctionalInterface private interface Modifier { void apply(FeatureRegion w,WorldgenRandom r,Pos p,Yield next); }
-    @FunctionalInterface private interface Builder { boolean place(FeatureRegion w,WorldgenRandom r,Pos p); }
+    @FunctionalInterface interface Builder { boolean place(FeatureRegion w,WorldgenRandom r,Pos p); }
     private static final int MAX_BRANCHES=1<<16;
     private static final TerrainNoise INFO=TerrainNoise.simplex(TerrainNoise.RandomKind.LEGACY,2345,true);
     private final List<Modifier> steps;
@@ -115,7 +115,10 @@ final class PlacedBlockFeature {
             case "minecraft:freeze_top_layer" -> (w,r,p)->freezeTop(w,p);
             case "minecraft:underwater_magma" -> OverworldDecoration.Magma.read(m)::place;
             case "minecraft:fallen_tree" -> new FallenTreeDecoration(m,providers,facts)::place;
-            case "minecraft:tree" -> new TreeDecoration(m,providers,predicates,facts)::place;
+            case "minecraft:tree" -> new TreeDecoration(m,providers,facts,()->{
+                Object patch=facts.findDefinition("feature","minecraft:pale_moss_patch");
+                return patch==null?null:nested(Map.of("feature",patch,"placement",List.of()),nesting).builder;
+            })::place;
             case "minecraft:vegetation_patch","minecraft:waterlogged_vegetation_patch" -> {
                 var vegetation=nested(m.get("vegetation_feature"),nesting);
                 yield new VegetationPatch(m,facts,providers,vegetation,

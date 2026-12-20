@@ -59,7 +59,7 @@ final class TreeDecorators {
         return result;
     }
     static void place(Map<?,?> m,FeatureProviders providers,FeatureFacts facts,FeatureRegion w,WorldgenRandom r,
-                      List<Pos> logs,List<Pos> leaves,List<Pos> roots,Set<Pos> decorations) {
+                      List<Pos> logs,List<Pos> leaves,List<Pos> roots,Set<Pos> decorations,PlacedBlockFeature.Builder mossPatch) {
         switch(kind(m)) {
             case "minecraft:leave_vine" -> {
                 float chance=chance(m,"probability");
@@ -131,12 +131,8 @@ final class TreeDecorators {
             case "minecraft:pale_moss" -> {
                 var shuffled=shuffled(logs,r);if(shuffled.isEmpty())return;
                 Pos origin=shuffled.stream().min(Comparator.comparingInt(Pos::y)).orElseThrow();
-                if(r.nextFloat()<chance(m,"ground_probability")) {
-                    var level=w.level();
-                    var placed=new PlacedBlockFeature(Map.of("feature","minecraft:pale_moss_patch","placement",List.of()),
-                            facts,new CarverProviders.Bounds(level.minY(),level.height(),w.seaLevel()));
-                    placed.place(w,r,origin.move(0,1,0));
-                }
+                if(r.nextFloat()<chance(m,"ground_probability")&&mossPatch!=null)
+                    mossPatch.place(w,r,origin.move(0,1,0));
                 float trunk=chance(m,"trunk_probability"),leaf=chance(m,"leaves_probability");
                 for(Pos p:logs)if(r.nextFloat()<trunk&&air(w,p.move(0,-1,0)))hangingMoss(w,r,decorations,p.move(0,-1,0));
                 for(Pos p:leaves)if(r.nextFloat()<leaf&&air(w,p.move(0,-1,0)))hangingMoss(w,r,decorations,p.move(0,-1,0));
