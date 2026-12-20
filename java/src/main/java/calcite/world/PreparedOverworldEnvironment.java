@@ -31,25 +31,31 @@ public final class PreparedOverworldEnvironment {
 
     private final boolean weathered;
     private final EnvironmentAttributes.Sampler skyLight;
-    private Weather weather;
+    private final SavedWeather weather;
     private Levels levels;
 
     public PreparedOverworldEnvironment(Weather weather, boolean weathered, Map<?, ?> attributes, List<Map<?, ?>> timelines) {
+        this(new SavedWeather(weather), weathered, attributes, timelines);
+    }
+
+    /** Share saved weather while keeping an independent fade for this realm. */
+    public PreparedOverworldEnvironment(SavedWeather weather, boolean weathered, Map<?, ?> attributes, List<Map<?, ?>> timelines) {
         this.weather = Objects.requireNonNull(weather);
         this.weathered = weathered;
         this.skyLight = EnvironmentAttributes.compile(SKY, attributes, timelines, weathered, CLOCK::equals);
-        float rain = weathered && weather.raining() ? 1f : 0f;
-        levels = new Levels(rain, 0f, rain > 0f && weather.thundering() ? 1f : 0f, 0f);
+        float rain = weathered && weather.state().raining() ? 1f : 0f;
+        levels = new Levels(rain, 0f, rain > 0f && weather.state().thundering() ? 1f : 0f, 0f);
     }
 
-    public Weather weather() { return weather; }
+    public Weather weather() { return weather.state(); }
     public Levels levels() { return levels; }
 
     /** Use the level's own bounded random source. The rule gates timers, not the visible levels. */
     public List<Event> advanceWeather(boolean runsNormally, boolean advanceWeather, IntUnaryOperator nextInt) {
         if (!runsNormally || !weathered) return List.of();
-        var step=stepWeather(weather,levels,advanceWeather,nextInt);
-        weather=step.weather();levels=step.levels();
+        if (advanceWeather) weather.advanceTimers(nextInt);
+        var step=stepWeather(weather.state(),levels,false,nextInt);
+        levels=step.levels();
         return step.events();
     }
 
