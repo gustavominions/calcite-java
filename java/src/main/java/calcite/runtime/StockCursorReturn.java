@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-/** Bounded ordinary survival cursor return; never drops items or mutates mounted/equipment/crafting slots. */
+/** Bounded survival item return; only a live menu close may merge into a compatible offhand. */
 public final class StockCursorReturn {
     private StockCursorReturn() {}
     private static final ScalarItemStacks REGISTRY = ScalarItemStacks.builtin();
@@ -32,11 +32,17 @@ public final class StockCursorReturn {
         private final Stack cursor;
         private final List<Stack> before;
         private final List<Placed> placements;
-        private Plan(int selected, Stack cursor, List<Stack> before, List<Placed> placements) {
+        private final boolean checkOffhand;
+        private final Stack offhandBefore,offhandAfter;
+        private Plan(int selected, Stack cursor, List<Stack> before, List<Placed> placements,
+                     boolean checkOffhand, Stack offhandBefore, Stack offhandAfter) {
             this.selected = selected;
             this.cursor = cursor;
             this.before = Collections.unmodifiableList(new ArrayList<>(before));
             this.placements = List.copyOf(placements);
+            this.checkOffhand = checkOffhand;
+            this.offhandBefore = offhandBefore;
+            this.offhandAfter = offhandAfter;
         }
         public List<Placed> placements() { return placements; }
 
@@ -46,8 +52,10 @@ public final class StockCursorReturn {
          */
         public boolean apply(PlayerInventory<Stack> inventory, int selected, Stack stillCarried) {
             if (this.selected != selected || !Objects.equals(stillCarried, cursor)
-                    || !clean(inventory, selected) || !before.equals(survey(inventory))) return false;
+                    || !clean(inventory, selected) || !before.equals(survey(inventory))
+                    || checkOffhand && !Objects.equals(offhandBefore, inventory.menuSlot(45))) return false;
             for (Placed placed : placements) inventory.setSlot(placed.slot(), selected, placed.resultingStack());
+            if (checkOffhand && !Objects.equals(offhandBefore, offhandAfter)) inventory.setMenuSlot(45,offhandAfter);
             return true;
         }
     }
@@ -57,9 +65,23 @@ public final class StockCursorReturn {
      * If the cursor does not fit in full, return unsupported without a partial move or a drop.
      */
     public static Optional<Plan> plan(PlayerInventory<Stack> inventory, int selected, Stack cursor) throws ProtocolException {
+        return plan(inventory,selected,cursor,false);
+    }
+
+    /** Used by trusted live menu close, where native may merge into the existing offhand stack. */
+    static Optional<Plan> planMenuClose(PlayerInventory<Stack> inventory,int selected,Stack cursor) throws ProtocolException {
+        return plan(inventory,selected,cursor,true);
+    }
+
+    private static Optional<Plan> plan(PlayerInventory<Stack> inventory,int selected,Stack cursor,boolean allowOffhand)
+            throws ProtocolException {
         if (!clean(inventory, selected)) return Optional.empty();
         var before = survey(inventory);
-        if (cursor == null) return Optional.of(new Plan(selected, null, before, List.of()));
+        var offhandBefore = allowOffhand ? inventory.menuSlot(45) : null;
+        var offhand = offhandBefore;
+        if (cursor == null) return Optional.of(new Plan(selected,null,before,List.of(),allowOffhand,offhandBefore,offhand));
+        if (offhand!=null) StockPlayerSlots.ordinary(offhand);
+        Tag offhandKey=offhand==null?null:savedComponents(offhand);
         StockPlayerSlots.ordinary(cursor);
         Tag components = savedComponents(cursor);
         var after = new ArrayList<>(before);
@@ -72,6 +94,12 @@ public final class StockCursorReturn {
         int pending = cursor.count();
         while (pending != 0) {
             int chosen = mergeable(after.get(selected), key.get(selected), cursor, components) ? selected : -1;
+            if (chosen < 0 && mergeable(offhand,offhandKey,cursor,components)) {
+                int transferred=Math.min(capacity(offhand)-offhand.count(),pending);
+                offhand=new Stack(offhand.item(),offhand.count()+transferred,offhand.patch());
+                pending-=transferred;
+                continue;
+            }
             if (chosen < 0) {
                 for (int n = 0; n < after.size(); n++) {
                     if (mergeable(after.get(n), key.get(n), cursor, components)) { chosen = n; break; }
@@ -91,7 +119,7 @@ public final class StockCursorReturn {
             placed.add(new Placed(chosen, updated));
             pending -= transferred;
         }
-        return Optional.of(new Plan(selected, cursor, before, placed));
+        return Optional.of(new Plan(selected,cursor,before,placed,allowOffhand,offhandBefore,offhand));
     }
 
     private static boolean clean(PlayerInventory<Stack> inventory, int selected) {

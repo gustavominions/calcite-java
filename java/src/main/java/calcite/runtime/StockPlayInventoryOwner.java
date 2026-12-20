@@ -452,19 +452,27 @@ public final class StockPlayInventoryOwner {
         lease.drainedLiveStock(source,close,inventory,cursor,selected,vitals);
     }
     private boolean returnTransient() throws ProtocolException {
-        var copy = PlayerInventory.restore(inventory.snapshot(selected).items(), Map.<PlayerInventory.Equipment,Stack>of());
+        var saved=inventory.snapshot(selected);
+        var copy=PlayerInventory.restore(saved.items(),saved.equipment());
         var transientStacks = new ArrayList<Stack>();
         if (cursor != null) transientStacks.add(cursor);
         for (int n = 1; n <= 4; n++) if (inventory.menuSlot(n) != null) transientStacks.add(inventory.menuSlot(n));
         for (var stack : transientStacks) {
-            var plan = StockCursorReturn.plan(copy, selected, stack);
+            var plan = StockCursorReturn.planMenuClose(copy,selected,stack);
             if (plan.isEmpty() || !plan.orElseThrow().apply(copy, selected, stack)) return false;
         }
-        for (int n = 0; n < PlayerInventory.SLOTS; n++)
-            inventory.setSlot(n, selected, copy.slot(n, selected));
+        commitReturnedInventory(copy);
         for (int n = 0; n <= 4; n++) inventory.setMenuSlot(n, null);
         cursor = null;
         return true;
+    }
+    private void commitReturnedInventory(PlayerInventory<Stack> copy) {
+        for (int n=0;n<PlayerInventory.SLOTS;n++) {
+            Stack updated=copy.slot(n,selected);
+            if (!Objects.equals(inventory.slot(n,selected),updated)) inventory.setSlot(n,selected,updated);
+        }
+        Stack offhand=copy.menuSlot(45);
+        if (!Objects.equals(inventory.menuSlot(45),offhand)) inventory.setMenuSlot(45,offhand);
     }
     private void check() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("stock inventory belongs to its player owner");
@@ -516,15 +524,16 @@ public final class StockPlayInventoryOwner {
 
     /** Plan every return against a detached inventory before releasing any grid stock. */
     private boolean closeTable() throws ProtocolException {
-        var copy = PlayerInventory.restore(inventory.snapshot(selected).items(), Map.<PlayerInventory.Equipment,Stack>of());
+        var saved=inventory.snapshot(selected);
+        var copy=PlayerInventory.restore(saved.items(),saved.equipment());
         var returning = new ArrayList<Stack>();
         if (cursor != null) returning.add(cursor);
         for (int n = 1; n <= 9; n++) if (table.grid[n] != null) returning.add(table.grid[n]);
         for (Stack stack : returning) {
-            var plan = StockCursorReturn.plan(copy, selected, stack);
+            var plan = StockCursorReturn.planMenuClose(copy,selected,stack);
             if (plan.isEmpty() || !plan.orElseThrow().apply(copy, selected, stack)) return false;
         }
-        for (int n = 0; n < PlayerInventory.SLOTS; n++) inventory.setSlot(n, selected, copy.slot(n, selected));
+        commitReturnedInventory(copy);
         cursor = null;
         menu.takeCraftingTableView(table.menu);
         table = null;
