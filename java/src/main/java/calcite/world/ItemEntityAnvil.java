@@ -120,6 +120,7 @@ public final class ItemEntityAnvil {
             edits.put(pos,new Publication(AnvilCompression.DEFLATE.compress(body),null));
         }
         var regions = new LinkedHashMap<Region,AnvilRegionFile>();
+        var byRegion = new LinkedHashMap<Region,List<Map.Entry<ChunkPos,Publication>>>();
         try {
             for (var entry : edits.entrySet()) {
                 var pos=entry.getKey();
@@ -134,6 +135,7 @@ public final class ItemEntityAnvil {
                 }
                 if(edit.inlineClear()!=null)region.checkReplacePreflight(pos);
                 else region.checkEncodedReplacePreflight(pos,edit.payload().length,AnvilCompression.DEFLATE);
+                byRegion.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
             }
             // Recheck after obtaining the writable handles, before the first payload.
             for (var entry : edits.entrySet()) {
@@ -146,13 +148,7 @@ public final class ItemEntityAnvil {
                     throw new IOException("inline entity slot changed before clear at "+pos);
             }
             if (!edits.isEmpty()) beginWrite.run();
-            for (var entry : edits.entrySet()) {
-                var pos=entry.getKey();
-                var edit=entry.getValue();
-                var region=regions.get(new Region(pos.regionX(),pos.regionZ()));
-                if(edit.inlineClear()!=null)region.clearInlinePreflight(pos,edit.inlineClear(),timestamp);
-                else region.writePreflightCompressed(pos,edit.payload(),AnvilCompression.DEFLATE,timestamp);
-            }
+            for (var region : byRegion.entrySet()) publishRegion(regions.get(region.getKey()), region.getValue(), timestamp);
         } finally {
             IOException failure = null;
             for (var region : regions.values()) try { region.close(); }
@@ -160,5 +156,24 @@ public final class ItemEntityAnvil {
             if (failure != null) throw failure;
         }
         return Map.copyOf(result);
+    }
+
+    private static void publishRegion(AnvilRegionFile region, List<Map.Entry<ChunkPos,Publication>> edits, int timestamp)
+            throws IOException {
+        var batch = new ArrayList<AnvilRegionFile.EncodedChunk>();
+        for (var entry : edits) {
+            var edit = entry.getValue();
+            if (edit.inlineClear() == null) {
+                batch.add(new AnvilRegionFile.EncodedChunk(entry.getKey(), edit.payload()));
+                continue;
+            }
+            // A clear goes between region batches, so later chunks may use its released sectors.
+            if (!batch.isEmpty()) {
+                region.writePreflightBatch(batch, AnvilCompression.DEFLATE, timestamp);
+                batch.clear();
+            }
+            region.clearInlinePreflight(entry.getKey(), edit.inlineClear(), timestamp);
+        }
+        if (!batch.isEmpty()) region.writePreflightBatch(batch, AnvilCompression.DEFLATE, timestamp);
     }
 }

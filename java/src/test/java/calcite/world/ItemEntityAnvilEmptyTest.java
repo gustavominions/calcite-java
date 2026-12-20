@@ -5,10 +5,12 @@ import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,12 +56,50 @@ public final class ItemEntityAnvilEmptyTest {
             rejects(()->reopened.write(Map.of(first,previous.get(first),far,trulyEmpty),
                             Map.of(first,List.of(),far,List.of(marker)),124,writes::incrementAndGet),"changed before save");
             check(writes.get()==2 && Files.notExists(entities.resolve("r.2.0.mca")),"stale clear does not publish another slot");
-            System.out.println("entity sidecar checkpoint clears known empty slots and preserves untouched records");
+            batchesAroundClear(world.resolve("batch"));
+            System.out.println("entity sidecar checkpoint: empty-slot preflight and Calx clear-separated region batches");
         }finally{
             try(var files=Files.walk(world)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
         }
+    }
+
+    private static void batchesAroundClear(Path directory)throws Exception {
+        var store = new ItemEntityAnvil(directory);
+        var before = new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
+        var initial = new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+        var changed = new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+        var oldEntity = new CompoundTag(Map.of("id",new StringTag("minecraft:pig"),"kept",new IntTag(17)));
+        var newEntity = new CompoundTag(Map.of("id",new StringTag("minecraft:pig"),"kept",new IntTag(18)));
+        for (int x = 0; x < 6; x++) {
+            var at = new ChunkPos(x,0);
+            before.put(at,store.read(at));
+            initial.put(at,List.of(oldEntity));
+            if (x < 5) changed.put(at,x == 2 ? List.of() : List.of(newEntity));
+        }
+        var commits = new AtomicInteger();
+        var saved = store.write(before,initial,21,commits::incrementAndGet);
+        var file = directory.resolve("r.0.0.mca");
+        var start = ByteBuffer.wrap(Files.readAllBytes(file));
+        for (int x = 0; x < 6; x++) check(start.getInt(x * 4) == ((x + 2) << 8 | 1),"initial slot " + x);
+        var previous = new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
+        changed.keySet().forEach(at -> previous.put(at,saved.get(at)));
+        store.write(previous,changed,22,commits::incrementAndGet);
+        check(commits.get() == 2,"one commit callback per owner submission");
+        var published = ByteBuffer.wrap(Files.readAllBytes(file));
+        // Native storage/regions.calx publishes [0,1], clears [2], then publishes [3,4].
+        int[] expected = {8,9,0,2,3,7};
+        for (int x = 0; x < expected.length; x++) {
+            int location = expected[x] == 0 ? 0 : expected[x] << 8 | 1;
+            check(published.getInt(x * 4) == location,"native sector after the clear barrier: " + x);
+            check(published.getInt(4096 + x * 4) == (x == 5 ? 21 : 22),"clear/write timestamp: " + x);
+        }
+        check(published.capacity() == 10 * AnvilRegionFile.SECTOR_BYTES,"no extra sectors past the two batches");
+        var reopened = new ItemEntityAnvil(directory);
+        for (int x = 0; x < expected.length; x++)
+            check(reopened.read(new ChunkPos(x,0)).entities().equals(x == 2 ? List.of()
+                    : x == 5 ? List.of(oldEntity) : List.of(newEntity)),"reopened entity payload: " + x);
     }
 
     private static byte[] framed(Path directory,ChunkPos pos)throws IOException{
