@@ -688,11 +688,11 @@ public final class ScalarItemStacks {
                 for (int n = 0; n < count; n++) effects.add(new StewEffect(readPotionKind(r), r.varInt()));
                 yield new StewEffects(effects);
             }
-            case FIREWORK_EXPLOSION -> readExplosion(r);
+            case FIREWORK_EXPLOSION -> readExplosion(r, view == View.STOCK_MODELS);
             case FIREWORKS -> {
                 int flight = r.count(255), count = r.count(256);
                 var explosions = new ArrayList<FireworkExplosion>(count);
-                for (int i = 0; i < count; i++) explosions.add(readExplosion(r));
+                for (int i = 0; i < count; i++) explosions.add(readExplosion(r, view == View.STOCK_MODELS));
                 yield new Fireworks(flight, explosions);
             }
             case BEES -> view == View.STOCK_MODELS ? StockItemWorldData.Hive.read(r) : readHive(r);
@@ -700,7 +700,11 @@ public final class ScalarItemStacks {
             case WRITTEN_BOOK -> view == View.STOCK_MODELS ? StockBookCodec.readProjectedWritten(r) : StockBookCodec.readWritten(r);
             case ITEM_NAME -> readItemName(r, view == View.STOCK_MODELS);
             case ITEM_MODEL -> new ItemModel(r.string(MODEL_UNITS));
-            case RARITY -> ItemRarity.fromWire(r.varInt());
+            case RARITY -> {
+                int id = r.varInt();
+                if (view == View.STOCK_MODELS && (id < 0 || id >= ItemRarity.values().length)) id = 0;
+                yield ItemRarity.fromWire(id);
+            }
             case TOOLTIP_STYLE, NOTE_BLOCK_SOUND -> {
                 var id = PresentationId.parse(r.string(MODEL_UNITS));
                 if (id == null) throw new ProtocolException("invalid stock presentation identifier");
@@ -742,7 +746,7 @@ public final class ScalarItemStacks {
             case CUSTOM_NAME -> view == View.STOCK_MODELS ? StockItemLabel.read(r)
                     : composedLabels(view) ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
             case LORE -> {
-                int count = r.count(ITEM_LORE_LINES);
+                int count = view == View.STOCK_MODELS ? StockItemLabel.loreCount(r) : r.count(ITEM_LORE_LINES);
                 if (view == View.STOCK_MODELS && count != 0) {
                     var lines = new ArrayList<StockItemLabel>(count);
                     for (int i = 0; i < count; i++) lines.add(StockItemLabel.read(r));
@@ -802,9 +806,12 @@ public final class ScalarItemStacks {
         }
     }
 
-    private static FireworkExplosion readExplosion(PacketReader r) throws ProtocolException {
+    private static FireworkExplosion readExplosion(PacketReader r, boolean detached) throws ProtocolException {
         int shape = r.varInt();
-        if (shape < 0 || shape >= FireworkShape.values().length) throw new ProtocolException("unknown firework shape");
+        if (shape < 0 || shape >= FireworkShape.values().length) {
+            if (!detached) throw new ProtocolException("unknown firework shape");
+            shape = 0;
+        }
         var colors = readFireworkColors(r);
         var fade = readFireworkColors(r);
         return new FireworkExplosion(FireworkShape.values()[shape], colors, fade, r.bool(), r.bool());

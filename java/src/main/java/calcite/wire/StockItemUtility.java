@@ -89,20 +89,39 @@ public final class StockItemUtility {
     }
 
     public record Tooltip(boolean splitLines, boolean hidden, List<Integer> hiddenComponents) implements ScalarItemStacks.Value {
+        public static final int MAX_HIDDEN = 256;
         public static final Tooltip DEFAULT = new Tooltip(true, false, List.of());
         public Tooltip {
-            if (hiddenComponents.size() > MAX_ENTRIES
+            if (hiddenComponents.size() > MAX_HIDDEN
                     || hiddenComponents.stream().anyMatch(i -> i < 0 || i >= ComponentTypes.NAMES.size()))
                 throw new IllegalArgumentException("stock tooltip component IDs outside bounds");
             hiddenComponents = List.copyOf(new LinkedHashSet<>(hiddenComponents));
         }
         public List<String> names() { return hiddenComponents.stream().map(ComponentTypes.NAMES::get).toList(); }
         static Tooltip read(PacketReader r) throws ProtocolException {
-            boolean split = r.bool(), hidden = r.bool();
-            int count = r.count(MAX_ENTRIES);
-            var ids = new ArrayList<Integer>(count);
-            for (int i = 0; i < count; i++) ids.add(r.count(ComponentTypes.NAMES.size() - 1));
-            return new Tooltip(split, hidden, ids);
+            try {
+                boolean split = r.bool(), hidden = r.bool();
+                int count = r.varInt();
+                if (count < 0) throw StockItemWireDiagnostic.failure(
+                        "java.lang.IllegalArgumentException: The expected number of elements must be nonnegative");
+                if (count > MAX_HIDDEN) throw new ProtocolException("stock tooltip component count outside bounds");
+                var ids = new ArrayList<Integer>(count);
+                for (int i = 0; i < count; i++) {
+                    int id = r.varInt();
+                    if (id < 0 || id >= ComponentTypes.NAMES.size()) throw StockItemWireDiagnostic.failure(
+                            "java.lang.IllegalArgumentException: No value with id " + id);
+                    ids.add(id);
+                }
+                return new Tooltip(split, hidden, ids);
+            } catch (ProtocolException invalid) {
+                if (r.remaining() == 0 && invalid.getMessage().startsWith("Not enough bytes in buffer")) {
+                    int at = r.position();
+                    throw StockItemWireDiagnostic.failure("java.lang.IndexOutOfBoundsException: readerIndex("
+                            + at + ") + length(1) exceeds writerIndex(" + at + "): UnpooledHeapByteBuf(ridx: "
+                            + at + ", widx: " + at + ", cap: " + at + "/" + at + ")");
+                }
+                throw invalid;
+            }
         }
         void write(PacketWriter w) {
             w.bool(splitLines).bool(hidden).varInt(hiddenComponents.size());

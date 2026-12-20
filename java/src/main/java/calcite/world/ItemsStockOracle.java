@@ -8,6 +8,7 @@ import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.StockItemWireDiagnostic;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -82,7 +83,11 @@ public final class ItemsStockOracle {
             removed.sort(null);
             fields.put("hash", Map.of("item", StockItemData.name(hash.item()), "count", hash.count(), "added", added, "removed", removed));
             return Result.yes(fields, List.of());
-        } catch (ProtocolException | NumberFormatException outsideStock) {
+        } catch (ProtocolException outsideStock) {
+            String diagnostic = StockItemWireDiagnostic.message(outsideStock);
+            if (diagnostic != null) return Result.yes(Map.of("error", diagnostic), List.of());
+            return Result.no("stock item codec cannot represent this case");
+        } catch (NumberFormatException outsideStock) {
             return Result.no("stock item codec cannot represent this case");
         }
     }

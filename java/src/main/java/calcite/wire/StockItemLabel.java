@@ -10,6 +10,7 @@ import java.util.Set;
 
 /** Bounded, literal-only item display text. No interactive or world-resolved component is admitted. */
 public record StockItemLabel(Tag saved) implements ScalarItemStacks.Value {
+    public static final int MAX_LORE_LINES = 256;
     private static final int DEPTH = 6, NODES = 64;
     private static final Limits WIRE = new Limits(2 * DEPTH + 2, 384, 24 << 10, 64);
     private static final Set<String> STYLE = Set.of("bold", "italic", "underlined", "strikethrough", "obfuscated");
@@ -25,7 +26,7 @@ public record StockItemLabel(Tag saved) implements ScalarItemStacks.Value {
     public record Lore(List<StockItemLabel> lines) implements ScalarItemStacks.Value {
         public Lore {
             lines = List.copyOf(lines);
-            if (lines.isEmpty() || lines.size() > ScalarItemStacks.ITEM_LORE_LINES)
+            if (lines.isEmpty() || lines.size() > MAX_LORE_LINES)
                 throw new IllegalArgumentException("item lore outside bounds");
         }
         public ListTag saved() { return BlockSavedText.list(lines.stream().map(StockItemLabel::saved).toList()); }
@@ -40,14 +41,34 @@ public record StockItemLabel(Tag saved) implements ScalarItemStacks.Value {
     }
 
     static StockItemLabel read(PacketReader r) throws ProtocolException {
+        final Tag raw;
         try {
-            var parsed = project(readRaw(r));
+            raw = readRaw(r);
+            if (raw instanceof ByteTag || raw instanceof ShortTag || raw instanceof IntTag
+                    || raw instanceof LongTag || raw instanceof FloatTag || raw instanceof DoubleTag) {
+                var invalid = BlockSavedText.read(raw);
+                throw StockItemWireDiagnostic.failure("io.netty.handler.codec.DecoderException: Failed to decode: "
+                        + invalid.error() + " " + calcite.world.CommandSnbtPrefix.print(raw));
+            }
+            var parsed = project(raw);
             if (parsed != null && parsed.error() == null && parsed.tag() != null)
                 return new StockItemLabel(parsed.tag());
+        } catch (ProtocolException invalid) {
+            if (StockItemWireDiagnostic.message(invalid) != null) throw invalid;
         } catch (IOException | IllegalArgumentException unsupported) {
-            throw new ProtocolException("item label outside the passive wire projection");
+            // Refuse shapes that this passive projection cannot represent.
         }
         throw new ProtocolException("item label outside the passive wire projection");
+    }
+
+    static int loreCount(PacketReader r) throws ProtocolException {
+        int value = r.varInt();
+        if (value < 0)
+            throw StockItemWireDiagnostic.failure("java.lang.IllegalArgumentException: Illegal Capacity: " + value);
+        if (value > MAX_LORE_LINES)
+            throw StockItemWireDiagnostic.failure("io.netty.handler.codec.DecoderException: " + value
+                    + " elements exceeded max size of: " + MAX_LORE_LINES);
+        return value;
     }
 
     void write(PacketWriter w) throws ProtocolException {

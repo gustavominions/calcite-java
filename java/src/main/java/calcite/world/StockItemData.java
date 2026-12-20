@@ -177,7 +177,12 @@ public final class StockItemData {
                     if (nbt && value instanceof StringTag) why=StockItemText.notList(value,true);
                     else return Read.unsupported("lore outside the passive literal list subset");
                 } else {
-                    if (entries.size()>ScalarItemStacks.ITEM_LORE_LINES) return Read.unsupported("lore list outside bounds");
+                    if (entries.size()>StockItemLabel.MAX_LORE_LINES) {
+                        failed.put(key, value);
+                        diagnostic = StockItemText.prepend(diagnostic, "List is too long: " + entries.size()
+                                + ", expected range [0-" + StockItemLabel.MAX_LORE_LINES + "]");
+                        continue;
+                    }
                     var lines=new ArrayList<StockItemLabel>(entries.size());
                     for (Object line:entries) {
                         var plain=StockItemText.read(line,nbt);
@@ -431,8 +436,10 @@ public final class StockItemData {
                 if (id == null) why = nbt ? "Not a number" : "Not a number: " + display(value, false);
                 else typed = new NumberValue(id);
             } else if (type == Component.DYED_COLOR) {
-                typed = readDyedColor(value, nbt);
-                if (typed == null) return Read.unsupported("dyed color requires a stock integer or RGB vector");
+                var color = readDyedColor(value, nbt, tree.extended);
+                typed = color.value();
+                why = color.error();
+                if (typed == null && why == null) return Read.unsupported("dyed color requires a stock integer or RGB vector");
             } else if (type == Component.BREAK_SOUND) {
                 String sound = string(value);
                 int id = sound == null ? -1 : REGISTRY.stockBreakSoundId(whole(sound));
@@ -455,8 +462,10 @@ public final class StockItemData {
                 }
                 if (typed == null && why == null) return Read.unsupported("bee data outside the passive stock subset");
             } else if (type == Component.FIREWORK_EXPLOSION || type == Component.FIREWORKS) {
-                typed = type == Component.FIREWORK_EXPLOSION ? parseExplosion(value, nbt) : parseFireworks(value, nbt);
-                if (typed == null) return Read.unsupported("unsupported stock firework component");
+                typed = type == Component.FIREWORK_EXPLOSION ? parseExplosion(value, nbt, tree.extended) : parseFireworks(value, nbt, tree.extended);
+                if (typed == null && tree.extended && type == Component.FIREWORK_EXPLOSION)
+                    why = fireworkExplosionError(value, nbt);
+                if (typed == null && why == null) return Read.unsupported("unsupported stock firework component");
             } else if (type == Component.POTION_CONTENTS) {
                 typed = parsePotion(value, nbt, tree.extended);
                 if (typed == null) {
@@ -480,9 +489,10 @@ public final class StockItemData {
                 typed = parseFood(value, nbt);
                 if (typed == null) return Read.unsupported("food requires stock nutrition, saturation and optional always-eat flag");
             } else if (type == Component.GLINT_OVERRIDE) {
-                Double number = nbtNumber(value);
+                Double number = nbt && value != null ? nbtNumber(value) : null;
                 if (nbt && number != null) typed = new FlagValue(number != 0);
                 else if (!nbt && value instanceof Boolean b) typed = new FlagValue(b);
+                else if (tree.extended) why = booleanError(value, nbt);
                 else return Read.unsupported("stock boolean must have native source type");
             } else {
                 Integer number = intValue(value, nbt);
@@ -529,20 +539,46 @@ public final class StockItemData {
         };
     }
 
+    private record ColorInput(DyedColor value, String error) {}
+
     private static DyedColor readDyedColor(Object raw, boolean nbt) {
+        return readDyedColor(raw, nbt, false).value();
+    }
+
+    private static ColorInput readDyedColor(Object raw, boolean nbt, boolean extended) {
         Integer number = intValue(raw, nbt);
-        if (number != null) return new DyedColor(number);
-        List<?> channels = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
-        if (channels == null || channels.size() != 3) return null;
+        if (number != null) return new ColorInput(new DyedColor(number), null);
+        List<?> channels = raw instanceof ListTag list ? list.elements()
+                : extended && raw instanceof Tag tag ? ChunkSidecarNbt.elements(tag)
+                : raw instanceof List<?> list ? list : null;
+        if (channels == null) return new ColorInput(null, extended
+                ? colorEitherError(raw, nbt, StockItemText.notList(raw, nbt)) : null);
+        if (channels.size() > 256) return new ColorInput(null, null);
+        String error = null;
+        int seen = 0;
         int rgb = 0xff000000;
-        for (int i = 0; i < 3; i++) {
-            Float channel = floatValue(channels.get(i), nbt);
-            if (channel == null) return null;
+        for (Object part : channels) {
+            Float channel = floatValue(part, nbt);
+            if (channel == null) {
+                error = StockItemText.prepend(error, numberError(part, nbt));
+                continue;
+            }
             float scaled = channel * 255.0f;
-            if (!Float.isFinite(scaled) || Math.abs(scaled) > 65535.0f) return null;
-            rgb |= ((int) Math.floor(scaled) & 255) << (16 - i * 8);
+            if (!Float.isFinite(scaled) || Math.abs(scaled) > 65535.0f) return new ColorInput(null, null);
+            if (seen < 3) rgb |= ((int) Math.floor(scaled) & 255) << (16 - seen * 8);
+            seen++;
         }
-        return new DyedColor(rgb);
+        if (seen != 3) {
+            final String wrongSize = "Input is not a list of 3 elements";
+            error = error == null ? wrongSize : error + "; " + wrongSize;
+        }
+        if (error != null) return new ColorInput(null, extended ? seen < 3
+                ? colorEitherError(raw, nbt, error) : error : null);
+        return new ColorInput(new DyedColor(rgb), null);
+    }
+
+    private static String colorEitherError(Object raw, boolean nbt, String error) {
+        return "Failed to parse either. First: " + numberError(raw, nbt) + "; Second: " + error;
     }
 
     private static StockModelData readModelData(Object value, boolean nbt) {
@@ -1416,6 +1452,8 @@ public final class StockItemData {
 
     private static Utility readUtility(Component type, Object value, boolean nbt) {
         var fields = record(value);
+        if (fields == null && type == Component.TOOLTIP_DISPLAY)
+            return new Utility(null, (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt));
         if (fields == null || fields.size() > StockItemUtility.MAX_ENTRIES) return null;
         if (type == Component.DEBUG_STICK_STATE) {
             var entries = new LinkedHashMap<String,String>();
@@ -1442,26 +1480,37 @@ public final class StockItemData {
             return error == null ? new Utility(new StockItemUtility.DebugProperties(entries), null) : new Utility(null, error);
         }
         if (type == Component.TOOLTIP_DISPLAY) {
-            if (!fields.keySet().stream().allMatch(Set.of("split_lines","hide_tooltip","hidden_components")::contains)) return null;
             Boolean split = booleanField(fields,"split_lines",nbt,true);
             Boolean hidden = booleanField(fields,"hide_tooltip",nbt,false);
-            if (split == null || hidden == null) return null;
+            var errors = new ArrayList<String>();
+            if (split == null) errors.add(booleanError(fields.get("split_lines"), nbt));
+            if (hidden == null) errors.add(booleanError(fields.get("hide_tooltip"), nbt));
             var ids = new ArrayList<Integer>();
-            if (fields.containsKey("hidden_components")) {
-                Object raw = fields.get("hidden_components");
-                List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
-                if (entries == null || entries.size() > StockItemUtility.MAX_ENTRIES) return null;
-                for (Object entry : entries) {
-                    String name = string(entry);
-                    if (name == null || !ScalarItemStacks.stockModelId(whole(name))) return null;
-                    int id = StockItemUtility.componentId(whole(name));
-                    if (id < 0) {
-                        if (entries.size() != 1) return null;
-                        return new Utility(null, unknownRegistry("data_component_type", whole(name)));
+            Object raw = fields.get("hidden_components");
+            if (raw != null) {
+                List<?> entries = raw instanceof Tag tag ? ChunkSidecarNbt.elements(tag)
+                        : raw instanceof List<?> list ? list : null;
+                if (entries == null) errors.add(StockItemText.notList(raw, nbt));
+                else {
+                    if (entries.size() > StockItemUtility.Tooltip.MAX_HIDDEN) return null;
+                    String entryErrors = null;
+                    for (Object entry : entries) {
+                        String name = string(entry);
+                        if (name == null) entryErrors = StockItemText.prepend(entryErrors, stringError(entry, nbt));
+                        else {
+                            var named = BlockEntitySaveOracle.parseId(name);
+                            if (named.id() == null) entryErrors = StockItemText.prepend(entryErrors, named.error());
+                            else {
+                                int id = StockItemUtility.componentId(named.id());
+                                if (id >= 0) ids.add(id);
+                                else entryErrors = StockItemText.prepend(entryErrors, unknownRegistry("data_component_type", named.id()));
+                            }
+                        }
                     }
-                    ids.add(id);
+                    if (entryErrors != null) errors.add(entryErrors);
                 }
             }
+            if (!errors.isEmpty()) return new Utility(null, String.join("; ", errors));
             return new Utility(new StockItemUtility.Tooltip(split, hidden, ids), null);
         }
         if (!fields.keySet().stream().allMatch(Set.of("target","tracked")::contains)) return null;
@@ -2218,9 +2267,9 @@ public final class StockItemData {
         return new HiveOccupants(bees);
     }
 
-    private static FireworkExplosion parseExplosion(Object value, boolean nbt) {
+    private static FireworkExplosion parseExplosion(Object value, boolean nbt, boolean extended) {
         var fields = record(value);
-        if (fields == null || !fields.keySet().stream().allMatch(Set.of("shape", "colors", "fade_colors", "has_trail", "has_twinkle")::contains)) return null;
+        if (fields == null || !extended && !fields.keySet().stream().allMatch(Set.of("shape", "colors", "fade_colors", "has_trail", "has_twinkle")::contains)) return null;
         String shape = string(fields.get("shape"));
         var colors = fireworkColors(fields.get("colors"), nbt);
         var fade = fireworkColors(fields.get("fade_colors"), nbt);
@@ -2229,9 +2278,9 @@ public final class StockItemData {
         try { return new FireworkExplosion(FireworkShape.named(shape), colors, fade, trail, twinkle); }
         catch (IllegalArgumentException invalid) { return null; }
     }
-    private static Fireworks parseFireworks(Object value, boolean nbt) {
+    private static Fireworks parseFireworks(Object value, boolean nbt, boolean extended) {
         var fields = record(value);
-        if (fields == null || !fields.keySet().stream().allMatch(Set.of("flight_duration", "explosions")::contains)) return null;
+        if (fields == null || !extended && !fields.keySet().stream().allMatch(Set.of("flight_duration", "explosions")::contains)) return null;
         Integer flight = fields.containsKey("flight_duration") ? intValue(fields.get("flight_duration"), nbt) : 0;
         if (flight == null) return null;
         if (nbt && flight < 0 && fields.get("flight_duration") instanceof ByteTag) flight &= 255;
@@ -2241,11 +2290,41 @@ public final class StockItemData {
         if (entries == null || entries.size() > 256) return null;
         var explosions = new ArrayList<FireworkExplosion>();
         for (Object entry : entries) {
-            var explosion = parseExplosion(entry, nbt);
+            var explosion = parseExplosion(entry, nbt, extended);
             if (explosion == null) return null;
             explosions.add(explosion);
         }
         return new Fireworks(flight, explosions);
+    }
+    private static String fireworkExplosionError(Object value, boolean nbt) {
+        var fields = record(value);
+        if (fields == null) return (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
+        Object raw = fields.get("shape");
+        String shape = string(raw), error = null;
+        if (raw == null) error = "No key shape in MapLike[" + display(value, nbt) + "]";
+        else if (shape == null) error = stringError(raw, nbt);
+        else try { FireworkShape.named(shape); }
+        catch (IllegalArgumentException invalid) { error = "Unknown element name: " + shape; }
+        var errors = new ArrayList<String>();
+        if (error != null) errors.add(error);
+        for (String name : List.of("colors", "fade_colors")) {
+            Object input = fields.get(name);
+            if (input == null || fireworkColors(input, nbt) != null) continue;
+            List<?> entries = input instanceof Tag tag ? ChunkSidecarNbt.elements(tag)
+                    : input instanceof List<?> list ? list : null;
+            if (entries == null) errors.add(StockItemText.notList(input, nbt));
+            else if (entries.size() <= 256) {
+                String invalid = null;
+                for (Object entry : entries) if (intValue(entry, nbt) == null)
+                    invalid = StockItemText.prepend(invalid, numberError(entry, nbt));
+                if (invalid != null) errors.add(invalid);
+            }
+        }
+        for (String name : List.of("has_trail", "has_twinkle")) {
+            Object input = fields.get(name);
+            if (input != null && fireworkFlag(input, nbt) == null) errors.add(booleanError(input, nbt));
+        }
+        return errors.isEmpty() ? null : String.join("; ", errors);
     }
     private static List<Integer> fireworkColors(Object raw, boolean nbt) {
         if (raw == null) return List.of();
@@ -2318,6 +2397,14 @@ public final class StockItemData {
 
     private static String numberError(Object value, boolean nbt) {
         return nbt ? "Not a number" : "Not a number: " + display(value, false);
+    }
+
+    private static String booleanError(Object value, boolean nbt) {
+        return nbt ? "Not a number" : "Not a boolean: " + display(value, false);
+    }
+
+    private static String stringError(Object value, boolean nbt) {
+        return nbt ? "Not a string" : "Not a string: " + display(value, false);
     }
 
     private static String potionDiagnostic(Object value, boolean nbt) {
