@@ -89,18 +89,15 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         var removed = new HashSet<String>();
         removed.addAll(filteredStrings(data.get("removed_features")));
         var brands = List.copyOf(new LinkedHashSet<>(filteredStrings(data.get("ServerBrands"))));
-        var history = integers(data.get("version_history"), -1);
+        var history = history(data.get("version_history"));
         int[] player = integers(data.get("singleplayer_uuid"), null);
         var playerId = player != null && player.length == 4
                 ? Optional.of(new UUID(join(player[0], player[1]), join(player[2], player[3])))
                 : Optional.<UUID>empty();
-        var listHistory = new ArrayList<Integer>();
-        if (history != null) for (int v : history) listHistory.add(v);
-
         return new LevelData(textOr(data.get("LevelName"), ""), game, difficulty(data.get("difficulty_settings")),
                 booleanOr(data.get("allowCommands"), game == 1), longOr(data.get("Time"), 0L),
                 spawn(data.get("spawn")), booleanOr(data.get("initialized"), true), brands,
-                booleanOr(data.get("WasModded"), false), List.copyOf(removed), listHistory, playerId,
+                booleanOr(data.get("WasModded"), false), List.copyOf(removed), history, playerId,
                 dataPacks(data.get("DataPacks")), features(data.get("enabled_features")));
     }
 
@@ -122,12 +119,7 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         version.put("Snapshot", flag(false));
         version.put("Series", new StringTag("main"));
         tags.put("Version", new CompoundTag(version));
-        var history = new ArrayList<Tag>();
-        for (int n : versionHistory) history.add(new IntTag(n));
-        if (versionHistory.isEmpty() || versionHistory.getLast() != MinecraftProtocol.DATA_VERSION) {
-            history.add(new IntTag(MinecraftProtocol.DATA_VERSION));
-        }
-        tags.put("version_history", new ListTag(3, history));
+        tags.put("version_history", historyTag(versionHistory));
         tags.put("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
         tags.put("GameType", new IntTag(gameType));
 
@@ -287,6 +279,26 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         }
         return out;
     }
+    private static List<Integer> history(SnbtText.Value value) {
+        var versions = integers(value, -1);
+        if (versions == null) return List.of();
+        var result = new ArrayList<Integer>(versions.length);
+        for (int version : versions) result.add(version);
+        return result;
+    }
+
+    static ListTag currentHistoryTag(Tag saved) {
+        return historyTag(history(fromTagOrNull(saved)));
+    }
+
+    private static ListTag historyTag(List<Integer> versions) {
+        var result = new ArrayList<Tag>(versions.size()+1);
+        for (int version : versions) result.add(new IntTag(version));
+        if (versions.isEmpty() || versions.getLast() != MinecraftProtocol.DATA_VERSION)
+            result.add(new IntTag(MinecraftProtocol.DATA_VERSION));
+        return new ListTag(3,result);
+    }
+
     private static int[] integers(SnbtText.Value value, Integer fallback) {
         if (!(value instanceof SnbtText.Sequence seq)) return null;
         int[] out = new int[seq.values().size()];

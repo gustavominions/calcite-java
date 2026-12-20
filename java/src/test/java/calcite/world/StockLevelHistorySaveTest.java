@@ -1,0 +1,78 @@
+package calcite.world;
+
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.GZIPOutputStream;
+
+public final class StockLevelHistorySaveTest {
+    private static final int CURRENT = MinecraftProtocol.DATA_VERSION;
+    private static final String OVERWORLD = "minecraft:overworld";
+    private static final StringTag EXTRA = new StringTag("untouched");
+
+    public static void main(String[] args) throws Exception {
+        var world = Files.createTempDirectory("calcite-stock-level-history");
+        try {
+            var level = world.resolve("level.dat");
+            var fields = new LinkedHashMap<>(LevelData.parse(new CompoundTag(Map.of("LevelName",new StringTag("fixture"))))
+                    .write(100).children());
+            fields.put("version_history",new IntArrayTag(new int[]{3839, 4802}));
+            fields.put("fixture_extra",EXTRA);
+            gzip(level,new CompoundTag(Map.of("Data",new CompoundTag(fields),"unknown_root",EXTRA)));
+            var baseline = Files.readAllBytes(level);
+            var meta = Files.createDirectories(world.resolve("data/minecraft"));
+            var dimension = new CompoundTag(Map.of("type",new StringTag(OVERWORLD),
+                    "generator",new CompoundTag(Map.of("type",new StringTag("minecraft:flat")))));
+            gzip(meta.resolve("world_gen_settings.dat"),new CompoundTag(Map.of("DataVersion",new IntTag(CURRENT),
+                    "data",new CompoundTag(Map.of("seed",new LongTag(17),
+                            "dimensions",new CompoundTag(Map.of(OVERWORLD,dimension)))))));
+            try (var start = SavedWorldStart.open(world)) {
+                equal(List.of(3839,4802),start.metadata().versionHistory());
+                var save = start.prepareStockClockSave();
+                var bank = save.start().clocks();
+                save.checkpoint(10,bank,200,null);
+                equal(List.of(3839,4802,CURRENT),LevelDatFile.readCurrent(world).versionHistory());
+                if (!Arrays.equals(baseline,Files.readAllBytes(world.resolve("level.dat_old"))))
+                    throw new AssertionError("first checkpoint did not retain the exact previous file");
+                var checkpoint = Files.readAllBytes(level);
+                save.flush(12,bank,300);
+                if (!Arrays.equals(checkpoint,Files.readAllBytes(world.resolve("level.dat_old"))))
+                    throw new AssertionError("close did not retain its checkpoint as the exact previous file");
+            }
+            try (var opened = SavedWorldStart.open(world)) {
+                equal(List.of(3839,4802,CURRENT),opened.metadata().versionHistory());
+                equal(12L,opened.metadata().time());
+                var stored = WorldTimeFiles.document(WorldTimeFiles.Image.capture(level));
+                equal("fixture",stored.name());
+                var root = ((CompoundTag)stored.tag()).children();
+                equal(EXTRA,root.get("unknown_root"));
+                var data = ((CompoundTag)root.get("Data")).children();
+                equal(EXTRA,data.get("fixture_extra"));
+                equal(new ListTag(3,List.of(new IntTag(3839),new IntTag(4802),new IntTag(CURRENT))),data.get("version_history"));
+            }
+        } finally {
+            try (var files = Files.walk(world)) {
+                for (var path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+        System.out.println("Stock level checkpoints preserve one current version history entry");
+    }
+
+    private static void gzip(Path file,CompoundTag root) throws IOException {
+        try (var out = new GZIPOutputStream(Files.newOutputStream(file))) {
+            out.write(NbtCodec.writeNamed(new Named("fixture",root)));
+        }
+    }
+
+    private static void equal(Object expected,Object got) {
+        if (!expected.equals(got)) throw new AssertionError("expected " + expected + ", got " + got);
+    }
+}
