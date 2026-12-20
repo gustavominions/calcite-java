@@ -354,7 +354,7 @@ public final class StockPlayInventoryOwner {
             for(var slot:retained)inventory.setSlot(slot.slot(),selected,slot.stack());
             if(!keep)for(var slot:PlayerInventory.Equipment.values())inventory.setWorn(slot,null);
             for(int n=0;n<=4;n++)inventory.setMenuSlot(n,null);
-            if(table!=null){send.accept(PlayContainerPackets.writeClose(table.id));table=null;}
+            if(table!=null){send.accept(PlayContainerPackets.writeClientboundClose(table.id));table=null;}
             cursor=null;send.accept(contentPacket());
         }
     }
@@ -465,7 +465,7 @@ public final class StockPlayInventoryOwner {
 
     private void closeInvalidTable(Consumer<byte[]> send) throws ProtocolException {
         int id = table.id;
-        if (closeTable()) send.accept(PlayContainerPackets.writeClose(id));
+        if (closeTable()) send.accept(PlayContainerPackets.writeClientboundClose(id));
         else table.withOutput(send, table.menu::sendAll);
     }
 

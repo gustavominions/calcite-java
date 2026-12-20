@@ -1,7 +1,7 @@
 module menu_presentation_fixture
 
 import chat.component.{Component}
-import protocol.play.{ClientboundContainerSetData, ClientboundOpenScreen}
+import protocol.play.{ClientboundContainerClose, ClientboundContainerSetData, ClientboundOpenScreen}
 import protocol.state.{State}
 import protocol.wire.{Writer, write_packet}
 
@@ -26,6 +26,11 @@ pub fn main() {
     for (container,slot,value) in [(7,0i16,0i16),(300,3i16,700i16),(300,1i16,-1i16),(300,0i16,-32768i16)] {
         var packet=Writer.new()
         write_packet(ClientboundContainerSetData{container_id:container,slot:slot,value:value},State.Play,mut packet)
+        emit(packet)
+    }
+    for container in [0,1,2,300] {
+        var packet=Writer.new()
+        write_packet(ClientboundContainerClose{container_id:container},State.Play,mut packet)
         emit(packet)
     }
 }

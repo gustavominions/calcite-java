@@ -25,7 +25,8 @@ public final class MenuPresentationPacketsTest {
                 new DataSlotUpdate(300,(short)3,(short)700),
                 new DataSlotUpdate(300,(short)1,(short)-1),
                 new DataSlotUpdate(300,(short)0,Short.MIN_VALUE));
-        equal(original.size(),screens.size()+slots.size());
+        var closes=List.of(0,1,2,300);
+        equal(original.size(),screens.size()+slots.size()+closes.size());
         exact(PlayCraftingTablePackets.open(7),original.getFirst());
         for(int i=0;i<screens.size();i++){
             var bytes=original.get(i);
@@ -41,6 +42,15 @@ public final class MenuPresentationPacketsTest {
             invalidLengths(bytes,PlayContainerPackets::readDataSlot);
             rejected(()->readOpenScreen(bytes));
         }
+        for(int i=0;i<closes.size();i++){
+            var bytes=original.get(i+screens.size()+slots.size());
+            int container=closes.get(i);
+            equal(readClientboundClose(bytes),container);
+            exact(writeClientboundClose(container),bytes);
+            invalidLengths(bytes,PlayContainerPackets::readClientboundClose);
+            rejected(()->readClose(bytes));
+            rejected(()->readClientboundClose(writeClose(container)));
+        }
         int openId=new PacketReader(original.getFirst()).varInt();
         var rich=new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag("container.crafting"),
                 "extra",new NbtCodec.ListTag(8,List.of(new NbtCodec.StringTag("123")))));
@@ -48,7 +58,7 @@ public final class MenuPresentationPacketsTest {
                 .raw(NbtCodec.writeNetwork(rich)).toByteArray();
         rejected(()->readOpenScreen(unsupported));
         rejected(()->PlayCraftingTablePackets.open(101));
-        System.out.println("Menu presentation: 6 exact native bodies, real crafting screen, signed short properties");
+        System.out.println("Menu presentation: 10 exact native bodies, crafting screen, properties and server closes");
     }
 
     private static void invalidLengths(byte[] data,Reader reader)throws Exception{

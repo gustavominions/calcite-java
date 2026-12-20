@@ -21,6 +21,7 @@ public final class PlayContainerPackets {
     private static final int SLOT = id(CLIENTBOUND, "container_set_slot");
     private static final int DATA = id(CLIENTBOUND,"container_set_data");
     private static final int OPEN = id(CLIENTBOUND,"open_screen");
+    private static final int CLIENTBOUND_CLOSE = id(CLIENTBOUND,"container_close");
     private static final int CURSOR = id(CLIENTBOUND, "set_cursor_item");
     private static final int MAX_SLOTS = 128, MAX_COMPONENTS = 256;
 
@@ -225,6 +226,17 @@ public final class PlayContainerPackets {
     }
 
     public static byte[] writeClose(int container) { return new PacketWriter(6).varInt(CLOSE_ID).varInt(container).toByteArray(); }
+
+    public static int readClientboundClose(byte[] body)throws ProtocolException {
+        var r=expect(body,CLIENTBOUND_CLOSE);
+        int container=r.varInt();
+        r.finish();
+        return container;
+    }
+
+    public static byte[] writeClientboundClose(int container) {
+        return new PacketWriter(6).varInt(CLIENTBOUND_CLOSE).varInt(container).toByteArray();
+    }
 
     public static <S> SlotUpdate<S> readSlot(byte[] body, StackCodec<S> stacks) throws ProtocolException {
         var r = expect(body, SLOT);
