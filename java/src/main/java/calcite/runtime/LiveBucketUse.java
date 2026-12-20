@@ -74,7 +74,8 @@ final class LiveBucketUse {
         if(pickup){
             boolean wet="true".equals(at.properties().get("waterlogged"));
             boolean source="0".equals(at.properties().getOrDefault("level","0"));
-            boolean waterSource=at.name().equals("minecraft:water")&&source;
+            boolean waterSource=at.name().equals("minecraft:water")&&source
+                    ||at.name().equals("minecraft:bubble_column");
             boolean lavaSource=at.name().equals("minecraft:lava")&&source;
             if(!wet&&!waterSource&&!lavaSource)return false;
             next=wet?waterlogged(at,false):air;

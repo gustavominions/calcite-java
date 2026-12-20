@@ -64,6 +64,12 @@ public final class LiveFluidWorld implements FlowingFluid.World {
                 "id", new StringTag("minecraft:" + s.name()), "properties", new CompoundTag(tags))));
     }
     private boolean named(int state, String name) { return describe(state).name().equals(name); }
+    private static boolean fixedAquatic(String name) {
+        return switch (name) {
+            case "kelp", "kelp_plant", "seagrass", "tall_seagrass" -> true;
+            default -> false;
+        };
+    }
     @Override public int emptyFluid() { return 0; }
     @Override public int waterFluid() { return water; }
     @Override public int lavaFluid() { return lava; }
@@ -73,8 +79,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public FlowingFluid.Liquid liquid(int state) {
         var s = describe(state);
         if ("true".equals(s.properties().get("waterlogged")) || s.name().equals("bubble_column")
-                || s.name().equals("kelp") || s.name().equals("kelp_plant") || s.name().equals("seagrass")
-                || s.name().equals("tall_seagrass")) return new FlowingFluid.Liquid(water, 8, true);
+                || fixedAquatic(s.name())) return new FlowingFluid.Liquid(water, 8, true);
         int fluid = s.name().equals("water") ? water : s.name().equals("lava") ? lava : 0;
         if (fluid == 0) return new FlowingFluid.Liquid(0, 0, false);
         int level = Integer.parseInt(s.properties().getOrDefault("level", "0"));
@@ -113,7 +118,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         return false;
     }
     @Override public boolean holdsFluid(int state) {
-        return air(state) || liquidBlock(state) || waterloggable(state) || shapes.byState(state).boxes().isEmpty();
+        return air(state) || liquidBlock(state) || liquidContainer(state) || shapes.byState(state).boxes().isEmpty();
     }
     @Override public boolean solid(int state) { return !shapes.byState(state).boxes().isEmpty(); }
     /** Conservative full-face support for mounted blocks. */
@@ -130,9 +135,9 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public boolean convertsToSource(boolean lava) { return lava ? lavaSources : waterSources; }
     @Override public int nextInt(int bound) { return random.nextInt(bound); }
     @Override public boolean fixedContainer(int state) {
-        return named(state, "iron_bars") || named(state, "sea_pickle") || named(state, "sculk_vein");
+        return fixedAquatic(describe(state).name());
     }
-    @Override public boolean liquidContainer(int state) { return waterloggable(state); }
+    @Override public boolean liquidContainer(int state) { return waterloggable(state) || fixedContainer(state); }
     @Override public boolean waterloggable(int state) { return describe(state).properties().containsKey("waterlogged"); }
     @Override public boolean barrier(int state) { return named(state, "barrier"); }
     @Override public boolean doubleSlab(int state) { return "double".equals(describe(state).properties().get("type")); }
