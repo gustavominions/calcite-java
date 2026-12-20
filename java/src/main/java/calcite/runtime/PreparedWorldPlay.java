@@ -1035,7 +1035,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 entry.join().entityId(),realm.bounds().maxY(),
                 ticketWorld.miningTools().orElseThrow(()->new IOException("missing stock mining tools")),
                 ticketWorld.blockLoot().orElseThrow(()->new IOException("missing stock block loot")),
-                ticketWorld.liveItems(dimension).orElse(null),vitals);
+                ticketWorld.liveItems(dimension).orElse(null),vitals,prepared.blockDrops());
         if(blockBreak!=null)digging.withBreak(blockBreak);
         return digging;
     }

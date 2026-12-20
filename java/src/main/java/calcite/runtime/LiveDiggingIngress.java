@@ -33,6 +33,7 @@ final class LiveDiggingIngress {
     private final StockBlockLoot loot;
     private final LiveItemEntities items;
     private final StockPlayVitals vitals;
+    private final boolean blockDrops;
     private PreparedWorldPlay.BlockBreakHandler blockBreak;
     private final java.util.random.RandomGenerator random=java.util.random.RandomGenerator.getDefault();
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
@@ -42,9 +43,16 @@ final class LiveDiggingIngress {
     LiveDiggingIngress(LivePlayWorld world,StockPlayInventoryOwner inventory,LiveBlockUseIngress use,
             Supplier<AuthoritativeMovement.Snapshot> motion,Predicate<BlockPos> border,int entity,int maxY,
             StockMiningTools tools,StockBlockLoot loot,LiveItemEntities items,StockPlayVitals vitals)throws IOException {
+        this(world,inventory,use,motion,border,entity,maxY,tools,loot,items,vitals,true);
+    }
+    LiveDiggingIngress(LivePlayWorld world,StockPlayInventoryOwner inventory,LiveBlockUseIngress use,
+            Supplier<AuthoritativeMovement.Snapshot> motion,Predicate<BlockPos> border,int entity,int maxY,
+            StockMiningTools tools,StockBlockLoot loot,LiveItemEntities items,StockPlayVitals vitals,
+            boolean blockDrops)throws IOException {
         this.world=Objects.requireNonNull(world);this.inventory=Objects.requireNonNull(inventory);this.use=Objects.requireNonNull(use);
         this.motion=Objects.requireNonNull(motion);this.border=Objects.requireNonNull(border);this.entity=entity;this.maxY=maxY;
         this.tools=Objects.requireNonNull(tools);this.loot=Objects.requireNonNull(loot);this.items=items;this.vitals=vitals;
+        this.blockDrops=blockDrops;
         blocks=Mining.Blocks.builtin();digging=new PlayerDigging(new World(),blocks);binding=new PlayDiggingBinding(digging);
     }
     static boolean supports(int id){return PlayDiggingBinding.supports(id);}
@@ -73,9 +81,9 @@ final class LiveDiggingIngress {
     private boolean visible(BlockPos p){return visible!=null&&visible.test(new calcite.world.ChunkPos(p.x()>>4,p.z()>>4));}
     private final class World implements PlayerDigging.World {
         public PlayerDigging.View player(){
-            var m=motion.get();var body=m.profile().body();
+            var m=motion.get();var body=m.profile().body();var mode=m.profile().mode();
             return new PlayerDigging.View(entity,0,m.loaded()&&!m.awaitingTeleport()&&body.alive(),m.position(),body.pose(),
-                    body.scale(),4.5,m.profile().mode(),false,true,0);
+                    body.scale(),4.5,mode,mode==AuthoritativeMovement.Mode.CREATIVE,true,0);
         }
         public PlayerDigging.Equipment equipment(){
             var m=motion.get();
@@ -119,10 +127,17 @@ final class LiveDiggingIngress {
             if(!player().clientLoaded()||!border.test(pos)||cell==null||cell.air()||!cell.equals(target.state()))
                 return PlayerDigging.BreakOutcome.NOT_BROKEN;
             var held=inventory.held();
+            boolean counts=!target.player().instabuild()&&target.player().mode()!=AuthoritativeMovement.Mode.CREATIVE;
+            boolean harvest=counts&&target.correctTool();
             try{
                 List<calcite.wire.ScalarItemStacks.Stack> drops;
-                try { drops=target.correctTool()?loot.drops(cell.state(),held,random):List.of(); }
+                try { drops=harvest?loot.drops(cell.state(),held,random):List.of(); }
                 catch(UnsupportedOperationException unsupported){return PlayerDigging.BreakOutcome.NOT_BROKEN;}
+                if(!blockDrops) {
+                    // popResource chooses a position even when block_drops suppresses the entity.
+                    for(var stack:drops) { random.nextDouble();random.nextDouble();random.nextDouble(); }
+                    drops=List.of();
+                }
                 if(blockBreak!=null) {
                     var decision=blockBreak.decide(pos,cell.state(),drops);
                     if(decision.cancelled()||!cell.equals(state(0,pos))||!Objects.equals(held,inventory.held())) {
@@ -140,9 +155,11 @@ final class LiveDiggingIngress {
                 if(world.replace(pos,0).isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
                 if(reserved!=null)reserved.commit();
                 var tool=target.equipment().tool();
-                boolean counts=!target.player().instabuild()&&target.player().mode()!=AuthoritativeMovement.Mode.CREATIVE;
-                if(tool!=null&&cell.hardness()!=0)inventory.wearMiningTool(held,tool.damagePerBlock(),counts);
-                if(target.correctTool()&&counts)inventory.countMined(registry.blockName(cell.template()));
+                if(counts&&tool!=null&&cell.hardness()!=0)inventory.wearMiningTool(held,tool.damagePerBlock(),true);
+                if(harvest) {
+                    inventory.countMined(registry.blockName(cell.template()));
+                    if(vitals!=null)vitals.status().exhaust(0.005F);
+                }
                 return PlayerDigging.BreakOutcome.BROKEN;
             }
             catch(IOException failure){throw new UncheckedIOException(failure);}

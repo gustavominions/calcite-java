@@ -1421,6 +1421,10 @@ public final class SavedWorldStart implements AutoCloseable {
             active();
             return flag(rule(rules,"natural_health_regeneration"),true);
         }
+        public boolean blockDrops() throws IOException {
+            active();
+            return flag(rule(rules,"block_drops"),true);
+        }
         /** Saved environmental damage rules used by the ticketed player owner. */
         public boolean environmentalDamage(String ruleName) throws IOException {
             active();

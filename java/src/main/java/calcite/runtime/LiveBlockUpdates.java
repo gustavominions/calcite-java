@@ -175,6 +175,36 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void fluidPlaced(BlockPos pos,int state) {
         int fluid=fluids.liquid(state).id();
         if(fluid!=0)fluids.scheduleDefault(pos,fluid);
+        if(bubbleSource(state)&&bubbleMaker(read(Direction.DOWN.move(pos))))
+            world.scheduleBlock(blockKind(state),pos,20,0);
+    }
+    private boolean bubbleSource(int s) {
+        return is(s,"water")&&"0".equals(prop(s,"level"));
+    }
+    private boolean bubbleMaker(int s) {
+        return is(s,"soul_sand")||is(s,"magma_block");
+    }
+    private void tickBubbleColumn(BlockPos pos,int current) {
+        int below=read(Direction.DOWN.move(pos));
+        int next;
+        if(is(below,"bubble_column"))next=below;
+        else if(bubbleMaker(below)) {
+            int bubble=registry.blockStates().decode(new StringTag("minecraft:bubble_column"));
+            next=with(bubble,"drag",Boolean.toString(is(below,"magma_block")));
+        } else if(is(current,"bubble_column"))
+            next=registry.blockStates().decode(new StringTag("minecraft:water"));
+        else return;
+
+        try {
+            if(current!=next&&world.replace(pos,next,2).isEmpty())return;
+            for(var at=Direction.UP.move(pos);;at=Direction.UP.move(at)) {
+                var above=state(at);
+                if(above.isEmpty())return;
+                int s=above.getAsInt();
+                if(s==next||(!is(s,"bubble_column")&&!bubbleSource(s)))return;
+                if(world.replace(at,next,2).isEmpty())return;
+            }
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     double bucketFluidHeight(BlockPos pos,calcite.game.BlockRaycast.FluidMode mode) {
         if(mode==calcite.game.BlockRaycast.FluidMode.NONE)return 0;
@@ -269,6 +299,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         int fluid = fluids.liquid(s).id();
         if (fluid != 0) fluids.scheduleDefault(pos, fluid);
+        if(is(s,"bubble_column")) {
+            int below=read(Direction.DOWN.move(pos));
+            if(direction==Direction.DOWN||direction==Direction.UP&&bubbleSource(neighbor)
+                    ||(!is(below,"bubble_column")&&!bubbleMaker(below)))
+                world.scheduleBlock(blockKind(s),pos,5,0);
+        } else if(direction==Direction.DOWN&&bubbleSource(s)&&bubbleMaker(neighbor))
+            world.scheduleBlock(blockKind(s),pos,20,0);
     }
     @Override public void neighbor(int s, BlockPos pos, int source, BlockPos origin, boolean moved,
                                    RedstoneOrientation orientation) {
@@ -296,6 +333,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(is(s,"bubble_column")||bubbleSource(s)) {
+            tickBubbleColumn(pos,s);
+            return;
+        }
         if (plate(s)) {
             if(platePower(s)>0)checkPlate(s,pos);
         } else if (button(s)) {
