@@ -2,12 +2,14 @@ package calcite.runtime;
 
 import calcite.data.JsonReader;
 import calcite.wire.ConfigurationPackets;
+import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
+import calcite.world.InfestedBlocks;
 import calcite.world.StockItemData;
 import calcite.world.VanillaWorldRegistries;
 import java.io.ByteArrayInputStream;
@@ -144,6 +146,15 @@ public final class StockBlockLoot {
             var doc=map(documents.get(key));checkKeys(doc,Set.of("type","pools","functions","random_sequence"));
             String type=optionalString(doc.get("type"),"minecraft:block");
             if(!type.equals("minecraft:block")&&!type.equals("minecraft:generic"))throw bad("loot context "+type);
+            if(key.startsWith("blocks/infested_")){
+                int state=blocks.blockStates().decode(new StringTag("minecraft:"+key.substring("blocks/".length())));
+                var host=InfestedBlocks.hostOf(state);
+                if(host.isPresent()){
+                    int item=itemId(blocks.blockName(blocks.blockType(host.getAsInt())));
+                    var silk=predicate("minecraft:tool/can_silk_touch",visiting);
+                    return c->silk.test(c)?List.of(stack(item,1)):List.of();
+                }
+            }
             var pools=new ArrayList<Pool>();
             for(var raw:list(doc.getOrDefault("pools",List.of()))){
                 var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","entries","functions"));
