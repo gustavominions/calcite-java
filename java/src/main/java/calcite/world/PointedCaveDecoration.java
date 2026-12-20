@@ -60,7 +60,7 @@ final class PointedCaveDecoration {
             String thickness=remaining==2?"frustum":remaining==1?(merged?"tip_merge":"tip"):remaining==height?"base":"middle";
             int state=SurfaceAssets.state(Map.of("id",name,"properties",Map.of(
                     "vertical_direction",FeaturePredicates.direction(tip),"thickness",thickness,
-                    "waterlogged",Boolean.toString(FeatureFacts.block(w.state(p)).equals("minecraft:water")))));
+                    "waterlogged",Boolean.toString(w.facts().fluid(w.state(p))==1))));
             if(remaining==height&&attached) {
                 int marked=FeatureFacts.property(state,"attached","true");
                 if(marked>=0)state=marked;

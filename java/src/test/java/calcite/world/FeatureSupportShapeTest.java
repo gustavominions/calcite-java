@@ -25,11 +25,20 @@ public final class FeatureSupportShapeTest {
         check(List.of(block("dirt",-2,0,-7),block("bamboo",-2,1,-7),block("brown_mushroom",-2,2,-7),
                 block("dirt",-1,0,-7),block("bamboo",-1,1,-7),block("brown_mushroom",-1,2,-7)),surfaces,caves,facts,
                 55640,"08b7a009a4d883d569df7e673bdd270263de344990ad611d1c1b3b939e42b5f8");
+        var wet=Map.of("waterlogged","true");
+        check(List.of(block("dripstone_block",0,0),block("oak_fence",wet,0,1,0),block("water",0,2),
+                block("sulfur",5,3),block("oak_slab",wet,5,2,0),block("water",5,1),
+                speleothem("dripstone_block","pointed_dripstone",0,1),speleothem("sulfur","sulfur_spike",5,2)),
+                surfaces,caves,facts,32,55720,"9864c527951fff95563c25defd14cb6ba9b5aa258c44d67f3188fedb05e22e5e");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {
+        check(layers,surfaces,caves,facts,16,length,expected);
+    }
+    private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
+                              long height,int length,String expected) throws Exception {
         var seq=Map.of("feature",Map.of("type","minecraft:sequence","features",layers),"placement",List.of());
-        var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,16L),
+        var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,height),
                 "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),"feature",seq,
                 "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
         var frame=PlacedFeatureOracle.run(input,surfaces,caves,facts);
@@ -41,7 +50,16 @@ public final class FeatureSupportShapeTest {
     }
     private static Map<?,?> block(String name,int x,int y) { return block(name,x,y,0); }
     private static Map<?,?> block(String name,int x,int y,int z) {
-        return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:"+name)),
-                "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",y,"z",z)));
+        return block(name,Map.of(),x,y,z);
+    }
+    private static Map<?,?> block(String name,Map<?,?> properties,int x,int y,int z) {
+        return at(Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:"+name,"properties",properties)),x,y,z);
+    }
+    private static Map<?,?> speleothem(String base,String pointed,int x,int y) {
+        return at(Map.of("type","minecraft:speleothem","base_block","minecraft:"+base,"pointed_block","minecraft:"+pointed,
+                "replaceable_blocks",List.of("minecraft:"+base),"chance_of_taller_generation",1L),x,y,0);
+    }
+    private static Map<?,?> at(Map<?,?> feature,int x,int y,int z) {
+        return Map.of("feature",feature,"placement",List.of(Map.of("type","minecraft:offset","x",x,"y",y,"z",z)));
     }
 }
