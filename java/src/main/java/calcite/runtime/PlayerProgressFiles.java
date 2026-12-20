@@ -52,6 +52,22 @@ public final class PlayerProgressFiles {
                 .map(document -> HistoricalPlayerProgress.load(kind == Kind.STATISTICS, document.value()));
     }
 
+    /** A read-only admission can read the old username file without moving it. */
+    public Optional<HistoricalPlayerProgress.Loaded> loadStatistics(UUID player,String playerName)throws IOException {
+        Path players=world.resolve("players");
+        Path folder=players.resolve(Kind.STATISTICS.folder);
+        Path current=folder.resolve(Objects.requireNonNull(player)+".json");
+        String legacyName=Objects.requireNonNull(playerName)+".json";
+        if(!directory(world))throw new IOException("world folder does not exist");
+        if(!directory(players)||!directory(folder))return Optional.empty();
+        Path source=current;
+        if(attributes(current).isEmpty()&&legacyName.matches("[a-z0-9._-]+")) {
+            Path legacy=folder.resolve(legacyName);
+            if(attributes(legacy).map(BasicFileAttributes::isRegularFile).orElse(false))source=legacy;
+        }
+        return readJson(source).map(document->HistoricalPlayerProgress.load(true,document.value()));
+    }
+
     public record TypedAdvancements(List<SavedAdvancementProgress.Progress> progress,Integer sourceVersion,
                                     HistoricalPlayerProgress.Fallback fallback) {
         public TypedAdvancements { progress=List.copyOf(progress); }

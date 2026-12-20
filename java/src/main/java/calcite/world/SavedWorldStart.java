@@ -1472,7 +1472,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(continuity==null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||
                     !owner.id().equals(joined.player()))
                 throw new ProtocolException("saved statistics require the committed verified player");
-            return new PlayerProgressFiles(root).load(PlayerProgressFiles.Kind.STATISTICS,owner.id());
+            return new PlayerProgressFiles(root).loadStatistics(owner.id(),owner.name());
         }
 
         /** The initialized border for this exact verified admission, not the default spawn realm's. */
