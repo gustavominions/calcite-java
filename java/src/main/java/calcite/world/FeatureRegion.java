@@ -313,14 +313,18 @@ final class FeatureRegion {
     boolean set(Pos at,int state,int flags) {
         var c=chunk(at.x,at.z);
         if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;
-        if(outside(at.y)) return true;
-        int before=c.store(at,state);
-        c.update(at);
+        // ProtoChunk returns void air outside its height; the region still handles write side effects.
+        boolean inHeight=!outside(at.y);
+        int before=VOID;
+        if(inHeight) {
+            before=c.store(at,state);
+            c.update(at);
+        }
         int oldPoi=facts.poi(before),newPoi=facts.poi(state);
         if(before!=state&&oldPoi!=newPoi) {
             var change=new Poi(at,oldPoi,newPoi);
             poi.add(change);
-            c.updatePoi(change);
+            if(inHeight)c.updatePoi(change);
         }
         if(facts.blockEntity(state)) {
             var existing=c.blockEntities.get(at);
