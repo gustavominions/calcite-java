@@ -73,25 +73,64 @@ final class LiveSnowballs {
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{
         var p=player.position();var b=player.profile().body();
-        var at=new Vec3(p.x(),p.y()+b.pose().eyeHeight(b.scale())-.1,p.z());
+        var at=new Vec3(p.x(),p.y()+b.pose().eyeHeight(b.scale())-.1F,p.z());
         var column=ChunkPos.containing(at.x(),at.z());
         if(!world.available(column)||!StockItemData.name(held.item()).equals("minecraft:snowball"))return false;
         var stack=new Stack(held.item(),1,held.patch());
         if(StockItemData.toSavedPlay(stack)==null)return false;
-        double yaw=Math.toRadians(player.facing().yaw()),pitch=Math.toRadians(player.facing().pitch());
-        double x=-Math.sin(yaw)*Math.cos(pitch)+random.nextGaussian()*.0075;
-        double y=-Math.sin(pitch)+random.nextGaussian()*.0075;
-        double z=Math.cos(yaw)*Math.cos(pitch)+random.nextGaussian()*.0075;
-        double scale=1.5/Math.sqrt(x*x+y*y+z*z);
-        var inherited=player.physics().velocity();
-        var velocity=new Vec3(x*scale+inherited.x(),y*scale+(player.physics().onGround()?0:inherited.y()),z*scale+inherited.z());
+        float soundPitch=.4F/(random.nextFloat()*.4F+.8F);
+        float yaw=player.facing().yaw()*.017453292F, pitch=player.facing().pitch()*.017453292F;
+        float across=tableCos(pitch);
+        double x=-tableSin(yaw)*across,y=-tableSin(pitch),z=tableCos(yaw)*across;
+        double length=Math.sqrt(x*x+y*y+z*z);
+        if(length<1e-5)x=y=z=0;
+        else{x/=length;y/=length;z/=length;}
+        x=(x+spread(random))*1.5;
+        y=(y+spread(random))*1.5;
+        z=(z+spread(random))*1.5;
+        var inherited=player.knownMovement();
+        var velocity=new Vec3(x+inherited.x(),y+(player.physics().onGround()?0:inherited.y()),z+inherited.z());
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity,0);
-        ball.yaw=player.facing().yaw();ball.pitch=player.facing().pitch();
+        ball.yaw=launchAngle(x,z);ball.pitch=launchAngle(y,Math.sqrt(x*x+z*z));
         balls.put(uuid,ball);dirty.add(column);
-        event(id,at,false,0.4f/(random.nextFloat()*.4f+.8f));
+        event(id,p,false,soundPitch);
         return true;
+    }
+    private static final double SINE_SCALE=10430.378350470453,FRAC_BIAS=0x1.0p44;
+    private static double spread(java.util.random.RandomGenerator random){
+        return .0172275*(random.nextDouble()-random.nextDouble());
+    }
+    private static float tableSin(double angle){
+        float value=sinStep((long)(Math.abs(angle)*SINE_SCALE+.5));
+        return angle>=0?value:-value;
+    }
+    private static float tableCos(double angle){return sinStep((long)(Math.abs(angle)*SINE_SCALE+16384+.5));}
+    private static float sinStep(long index){
+        int step=(int)index&65535;
+        return switch(step){case 0,32768->0F;case 16384->1F;case 49152->-1F;default->(float)StrictMath.sin(step/SINE_SCALE);};
+    }
+    private static float launchAngle(double y,double x){
+        double length2=x*x+y*y;
+        if(Double.isNaN(length2))return Float.NaN;
+        boolean nx=x<0,ny=y<0;
+        if(nx)x=-x;
+        if(ny)y=-y;
+        boolean steep=y>x;
+        if(steep){double swap=x;x=y;y=swap;}
+        double q=Double.longBitsToDouble(6910469410427058090L-(Double.doubleToRawLongBits(length2)>>1));
+        double inverse=q*(1.5-.5*length2*q*q);
+        x*=inverse;y*=inverse;
+        double yp=FRAC_BIAS+y;
+        int step=(int)Double.doubleToRawLongBits(yp);
+        if(step<0||step>256)return 0;
+        double phi=StrictMath.asin(step/256.0);
+        double delta=y*StrictMath.cos(phi)-x*(yp-FRAC_BIAS);
+        double angle=phi+(6+delta*delta)*delta*(1.0/6.0);
+        if(steep)angle=Math.PI/2-angle;
+        if(nx)angle=Math.PI-angle;
+        return (float)((ny?-angle:angle)*57.2957763671875);
     }
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
         if(player.loaded()&&player.profile().body().alive())
