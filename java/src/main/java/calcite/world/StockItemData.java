@@ -29,6 +29,7 @@ import calcite.wire.StockItemUseData;
 import calcite.wire.StockItemEquipmentData;
 import calcite.wire.StockItemCombatData;
 import calcite.wire.StockItemWorldData;
+import calcite.wire.StockItemBlockFilter;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -372,6 +373,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.blockFilter()) {
+                var selection = readStoredBlockFilter(value,nbt);
+                if (selection == null) return Read.unsupported("block selector outside the passive stock subset");
+                typed = selection.value();
+                why = selection.error();
             } else if (type.worldData()) {
                 var decoded = readWorldData(type, value, nbt);
                 if (decoded == null) return Read.unsupported("world data outside the passive stock subset");
@@ -511,7 +517,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type.worldData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type.worldData() || type.blockFilter() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -584,6 +590,63 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Utility readStoredBlockFilter(Object raw,boolean nbt) {
+        var entries = StockItemText.elements(raw,nbt);
+        if (entries == null) {
+            if (record(raw) == null) return null;
+            entries = List.of(raw);
+        }
+        if (entries.isEmpty()) return new Utility(null,"Failed to parse either. First: List must have contents; Second: "
+                + (nbt ? "Not a map: " : "Not a JSON object: ") + display(raw,nbt));
+        if (entries.size() > StockItemBlockFilter.LIMIT) return null;
+        var selectors = new ArrayList<StockItemBlockFilter.Selector>(entries.size());
+        try {
+            for (Object entry : entries) {
+                var fields = record(entry);
+                if (fields == null || !fields.keySet().stream().allMatch(Set.of("blocks","state")::contains)) return null;
+                StockItemUseData.References refs = null;
+                if (fields.containsKey("blocks")) {
+                    Object rawBlocks = fields.get("blocks");
+                    var names = StockItemText.elements(rawBlocks,nbt);
+                    if (names != null) {
+                        String invalid = null;
+                        for (Object name : names) {
+                            String text = string(name);
+                            if (text == null) return null;
+                            var id = BlockEntitySaveOracle.parseId(text);
+                            if (id.error() != null)
+                                invalid = StockItemText.prepend(invalid,"Not a valid resource location: " + text + " " + id.error());
+                        }
+                        if (invalid != null && entries.size() == 1) return new Utility(null,invalid);
+                        if (invalid != null) return null;
+                    }
+                    refs = useReferences(rawBlocks,nbt,StockItemUseData.Registry.BLOCKS);
+                    if (refs == null) return null;
+                }
+                Map<String,StockItemBlockFilter.Matcher> state = null;
+                if (fields.containsKey("state")) {
+                    var props = record(fields.get("state"));
+                    if (props == null || props.size() > StockItemBlockFilter.LIMIT) return null;
+                    state = new LinkedHashMap<>();
+                    for (var e : props.entrySet()) {
+                        if (!(e.getKey() instanceof String key)) return null;
+                        String exact = string(e.getValue());
+                        if (exact != null) state.put(key,new StockItemBlockFilter.Match(exact));
+                        else {
+                            var range = record(e.getValue());
+                            if (range == null || !range.keySet().stream().allMatch(Set.of("min","max")::contains)) return null;
+                            String min = string(range.get("min")), max = string(range.get("max"));
+                            if (min == null && range.containsKey("min") || max == null && range.containsKey("max")) return null;
+                            state.put(key,new StockItemBlockFilter.Range(min,max));
+                        }
+                    }
+                }
+                selectors.add(new StockItemBlockFilter.Selector(refs,state));
+            }
+            return new Utility(new StockItemBlockFilter(selectors),null);
+        } catch (IllegalArgumentException outside) { return null; }
+    }
 
     private static Utility readWorldData(Component type,Object raw,boolean nbt) {
         if (type == Component.ENTITY_DATA || type == Component.BLOCK_ENTITY_DATA)
@@ -1647,6 +1710,7 @@ public final class StockItemData {
             case StockItemWorldData.Typed data -> data.saved();
             case StockItemWorldData.Hive hive -> hive.saved();
             case StockItemWorldData.Fuel fuel -> fuel.saved();
+            case StockItemBlockFilter filter -> filter.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -1911,6 +1975,7 @@ public final class StockItemData {
             case StockItemWorldData.Typed data -> { return hashMetadata(data.saved()); }
             case StockItemWorldData.Hive hive -> { return hashMetadata(hive.saved()); }
             case StockItemWorldData.Fuel fuel -> { return hashMetadata(fuel.saved()); }
+            case StockItemBlockFilter filter -> { return hashMetadata(filter.saved()); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));

@@ -106,7 +106,8 @@ public final class ScalarItemStacks {
         TOOL("tool", true), EQUIPPABLE("equippable", true), MOB_VISIBILITY("mob_visibility", true),
         BLOCKS_ATTACKS("blocks_attacks", true), KINETIC_WEAPON("kinetic_weapon", true),
         ENTITY_DATA("entity_data", true), BLOCK_ENTITY_DATA("block_entity_data", true), COMPOSTABLE("compostable", true),
-        COOKING_FUEL("cooking_fuel", true), BREWING_FUEL("brewing_fuel", true);
+        COOKING_FUEL("cooking_fuel", true), BREWING_FUEL("brewing_fuel", true),
+        CAN_BREAK("can_break", true), CAN_PLACE_ON("can_place_on", true);
 
         private final String key;
         private final boolean extendedOnly;
@@ -119,7 +120,7 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData() || useData() || equipmentData() || combatData() || worldData(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData() || useData() || equipmentData() || combatData() || worldData() || blockFilter(); }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
@@ -152,6 +153,7 @@ public final class ScalarItemStacks {
         public boolean worldData() {
             return this == ENTITY_DATA || this == BLOCK_ENTITY_DATA || this == COMPOSTABLE || this == COOKING_FUEL || this == BREWING_FUEL;
         }
+        public boolean blockFilter() { return this == CAN_BREAK || this == CAN_PLACE_ON; }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
@@ -167,7 +169,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -671,6 +673,7 @@ public final class ScalarItemStacks {
             case COMPOSTABLE -> StockItemWorldData.Fuel.read(r,StockItemWorldData.FuelKind.COMPOST);
             case COOKING_FUEL -> StockItemWorldData.Fuel.read(r,StockItemWorldData.FuelKind.COOKING);
             case BREWING_FUEL -> StockItemWorldData.Fuel.read(r,StockItemWorldData.FuelKind.BREWING);
+            case CAN_BREAK, CAN_PLACE_ON -> StockItemBlockFilter.read(this,r);
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
@@ -1047,6 +1050,7 @@ public final class ScalarItemStacks {
             case StockItemWorldData.Typed typed -> typed.write(w);
             case StockItemWorldData.Hive hive -> hive.write(w);
             case StockItemWorldData.Fuel fuel -> fuel.write(w);
+            case StockItemBlockFilter filter -> filter.write(this,w);
             case StockBookCodec.StyledBook book -> StockBookCodec.writeProjectedWritten(w, book);
             case StewEffects stew -> {
                 w.varInt(stew.effects().size());
@@ -1166,6 +1170,7 @@ public final class ScalarItemStacks {
             case COMPOSTABLE -> v instanceof StockItemWorldData.Fuel n && n.kind() == StockItemWorldData.FuelKind.COMPOST;
             case COOKING_FUEL -> v instanceof StockItemWorldData.Fuel n && n.kind() == StockItemWorldData.FuelKind.COOKING;
             case BREWING_FUEL -> v instanceof StockItemWorldData.Fuel n && n.kind() == StockItemWorldData.FuelKind.BREWING;
+            case CAN_BREAK, CAN_PLACE_ON -> v instanceof StockItemBlockFilter;
             case GLINT_OVERRIDE -> v instanceof FlagValue;
             case ENCHANTMENTS, STORED_ENCHANTMENTS -> v instanceof StockItemEnchantments.Levels levels && levels.entries().size() > 1 || v instanceof EnchantmentValue e
                     && (e.empty() || e.index() >= 0 && e.index() < StockEnchantmentRegistry.builtin().size()
@@ -1245,7 +1250,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData()) return view == View.STOCK_MODELS;
+        if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
         if (view == View.STOCK_VARIANTS) view = View.STOCK_MAP;
@@ -1528,7 +1533,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData() || key.equipmentData() || key.combatData() || key.worldData()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData() || key.equipmentData() || key.combatData() || key.worldData() || key.blockFilter()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {

@@ -89,6 +89,8 @@ C	63	minecraft:block_entity_data
 C	85	minecraft:compostable
 C	86	minecraft:cooking_fuel
 C	87	minecraft:brewing_fuel
+C	15	minecraft:can_break
+C	14	minecraft:can_place_on
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death
