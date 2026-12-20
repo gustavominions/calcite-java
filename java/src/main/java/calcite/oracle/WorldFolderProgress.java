@@ -5,7 +5,7 @@ package calcite.oracle;
 
 import calcite.data.JsonReader;
 import java.io.IOException;
-import java.math.BigDecimal;
+import calcite.world.HistoricalPlayerProgress;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -52,13 +52,7 @@ final class WorldFolderProgress {
     }
 
     static Integer version(Object value) {
-        if(!(value instanceof Map<?,?> fields) || !(fields.get("DataVersion") instanceof JsonReader.NumberToken version)) return 1343;
-        String text=version.text();
-        try {
-            var decimal=new BigDecimal(text);
-            if(Math.abs((long)decimal.scale())>=10_000) return null;
-            return decimal.intValue();
-        } catch(NumberFormatException bad) { return null; }
+        return HistoricalPlayerProgress.version(value);
     }
 
     static String encode(Object value,boolean pretty) {

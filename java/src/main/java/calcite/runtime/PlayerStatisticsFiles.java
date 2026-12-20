@@ -1,19 +1,18 @@
 package calcite.runtime;
 
-import calcite.data.JsonReader;
 import calcite.wire.MinecraftProtocol;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import static calcite.runtime.PlayerProgressFiles.BYTES_LIMIT;
+import static calcite.runtime.PlayerProgressFiles.directory;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
@@ -26,7 +25,6 @@ import static java.nio.file.StandardOpenOption.WRITE;
  * create directories. No historical username migration, plugin registry changes or data fixing.
  */
 public final class PlayerStatisticsFiles {
-    private static final int BYTES_LIMIT = 1 << 20;
     private final Path world;
     private final Path players;
     private final Path stats;
@@ -70,37 +68,10 @@ public final class PlayerStatisticsFiles {
 
     private Path file(UUID verifiedPlayer) { return stats.resolve(Objects.requireNonNull(verifiedPlayer) + ".json"); }
 
-    private static boolean directory(Path path) throws IOException {
-        try {
-            if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isDirectory())
-                throw new IOException("expected a real directory at " + path.getFileName());
-            return true;
-        } catch (NoSuchFileException missing) {
-            return false;
-        }
-    }
-
     private static Optional<PlayerStatistics> read(Path file, boolean scoring) throws IOException {
-        byte[] bytes;
-        try {
-            var attributes = Files.readAttributes(file, BasicFileAttributes.class, NOFOLLOW_LINKS);
-            if (!attributes.isRegularFile()) throw new IOException("expected a regular statistics file");
-            if (attributes.size() > BYTES_LIMIT) throw new IOException("statistics document exceeds read limit");
-            try (var stream = Files.newInputStream(file, NOFOLLOW_LINKS)) {
-                bytes = stream.readNBytes(BYTES_LIMIT + 1);
-            }
-        } catch (NoSuchFileException absent) {
-            return Optional.empty();
-        }
-        if (bytes.length > BYTES_LIMIT) throw new IOException("statistics document exceeds read limit");
-
-        Object parsed;
-        try {
-            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            parsed = JsonReader.parseDocument(text);
-        } catch (IllegalArgumentException ex) {
-            throw new IOException("invalid statistics JSON; original retained", ex);
-        }
+        var document = PlayerProgressFiles.readJson(file);
+        if (document.isEmpty()) return Optional.empty();
+        Object parsed = document.get().value();
         Integer version = PlayerStatistics.dataVersion(parsed);
         if (version == null || version != MinecraftProtocol.DATA_VERSION)
             throw new IOException("statistics file requires conversion or is not the current data version");
