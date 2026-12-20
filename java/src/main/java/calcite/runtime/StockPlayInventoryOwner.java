@@ -36,6 +36,18 @@ public final class StockPlayInventoryOwner {
     private int nextContainer;
     private Stack cursor;
     private int selected;
+    private PlayerStatistics statistics;
+
+    void bindCraftStatistics(PlayerStatistics stats) {
+        check();
+        if(statistics!=null)throw new IllegalStateException("craft statistics already bound");
+        statistics=Objects.requireNonNull(stats);
+    }
+
+    private void countCraft(Stack result,int counted) {
+        if(statistics!=null&&counted>0)statistics.award("minecraft:crafted",StockItemData.name(result.item()),counted);
+    }
+
     private java.util.function.Supplier<LiveItemTransfers> transfers;
     void withItemTransfers(java.util.function.Supplier<LiveItemTransfers> transfers){
         check();this.transfers=Objects.requireNonNull(transfers);
@@ -527,6 +539,7 @@ public final class StockPlayInventoryOwner {
         }
         @Override public boolean ready() { return StockPlayInventoryOwner.this.ready.getAsBoolean() && valid.getAsBoolean(); }
         @Override public void acted() {}
+        @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
         @Override public Stack slot(int n) { return n >= 0 && n <= 9 ? grid[n] : n >= 10 && n < 46 ? inventory.menuSlot(n - 1) : null; }
         @Override public void setSlot(int n, Stack stack) {
             if (n >= 0 && n <= 9) grid[n] = stack;
@@ -613,6 +626,7 @@ public final class StockPlayInventoryOwner {
         MenuWorld(Consumer<byte[]> output) { this.output = output; }
         @Override public boolean ready() { return ready.getAsBoolean(); }
         @Override public void acted() {}
+        @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
         @Override public Stack slot(int n) { return inventory.menuSlot(n); }
         @Override public Stack carried() { return cursor; }
         @Override public void setSlot(int n, Stack stack) { inventory.setMenuSlot(n, stack); }

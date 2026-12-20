@@ -144,6 +144,10 @@ public final class PlayerCrafting<S> {
             var match = match(next);
             if (match == null || !world.mayPickup(0)) break;
             S result = match.result(), cursor = world.carried();
+            int counted = count(result);
+            // ResultContainer takes the whole result; removeCount sees the requested half.
+            if (input == Input.PICKUP && button == 1 && cursor == null)
+                counted = counted / 2 + counted % 2;
             if (input == Input.PICKUP) {
                 if (cursor != null && !world.sameComponents(cursor, result)) break;
                 if ((long)count(cursor) + count(result) > world.itemMaximum(result)) break;
@@ -172,6 +176,7 @@ public final class PlayerCrafting<S> {
                 }
             }
             if (!world.sameStack(world.carried(), cursor)) world.setCarried(cursor);
+            world.crafted(result,counted);
             refresh();
             if (input == Input.PICKUP) break;
         }

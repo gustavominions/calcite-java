@@ -359,6 +359,7 @@ public final class BoundedPlayTranscript {
                     !realm.dimension().equals(joined.dimension())||!joined.player().equals(finish.result().profile().id()))
                 throw new ProtocolException("statistics require the same verified saved placement");
             statistics=Objects.requireNonNull(loaded);
+            if(stockOwner!=null)stockOwner.bindCraftStatistics(statistics);
             statistics.markAllDirty();
         }
 
