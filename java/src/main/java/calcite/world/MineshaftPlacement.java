@@ -11,6 +11,7 @@ import java.util.UUID;
 final class MineshaftPlacement {
     private final FeatureRegion region;
     private final FeatureFacts facts;
+    private final StructurePainter painter;
     private final int cx,cz;
     private final Set<String> blocking;
     private static int state(String name){return SurfaceAssets.state("minecraft:"+name);}
@@ -19,10 +20,12 @@ final class MineshaftPlacement {
     private int direction,log,planks,fence;
     MineshaftPlacement(FeatureRegion region,FeatureFacts facts,int cx,int cz) {
         this.region=region;this.facts=facts;this.cx=cx;this.cz=cz;
+        painter=new StructurePainter(region,cx,cz);
         blocking=Set.copyOf(facts.resolve("worldgen/biome","#minecraft:mineshaft_blocking"));
     }
     StructureStarts.Piece place(StructureStarts.Piece piece,WorldgenRandom random) {
         bounds=piece.box();direction=piece.direction();
+        painter.frame(piece);
         boolean mesa=integer(piece,"MST")==1;
         String wood=mesa?"dark_oak":"oak";
         log=state(wood+"_log");planks=state(wood+"_planks");fence=state(wood+"_fence");
@@ -76,8 +79,7 @@ final class MineshaftPlacement {
         String name=FeatureFacts.block(old);
         if(name.equals(FeatureFacts.block(log))||name.equals(FeatureFacts.block(planks))||
                 name.equals(FeatureFacts.block(fence))||name.equals("minecraft:iron_chain"))return;
-        int mirror=direction==0||direction==1?1:0,turn=direction==1||direction==3?1:0;
-        region.set(p,StockBlockTransforms.rotate(StockBlockTransforms.mirror(s,mirror),turn),2);
+        painter.put(s,x,y,z);
     }
     private void box(int x0,int y0,int z0,int x1,int y1,int z1,int edge,int fill,boolean skipAir) {
         for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++) {

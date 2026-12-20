@@ -120,6 +120,8 @@ public final class BlockEntitySaveOracle {
                 Tag layers=fields.get("patterns");
                 if(layers!=null&&!(layers instanceof ListTag l&&l.elements().isEmpty()))saved.put("patterns",layers);
             }
+            case "sculk_sensor","calibrated_sculk_sensor","sculk_shrieker" ->
+                    BlockSavedSculk.listener(saved,data,type.equals("sculk_shrieker"));
             case "vault" -> BlockSavedSpawners.vault(saved,data);
             case "trial_spawner" -> BlockSavedSpawners.trial(saved,data);
             case "end_gateway" -> gateway(saved,data);
@@ -131,9 +133,18 @@ public final class BlockEntitySaveOracle {
         }
         if(fields.get("components") instanceof CompoundTag components) {
             var decoded=BlockSavedItems.components(components,data.names);
-            if(decoded.value() instanceof CompoundTag kept)saved.put("components",kept);
+            if(decoded.value() instanceof CompoundTag kept) {
+                if(type.equals("banner")) {
+                    var ordered=new HashMap<String,Tag>();
+                    kept.children().forEach(ordered::put);
+                    kept=new CompoundTag(ordered);
+                }
+                saved.put("components",kept);
+            }
         }
-        if(type.equals("skull")||type.equals("ender_chest")||type.equals("banner"))return saved;
+        if(type.equals("skull")||type.equals("ender_chest")||type.equals("banner")||type.equals("barrel")
+                ||type.equals("sculk_sensor")||type.equals("calibrated_sculk_sensor")||type.equals("sculk_shrieker"))
+            return saved;
         fields.clear();
         fields.putAll(saved);
         return fields;
