@@ -61,7 +61,7 @@ public final class StockStewCraftingTest {
         sent.clear();
         shift(owner, sent);
         require(sent.isEmpty() && receipts.equals(List.of(
-                new StockPlayInventoryOwner.CraftReceipt("minecraft:suspicious_stew_from_allium", ingredients))),
+                new StockPlayInventoryOwner.CraftReceipt("minecraft:suspicious_stew_from_allium", ingredients, false))),
                 "only the accepted craft supplies the existing named recipe receipt");
         var persisted = StockPlayerSlots.write(new CompoundTag(Map.of()), inv, owner.selected());
         var reopened = new StockPlayInventoryOwner(persisted, 0, () -> true, catalog);
