@@ -101,7 +101,8 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             return id == null ? null : new CalciteV1PermissionService.Subject(id, next.operatorLevel(id));
         }, null);
         var commands = new CalciteV1Commands(permissions);
-        stockRoots = CalciteV1Commands.roots(StockCommandTree.player(4));
+        // Reserve the stock names during input lookup, including owner-added tick commands.
+        stockRoots = CalciteV1Commands.roots(StockCommandTree.withTickControls(StockCommandTree.player(4),4));
         if (worldLevels != null || openedWorld != null) {
             for (String name : List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end")) {
                 var level = level(name);
@@ -435,10 +436,11 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         return next.command(player, command, players,access);
     }
 
-    /** Merge commands into a stock tree before sending it to this live player. */
-    public CommandTreePacket.Tree commandTree(PreparedCohortService.Player player, CommandTreePacket.Tree stock) {
-        if (host == null) return stock;
-        return host.commandTree(stock, CalciteV1Commands.Source.player(handle(player.id())));
+    /** Merge plugin commands after the owner has projected the player's stock commands. */
+    @Override public CommandTreePacket.Tree commandTree(PreparedCohortService.Player player, CommandTreePacket.Tree stock) {
+        var projected=next.commandTree(player,stock);
+        if(host==null)return projected;
+        return host.commandTree(projected,CalciteV1Commands.Source.player(handle(player.id())));
     }
 
     @Override public void stopped() throws IOException {
