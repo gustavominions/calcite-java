@@ -3,7 +3,9 @@ package calcite.world;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.StringTag;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -62,6 +64,7 @@ public final class StockPoiUpdatesTest {
                     throw new AssertionError("committed POI slot changed");
             }
             listedSections(directory.resolve("partial"), chunk);
+            missingSections(directory.resolve("missing"), chunk);
             System.out.println("Stock POI edits: native section table reload/removal/replacement, exact NBT and stale save refusal");
         } finally {
             try (var paths = Files.walk(directory)) {
@@ -121,6 +124,76 @@ public final class StockPoiUpdatesTest {
             throw new AssertionError("silently treated an invalid section as absent");
         } catch (IOException expected) {
             if (!expected.getMessage().equals("unverified saved POI section")) throw expected;
+        }
+    }
+
+    private static void missingSections(Path directory, ChunkPos chunk) throws Exception {
+        var registry = VanillaWorldRegistries.v26_4_1().blockStates();
+        var blocks = new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES, registry.size(), 0);
+        blocks.set(1, 3, 7, state(13, registry.size()));
+        blocks.set(2, 5, 1, state(14, registry.size()));
+        var section = ChunkSectionNbt.create(0);
+        var before = ChunkNbtDocument.createFull(chunk, 0)
+                .withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES, registry, blocks));
+        blocks.set(1, 3, 7, 0);
+        var after = before.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES, registry, blocks));
+        var sibling = new ChunkPos(chunk.x() + 1, chunk.z());
+        var extra = new StringTag("untouched");
+        int version = calcite.wire.MinecraftProtocol.DATA_VERSION;
+        var seed = new CompoundTag(Map.of("DataVersion",new IntTag(version),"test:extra",extra));
+        var siblingTag = PoiChunkData.writeCurrent(new PoiChunkData.Chunk(0, 1, Map.of()));
+        byte[] siblingFrame;
+        try (var file = AnvilRegionFile.open(directory, chunk.regionX(), chunk.regionZ(), true)) {
+            file.write(chunk, ChunkSidecarNbt.write(seed), AnvilCompression.GZIP, 7);
+            file.write(sibling, ChunkSidecarNbt.write(siblingTag), AnvilCompression.STORED, 8);
+            siblingFrame = file.readInlineRecord(sibling).orElseThrow();
+        }
+        Path path = directory.resolve("r." + chunk.regionX() + "." + chunk.regionZ() + ".mca");
+        byte[] untouched = Files.readAllBytes(path);
+        // Native PoiChunk.read -> Pois.check -> remove: the surviving bell is discovered from disk.
+        var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections()).orElseThrow();
+        try {
+            StockPoiUpdates.prepare(directory, before, after, 0, 1, List.of());
+            throw new AssertionError("prepared a missing POI removal without a disk terrain witness");
+        } catch (IOException absentTerrain) {
+            if (!absentTerrain.getMessage().startsWith("saved POI does not match terrain")) throw absentTerrain;
+        }
+        if (!Arrays.equals(untouched, Files.readAllBytes(path)))
+            throw new AssertionError("preparing unlisted POI sections changed the file");
+        plan.write(9);
+        try (var file = AnvilRegionFile.openReadOnly(directory, chunk.regionX(), chunk.regionZ())) {
+            var root = ChunkSidecarNbt.read(file.read(chunk).orElseThrow());
+            var decoded = PoiChunkData.readCurrent(0, 1, root);
+            var remaining = new PoiChunkData.Record(chunk.x()*16+2, 5, chunk.z()*16+1,
+                    StockPoiStates.name(14), StockPoiStates.tickets(14));
+            if (!extra.equals(root.children().get("test:extra")) || !decoded.diagnostics().isEmpty()
+                    || !decoded.chunk().sections().equals(Map.of(0,new PoiChunkData.Section(true,List.of(remaining)))))
+                throw new AssertionError("reopened POI sidecar lost its root field or survivors");
+            if (file.timestamp(chunk)!=9 || file.timestamp(sibling)!=8
+                    || !Arrays.equals(siblingFrame,file.readInlineRecord(sibling).orElseThrow()))
+                throw new AssertionError("save changed a neighboring POI frame or timestamp");
+        }
+
+        for (var invalid : List.of(
+                new CompoundTag(Map.of("DataVersion",new IntTag(version),"Sections",new IntTag(0))),
+                new CompoundTag(Map.of("DataVersion",new IntTag(version+1))),
+                PoiChunkData.writeCurrent(new PoiChunkData.Chunk(0, 1,
+                        Map.of(0,new PoiChunkData.Section(false,List.of())))))) {
+            try (var file = AnvilRegionFile.open(directory, chunk.regionX(), chunk.regionZ(), true)) {
+                file.write(chunk, ChunkSidecarNbt.write(invalid), AnvilCompression.DEFLATE, 10);
+            }
+            byte[] current = Files.readAllBytes(path);
+            try {
+                StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections());
+                throw new AssertionError("opened an invalid POI sidecar for edit");
+            } catch (IOException wrongType) {
+                if (!List.of("invalid saved POI section map","unverified saved POI section")
+                        .contains(wrongType.getMessage())) throw wrongType;
+            } catch (IllegalArgumentException future) {
+                if (!future.getMessage().contains("explicit conversion")) throw future;
+            }
+            if (!Arrays.equals(current, Files.readAllBytes(path)))
+                throw new AssertionError("failed POI preparation modified the file");
         }
     }
 

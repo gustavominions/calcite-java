@@ -53,7 +53,9 @@ final class StockPoiUpdates {
         if(changes.isEmpty())return Optional.empty();
         byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
         CompoundTag root=original==null?null:ChunkSidecarNbt.read(original);
-        if(root!=null&&!(root.children().get("Sections") instanceof CompoundTag))
+        // Native POI storage treats omitted sections as unlisted, then checks the disk terrain.
+        Tag savedSections=root==null?null:root.children().get("Sections");
+        if(savedSections!=null&&!(savedSections instanceof CompoundTag))
             throw new IOException("invalid saved POI section map");
         var records=PoiChunkData.editableCurrent(minSection,sectionCount,root);
         // Generated columns never enter the native disk consistency scan.
