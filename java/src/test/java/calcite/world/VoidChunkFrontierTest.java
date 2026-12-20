@@ -43,9 +43,18 @@ public final class VoidChunkFrontierTest {
                 frontier.cancel(canceled);
                 assert frontier.commit(canceled, 10).isEmpty();
                 assert !Files.exists(region.resolve(EDGE.regionFilename()));
+                var emptyRegion = Files.createFile(region.resolve(EDGE.regionFilename()));
+                try (var empty = AnvilRegionFile.openReadOnly(region, -1, 0)) {
+                    assert empty.read(EDGE).isEmpty();
+                }
+                var orphanInEmpty = Files.write(region.resolve(EDGE.externalFilename()), new byte[]{5});
+                fails(() -> frontier.stage(frontier.request(EDGE)), "orphaned external");
+                assert Files.size(emptyRegion) == 0 && Files.size(orphanInEmpty) == 1;
+                Files.delete(orphanInEmpty);
                 var current = frontier.request(EDGE);
                 assert !frontier.stage(canceled);
                 assert frontier.stage(current);
+                assert Files.size(emptyRegion) == 0 && feed.read(EDGE).isEmpty();
                 assert frontier.commit(current, 11).orElseThrow() == VoidChunkFrontier.Completion.GENERATED;
                 assert frontier.commit(current, 99).isEmpty();
                 assert Arrays.equals(originRegion, Files.readAllBytes(region.resolve(ORIGIN.regionFilename())));

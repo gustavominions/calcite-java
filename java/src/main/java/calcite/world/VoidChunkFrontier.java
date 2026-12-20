@@ -191,7 +191,8 @@ public final class VoidChunkFrontier {
             attrs = null;
         }
         if (attrs != null) {
-            if (!attrs.isRegularFile() || attrs.size() < AnvilRegionFile.HEADER_BYTES)
+            // Native open can leave a regular zero-byte region with no allocated slots.
+            if (!attrs.isRegularFile() || (attrs.size() != 0 && attrs.size() < AnvilRegionFile.HEADER_BYTES))
                 throw new IOException("invalid Void frontier region: " + file);
             try (var region = AnvilRegionFile.openReadOnly(folder, at.regionX(), at.regionZ())) {
                 if (!region.diagnostics().isEmpty()) throw new IOException("unsafe Void frontier Anvil allocation: " + file);
