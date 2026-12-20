@@ -330,11 +330,6 @@ public final class InventoryMenu<S> {
     }
 
     private ActionOutcome doClick(Header h) {
-        if (crafting != null && h.slot() == 0
-                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE))
-            return crafting.take(h.input(), h.button());
-        ActionOutcome specific = world.overrideClick(h);
-        if (specific != null) return specific;
         if (h.input() == Input.QUICK_CRAFT) {
             return quickCraft.click(world, h.slot(), h.button(), (slot, button) ->
                     doClick(new Header(h.container(), h.state(), (short) slot, (byte) button, Input.PICKUP.ordinal())));
@@ -343,6 +338,12 @@ public final class InventoryMenu<S> {
             resetQuickCraft();
             return ActionOutcome.DONE;
         }
+        // Native ends an active drag before any other input or menu-specific callback can act.
+        if (crafting != null && h.slot() == 0
+                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE))
+            return crafting.take(h.input(), h.button());
+        ActionOutcome specific = world.overrideClick(h);
+        if (specific != null) return specific;
         boolean placement = h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE;
         if (placement && (h.button() == 0 || h.button() == 1) && h.slot() < 0) {
             if (h.slot() == OUTSIDE) {
