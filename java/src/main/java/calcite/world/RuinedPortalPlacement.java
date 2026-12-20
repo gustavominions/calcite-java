@@ -2,7 +2,6 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Map;
 import java.util.Set;
 
@@ -11,9 +10,6 @@ final class RuinedPortalPlacement {
     private static final String[] ROT={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
     private static final float[] CHANCE={1,1,1,1,1,1,1,.9f,.9f,.8f,.7f,.6f,.4f,.2f};
     private static final int[] HORIZONTAL={2,5,3,4};
-    // 26.4.1 Block.hasDynamicShape from world.block_facts.dynamic_shape_blocks.
-    private static final Set<Integer> DYNAMIC_SHAPE=Set.of(199,745,746,747,748,749,750,751,752,753,754,
-            755,756,757,758,759,760,761,892,937,1140,1247,1248,1249);
     private final StockStructureTemplates templates;
     private final FeatureFacts facts;
     private final FeatureRegion region;
@@ -54,10 +50,7 @@ final class RuinedPortalPlacement {
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var placed=new ArrayList<StockStructureProcessors.Block>();
-            var ordered=new ArrayList<>(template.palettes().get(palette));
-            // The loader has already sorted by y, x, z. Stable-sort by the template's original block class.
-            ordered.sort(Comparator.comparingInt(this::paletteOrder));
-            for(var b:ordered) {
+            for(var b:template.placementPalette(palette,facts)) {
                 int bx=mirror==2?-b.x():b.x(),bz=mirror==1?-b.z():b.z();
                 int[] at=StructureStarts.transform(bx,bz,turn,template.sizeX()/2,template.sizeZ()/2);
                 int wx=x+at[0],wy=y+b.y(),wz=z+at[1],s=b.state();
@@ -123,11 +116,6 @@ final class RuinedPortalPlacement {
                 if(vines)vines(p,random);
                 if(overgrown)leaves(p,random);
             }
-    }
-
-    private int paletteOrder(StockStructureTemplates.Block block) {
-        if(block.data()!=null)return 2;
-        return facts.collisionFull(block.state())&&!DYNAMIC_SHAPE.contains(FeatureFacts.blockId(block.state()))?0:1;
     }
 
     private boolean replaces(int s,String placement) {

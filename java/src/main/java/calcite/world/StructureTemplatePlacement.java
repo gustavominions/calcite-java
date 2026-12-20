@@ -244,7 +244,7 @@ final class StructureTemplatePlacement {
         var blocks=new ArrayList<BlockAt>();
         var candidates=new ArrayList<StockStructureProcessors.Entry>();
         boolean capped=processors.stream().anyMatch(StockStructureProcessors::capped);
-        for(var block:template.palettes().get(palette)) {
+        for(var block:template.placementPalette(palette,facts)) {
             int[] xz=StructureStarts.transform(block.x(),block.z(),turn,0,0);
             int bx=x+xz[0],by=y+block.y(),bz=z+xz[1],state=block.state();
             // processBlock receives only entries in the initial placement bounds.

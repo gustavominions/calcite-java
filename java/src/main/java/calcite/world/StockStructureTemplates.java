@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipInputStream;
 
@@ -28,9 +29,20 @@ public final class StockStructureTemplates {
     private static final String INNER="META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String TEMPLATES="data/minecraft/structure/", PROCESSORS="data/minecraft/worldgen/processor_list/";
 
+    // 26.4.1 Block.hasDynamicShape from world.block_facts.dynamic_shape_blocks.
+    private static final Set<Integer> DYNAMIC_SHAPE=Set.of(199,745,746,747,748,749,750,751,752,753,754,
+            755,756,757,758,759,760,761,892,937,1140,1247,1248,1249);
+
     record Block(int x,int y,int z,int state,CompoundTag data) {}
     record EntityAnchor(int x,int y,int z,double px,double py,double pz,CompoundTag data) {}
     record Template(int sizeX,int sizeY,int sizeZ,List<List<Block>> palettes,List<EntityAnchor> entityAnchors) {
+        List<Block> placementPalette(int palette,FeatureFacts facts) {
+            // Preserve the loader's y/x/z ordering within each original block category.
+            var ordered=new ArrayList<>(palettes.get(palette));
+            ordered.sort(Comparator.comparingInt(b->b.data()!=null?2:
+                    facts.collisionFull(b.state())&&!DYNAMIC_SHAPE.contains(FeatureFacts.blockId(b.state()))?0:1));
+            return ordered;
+        }
         boolean entities() { return !entityAnchors.isEmpty(); }
     }
     private final Map<String,byte[]> raw;

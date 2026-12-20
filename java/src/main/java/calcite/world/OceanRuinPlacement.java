@@ -6,7 +6,6 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -14,8 +13,6 @@ import java.util.Set;
 /** Ocean ruin height adjustment, integrity, capped archaeology and data markers. */
 final class OceanRuinPlacement {
     private static final String[] TURNS={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
-    // The pinned Block.hasDynamicShape block IDs, used by StructureTemplate's palette ordering.
-    private static final Set<Integer> DYNAMIC=Set.of(199,745,746,747,748,749,750,751,752,753,754,755,756,757,758,759,760,761,892,937,1140,1247,1248,1249);
     private static final int SAND=SurfaceAssets.state("minecraft:sand"),GRAVEL=SurfaceAssets.state("minecraft:gravel"),
             SUSPICIOUS_SAND=SurfaceAssets.state("minecraft:suspicious_sand"),
             SUSPICIOUS_GRAVEL=SurfaceAssets.state("minecraft:suspicious_gravel"),CHEST=SurfaceAssets.state("minecraft:chest");
@@ -61,11 +58,9 @@ final class OceanRuinPlacement {
         }
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
-            var ordered=new ArrayList<>(template.palettes().get(palette));
-            ordered.sort(Comparator.comparingInt(this::category));
             var out=new ArrayList<Placed>();
             var markers=new ArrayList<Marker>();
-            for(var block:ordered) {
+            for(var block:template.placementPalette(palette,facts)) {
                 int[] at=StructureStarts.transform(block.x(),block.z(),turn,0,0);
                 var p=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
                 String kind=FeatureFacts.block(block.state());
@@ -133,10 +128,6 @@ final class OceanRuinPlacement {
     private String ruinChestTable(Map<String,Tag> data) {
         return data.get("IsLarge") instanceof calcite.wire.NbtCodec.ByteTag large&&large.value()!=0
                 ?"minecraft:chests/underwater_ruin_big":"minecraft:chests/underwater_ruin_small";
-    }
-    private int category(StockStructureTemplates.Block b) {
-        if(b.data()!=null) return 2;
-        return facts.collisionFull(b.state())&&!DYNAMIC.contains(FeatureFacts.blockId(b.state()))?0:1;
     }
     private int ruinHeight(int x,int y,int z,int endX,int endZ) {
         int lowest=512,top=y-1,area=0;
