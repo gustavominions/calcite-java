@@ -388,10 +388,13 @@ final class FeaturePredicates {
             case "NetherSproutsBlock" -> member(below,"minecraft:supports_nether_sprouts");
             case "WitherRoseBlock" -> member(below,"minecraft:supports_wither_rose");
             case "SeagrassBlock","TallSeagrassBlock" -> facts.sturdy(below,1)&&!member(below,"minecraft:cannot_support_seagrass");
-            case "LilyPadBlock" -> (facts.fluid(below)==1&&facts.fluidAmount(below)==8||member(below,"minecraft:supports_lily_pad"))
+            case "LilyPadBlock" -> (facts.fluid(below)==1||member(below,"minecraft:supports_lily_pad"))
                     &&facts.fluid(w.state(at.move(0,1,0)))==0;
-            case "SmallDripleafBlock" -> member(below,"minecraft:supports_small_dripleaf")
-                    ||facts.fluid(w.state(at))==1&&facts.fluidAmount(w.state(at))==8&&member(below,"minecraft:supports_vegetation");
+            case "SmallDripleafBlock" -> {
+                if(member(below,"minecraft:supports_small_dripleaf"))yield true;
+                int here=w.state(at);
+                yield facts.fluid(here)==1&&facts.fluidSource(here)&&member(below,"minecraft:supports_vegetation");
+            }
             case "CactusFlowerBlock" -> member(below,"minecraft:support_override_cactus_flower")||StockVerticalFaces.center(facts,below,at.move(0,-1,0),1);
             case "MangrovePropaguleBlock" -> member(below,"minecraft:supports_mangrove_propagule");
             case "CropBlock","PitcherCropBlock" -> member(below,"minecraft:supports_crops");

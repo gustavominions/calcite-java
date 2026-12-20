@@ -37,6 +37,10 @@ public final class FeatureSupportShapeTest {
                 Map.entry("min_radius_for_wind",4L),Map.entry("min_bluntness_for_wind",1L));
         check(List.of(layer(0,"stone"),layer(10,"lava"),layer(14,"stone"),layer(15,"stone"),layer(16,"stone"),at(cave,4,7,4)),
                 surfaces,caves,facts,32,58176,"be0df3414ad7bb249d80c621daf429754f1461111fd03a017c5471423b9afe4e");
+        check(List.of(block("water",Map.of("level","4"),0,0,0),block("lily_pad",0,1),
+                block("dirt",2,0),block("water",Map.of("level","8"),2,1,0),block("small_dripleaf",2,1),
+                block("dirt",4,0),block("water",4,1),block("small_dripleaf",4,1)),surfaces,caves,facts,16,"overlay",
+                55700,"c7a9d2f555e3c03842002a559cce992ea4fd253111866190a6763f36a6de74cc");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {
@@ -44,7 +48,11 @@ public final class FeatureSupportShapeTest {
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               long height,int length,String expected) throws Exception {
-        var seq=Map.of("feature",Map.of("type","minecraft:sequence","features",layers),"placement",List.of());
+        check(layers,surfaces,caves,facts,height,"sequence",length,expected);
+    }
+    private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
+                              long height,String grouping,int length,String expected) throws Exception {
+        var seq=Map.of("feature",Map.of("type","minecraft:"+grouping,"features",layers),"placement",List.of());
         var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,height),
                 "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),"feature",seq,
                 "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
