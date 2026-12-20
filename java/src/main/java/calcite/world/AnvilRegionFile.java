@@ -425,7 +425,8 @@ public final class AnvilRegionFile implements AutoCloseable {
         if (closed) return;
         closed = true;
         try (FileChannel closingFile = file) {
-            if (fixtureDiagnostics != null && !failedWrite && file.size() % SECTOR_BYTES != 0) {
+            // A clear publishes the header without going through the normal payload padding.
+            if (!failedWrite && (dirty || fixtureDiagnostics != null) && file.size() % SECTOR_BYTES != 0) {
                 pad();
                 dirty = true;
             }

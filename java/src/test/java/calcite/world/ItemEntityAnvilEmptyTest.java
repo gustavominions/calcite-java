@@ -61,12 +61,66 @@ public final class ItemEntityAnvilEmptyTest {
             check(writes.get()==2 && Files.notExists(entities.resolve("r.2.0.mca")),"stale clear does not publish another slot");
             batchesAroundClear(world.resolve("batch"));
             omittedEntityList(world.resolve("omitted-list"));
+            clearPadsWrittenRegion(world.resolve("short-region"));
             System.out.println("entity sidecar checkpoint: empty-slot preflight and Calx clear-separated region batches");
         }finally{
             try(var files=Files.walk(world)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
         }
+    }
+
+    private static void clearPadsWrittenRegion(Path directory)throws Exception {
+        var store = new ItemEntityAnvil(directory);
+        var first = new ChunkPos(0,0);
+        var neighbor = new ChunkPos(1,0);
+        var pig = new CompoundTag(Map.of("id",new StringTag("minecraft:pig")));
+        var before = store.write(Map.of(first,store.read(first),neighbor,store.read(neighbor)),
+                Map.of(first,List.of(pig),neighbor,List.of(pig)),41,()->{});
+        var file = directory.resolve("r.0.0.mca");
+        byte[] padded = Files.readAllBytes(file);
+        // The final sector has its entire frame, but its optional trailing zero padding is absent.
+        int end = 3 * AnvilRegionFile.SECTOR_BYTES + framed(directory,neighbor).length;
+        check(end < padded.length,"fixture actually has trailing padding");
+        byte[] shortRegion = Arrays.copyOf(padded,end);
+        Files.write(file,shortRegion);
+        check(store.read(neighbor).equals(before.get(neighbor)), "read the full unpadded final frame");
+        try (var preflight = AnvilRegionFile.openForReplay(directory,0,0,false)) {
+            preflight.checkReplacePreflight(first);
+        }
+        check(Arrays.equals(Files.readAllBytes(file),shortRegion),"read and writable preflight do not pad");
+        var orphan = directory.resolve(first.externalFilename());
+        Files.createDirectory(orphan);
+        Files.write(orphan.resolve("keep"),new byte[]{7});
+        rejects(()->store.write(Map.of(first,before.get(first)),Map.of(first,List.of()),43,
+                ()->{throw new AssertionError("unexpected publication");}),"external or orphan");
+        check(Arrays.equals(Files.readAllBytes(file),shortRegion),"rejected owner mutation does not pad");
+        Files.delete(orphan.resolve("keep"));
+        Files.delete(orphan);
+
+        store.write(Map.of(first,before.get(first)),Map.of(first,List.of()),43,()->{});
+        // Native RegionFile.clear publishes the two header cells; close restores the zero padding.
+        var expected = ByteBuffer.wrap(padded);
+        expected.putInt(0,0).putInt(AnvilRegionFile.SECTOR_BYTES,43);
+        check(Arrays.equals(Files.readAllBytes(file),padded),"successful clear pads to whole sectors");
+        var reopened = new ItemEntityAnvil(directory);
+        check(reopened.read(first).digest().isEmpty() && reopened.read(neighbor).equals(before.get(neighbor)),
+                "cleared slot and byte-exact neighbor survive reopen");
+
+        Files.write(file,shortRegion);
+        Files.createDirectory(orphan);
+        Files.write(orphan.resolve("keep"),new byte[]{7});
+        try (var broken = AnvilRegionFile.openForReplay(directory,0,0,false)) {
+            // Inject an I/O failure after the header was published; close must not write again.
+            try {
+                broken.clear(first,43);
+                throw new AssertionError("expected sidecar deletion to fail");
+            } catch (java.nio.file.DirectoryNotEmptyException failure) {
+                check(Files.size(file)==end,"failed clear did not pad before close");
+            }
+        }
+        check(Arrays.equals(Files.readAllBytes(file),Arrays.copyOf(padded,end)),
+                "failed mutation close does not add padding or touch the neighbor");
     }
 
     private static void omittedEntityList(Path directory)throws Exception {
