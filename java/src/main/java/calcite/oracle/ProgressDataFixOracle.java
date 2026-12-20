@@ -3,10 +3,11 @@ package calcite.oracle;
 // Port of the post-2700 rules in pinned Calcite datafix/progress.calx (MIT).
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
-import calcite.data.JsonReader;
+import calcite.world.HistoricalLenientText;
 import calcite.data.JsonReader.NumberToken;
 import calcite.world.HistoricalBlockState;
 import calcite.world.HistoricalProgressNames;
+import calcite.wire.MinecraftProtocol;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -70,20 +71,26 @@ final class ProgressDataFixOracle {
         if (!(input.get("json") instanceof String text)) throw new IllegalArgumentException("`json` must be a string");
         if (text.length() > 65_536) throw outside();
         Object document;
-        try { document = JsonReader.parseDocument(text); }
-        catch (IllegalArgumentException notStrict) { throw outside(); }
+        try { document = HistoricalLenientText.parseProgress(text); }
+        catch (IllegalArgumentException unsupported) { throw outside(); }
         if (!(document instanceof Map<?, ?> root)) throw outside();
         int from = version(input, root);
         if (from < 1343 || from < 2700 && !legacy || from >= 2700 && !modern
-                || from >= (statistics ? 5012 : 4769)) throw outside();
+                || from > MinecraftProtocol.DATA_VERSION) throw outside();
 
         var source = copy(root);
         if (!statistics) source.remove("DataVersion");
+        // Beyond the last fix the wrapper still strips the advancement version and sorts the document.
+        if (from >= (statistics ? 5012 : 4769)) return encoded(source);
         Map<String, Object> changed;
         try { changed = statistics ? stats(source, from) : advancements(source, from); }
         catch (DuplicateAdvancementName rejected) { return Map.of("loads", false); }
         if (changed.equals(source)) throw outside();
-        return Map.of("json", WorldFolderProgress.encode(sorted(changed), false));
+        return encoded(changed);
+    }
+
+    private static Map<String, Object> encoded(Object document) {
+        return Map.of("json", WorldFolderProgress.encode(sorted(document), false));
     }
 
     private static int version(Map<String, Object> input, Map<?, ?> root) {

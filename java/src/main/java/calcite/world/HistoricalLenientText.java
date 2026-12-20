@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ public final class HistoricalLenientText {
     private HistoricalLenientText() {}
     public static Object parse(String text) { return new Reader(text,false).read(); }
     static Object parseExact(String text) { return new Reader(text,true).read(); }
+    public static Object parseProgress(String text) { return new Reader(text,true,true).read(); }
     private static boolean crosses(int from,int to) { return from*10<1650&&to*10>=1650; }
 
     static void sign(Map<String,Tag> fields,int from,int to) {
@@ -82,8 +84,11 @@ public final class HistoricalLenientText {
     private static final class Reader {
         private final String s;
         private final boolean exact;
+        private final boolean progress;
         private int p;
-        Reader(String s,boolean exact) {
+        Reader(String s,boolean exact) { this(s,exact,false); }
+        Reader(String s,boolean exact,boolean progress) {
+            this.progress=progress;
             this.s=s;
             this.exact=exact;
             this.p=exact && s.startsWith("\uFEFF") ? 1 : 0;
@@ -141,8 +146,20 @@ public final class HistoricalLenientText {
             if(word.equalsIgnoreCase("null"))return null;
             if(word.equalsIgnoreCase("true"))return true;
             if(word.equalsIgnoreCase("false"))return false;
-            if(word.matches("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?"))return new NumberToken(word);
+            if((!progress || numberFitsReader(word)) && word.matches("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?"))return new NumberToken(word);
             return word;
+        }
+        private static boolean numberFitsReader(String token) {
+            if(token.length()>=1024)return false;
+            int pos=token.startsWith("-")?1:0;
+            long value=0;
+            for(int i=pos;i<token.length();i++) {
+                char c=token.charAt(i);
+                if(c<'0'||c>'9')break;
+                if(i>pos && value==0)return false;
+                value=value*10-(c-'0');
+            }
+            return true;
         }
         private Map<String,Object> object(int depth) {
             p++;space();var out=new LinkedHashMap<String,Object>();
@@ -177,13 +194,14 @@ public final class HistoricalLenientText {
             int start=p;
             while(p<s.length()&&"{}[]:,;=/#\\ \t\r\n\f".indexOf(peek())<0)p++;
             if(start==p)throw bad();
-            return s.substring(start,p);
+            String value=s.substring(start,p);
+            return progress ? JsonReader.componentString(value) : value;
         }
         private String quoted() {
             char end=s.charAt(p++);var out=new StringBuilder();
             while(p<s.length()) {
                 char c=s.charAt(p++);
-                if(c==end)return out.toString();
+                if(c==end)return progress ? JsonReader.componentString(out.toString()) : out.toString();
                 if(c!='\\') { out.append(c);continue; }
                 if(p==s.length())throw bad();
                 c=s.charAt(p++);
@@ -192,6 +210,10 @@ public final class HistoricalLenientText {
                     case 'n' -> out.append('\n');case 'r' -> out.append('\r');case 't' -> out.append('\t');
                     case 'u' -> {
                         if(p+4>s.length())throw bad();
+                        if(progress)for(int i=0;i<4;i++) {
+                            char h=s.charAt(p+i);
+                            if(!(h>='0'&&h<='9'||h>='a'&&h<='f'||h>='A'&&h<='F'))throw bad();
+                        }
                         try { out.append((char)Integer.parseInt(s.substring(p,p+4),16)); }
                         catch(NumberFormatException e) { throw bad(); }
                         p+=4;
