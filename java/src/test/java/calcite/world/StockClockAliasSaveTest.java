@@ -23,7 +23,9 @@ public final class StockClockAliasSaveTest {
             SavedWorldStartTest.setUp(world);
             var clocks = world.resolve("data/minecraft/world_clocks.dat");
             var border = world.resolve("dimensions/fixture/deep/data/minecraft/world_border.dat");
-            var shared = compound(Map.of("overworld", state(6000, true), ":the_end", state(120, false)));
+            var shared = compound(Map.of(
+                    "overworld",compound(Map.of("total_ticks",new DoubleTag(6000.75),"extra",MARKER)),
+                    ":the_end",compound(Map.of("total_ticks",new FloatTag(-120.75f),"paused",new DoubleTag(-.25)))));
             var override = compound(Map.of(":overworld", state(2000, true), "the_end", state(40, true)));
             var borderState = compound(Map.of("center_x", new DoubleTag(40), "center_z", new DoubleTag(-12),
                     "damage_per_block", new DoubleTag(.2), "safe_zone", new DoubleTag(5),
@@ -35,6 +37,9 @@ public final class StockClockAliasSaveTest {
             write(border, borderState);
 
             try (var start = SavedWorldStart.open(world)) {
+                require(start.clocks().getFirst().totalTicks() == 6000);
+                require(start.clocks().getLast().totalTicks() == -120);
+                require(start.clocks().getLast().rate() == 0f);
                 var save = start.prepareStockClockSave();
                 var bank = save.start().clocks();
                 require(bank.global().clocks().getFirst().totalTicks() == 6000);
@@ -69,30 +74,47 @@ public final class StockClockAliasSaveTest {
                 var bank = reopened.stockClockStart().clocks();
                 require(reopened.metadata().time() == 12347);
                 require(bank.global().clocks().getFirst().totalTicks() == 6100);
-                require(bank.global().clocks().getLast().totalTicks() == 120);
+                require(bank.global().clocks().getLast().totalTicks() == -120);
+                require(bank.global().clocks().getLast().paused());
                 require(bank.effective(DEEP).clocks().getFirst().totalTicks() == 2001);
                 require(bank.effective(DEEP).clocks().getLast().totalTicks() == 41);
                 require(reopened.border(DEEP).x() == 40 && reopened.border(DEEP).warningBlocks() == 8);
             }
-            verifyBank(body(clocks), Set.of(OVERWORLD));
+            var global = body(clocks);
+            verifyBank(global, Set.of(OVERWORLD));
+            var end = ((CompoundTag)global.children().get(END)).children();
+            require(new LongTag(-120).equals(end.get("total_ticks")) && new ByteTag((byte)1).equals(end.get("paused")));
             var settings = (CompoundTag)body(border).children().get("calcite:world_settings");
             require(MARKER.equals(settings.children().get("unrelated")));
             verifyBank((CompoundTag)settings.children().get("clocks"), Set.of(OVERWORLD, END));
 
             var duplicate = new LinkedHashMap<>(shared.children());
             duplicate.put(OVERWORLD, state(6002, true));
-            write(clocks, compound(duplicate));
-            try (var unexpected = SavedWorldStart.open(world)) {
-                throw new AssertionError("duplicate source clock accepted");
-            } catch (IOException expected) {
-                if (!expected.getMessage().contains("duplicate saved clock")) throw expected;
-            }
+            refuse(world,clocks,compound(duplicate),"duplicate world clock");
+            refuse(world,clocks,compound(Map.of("fixture:unknown",state(0,true))),"unsupported or duplicate");
+            refuse(world,clocks,compound(Map.of(OVERWORLD,compound(Map.of("total_ticks",new DoubleTag(Double.NaN))))),
+                    "invalid world clock total_ticks");
+            refuse(world,clocks,compound(Map.of(OVERWORLD,compound(Map.of("total_ticks",new LongTag(0),"rate",new FloatTag(0))))),
+                    "invalid world clock partial tick or rate");
         } finally {
             try (var files = Files.walk(world)) {
                 for (var path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
-        System.out.println("Stock clock aliases round-trip with the saved border and unknown fields");
+        System.out.println("Stock clock aliases and numeric fields round-trip with the saved border and unknown fields");
+    }
+
+    private static void refuse(Path world,Path clocks,CompoundTag data,String message) throws IOException {
+        write(clocks,data);
+        byte[] before = Files.readAllBytes(clocks);
+        byte[] level = Files.readAllBytes(world.resolve("level.dat"));
+        try (var unexpected = SavedWorldStart.open(world)) {
+            throw new AssertionError("invalid source clock accepted");
+        } catch (IOException expected) {
+            if (!expected.getMessage().contains(message)) throw expected;
+        }
+        require(Arrays.equals(before,Files.readAllBytes(clocks)));
+        require(Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat"))));
     }
 
     private static CompoundTag state(long ticks, boolean running) {

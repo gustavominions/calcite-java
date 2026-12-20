@@ -48,7 +48,6 @@ public final class SavedWorldStart implements AutoCloseable {
     private static final String OVERWORLD="minecraft:overworld", NETHER="minecraft:the_nether", END="minecraft:the_end";
     private static final int WORLD_EDGE=29_999_984, MAX_SEARCH_RADIUS=16, MAX_PREPARED_WIRE_BYTES=32<<20;
     private static final List<String> VANILLA_DIMS=List.of(OVERWORLD,NETHER,END);
-    private static final List<String> CLOCKS=List.of(OVERWORLD,END);
     private static final byte[] LOCK_MARKER={(byte)0xe2,(byte)0x98,(byte)0x83};
     private final Path root;
     private final FileChannel lockFile;
@@ -1906,24 +1905,15 @@ public final class SavedWorldStart implements AutoCloseable {
         ordered.addAll(catalogue.values());return List.copyOf(ordered);
     }
     private static List<PinnedJoinWire.NamedClock> readClocks(CompoundTag data,boolean advance)throws IOException {
-        var values=new HashMap<String,CompoundTag>();
-        for(var e:data.children().entrySet()){
-            String id=identifier(e.getKey());
-            if(!CLOCKS.contains(id)||values.putIfAbsent(id,compound(e.getValue()))!=null)throw new IOException("unsupported or duplicate saved clock "+id);
+        try {
+            var clocks=SavedWorldClocks.load(Optional.of(data));
+            return clocks.clocks().stream().map(c->new PinnedJoinWire.NamedClock(c.name(),c.totalTicks(),
+                    c.partialTick(),advance&&!c.paused()?c.rate():0f)).toList();
+        }catch(IllegalArgumentException invalid){
+            throw new IOException("invalid saved clocks: "+invalid.getMessage(),invalid);
         }
-        var out=new ArrayList<PinnedJoinWire.NamedClock>();
-        for(var name:CLOCKS){
-            var clock=values.get(name);
-            if(clock==null){out.add(new PinnedJoinWire.NamedClock(name,0,0,advance?1:0));continue;}
-            var f=clock.children();
-            long total=longValue(f.get("total_ticks"),true);
-            float partial=(float)finite(f.get("partial_tick"),0);
-            float rate=(float)finite(f.get("rate"),1);
-            if(!Float.isFinite(partial)||!Float.isFinite(rate)||rate<=0)throw new IOException("invalid saved clock value");
-            out.add(new PinnedJoinWire.NamedClock(name,total,partial,!advance||flag(f.get("paused"),false)?0:rate));
-        }
-        return List.copyOf(out);
     }
+
     private Map<String,PlayLevelInfoPackets.Border> readRealmBorders(Path legacyRoot)throws IOException{
         var explicit=new HashMap<String,PlayLevelInfoPackets.Border>();
         for(var realm:realms){
