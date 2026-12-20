@@ -29,17 +29,18 @@ public final class HistoricalScoreboard {
         private LoadFailure(String message) { super(message); }
     }
 
-    /** Upgrade saved scoreboard fields to the current format. */
+    /** Upgrade saved scoreboard fields through the requested historical version. */
     public static CompoundTag upgrade(CompoundTag root, int version, int to) {
         int from = Math.max(1343, version);
-        if (from >= 5125 || from >= to || !(root.children().get("data") instanceof CompoundTag data)) return root;
-        if (to < 5125) throw new UnsupportedOperationException("partial scoreboard targets are not supported");
+        if (from >= 5125 || version >= to || !(root.children().get("data") instanceof CompoundTag data)) return root;
+        int target = Math.min(5125, to);
         var fields = new LinkedHashMap<>(data.children());
-        if (from < 3566) fields.computeIfPresent("DisplaySlots", (key, tag) -> slots(tag));
-        fields.computeIfPresent("Objectives", (key, tag) -> rows(tag, value -> objective(value, from)));
-        fields.computeIfPresent("Teams", (key, tag) -> rows(tag, value -> labels(value, from, "DisplayName",
+        if (from < 3566 && target >= 3566)
+            fields.computeIfPresent("DisplaySlots", (key, tag) -> slots(tag));
+        fields.computeIfPresent("Objectives", (key, tag) -> rows(tag, value -> objective(value, from, target)));
+        fields.computeIfPresent("Teams", (key, tag) -> rows(tag, value -> labels(value, from, target, "DisplayName",
                 "MemberNamePrefix", "MemberNameSuffix")));
-        fields.computeIfPresent("PlayerScores", (key, tag) -> rows(tag, value -> labels(value, from, "display")));
+        fields.computeIfPresent("PlayerScores", (key, tag) -> rows(tag, value -> labels(value, from, target, "display")));
         var updated = new LinkedHashMap<>(root.children());
         updated.put("data", new CompoundTag(fields));
         return new CompoundTag(updated);
@@ -51,66 +52,67 @@ public final class HistoricalScoreboard {
         return new ListTag(list.elementType(), list.elements().stream().map(t -> (Tag)update.apply((CompoundTag)t)).toList());
     }
 
-    private static CompoundTag labels(CompoundTag data, int from, String... keys) {
+    private static CompoundTag labels(CompoundTag data, int from, int to, String... keys) {
         var fields = new LinkedHashMap<>(data.children());
         for (String key : keys) fields.computeIfPresent(key, (ignored, tag) -> {
-            boolean literal = from < 1514 && key.equals("DisplayName");
-            if (!literal && HistoricalItemText.rejectedPrimitive(tag,from,5125))
+            if (from < 1514 && to >= 1514 && key.equals("DisplayName") && tag instanceof StringTag raw)
+                return to >= 4290 ? new CompoundTag(Map.of("text", raw))
+                        : new StringTag(HistoricalFlattenedEntities.textJson(raw.value()));
+            if (HistoricalItemText.rejectedPrimitive(tag, from, to))
                 throw new LoadFailure("legacy scoreboard label does not read as text");
-            return HistoricalTextLabels.upgrade(tag,from,literal);
+            return HistoricalTextLabels.upgrade(tag, from, to, false);
         });
         return new CompoundTag(fields);
     }
 
-    private static CompoundTag objective(CompoundTag data, int from) {
-        var fields = new LinkedHashMap<>(labels(data, from, "DisplayName").children());
-        if (fields.get("CriteriaName") instanceof StringTag text) {
+    private static CompoundTag objective(CompoundTag data, int from, int to) {
+        var fields = new LinkedHashMap<>(labels(data, from, to, "DisplayName").children());
+        if (from <= 1451 && to >= 1452 && fields.get("CriteriaName") instanceof StringTag text && !special(text.value())) {
+            var old = HistoricalProgressTables.unpack(text.value());
+            fields.put("CriteriaName", new StringTag(old == null ? "dummy" : packed(old.group(), old.name())));
+        }
+        // 1514 uses the remainder's name, not the typed criteria name that gets written at the end.
+        if (from < 1514 && to >= 1514 && !(fields.get("RenderType") instanceof StringTag)) {
+            boolean health = new StringTag("health").equals(fields.get("CriteriaName"));
+            fields.put("RenderType", new StringTag(health ? "hearts" : "integer"));
+        }
+        if ((from > 1451 || to >= 1452) && fields.get("CriteriaName") instanceof StringTag text) {
             String name = text.value();
-            if (from <= 1451 && !special(name)) {
-                var legacy = HistoricalProgressTables.unpack(name);
-                name = legacy == null ? "dummy" : packed(legacy.group(), legacy.name());
-            }
             int separator = name.indexOf(':');
             String kind = separator < 0 ? "_special" : replace(name.substring(0, separator), '.', ':');
             String id = separator < 0 ? name : replace(name.substring(separator + 1), '.', ':');
             fields.remove("CriteriaType");
-            fields.put("CriteriaName", new StringTag(packed(kind, renamed(kind, id, from))));
+            fields.put("CriteriaName", new StringTag(packed(kind, renamed(kind, id, from, to))));
         } else if (fields.get("CriteriaType") instanceof CompoundTag typed
                 && typed.children().get("type") instanceof StringTag kind && typed.children().get("id") instanceof StringTag id) {
             fields.remove("CriteriaType");
-            fields.put("CriteriaName", new StringTag(packed(kind.value(), renamed(kind.value(), id.value(), from))));
-        }
-        if (from < 1514 && !(fields.get("RenderType") instanceof StringTag)) {
-            boolean health = new StringTag("health").equals(fields.get("CriteriaName"));
-            fields.put("RenderType", new StringTag(health ? "hearts" : "integer"));
+            fields.put("CriteriaName", new StringTag(packed(kind.value(), renamed(kind.value(), id.value(), from, to))));
         }
         return new CompoundTag(fields);
     }
 
-    private static String renamed(String kind, String id, int from) {
-        if (kind.equals("minecraft:mined")) {
-            id = legacyRename("block", id, from);
-            return HistoricalBlockState.renameBlock(id, Math.max(2700, from));
-        }
+    private static String renamed(String kind, String id, int from, int to) {
+        if (kind.equals("minecraft:mined")) return HistoricalBlockState.renameBlockBetween(id, from * 10, to * 10);
         if (ITEM_STATS.contains(kind)) {
-            id = legacyRename("item", id, from);
+            id = legacyRename("item", id, from, to);
             String full = HistoricalProgressNames.qualified(id);
-            String fixed = HistoricalProgressNames.renameItem(full, from);
+            String fixed = HistoricalProgressNames.renameItem(full, from, to);
             return fixed.equals(full) ? id : fixed;
         }
-        if (kind.equals("minecraft:killed") || kind.equals("minecraft:killed_by")) return legacyRename("entity", id, from);
+        if (kind.equals("minecraft:killed") || kind.equals("minecraft:killed_by"))
+            return legacyRename("entity", id, from, to);
         if (kind.equals("minecraft:custom")) {
-            if (from < 1510 && id.equals("minecraft:swim_one_cm")) return "minecraft:walk_on_water_one_cm";
-            if (from < 1510 && id.equals("minecraft:dive_one_cm")) return "minecraft:walk_under_water_one_cm";
-            if (from < 2710 && id.equals("minecraft:play_one_minute")) return "minecraft:play_time";
+            if (from < 1510 && to >= 1510 && id.equals("minecraft:swim_one_cm")) return "minecraft:walk_on_water_one_cm";
+            if (from < 1510 && to >= 1510 && id.equals("minecraft:dive_one_cm")) return "minecraft:walk_under_water_one_cm";
+            if (from < 2710 && to >= 2710 && id.equals("minecraft:play_one_minute")) return "minecraft:play_time";
         }
         return id;
     }
 
-    private static String legacyRename(String type, String id, int from) {
+    private static String legacyRename(String type, String id, int from, int to) {
         if (from >= 2700) return id;
         String full = HistoricalProgressNames.qualified(id);
-        String fixed = HistoricalProgressTables.rename(type, full, from * 10);
+        String fixed = HistoricalProgressTables.rename(type, full, from * 10, Math.min(26999, to * 10));
         return fixed.equals(full) ? id : fixed;
     }
 
@@ -142,5 +144,4 @@ public final class HistoricalScoreboard {
         for (int i = 0; i < COLORS.size(); i++) if (key.equals("slot_" + (3 + i))) return "sidebar.team." + COLORS.get(i);
         return key;
     }
-
 }

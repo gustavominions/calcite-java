@@ -25,8 +25,12 @@ public final class HistoricalProgressTables {
     private HistoricalProgressTables() {}
 
     public static String rename(String kind, String name, int after) {
+        return rename(kind, name, after, Integer.MAX_VALUE);
+    }
+
+    static String rename(String kind, String name, int after, int upto) {
         for (var fix : TABLES.renames.getOrDefault(kind, List.of()))
-            if (fix.key > after) name = fix.names.getOrDefault(name, name);
+            if (fix.key > after && fix.key <= upto) name = fix.names.getOrDefault(name, name);
         return name;
     }
 
