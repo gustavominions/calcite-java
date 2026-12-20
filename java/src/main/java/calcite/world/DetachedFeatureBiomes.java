@@ -12,6 +12,7 @@ final class DetachedFeatureBiomes {
     private final NoiseTerrain.Level level;
     private final BiomeZoom zoom;
     private final Map<ChunkPos,List<String>> fresh=new HashMap<>(),kept=new HashMap<>();
+    private final Map<ChunkPos,View> firstViews=new HashMap<>();
 
     DetachedFeatureBiomes(ClimateBiomeSource.Resolver source,NoiseTerrain.Level level,long seed) {
         this.source=source;this.level=level;zoom=BiomeZoom.forSeed(seed);
@@ -23,14 +24,14 @@ final class DetachedFeatureBiomes {
             var pos=new ChunkPos(center.x()+dx,center.z()+dz);
             var retained=kept.get(pos);
             around.put(pos,retained==null?fresh.computeIfAbsent(pos,
-                    p->source.chunk(p,level.minY(),level.height())):retained);
+                    p->List.copyOf(source.chunk(p,level.minY(),level.height()))):retained);
         }
-        return new View(around,center,level);
+        return new View(Map.copyOf(around),center,level);
     }
 
     void retain(ChunkPos pos,View snapshot) {
         if(kept.containsKey(pos))return;
-        // Retained chunks expose block biomes sampled at quart origins, not their old noise biomes.
+        // New neighbors sample these quart origins; the retained chunk still owns its first block biomes.
         var quarts=new ArrayList<String>(level.height()*4);
         int x0=pos.x()<<4,z0=pos.z()<<4;
         for(int y0=level.minY();y0<level.topExclusive();y0+=16)
@@ -39,6 +40,14 @@ final class DetachedFeatureBiomes {
                 quarts.add(snapshot.at(quart.x(),quart.y(),quart.z()));
             }
         kept.put(pos,List.copyOf(quarts));
+        firstViews.put(pos,snapshot);
+    }
+
+    String blockAt(int x,int y,int z) {
+        var snapshot=firstViews.get(new ChunkPos(x>>4,z>>4));
+        if(snapshot==null)throw new FeatureRegion.OutOfRegion();
+        var quart=zoom.corner(x,y,z);
+        return snapshot.at(quart.x(),quart.y(),quart.z());
     }
 
     record View(Map<ChunkPos,List<String>> around,ChunkPos center,NoiseTerrain.Level level) {

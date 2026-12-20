@@ -62,7 +62,10 @@ final class FeatureRegion {
     private final BiomeZoom zoom;
     @FunctionalInterface
     interface QuartBiomes { String at(int x, int y, int z); }
+    @FunctionalInterface
+    interface BlockBiomes { String at(int x, int y, int z); }
     private final QuartBiomes biomes;
+    private BlockBiomes blockBiomes;
     private final List<Poi> poi=new ArrayList<>();
     private int placementBudget=1<<20;
     private FeatureSchedule placementSchedule;
@@ -214,6 +217,11 @@ final class FeatureRegion {
         return new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,sea,genDepth,legacyRegionRandom);
     }
 
+    FeatureRegion withBlockBiomes(BlockBiomes source) {
+        blockBiomes=source;
+        return this;
+    }
+
     private FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,QuartBiomes biomes,
                           SurfaceAssets surface,int sea,int genDepth,boolean legacyRegionRandom) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
@@ -296,6 +304,7 @@ final class FeatureRegion {
     String biome(Pos at) {
         if(chunk(at.x,at.z)==null) throw new OutOfRegion();
         int y=Math.clamp(at.y,level.minY(),level.topExclusive()-1);
+        if(blockBiomes!=null)return blockBiomes.at(at.x,y,at.z);
         var corner=zoom.corner(at.x,y,at.z);
         int quartY=Math.clamp(corner.y(),level.minY()>>2,(level.topExclusive()-1)>>2);
         return biomes.at(corner.x(),quartY,corner.z());

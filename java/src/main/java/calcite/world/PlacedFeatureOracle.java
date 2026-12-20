@@ -88,6 +88,7 @@ public final class PlacedFeatureOracle {
                 var region=(biomeView==null?new FeatureRegion(cx,cz,facts,chunks,seed,biomes,surface,settings.sea(),settings.height(),settings.legacy())
                         :FeatureRegion.withRetainedBiomes(cx,cz,facts,chunks,seed,biomeView::at,surface,settings.sea(),settings.height(),settings.legacy()))
                         .withSkyLight(!name.equals("minecraft:nether")&&!name.equals("minecraft:end"));
+                if(retainedBiomes!=null)region.withBlockBiomes(retainedBiomes::blockAt);
                 if(place) {
                     if(placed==null) throw new IllegalStateException("no feature");
                     var center=new Pos(SurfaceAssets.i(op.get(3)),SurfaceAssets.i(op.get(4)),SurfaceAssets.i(op.get(5)));
