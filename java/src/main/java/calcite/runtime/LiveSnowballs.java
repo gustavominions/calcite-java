@@ -21,11 +21,12 @@ final class LiveSnowballs {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
         final boolean noGravity;
         Vec3 pos,velocity;float yaw,pitch;int age;
-        boolean inWater;
+        boolean inWater,leftOwner;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,int age){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;this.age=age;
             noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
+            leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity);}
@@ -33,6 +34,7 @@ final class LiveSnowballs {
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("id",new StringTag("minecraft:snowball"));f.put("UUID",LiveItemEntities.uuidTag(uuid));
             if(owner!=null)f.put("Owner",LiveItemEntities.uuidTag(owner));
+            if(leftOwner)f.put("LeftOwner",new ByteTag((byte)1));else f.remove("LeftOwner");
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             f.put("Item",StockItemData.toSavedPlay(stack));f.put("life",new IntTag(age));
@@ -46,7 +48,7 @@ final class LiveSnowballs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
-    private record Player(int entity,Aabb box,boolean creative) {}
+    private record Player(int entity,Aabb box,boolean creative,boolean riding) {}
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final LiveResidentMobs mobs;
     private java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate=ignored->true;
@@ -133,9 +135,11 @@ final class LiveSnowballs {
         return (float)((ny?-angle:angle)*57.2957763671875);
     }
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
-        if(player.loaded()&&player.profile().body().alive())
-            players.put(id,new Player(entity,player.box().inflate(.3,.3,.3),
-                    player.profile().mode()==AuthoritativeMovement.Mode.CREATIVE));
+        var mode=player.profile().mode();
+        if(player.loaded()&&player.profile().body().alive()&&mode!=AuthoritativeMovement.Mode.SPECTATOR)
+            players.put(id,new Player(entity,player.box(),mode==AuthoritativeMovement.Mode.CREATIVE,
+                    player.profile().posture().riding()));
+        else players.remove(id);
     }
     void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate)throws IOException{
@@ -149,9 +153,11 @@ final class LiveSnowballs {
             var block=world.traceProjectile(ball.pos,end);
             double nearest=block!=null&&!block.missed()?fractionAlong(ball.pos,end,block.point()):Double.POSITIVE_INFINITY;
             Integer entity=null;UUID mobId=null;calcite.game.BlockPos blockPos=nearest==Double.POSITIVE_INFINITY?null:block.block();
+            var shooter=players.get(ball.owner);
             for(var player:players.entrySet()){
-                if(ball.age<5&&player.getKey().equals(ball.owner))continue;
-                double t=fraction(ball.pos,end,player.getValue().box());
+                var target=player.getValue();
+                if(!ball.leftOwner&&player.getKey().equals(ball.owner)&&(!target.riding()||ball.age<5))continue;
+                double t=fraction(ball.pos,end,target.box().inflate(.3,.3,.3));
                 if(t>=0&&t<nearest){nearest=t;entity=player.getValue().entity();mobId=null;blockPos=null;}
             }
             var mob=mobs.trace(ball.pos,end);
@@ -163,7 +169,6 @@ final class LiveSnowballs {
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,entity,blockPos);
                 if(impactGate.test(event)){
                     ball.pos=new Vec3(ball.pos.x()+v.x()*nearest,ball.pos.y()+v.y()*nearest,ball.pos.z()+v.z()*nearest);
-                    var shooter=players.get(ball.owner);
                     if(mobId!=null)mobs.snowball(mobId,shooter!=null&&shooter.creative());
                     impact(ball,from);continue;
                 }
@@ -174,9 +179,11 @@ final class LiveSnowballs {
             ball.pos=end;
             ball.velocity=v;
             ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
-            double horizontal=Math.hypot(v.x(),v.z());
-            ball.yaw=turn(ball.yaw,(float)Math.toDegrees(Math.atan2(v.x(),v.z())));
-            ball.pitch=turn(ball.pitch,(float)Math.toDegrees(Math.atan2(v.y(),horizontal)));
+            double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
+            ball.pitch=turn(ball.pitch,launchAngle(v.y(),horizontal));
+            ball.yaw=turn(ball.yaw,launchAngle(v.x(),v.z()));
+            if(!ball.leftOwner&&(shooter==null||!shooter.riding()&&!ownerReach(end,v).intersects(shooter.box())))
+                ball.leftOwner=true;
             ball.age++;dirty.add(from);dirty.add(to);
             if(ball.pos.y()<world.minY()-64)impact(ball,from);
         }
@@ -205,8 +212,14 @@ final class LiveSnowballs {
         double x=b.x()-a.x(),y=b.y()-a.y(),z=b.z()-a.z(),length=x*x+y*y+z*z;
         return length==0?0:Math.max(0,Math.min(1,((p.x()-a.x())*x+(p.y()-a.y())*y+(p.z()-a.z())*z)/length));
     }
+    private static Aabb ownerReach(Vec3 pos,Vec3 velocity){
+        return new Aabb(pos.x()-.125,pos.y(),pos.z()-.125,pos.x()+.125,pos.y()+.25,pos.z()+.125)
+                .sweep(velocity.x(),velocity.y(),velocity.z()).inflate(1,1,1);
+    }
     private static float turn(float old,float target){
-        float delta=(target-old)%360;if(delta>=180)delta-=360;if(delta< -180)delta+=360;return old+delta*.2f;
+        while(target-old< -180F)old-=360F;
+        while(target-old>=180F)old+=360F;
+        return old+.2F*(target-old);
     }
     List<View> views(){return balls.values().stream().map(Ball::view).toList();}
     List<Burst> bursts(){return List.copyOf(bursts);}
