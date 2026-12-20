@@ -101,10 +101,21 @@ public final class HistoricalEraPipeline {
 
     /** Upgrade a block entity and its typed item and entity fields. */
     public static Tag blockWithItems(Tag input,int from,int to) {
+        return blockWithItems(input,from,to,false);
+    }
+
+    private static Tag blockWithItems(Tag input,int from,int to,boolean chunk) {
         typedRange(from,to);
         String id = typedId(input);
         if (from == to || id == null || !HistoricalFlattenedEntities.knownBlock(id,from)) return input;
-        Tag result = from < 3819 ? HistoricalLegacyTrees.block(input,from,Math.min(to,3819),0) : input;
+        Tag result = input;
+        int legacyFrom = from;
+        if (chunk && from < 2970 && to >= 2970) {
+            result = HistoricalLegacyTrees.block(result,from,2970,0);
+            result = HistoricalItemNames.reread(result,2970,true,0);
+            legacyFrom = 2970;
+        }
+        if (legacyFrom < Math.min(to,3819)) result = HistoricalLegacyTrees.block(result,legacyFrom,Math.min(to,3819),0);
         if (to > 3819) {
             if (from < 4769) result = HistoricalTypedTrees.block(result,Math.max(from,3819),Math.min(to,4769));
             if (to > 4769) result = HistoricalModernData.block(result,Math.max(from,4769),to);
@@ -242,7 +253,7 @@ public final class HistoricalEraPipeline {
         updateEntities(fields,entityKey,from,to,from>=ROOT_CHUNK);
         if (fields.get(blockKey) instanceof ListTag list) {
             var values = ChunkSidecarNbt.elements(list);
-            var fixed = values.stream().map(v -> blockWithItems(v,from,to)).toList();
+            var fixed = values.stream().map(v -> blockWithItems(v,from,to,from>=ROOT_CHUNK)).toList();
             if (!fixed.equals(values)) fields.put(blockKey,ChunkSidecarNbt.mixedList(fixed));
         }
     }
