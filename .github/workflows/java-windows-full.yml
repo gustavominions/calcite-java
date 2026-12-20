@@ -46,7 +46,7 @@ jobs:
   replay:
     needs: build-java
     runs-on: windows-2025
-    timeout-minutes: 350
+    timeout-minutes: 355
     env:
       REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       CALX_RELEASE: v0.1.0-nightly.202612162121
@@ -127,6 +127,7 @@ jobs:
           printf '%s  %s\n' "$BUNDLE_SHA256" "$bundle" | sha256sum -c -
 
       - name: Generate the same authenticated local assets as Linux
+        id: windows-assets
         shell: bash
         run: |
           set -euo pipefail
@@ -149,7 +150,7 @@ jobs:
           (cd "$upstream/oracle/jars" && "$root/target/export-registry.exe")
           mv "$upstream/oracle/jars/registry-wire-779.bin" "$assets/registry-wire-779.bin"
       - name: Replay 38 ordinary probes
-        timeout-minutes: 20
+        timeout-minutes: 50
         shell: pwsh
         run: |
           if (-not $IsWindows) { throw 'Native Windows runner required' }
@@ -162,6 +163,7 @@ jobs:
             --output target/windows-evidence
           exit $LASTEXITCODE
       - name: Replay structures in bounded sessions
+        if: ${{ !cancelled() && steps.windows-assets.outcome == 'success' }}
         timeout-minutes: 20
         shell: pwsh
         run: |
@@ -174,8 +176,22 @@ jobs:
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
             --output target/windows-evidence
           exit $LASTEXITCODE
+      # Keep completed shards even if the long feature replay is interrupted.
+      - name: Preserve completed Windows shards before features
+        if: ${{ !cancelled() && steps.windows-assets.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: java-windows-replay-checkpoint
+          path: |
+            target/windows-evidence/native-build.json
+            target/windows-evidence/ordinary.json
+            target/windows-evidence/structures.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Replay all 640 feature cases
-        timeout-minutes: 295
+        if: ${{ !cancelled() && steps.windows-assets.outcome == 'success' }}
+        timeout-minutes: 270
         shell: pwsh
         run: |
           if (-not $IsWindows) { throw 'Native Windows runner required' }
@@ -205,7 +221,7 @@ jobs:
   replay-linux:
     needs: build-java
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 355
     env:
       REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       CALX_RELEASE: v0.1.0-nightly.202612162121
@@ -300,7 +316,7 @@ jobs:
       - name: Replay 38 ordinary probes on Linux
         if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
         shell: bash
-        timeout-minutes: 20
+        timeout-minutes: 50
         run: |
           set -euo pipefail
           java="$JAVA_HOME/bin/java"
@@ -325,10 +341,23 @@ jobs:
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
             --output target/linux-evidence
 
+      # Keep completed shards even if the long feature replay is interrupted.
+      - name: Preserve completed Linux shards before features
+        if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: java-linux-replay-checkpoint
+          path: |
+            target/linux-evidence/native-build.json
+            target/linux-evidence/ordinary.json
+            target/linux-evidence/structures.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Replay all 640 feature cases on Linux
         if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
         shell: bash
-        timeout-minutes: 295
+        timeout-minutes: 270
         run: |
           set -euo pipefail
           java="$JAVA_HOME/bin/java"
