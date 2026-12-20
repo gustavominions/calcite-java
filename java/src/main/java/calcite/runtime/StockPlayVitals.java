@@ -12,7 +12,7 @@ import java.util.Set;
 
 /** Ordinary survival vitals owned by a ticketed player. Death is held until a drop and respawn owner is available. */
 public final class StockPlayVitals {
-    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","Air","Fire","fall_distance","foodExhaustionLevel",
+    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","Air","Fire","TicksFrozen","fall_distance","foodExhaustionLevel",
             "foodLevel","foodSaturationLevel","foodTickTimer","XpP","XpLevel","XpTotal","XpSeed","Score","LastDeathLocation");
     private final Thread owner=Thread.currentThread();
     private PlayerStatus status;
@@ -126,6 +126,7 @@ public final class StockPlayVitals {
     public static CompoundTag merge(CompoundTag prior,CompoundTag snapshot){
         var fields=new LinkedHashMap<>(prior.children());
         fields.remove("active_effects");
+        fields.remove("TicksFrozen");
         for(String key:FIELDS)if(snapshot.children().containsKey(key))fields.put(key,snapshot.children().get(key));
         if(snapshot.children().containsKey("active_effects"))fields.put("active_effects",snapshot.children().get("active_effects"));
         return new CompoundTag(fields);

@@ -1606,13 +1606,25 @@ public final class SavedWorldStart implements AutoCloseable {
             var pose=PlayerSaveFiles.withPose(retained,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
                     new SavedPlayerPosition.Rotation(r.yaw(),r.pitch()));
             var fields=new LinkedHashMap<>(pose.children());var id=owner.id();
-            if(stock!=null)fields.put("SelectedItemSlot",new IntTag(selected));
+            if(stock!=null){
+                fields.put("SelectedItemSlot",new IntTag(selected));
+                if(stock.vitals()!=null){
+                    var physics=close.snapshot().physics();
+                    var velocity=physics.velocity();
+                    if(!Double.isFinite(velocity.x())||!Double.isFinite(velocity.y())||!Double.isFinite(velocity.z()))
+                        throw new IOException("closed player motion is not finite");
+                    fields.put("Motion",new ListTag(6,List.of(motionNumber(velocity.x()),motionNumber(velocity.y()),
+                            motionNumber(velocity.z()))));
+                    fields.put("OnGround",new ByteTag((byte)(physics.onGround()?1:0)));
+                }
+            }
             fields.put("UUID",new IntArrayTag(new int[]{(int)(id.getMostSignificantBits()>>>32),(int)id.getMostSignificantBits(),
                     (int)(id.getLeastSignificantBits()>>>32),(int)id.getLeastSignificantBits()}));
             var plan=editable==null?null:editable.freeze();
             var entities=orbOwner==null?null:orbOwner.freeze(close.snapshot());
             return Optional.of(new PlayerPoseWrite(id,original.map(PlayerSaveFiles.Loaded::data),new CompoundTag(fields),realm.name(),plan,entities));
         }
+        private static DoubleTag motionNumber(double value){return new DoubleTag(value==0.0?0.0:value);}
         /** Already verified FULL and entity-safe terrain, detached before giving a view to its reader. */
         public Map<ChunkPos,ChunkPacket> distanceCohort(PlayerPlacement.Join joined)throws ProtocolException{
             requireDistanceJoin(joined);return detachedPackets(chunks);
