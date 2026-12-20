@@ -9,6 +9,12 @@ import java.util.UUID;
 public final class ResidentTurnsTest {
     private record Body(String name,ChunkPos chunk,double y){}
 
+    private static final class Moving {
+        final ChunkPos column;
+        double y;
+        Moving(ChunkPos column,double y){this.column=column;this.y=y;}
+    }
+
     public static void main(String[] args){
         var turns=new ResidentTurns<Body>();
         var first=new ChunkPos(-2,3);
@@ -36,7 +42,32 @@ public final class ResidentTurnsTest {
         residents.put(id(4),new Body("reopened",incumbent,50));
         assert names(turns,residents,List.of()).equals(
                 List.of("second-b","first-over","first-under","new-first","reopened"));
-        System.out.println("Resident turns: re-listing appends by owner and section without mutating the resident index");
+        relistingUsesSectionArrivalInsteadOfOldTurnOrder();
+        System.out.println("Resident turns: section arrivals and relisting preserve separate resident index order");
+    }
+
+    private static void relistingUsesSectionArrivalInsteadOfOldTurnOrder(){
+        var turns=new ResidentTurns<Moving>();
+        var active=new ChunkPos(-12,7);
+        var stable=new ChunkPos(-13,7);
+        var movedFirst=new Moving(active,-1);
+        var alreadyThere=new Moving(active,18);
+        var movedSecond=new Moving(active,33);
+        var elsewhere=new Moving(stable,18);
+        var rows=new LinkedHashMap<UUID,Moving>();
+        rows.put(id(1),movedFirst);
+        rows.put(id(2),alreadyThere);
+        rows.put(id(3),movedSecond);
+        rows.put(id(4),elsewhere);
+        var original=List.copyOf(rows.values());
+        assert turns.snapshot(rows,List.of(),body->body.column,body->ResidentTurns.section(body.y)).equals(original);
+
+        movedFirst.y=17;
+        movedSecond.y=19;
+        assert turns.snapshot(rows,List.of(),body->body.column,body->ResidentTurns.section(body.y)).equals(original);
+        assert turns.snapshot(rows,List.of(active),body->body.column,body->ResidentTurns.section(body.y))
+                .equals(List.of(elsewhere,alreadyThere,movedFirst,movedSecond));
+        assert List.copyOf(rows.values()).equals(original);
     }
 
     private static List<String> names(ResidentTurns<Body> turns,Map<UUID,Body> residents,List<ChunkPos> relisted){
