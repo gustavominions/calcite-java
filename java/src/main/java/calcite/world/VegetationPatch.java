@@ -66,10 +66,18 @@ final class VegetationPatch {
 
     private boolean placeGround(FeatureRegion w,WorldgenRandom r,Pos p,int count) {
         for(int i=0;i<count;i++) {
-            int old=w.state(p),next=ground.state(w,r,p);
-            if(FeatureFacts.blockId(next)==FeatureFacts.blockId(old))return true;
-            if(!replaceable.contains(FeatureFacts.block(old)))return i!=0;
-            w.set(p,next,2);p=p.move(0,inward,0);
+            int old=w.state(p),block=FeatureFacts.blockId(old);
+            var match=ground.groundMatch(block);
+            if(match==FeatureProviders.GroundMatch.ALL)return true;
+            boolean canReplace=replaceable.contains(FeatureFacts.block(old));
+            if(match==FeatureProviders.GroundMatch.NONE&&!canReplace)return i!=0;
+            int next=ground.state(w,r,p);
+            if(FeatureFacts.blockId(next)==block) {
+                if(match!=FeatureProviders.GroundMatch.RANDOM)return true;
+            } else {
+                if(!canReplace)return i!=0;
+                w.set(p,next,2);p=p.move(0,inward,0);
+            }
         }
         return true;
     }

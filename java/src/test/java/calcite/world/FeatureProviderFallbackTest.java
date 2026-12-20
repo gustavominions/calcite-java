@@ -35,6 +35,15 @@ public final class FeatureProviderFallbackTest {
         var above=Map.of("feature",mushroom,"placement",List.of(Map.of("type","minecraft:offset","x",0,"y",1,"z",0)));
         check(List.of(at(state("dirt"),0),above),surfaces,caves,facts,55668,
                 "7e766709b3b7f31803e6547f5340002a6ee9330b85f8edf377f2ce1664f81fb6");
+        var floor=Map.of("feature",Map.of("type","minecraft:fill_layer","height",0L,"state","minecraft:stone"),"placement",List.of());
+        var plants=Map.of("feature",Map.of("type","minecraft:simple_block","to_place",state("moss_block")),"placement",List.of());
+        var patch=Map.ofEntries(Map.entry("type","minecraft:vegetation_patch"),Map.entry("replaceable",List.of("minecraft:stone")),
+                Map.entry("ground_state",Map.of("type","minecraft:random_block","blocks",List.of("minecraft:stone","minecraft:dirt","minecraft:gravel"))),
+                Map.entry("vegetation_feature",plants),Map.entry("surface","floor"),Map.entry("depth",4L),
+                Map.entry("extra_bottom_block_chance",0L),Map.entry("vertical_range",2L),Map.entry("vegetation_chance",.65),
+                Map.entry("xz_radius",1L),Map.entry("extra_edge_column_chance",1L));
+        var placed=Map.of("feature",patch,"placement",List.of(Map.of("type","minecraft:offset","x",0L,"y",1L,"z",0L)));
+        check(List.of(floor,placed),surfaces,caves,facts,56212,"739533bba10b8c8d291bd7184043af91426b13c8a85f93dd043c4d0ea24077e1");
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {

@@ -4,10 +4,14 @@ import calcite.world.FeatureRegion.Pos;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class FeatureProviders {
+    enum GroundMatch { RANDOM, NONE, SOME, ALL }
+
     @FunctionalInterface interface Provider {
         int get(FeatureRegion world,WorldgenRandom random,Pos at);
+        default GroundMatch groundMatch(int block) { return GroundMatch.RANDOM; }
         default int state(FeatureRegion world,WorldgenRandom random,Pos at) {
             int value=get(world,random,at);
             return value<0?world.state(at):value;
@@ -88,7 +92,25 @@ final class FeatureProviders {
 
     private static Provider fixed(Object raw) {
         int state=SurfaceAssets.state(raw);
-        return (w,r,p)->state;
+        int block=FeatureFacts.blockId(state);
+        return new Provider() {
+            public int get(FeatureRegion w,WorldgenRandom r,Pos p) { return state; }
+            public GroundMatch groundMatch(int other) { return block==other?GroundMatch.ALL:GroundMatch.NONE; }
+        };
+    }
+
+    private record NoiseGround(Provider sample,Set<Integer> blocks) implements Provider {
+        public int get(FeatureRegion w,WorldgenRandom r,Pos p) { return sample.get(w,r,p); }
+        public GroundMatch groundMatch(int block) {
+            return !blocks.contains(block)?GroundMatch.NONE:blocks.size()==1?GroundMatch.ALL:GroundMatch.SOME;
+        }
+    }
+
+    private static Provider noiseGround(Provider sample,int[] states) {
+        if(states.length==0)return sample;
+        var blocks=new java.util.HashSet<Integer>();
+        for(int state:states)blocks.add(FeatureFacts.blockId(state));
+        return new NoiseGround(sample,Set.copyOf(blocks));
     }
 
     private static Provider weighted(Map<?,?> text) {
@@ -124,12 +146,12 @@ final class FeatureProviders {
                     :r.nextFloat()<chance?high[r.nextInt(high.length)]:fallback;
         }
         int[] states=states(m.get("states"));
-        if(type.equals("minecraft:noise")) return (w,r,p)->states[pick(states.length,sample(noise,scale,p))];
+        if(type.equals("minecraft:noise")) return noiseGround((w,r,p)->states[pick(states.length,sample(noise,scale,p))],states);
         var variety=ClimateRouter.list(m.get("variety"));
         int low=SurfaceAssets.i(variety.get(0)),high=SurfaceAssets.i(variety.get(1));
         float slowScale=(float)SurfaceAssets.number(m.get("slow_scale"));
         TerrainNoise slow=normal(m.get("slow_noise"),seed);
-        return (w,r,p)->{
+        Provider sample=(w,r,p)->{
             float v=sampleSlow(slow,slowScale,p);
             int variants=(int)(low+Math.clamp(((double)v+1d)/2d,0d,1d)*(high+1-low));
             if(variants<1) throw new IndexOutOfBoundsException("Index 0 out of bounds for length 0");
@@ -137,6 +159,7 @@ final class FeatureProviders {
             float n=sampleSlow(slow,slowScale,p.move(idx*54545,0,idx*34234));
             return states[pick(states.length,n)];
         };
+        return low<1?sample:noiseGround(sample,states);
     }
 
     private static TerrainNoise normal(Object spec,long seed) {
