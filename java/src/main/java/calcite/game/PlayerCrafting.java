@@ -39,12 +39,20 @@ public final class PlayerCrafting<S> {
                 throw new IllegalArgumentException("shapeless recipes cannot contain empty ingredients");
         }
     }
+    public record Computed<S>(S result,String specialRecipe) {}
+
     /** Registry-owned stack operations and the crafting remainder of one consumed item. */
     public interface Stacks<S> {
         S remainder(S stack);
         boolean enabled(Recipe<S> recipe);
         /** Optional recipes whose result is computed from the occupied grid cells. */
         default S special(List<S> grid, int width, int height) { return null; }
+        /** A verified special may carry the resource key of the same matched result. */
+        default Computed<S> computed(List<S> grid, int width, int height) {
+            S result = special(grid,width,height);
+            return result == null ? null : new Computed<>(result,null);
+        }
+        default Consumer<List<S>> specialReceipt(String recipe) { return null; }
         /** A special recipe may return its source item to the grid. */
         default S specialRemainder(S stack, List<S> grid) { return remainder(stack); }
         /** Optional owner receipt for a registered recipe, invoked only after a successful take. */
@@ -65,7 +73,7 @@ public final class PlayerCrafting<S> {
         this.layout = Objects.requireNonNull(layout);
     }
 
-    private record Match<S>(S result, boolean[] used, Recipe<S> ordinary) {
+    private record Match<S>(S result, boolean[] used, Recipe<S> ordinary, String specialRecipe) {
         boolean special() { return ordinary == null; }
     }
 
@@ -81,7 +89,7 @@ public final class PlayerCrafting<S> {
                 int present = 0;
                 for (int n = 1; n <= layout.cells(); n++) if (slots.get(n) != null) present++;
                 if (present == recipe.ingredients().size() && assign(recipe, slots, 0, used))
-                    return new Match<>(recipe.result(), used, recipe);
+                    return new Match<>(recipe.result(), used, recipe, null);
             } else {
                 for (int y = 0; y <= layout.height() - recipe.height(); y++) for (int x = 0; x <= layout.width() - recipe.width(); x++)
                     for (boolean mirror : new boolean[]{false, true}) {
@@ -95,7 +103,7 @@ public final class PlayerCrafting<S> {
                             if (!ingredient.matches(slots.get(slot + 1))) { ok = false; break; }
                             used[slot] = ingredient.accepts() != null;
                         }
-                        if (ok) return new Match<>(recipe.result(), used, recipe);
+                        if (ok) return new Match<>(recipe.result(), used, recipe, null);
                     }
             }
         }
@@ -106,8 +114,8 @@ public final class PlayerCrafting<S> {
             grid.add(stack);
             used[i] = stack != null;
         }
-        S result = stacks.special(Collections.unmodifiableList(grid), layout.width(), layout.height());
-        return result == null ? null : new Match<>(result, used, null);
+        var found = stacks.computed(Collections.unmodifiableList(grid), layout.width(), layout.height());
+        return found == null ? null : new Match<>(found.result(), used, null, found.specialRecipe());
     }
     private boolean assign(Recipe<S> recipe, List<S> slots, int index, boolean[] used) {
         if (index == recipe.ingredients().size()) return true;
@@ -177,7 +185,9 @@ public final class PlayerCrafting<S> {
                 cursor = size(result, count(cursor) + count(result));
             } else if (!insert(next, result, true)) break;
             boolean fits = true;
-            var receipt = match.special() ? null : stacks.recipeReceipt(match.ordinary());
+            var receipt = match.special()
+                    ? match.specialRecipe() == null ? null : stacks.specialReceipt(match.specialRecipe())
+                    : stacks.recipeReceipt(match.ordinary());
             List<S> usedGrid = receipt == null ? List.of()
                     : Collections.unmodifiableList(new ArrayList<>(next.subList(1, 1 + layout.cells())));
             List<S> grid = match.special() ? new ArrayList<>(next.subList(1, 1 + layout.cells())) : List.of();

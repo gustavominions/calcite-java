@@ -39,7 +39,7 @@ public final class StockPlayInventoryOwner {
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
 
-    record CraftReceipt(String recipe,List<Stack> grid) {}
+    record CraftReceipt(String recipe,List<Stack> grid,boolean special) {}
     void bindCraftReceipts(Consumer<CraftReceipt> receiver) {
         check();
         if(catalog==null||craftReceipts!=null)throw new IllegalStateException("stock recipe receipt binding unavailable");
@@ -49,7 +49,11 @@ public final class StockPlayInventoryOwner {
         var receiver=craftReceipts;
         if(receiver==null)return null;
         var id=catalog.recipeId(recipe);
-        return id==null?null:grid->receiver.accept(new CraftReceipt(id,grid));
+        return id==null?null:grid->receiver.accept(new CraftReceipt(id,grid,false));
+    }
+    private Consumer<List<Stack>> specialRecipeReceipt(String id) {
+        var receiver=craftReceipts;
+        return receiver==null?null:grid->receiver.accept(new CraftReceipt(id,grid,true));
     }
 
     void bindStatistics(PlayerStatistics stats) {
@@ -124,7 +128,8 @@ public final class StockPlayInventoryOwner {
         ingress = new PlayInventoryIngress(sink -> {
             var world = new MenuWorld(sink);
             var built = new InventoryMenu<>(world, 1);
-            built.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog, StockPlayInventoryOwner.this::recipeReceipt), recipes);
+            built.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
+                    StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt), recipes);
             built.seedInitialContent();
             menus.add(built);
             return built;
@@ -601,7 +606,8 @@ public final class StockPlayInventoryOwner {
         Table(int id, BooleanSupplier valid) {
             this.id = id; this.valid = Objects.requireNonNull(valid);
             menu = new InventoryMenu<>(this, 0, id);
-            menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog, StockPlayInventoryOwner.this::recipeReceipt), recipes, PlayerCrafting.Layout.TABLE);
+            menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
+                    StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt), recipes, PlayerCrafting.Layout.TABLE);
             binding = new PlayInventoryBinding<>(menu, new PlayContainerPackets.Bounds(items.itemCount(), items.componentCount()));
         }
         @FunctionalInterface interface Operation { void run() throws ProtocolException; }

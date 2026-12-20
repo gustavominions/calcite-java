@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.data.JsonReader;
+import calcite.game.PlayerCrafting.Computed;
 import calcite.game.PlayerCrafting.Ingredient;
 import calcite.game.PlayerCrafting.Recipe;
 import calcite.wire.ConfigurationPackets;
@@ -48,11 +49,11 @@ public final class StockCraftingRecipes {
     private static final String ROOT = "data/minecraft/recipe/";
     private final List<Recipe<Stack>> recipes;
     private final Map<Recipe<Stack>,String> names;
-    private final List<Dynamic> dynamic;
+    private final List<DynamicEntry> dynamic;
     private final int unsupported;
 
     private StockCraftingRecipes(List<Recipe<Stack>> recipes, Map<Recipe<Stack>,String> names,
-            List<Dynamic> dynamic, int unsupported) {
+            List<DynamicEntry> dynamic, int unsupported) {
         this.recipes = List.copyOf(recipes);
         this.names = Collections.unmodifiableMap(new IdentityHashMap<>(names));
         this.dynamic = List.copyOf(dynamic);
@@ -94,53 +95,57 @@ public final class StockCraftingRecipes {
         if (documents.isEmpty()) throw new ProtocolException("stock recipe documents missing");
         var recipes = new ArrayList<Recipe<Stack>>();
         var names = new IdentityHashMap<Recipe<Stack>,String>();
-        var dynamic = new ArrayList<Dynamic>();
+        var dynamic = new ArrayList<DynamicEntry>();
         int unsupported = 0;
         for (var document : documents.entrySet()) {
             try {
                 Object parsed = JsonReader.parseTree(document.getValue());
                 if (!(parsed instanceof Map<?,?> fields)) throw new Unsupported();
                 String kind = string(fields.get("type"));
+                String path = document.getKey();
+                String id = "minecraft:"+path.substring(ROOT.length(),path.length()-5);
+                String specialId = kind.startsWith("minecraft:crafting_special_")
+                        || kind.equals("minecraft:crafting_decorated_pot") ? id : null;
                 if (kind.equals("minecraft:crafting_special_firework_rocket")) {
-                    dynamic.add(new Rocket(ingredient(fields.get("shell"), tags), ingredient(fields.get("fuel"), tags),
-                            ingredient(fields.get("star"), tags), result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new Rocket(ingredient(fields.get("shell"), tags), ingredient(fields.get("fuel"), tags),
+                            ingredient(fields.get("star"), tags), result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_special_firework_star")) {
                     if (!(fields.get("shapes") instanceof Map<?,?> shapeFields)) throw new Unsupported();
                     var shapes = new LinkedHashMap<FireworkShape,Ingredient<Stack>>();
                     for (var entry : shapeFields.entrySet()) shapes.put(FireworkShape.named(string(entry.getKey())), ingredient(entry.getValue(), tags));
-                    dynamic.add(new Star(shapes, ingredient(fields.get("trail"), tags), ingredient(fields.get("twinkle"), tags),
-                            ingredient(fields.get("fuel"), tags), ingredient(fields.get("dye"), tags), result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new Star(shapes, ingredient(fields.get("trail"), tags), ingredient(fields.get("twinkle"), tags),
+                            ingredient(fields.get("fuel"), tags), ingredient(fields.get("dye"), tags), result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_special_firework_star_fade")) {
-                    dynamic.add(new StarFade(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
-                            result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new StarFade(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
+                            result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_decorated_pot")) {
-                    dynamic.add(new DecoratedPot(ingredient(fields.get("back"),tags), ingredient(fields.get("left"),tags),
-                            ingredient(fields.get("right"),tags), ingredient(fields.get("front"),tags), result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new DecoratedPot(ingredient(fields.get("back"),tags), ingredient(fields.get("left"),tags),
+                            ingredient(fields.get("right"),tags), ingredient(fields.get("front"),tags), result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_special_bannerduplicate")) {
-                    dynamic.add(new BannerCopy(ingredient(fields.get("banner"),tags),result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new BannerCopy(ingredient(fields.get("banner"),tags),result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_special_shielddecoration")) {
-                    dynamic.add(new ShieldDecoration(ingredient(fields.get("banner"),tags),
-                            ingredient(fields.get("target"),tags),result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new ShieldDecoration(ingredient(fields.get("banner"),tags),
+                            ingredient(fields.get("target"),tags),result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_imbue")) {
-                    dynamic.add(new Imbue(ingredient(fields.get("source"), tags),ingredient(fields.get("material"), tags),
-                            result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new Imbue(ingredient(fields.get("source"), tags),ingredient(fields.get("material"), tags),
+                            result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_dye")) {
-                    dynamic.add(new Dye(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
-                            result(fields.get("result"))));
+                    dynamic.add(new DynamicEntry(specialId,new Dye(ingredient(fields.get("target"), tags), ingredient(fields.get("dye"), tags),
+                            result(fields.get("result")))));
                     continue;
                 }
                 if (kind.equals("minecraft:crafting_transmute")) {
@@ -158,8 +163,8 @@ public final class StockCraftingRecipes {
                         } else min = max = integer(range);
                     }
                     if (count < 1 || count > 99 || min < 1 || max < min || max > 8) throw new Unsupported();
-                    dynamic.add(new Transmute(ingredient(fields.get("input"), tags), ingredient(fields.get("material"), tags),
-                            item, count, min, max, Boolean.TRUE.equals(fields.get("add_material_count_to_result"))));
+                    dynamic.add(new DynamicEntry(specialId,new Transmute(ingredient(fields.get("input"), tags), ingredient(fields.get("material"), tags),
+                            item, count, min, max, Boolean.TRUE.equals(fields.get("add_material_count_to_result")))));
                     continue;
                 }
                 if (!kind.equals("minecraft:crafting_shaped") && !kind.equals("minecraft:crafting_shapeless")) continue;
@@ -199,8 +204,7 @@ public final class StockCraftingRecipes {
                     recipe = new Recipe<>(right - left, bottom - top, cells, false, result);
                 }
                 recipes.add(recipe);
-                String path = document.getKey();
-                names.put(recipe,"minecraft:"+path.substring(ROOT.length(),path.length()-5));
+                names.put(recipe,id);
             } catch (Unsupported | IllegalArgumentException unavailable) { unsupported++; }
         }
         return new StockCraftingRecipes(recipes, names, dynamic, unsupported);
@@ -210,19 +214,20 @@ public final class StockCraftingRecipes {
     String recipeId(Recipe<Stack> recipe) { return names.get(recipe); }
     public int unsupportedOrdinaryRecipes() { return unsupported; }
 
-    Stack special(List<Stack> grid) {
-        for (Dynamic recipe : dynamic) {
-            Stack result = recipe.make(grid);
-            if (result != null) return result;
+    Computed<Stack> computed(List<Stack> grid) {
+        for (DynamicEntry entry : dynamic) {
+            Stack result = entry.recipe().make(grid);
+            if (result != null) return new Computed<>(result,entry.specialId());
         }
         return null;
     }
 
     private interface Dynamic { Stack make(List<Stack> grid); }
+    private record DynamicEntry(String specialId,Dynamic recipe) {}
 
     Stack retainedBanner(Stack stack,List<Stack> grid) {
-        for (Dynamic recipe:dynamic) {
-            if (stack!=null && recipe instanceof BannerCopy copy && copy.source(grid)==stack)
+        for (DynamicEntry entry:dynamic) {
+            if (stack!=null && entry.recipe() instanceof BannerCopy copy && copy.source(grid)==stack)
                 return new Stack(stack.item(),1,stack.patch());
         }
         return null;

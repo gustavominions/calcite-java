@@ -33,6 +33,7 @@ public final class StockDecoratedPotTest {
         var fourth = bench.cross();
         var preview = bench.slots[0];
         require(preview != null, "named stock sherds did not preview a decorated pot");
+        require(bench.receipts.isEmpty(),"computed preview cannot publish crafting progress");
         require(bench.slots[2].equals(stack("archer_pottery_sherd", 2))
                 && bench.slots[4].equals(stack("brick", 1))
                 && bench.slots[6].equals(stack("skull_pottery_sherd", 1))
@@ -50,6 +51,10 @@ public final class StockDecoratedPotTest {
                 && bench.slots[4] == null && bench.slots[6] == null && bench.slots[8] == null
                 && preview.equals(bench.owner.inventory().menuSlot(44)), "result must consume one of each and keep the sherd order");
         require(bench.click(0, 0, PlayContainerPackets.Input.QUICK_MOVE).isEmpty(), "empty result took twice");
+        require(bench.receipts.equals(List.of(new StockPlayInventoryOwner.CraftReceipt("minecraft:decorated_pot",
+                Arrays.asList(null,stack("archer_pottery_sherd",2),null,stack("brick",1),null,
+                        stack("skull_pottery_sherd",1),null,stack("miner_pottery_sherd",1),null),true))),
+                "one special pot receipt with exact original stock grid");
         bench.owner.receiveTable(PlayContainerPackets.CLOSE_ID, PlayContainerPackets.writeClose(bench.id), ignored -> {});
         var saved = StockPlayerSlots.write(new CompoundTag(Map.of()), bench.owner.inventory(), 0);
         var restored = new StockPlayInventoryOwner(saved, 0, () -> true, catalog);
@@ -59,10 +64,16 @@ public final class StockDecoratedPotTest {
         bricks.cross();
         require(bricks.slots[0].equals(stack("decorated_pot", 1)),
                 "all-brick pot must omit the default decoration patch");
+        bricks.click(0,0,PlayContainerPackets.Input.QUICK_MOVE);
+        require(bricks.receipts.size()==1&&!bricks.receipts.getFirst().special()
+                &&bricks.receipts.getFirst().recipe().equals("minecraft:decorated_pot_simple"),
+                "ordinary all-brick result keeps its different, non-special identity");
         var blocked = new Bench(catalog, false);
         blocked.click(5, 4, PlayContainerPackets.Input.SWAP);
         blocked.cross();
         require(blocked.slots[0] == null, "extra center item must not craft");
+        blocked.click(0,0,PlayContainerPackets.Input.QUICK_MOVE);
+        require(blocked.receipts.isEmpty(),"refused computed recipe cannot publish a receipt");
         var named = new Bench(catalog, true);
         named.cross();
         require(named.slots[0] == null, "nested sherd patch must not enter the recipe");
@@ -86,12 +97,14 @@ public final class StockDecoratedPotTest {
     private static final class Bench {
         final StockPlayInventoryOwner owner;
         final ArrayList<byte[]> output = new ArrayList<>();
+        final ArrayList<StockPlayInventoryOwner.CraftReceipt> receipts = new ArrayList<>();
         final Stack[] slots = new Stack[46];
         final int id;
         int state;
         Bench(StockCraftingRecipes catalog, boolean named) throws Exception { this(catalog, named, false); }
         Bench(StockCraftingRecipes catalog, boolean named, boolean bricks) throws Exception {
             owner = new StockPlayInventoryOwner(null, 0, () -> true, catalog);
+            owner.bindCraftReceipts(receipts::add);
             owner.ingress().attach();
             var stock = owner.inventory();
             var archer = stack(bricks ? "brick" : "archer_pottery_sherd", 2);

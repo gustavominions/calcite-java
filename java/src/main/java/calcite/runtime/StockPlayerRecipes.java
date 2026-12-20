@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.PlayerCrafting;
+import calcite.game.PlayerCrafting.Computed;
 import calcite.game.PlayerCrafting.Ingredient;
 import calcite.game.PlayerCrafting.Recipe;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -93,12 +94,14 @@ public final class StockPlayerRecipes {
         return stacks(enabled, null);
     }
     public static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog) {
-        return stacks(enabled,catalog,ignored->null);
+        return stacks(enabled,catalog,ignored->null,ignored->null);
     }
     static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
-            Function<Recipe<Stack>,Consumer<List<Stack>>> receipts) {
+            Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
+            Function<String,Consumer<List<Stack>>> specialReceipts) {
         return new PlayerCrafting.Stacks<>() {
             @Override public Consumer<List<Stack>> recipeReceipt(Recipe<Stack> recipe) { return receipts.apply(recipe); }
+            @Override public Consumer<List<Stack>> specialReceipt(String recipe) { return specialReceipts.apply(recipe); }
             @Override public Stack remainder(Stack stack) {
                 return switch (StockItemData.name(stack.item())) {
                     case "minecraft:water_bucket", "minecraft:lava_bucket", "minecraft:milk_bucket" -> stack("bucket", 1);
@@ -108,10 +111,15 @@ public final class StockPlayerRecipes {
             }
             @Override public boolean enabled(Recipe<Stack> recipe) { return enabled.test(recipe); }
             @Override public Stack special(List<Stack> grid, int width, int height) {
+                var match=computed(grid,width,height);
+                return match==null?null:match.result();
+            }
+            @Override public Computed<Stack> computed(List<Stack> grid, int width, int height) {
                 Stack repaired = repair(grid);
-                if (repaired != null) return repaired;
+                if (repaired != null) return new Computed<>(repaired,null);
                 Stack copied = cloneBook(grid);
-                return copied != null || catalog == null ? copied : catalog.special(grid);
+                if (copied != null) return new Computed<>(copied,null);
+                return catalog == null ? null : catalog.computed(grid);
             }
             @Override public Stack specialRemainder(Stack stack, List<Stack> grid) {
                 if (stack.item() == id("written_book") && cloneBook(grid) != null) return new Stack(stack.item(), 1, stack.patch());

@@ -79,13 +79,13 @@ public final class StockRecipeReceiptTest {
         table(bench,0,Input.QUICK_MOVE);
         table(bench,0,Input.QUICK_MOVE);
         require(tableReceipts.equals(List.of(new StockPlayInventoryOwner.CraftReceipt("minecraft:torch",
-                Arrays.asList(null,coal,null,null,stick,null,null,null,null)))),"one exact shaped table receipt");
+                Arrays.asList(null,coal,null,null,stick,null,null,null,null),false))),"one exact shaped table receipt");
         require(bench.inventory().menuSlot(44).equals(stack("torch",4)),"shaped result unchanged");
         System.out.println("Stock recipe receipts: distinct official IDs, detached positioned grids, deployed owner takes only.");
     }
 
     private static Seen expected(String id,int crafted,Stack... grid){
-        return new Seen(new StockPlayInventoryOwner.CraftReceipt("minecraft:"+id,Arrays.asList(grid)),crafted);
+        return new Seen(new StockPlayInventoryOwner.CraftReceipt("minecraft:"+id,Arrays.asList(grid),false),crafted);
     }
     private static void player(StockPlayInventoryOwner owner,int slot,Input input)throws Exception{
         owner.ingress().receive(PlayContainerPackets.CLICK_ID,click(0,slot,input),ignored->{});
