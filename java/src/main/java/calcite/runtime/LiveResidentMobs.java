@@ -186,7 +186,7 @@ final class LiveResidentMobs {
         Type type=TYPES.get(name.value());
         if(type==null||(name.value().equals("minecraft:zombie")||name.value().equals("minecraft:blaze"))
                 &&f.get("IsBaby") instanceof ByteTag baby&&baby.value()!=0)return false;
-        var pos=LiveItemEntities.vector(f.get("Pos"));var vel=LiveItemEntities.vector(f.get("Motion"));
+        var pos=LiveItemEntities.vector(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         float health=f.get("Health") instanceof FloatTag n?n.value():type.health();

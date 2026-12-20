@@ -1,0 +1,29 @@
+module resident_motion_fixture
+
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import world.body.{Body}
+
+fn emit(name: str, motion: Tag?) {
+    var saved = JavaHashMap<String, Tag>()
+    if let value = motion { saved.insert(String("Motion"), value.copy()) }
+    var body = Body.made(300, 117, 0.0, 0.0, 0.0, 0.25f32, 0.25f32, 0.2f32, 0.04)
+    var lines = List<Entry>()
+    if not body.load_from(saved, mut lines) { panic("could not load native motion") }
+    var out = JavaHashMap<String, Tag>()
+    body.save_into(mut out, "minecraft:item")
+    let Tag.List(values) = out["Motion"] else panic("missing saved motion")
+    let Tag.Double(vx) = values[0] else panic("missing saved vx")
+    let Tag.Double(vy) = values[1] else panic("missing saved vy")
+    let Tag.Double(vz) = values[2] else panic("missing saved vz")
+    println("{name} {vx.to_bits()} {vy.to_bits()} {vz.to_bits()}")
+}
+
+pub fn main() {
+    emit("outlier", some(Tag.List([Tag.Double(10.0), Tag.Double(-10.000001), Tag.Double(-3.75)])))
+    emit("exact", some(Tag.List([Tag.Double(10.0), Tag.Double(-10.0), Tag.Double(0.125)])))
+    emit("array", some(Tag.LongArray([12i64, -6i64, 5i64, 3i64])))
+    emit("missing", none)
+    emit("short", some(Tag.List([Tag.Float(2.0f32), Tag.Float(3.0f32)])))
+    emit("infinity", some(Tag.List([Tag.Double(f64.from_bits(9218868437227405312u64)), Tag.Double(-0.0), Tag.Double(6.0)])))
+}

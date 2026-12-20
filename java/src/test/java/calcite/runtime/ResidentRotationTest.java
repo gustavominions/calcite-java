@@ -51,49 +51,80 @@ public final class ResidentRotationTest {
         }
         equal(expected.keySet(),inputs.keySet());
         for(var entry:inputs.entrySet())equal(ResidentRotation.load(entry.getValue()),expected.get(entry.getKey()));
+        var outlier=vector(new Vec3(10,-10.000001,-3.75));
+        var motion=checkMotion(outlier);
 
         var directory=Files.createTempDirectory("calcite-resident-rotation");
         try{
             var store=new ItemEntityAnvil(directory);
-            var malformed=row("minecraft:item",UNSUPPORTED,nonfinite);
-            store.initializeIfAbsent(COLUMN,List.of(row("minecraft:item",ITEM,angled),row("minecraft:cow",MOB,clamped),malformed),1,()->{});
+            var malformed=row("minecraft:item",UNSUPPORTED,nonfinite,vector(ZERO));
+            store.initializeIfAbsent(COLUMN,List.of(row("minecraft:item",ITEM,angled,outlier),
+                    row("minecraft:cow",MOB,clamped,null),malformed),1,()->{});
             var owner=owner(store);
             owner.activate(COLUMN);
-            persistedFacts(owner,expected);
+            persistedFacts(owner,expected,motion);
             owner.drop(null,APPLE,POSITION,ZERO,10).orElseThrow();
             owner.flush(2,()->{});
             var byId=new LinkedHashMap<UUID,CompoundTag>();
             for(var saved:store.read(COLUMN).entities())byId.put(LiveItemEntities.uuid(saved.children().get("UUID")),saved);
             equal(byId.get(ITEM).children().get("Rotation"),expected.get("angled").save());
             equal(byId.get(MOB).children().get("Rotation"),expected.get("clamped").save());
+            equal(byId.get(ITEM).children().get("Motion"),vector(motion));
+            equal(byId.get(MOB).children().get("Motion"),vector(ZERO));
             equal(byId.get(UNSUPPORTED),malformed);
             var reopened=owner(store);
             reopened.activate(COLUMN);
-            persistedFacts(reopened,expected);
+            persistedFacts(reopened,expected,motion);
         }finally{
             try(var paths=Files.walk(directory)){
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("Resident rotation: 7 native load/save cases and actual item/mob Anvil save and reopen");
+        System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob Anvil save and reopen");
     }
 
-    private static void persistedFacts(LiveItemEntities owner,Map<String,ResidentRotation> expected){
+    private static Vec3 checkMotion(Tag outlier)throws Exception{
+        var inputs=new LinkedHashMap<String,Tag>();
+        inputs.put("outlier",outlier);
+        inputs.put("exact",vector(new Vec3(10,-10,.125)));
+        inputs.put("array",new LongArrayTag(new long[]{12,-6,5,3}));
+        inputs.put("missing",null);
+        inputs.put("short",floats(2,3));
+        inputs.put("infinity",vector(new Vec3(Double.POSITIVE_INFINITY,-0.0,6)));
+        var expected=new LinkedHashMap<String,Vec3>();
+        try(var r=new BufferedReader(new InputStreamReader(Objects.requireNonNull(
+                ResidentRotationTest.class.getResourceAsStream("/world/resident-motion.txt")),StandardCharsets.US_ASCII))){
+            for(String line:r.lines().toList()){
+                var fields=line.split(" ");
+                expected.put(fields[0],new Vec3(Double.longBitsToDouble(Long.parseUnsignedLong(fields[1])),
+                        Double.longBitsToDouble(Long.parseUnsignedLong(fields[2])),
+                        Double.longBitsToDouble(Long.parseUnsignedLong(fields[3]))));
+            }
+        }
+        equal(expected.keySet(),inputs.keySet());
+        for(var entry:inputs.entrySet())equal(LiveItemEntities.savedMotion(entry.getValue()),expected.get(entry.getKey()));
+        equal(LiveItemEntities.savedMotion(vector(new Vec3(Double.NaN,0,0))),null);
+        return expected.get("outlier");
+    }
+
+    private static void persistedFacts(LiveItemEntities owner,Map<String,ResidentRotation> expected,Vec3 motion){
         var item=owner.views().stream().filter(v->v.uuid().equals(ITEM)).findFirst().orElseThrow();
         var mob=owner.mobViews().getFirst();
         var itemPose=owner.entityState(item.entity()).orElseThrow();
         var mobPose=owner.entityState(mob.entity()).orElseThrow();
         equal(new ResidentRotation(itemPose.yaw(),itemPose.pitch()),expected.get("angled"));
         equal(new ResidentRotation(mobPose.yaw(),mobPose.pitch()),expected.get("clamped"));
+        equal(itemPose.velocity(),motion);
+        equal(mobPose.velocity(),ZERO);
         equal(owner.views().stream().noneMatch(v->v.uuid().equals(UNSUPPORTED)),true);
     }
 
-    private static CompoundTag row(String kind,UUID uuid,Tag rotation)throws Exception{
+    private static CompoundTag row(String kind,UUID uuid,Tag rotation,Tag motion)throws Exception{
         var f=new LinkedHashMap<String,Tag>();
         f.put("id",new StringTag(kind));
         f.put("UUID",LiveItemEntities.uuidTag(uuid));
         f.put("Pos",vector(POSITION));
-        f.put("Motion",vector(ZERO));
+        if(motion!=null)f.put("Motion",motion);
         f.put("Rotation",rotation);
         if(kind.equals("minecraft:item"))f.put("Item",StockItemData.toSavedPlay(APPLE));
         return new CompoundTag(f);
