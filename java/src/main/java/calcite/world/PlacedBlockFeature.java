@@ -215,7 +215,11 @@ final class PlacedBlockFeature {
             case "minecraft:void_start_platform" -> (w,r,p)->voidPlatform(w,p);
             case "minecraft:end_platform" -> (w,r,p)->endPlatform(w,p);
             case "minecraft:overlay" -> {
-                var options=ClimateRouter.list(m.get("features")).stream().map(each->nested(each,nesting)).toList();
+                Object holders=m.get("features");
+                if(holders==null) throw new IllegalArgumentException("missing overlay features");
+                var entries=holders instanceof List<?> list?list:List.of(holders);
+                if(entries.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
+                var options=entries.stream().map(each->nested(each,nesting)).toList();
                 yield (w,r,p)->{
                     boolean changed=false;
                     for(var item:options) changed|=item.place(w,r,p);
