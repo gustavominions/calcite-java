@@ -213,10 +213,12 @@ final class OnlineServer {
             var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
                     () -> new WireServer.Status(opts.players, count.get(), "Calcite Java"))) {
+                var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 var previous = new HashMap<UUID, PreparedCohortService.Player>();
                 var observer = new PreparedCohortService.AfterTick() {
                     public void worldOpened(PreparedCohortService.TicketedWorld world) {
                         liveWorld.set(world);
+                        lifecycle.ready();
                     }
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
                     public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
@@ -239,7 +241,7 @@ final class OnlineServer {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
                         return !stopping.get() && tick < opts.ticks;
                     }
-                    public void stopped() { plugins.dispatch(event("server_stopping", Map.of())); }
+                    public void stopped() { lifecycle.stopping(); }
                     public void interacted(PreparedCohortService.Interaction interaction) {
                         plugins.dispatch(event("player_interaction", Map.of("source", playerFields(interaction.source()).get("uuid"),
                                 "target", playerFields(interaction.target()).get("uuid"))));
@@ -285,7 +287,6 @@ final class OnlineServer {
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0));
-                plugins.dispatch(event("server_started", Map.of()));
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{
