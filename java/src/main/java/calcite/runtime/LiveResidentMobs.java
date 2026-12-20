@@ -359,7 +359,7 @@ final class LiveResidentMobs {
                 tickAnimal(m,owner);m.age++;dirty.add(from);
                 continue;
             }
-            if(m.jockey&&m.noAction<Integer.MAX_VALUE)m.noAction++;
+            if(m.growth!=null&&m.noAction<Integer.MAX_VALUE)m.noAction++;
             boolean pursuing=m.name.equals("minecraft:zombie")&&difficulty>0&&pursue(m);
             if(m.growth!=null)pursuing=breedMovement(m,ticking,activate,owner);
             boolean eating=grazing(m,pursuing);
@@ -504,7 +504,7 @@ final class LiveResidentMobs {
     }
     private boolean despawn(Mob mob,int difficulty){
         if(difficulty==0&&mob.hostile())return true;
-        if(!mob.jockey&&mob.noAction<Integer.MAX_VALUE)mob.noAction++;
+        if(mob.growth==null&&mob.noAction<Integer.MAX_VALUE)mob.noAction++;
         double nearest=Double.POSITIVE_INFINITY;
         for(var player:nearbyPlayers.values()){
             var p=player.position();
@@ -512,11 +512,13 @@ final class LiveResidentMobs {
             nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
         }
         if(!Double.isFinite(nearest))return false;
-        if(mob.jockey){
-            boolean gone=plainLifecycle(mob.original.children())&&!mob.persistent()&&
-                    (nearest>128*128||(mob.noAction>600&&mob.growthRandom.nextInt(800)==0&&nearest>32*32));
+        if(mob.growth!=null){
+            boolean stays=mob.persistent()||!plainLifecycle(mob.original.children());
+            if(!stays&&mob.jockey&&nearest>128*128)return true;
+            // The idle roll comes before the distance and species checks, even for ordinary animals.
+            boolean rolled=!stays&&mob.noAction>600&&mob.growthRandom.nextInt(800)==0;
             if(nearest<32*32)mob.noAction=0;
-            return gone;
+            return rolled&&mob.jockey&&nearest>32*32;
         }
         if(nearest<32*32)mob.noAction=0;
         if(!mob.hostile()||mob.persistent())return false;

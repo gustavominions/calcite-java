@@ -92,6 +92,7 @@ public final class ResidentDeathLifecycleTest {
             checkVisualFire(Files.createDirectory(directory.resolve("visual-fire")),registry);
             checkJockeyDespawn(Files.createDirectory(directory.resolve("jockey-despawn")));
             checkBreedingPartner(Files.createDirectory(directory.resolve("breeding-partner")));
+            checkAnimalIdleRoll(Files.createDirectory(directory.resolve("animal-idle-roll")));
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -177,6 +178,46 @@ public final class ResidentDeathLifecycleTest {
         var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
         fields.put("CustomName",name);
         return new CompoundTag(fields);
+    }
+
+    private static void checkAnimalIdleRoll(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var ordinary=new UUID(348,1);var noAi=new UUID(348,2);var persistent=new UUID(348,3);
+        var rows=new ArrayList<CompoundTag>();
+        for(var row:List.of(chicken(ordinary,4.5,false,false,false,null),
+                chicken(noAi,6.5,false,true,false,null),chicken(persistent,8.5,false,false,true,null))){
+            var fields=new LinkedHashMap<String,Tag>(row.children());
+            fields.put("EggLayTime",new IntTag(602));
+            rows.add(new CompoundTag(fields));
+        }
+        store.initializeIfAbsent(COLUMN,rows,1,()->{});
+        var ids=new AtomicInteger();
+        var residents=new LiveItemEntities(new Air(){
+            @Override public LiveItemEntities.Move move(Vec3 at,Vec3 motion){
+                return new LiveItemEntities.Move(at,new Vec3(0,0,0),true);
+            }
+        },store,ids::incrementAndGet,()->new UUID(21,ids.get()));
+        residents.activate(COLUMN);
+        for(int tick=1;tick<=601;tick++){
+            trackPlayer(residents,64.5);
+            residents.tick(List.of(COLUMN),tick,2);
+        }
+        residents.flush(601,()->{});
+        for(var id:List.of(ordinary,noAi,persistent))equal(field(store,id,"EggLayTime"),new IntTag(1));
+        trackPlayer(residents,64.5);
+        residents.tick(List.of(),602,2);
+        equal(residents.views(),List.of());
+        trackPlayer(residents,64.5);
+        residents.tick(List.of(COLUMN),603,2);
+        equal(residents.mobViews().size(),3); // a zero idle roll never removes an ordinary chicken
+        equal(residents.mobDeaths(),List.of());
+        equal(residents.views().stream().map(egg->egg.stack().item()).toList(),
+                java.util.Collections.nCopies(3,StockItemData.id("minecraft:egg")));
+        residents.flush(603,()->{});
+        // This seed's constructor delay, optional idle roll, and two pitch draws give these resets.
+        equal(field(store,ordinary,"EggLayTime"),new IntTag(6214));
+        equal(field(store,noAi,"EggLayTime"),new IntTag(6475));
+        equal(field(store,persistent,"EggLayTime"),new IntTag(6475));
     }
 
     private static void checkBreedingPartner(Path directory)throws Exception {
