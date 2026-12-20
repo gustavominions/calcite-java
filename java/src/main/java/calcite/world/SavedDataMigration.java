@@ -71,7 +71,7 @@ public final class SavedDataMigration {
             var fields=copy(body);
             switch(kind) {
                 case "world_gen_settings" -> {
-                    updated = HistoricalWorldgenSettings.upgrade(body, Math.max(2551,from), Math.min(4541,to));
+                    updated = HistoricalWorldgenSettings.upgrade(body, from, Math.min(4541,to));
                     return withData(root, updated, warnings);
                 }
                 case "raids" -> {

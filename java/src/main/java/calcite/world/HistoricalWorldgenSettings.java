@@ -13,7 +13,7 @@ import java.util.Set;
 /** Typed world generation field fixes before settings moved to saved data. */
 public final class HistoricalWorldgenSettings {
     private static final int[] KEYS = {25520,25530,25580,26800,26900,26910,26930,26960,27000,
-            27070,27170,28250,28320,28380,28430,28520,29670,34400,36920,45410};
+            27070,27170,28250,28320,28330,28380,28430,28520,29670,34400,36920,45410};
     private static final String OVERWORLD = "minecraft:overworld";
     private static final String HEIGHT = "has_increased_height_already";
     private static final Set<String> GENERATORS = Set.of("minecraft:debug","minecraft:flat","minecraft:noise");
@@ -173,13 +173,15 @@ public final class HistoricalWorldgenSettings {
 
     /** Preserve unread dimensions and apply only the requested version interval. */
     public static CompoundTag upgrade(CompoundTag root, int from, int to) {
-        if (from < 2550 || to < from || to > 4769) throw new IllegalArgumentException("outside worldgen field stages");
+        if (to < from || to > 4769) throw new IllegalArgumentException("outside worldgen field stages");
+        if (from == to) return root;
+        if (from < 2550 && to >= 2550) root = LegacyWorldgenSettings.build(root);
         if (!(root.children().get("dimensions") instanceof CompoundTag dimensions)) {
             if (from == 2550 && to >= 2551)
                 throw new UnsupportedOperationException("Could not read the new object in add types to WorldGenData");
             return root;
         }
-        boolean active = false;
+        boolean active = from < 2551;
         for (int key : KEYS) if (from * 10 < key && key <= to * 10) active = true;
         if (!active) return root;
         Dimensions dims = readDimensions(dimensions.children());

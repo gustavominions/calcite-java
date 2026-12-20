@@ -31,20 +31,28 @@ public final class LegacyWorldgenSettings {
         var source = root.children();
         if (from < 1519 || from >= 2550 || source.containsKey("dimensions") || source.containsKey("seed")
                 || source.containsKey("WorldGenSettings")) throw outside();
+        return HistoricalWorldgenSettings.upgrade(root,from,4541);
+    }
+
+    // Build the 2550 shape before the typed height, biome and structure owners read it.
+    static CompoundTag build(CompoundTag root) {
+        var source = root.children();
         String name = source.get("generatorName") instanceof StringTag text ? text.value().toLowerCase(Locale.ROOT) : "";
         Number oldSeed = number(source.get("RandomSeed"));
         var seed = new LongTag(oldSeed == null ? 0L : oldSeed.longValue());
-        String setting = switch (name) {
-            case "amplified" -> "minecraft:amplified";
-            case "largebiomes" -> "minecraft:large_biomes";
-            default -> OVERWORLD;
-        };
-        // The 2832 biome fix consumes the old default/version and large-biome layer flags.
+        Number oldGeneratorVersion = number(source.get("generatorVersion"));
+        boolean legacyLayer = name.equals("default_1_1") || name.equals("default")
+                && (oldGeneratorVersion == null || oldGeneratorVersion.intValue() == 0);
+        var layered = new LinkedHashMap<String,Tag>();
+        layered.put("type", value("minecraft:vanilla_layered"));
+        layered.put("seed", seed);
+        layered.put("large_biomes", new ByteTag((byte)(name.equals("largebiomes") ? 1 : 0)));
+        if (legacyLayer) layered.put("legacy_biome_init_layer", new ByteTag((byte)1));
         var buffet = name.equals("buffet") ? LegacyBuffetSettings.generator(seed.value(), source.get("generatorOptions")) : null;
         var overworld = buffet != null ? buffet.generator()
                 : name.equals("flat") ? LegacyFlatSettings.generator(source.get("generatorOptions"))
                 : name.equals("debug_all_block_states") ? compound(Map.of("type", value("minecraft:debug")))
-                : noise(seed, setting, compound(Map.of("type", value(MULTI_NOISE), "preset", value(OVERWORLD))));
+                : noise(seed, name.equals("amplified") ? "minecraft:amplified" : OVERWORLD, compound(layered));
         var nether = noise(seed, "minecraft:nether",
                 compound(Map.of("type", value(MULTI_NOISE), "seed", seed, "preset", value("minecraft:nether"))));
         var end = noise(seed, "minecraft:end", compound(Map.of("type", value(END), "seed", seed)));
@@ -59,9 +67,7 @@ public final class LegacyWorldgenSettings {
         if (source.get("legacy_custom_options") instanceof StringTag custom) rebuilt.put("legacy_custom_options", custom);
         else if (name.equals("customized") && source.get("generatorOptions") instanceof StringTag custom)
             rebuilt.put("legacy_custom_options", custom);
-        var settings = new CompoundTag(rebuilt);
-        // Only the typed layers receive block renames, and only after 2551 reads the preset.
-        return name.equals("flat") ? HistoricalWorldgenSettings.upgrade(settings,2550,4541) : settings;
+        return new CompoundTag(rebuilt);
     }
 
     private static CompoundTag noise(LongTag seed, String setting, CompoundTag biomeSource) {
