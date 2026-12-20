@@ -20,16 +20,28 @@ public final class FeatureProviderFallbackTest {
                 at(state("stone"),1),at(Map.of("type","minecraft:copy_properties","source",none),1),
                 at(state("composter"),2),at(Map.of("type","minecraft:randomized_int","source",none,"property","level","values",3),2),
                 at(state("stone"),3),at(empty,3),at(rules,4));
+        var facts=FeatureFacts.open(Path.of(features));
+        var surfaces=SurfaceAssets.open(Path.of(surface)); var caves=CarverAssets.open(Path.of(carvers));
+        check(layers,surfaces,caves,facts,55648,"8b50a24d7077cce581ff11b15e3b2ec7ff51928f3219d9d5686eac73b6e5403b");
+        var from=Map.of("id","minecraft:composter","properties",Map.of("level","3"));
+        var to=Map.of("id","minecraft:light","properties",Map.of("level","14"));
+        var slab=Map.of("id","minecraft:oak_slab","properties",Map.of("type","top"));
+        var moss=Map.of("id","minecraft:mossy_stone_brick_slab","properties",Map.of("type","bottom"));
+        check(List.of(at(from,0),at(Map.of("type","minecraft:copy_properties","source",to),0),at(slab,1),
+                at(Map.of("type","minecraft:copy_properties","source",moss),1)),surfaces,caves,facts,55652,
+                "7a0a5d5b32e841c70c9469652a6b7dcd324810a8681201ed3b719af7d7fb9c20");
+    }
+    private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
+                              int length,String expected) throws Exception {
         var seq=Map.of("feature",Map.of("type","minecraft:sequence","features",layers),"placement",List.of());
         var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,16L),
                 "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),"feature",seq,
                 "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
-        var frame=PlacedFeatureOracle.run(input,List.of(),SurfaceAssets.open(Path.of(surface)),
-                CarverAssets.open(Path.of(carvers)),Path.of(features));
+        var frame=PlacedFeatureOracle.run(input,surfaces,caves,facts);
         if(!frame.output().isEmpty()||frame.blobs().size()!=1)throw new AssertionError("missing fallback transcript");
         byte[] body=frame.blobs().getFirst();
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
-        if(body.length!=55648||!digest.equals("8b50a24d7077cce581ff11b15e3b2ec7ff51928f3219d9d5686eac73b6e5403b"))
+        if(body.length!=length||!digest.equals(expected))
             throw new AssertionError("fallback transcript differs from faf2c24c: "+digest);
     }
     private static Map<?,?> state(String name) { return Map.of("id","minecraft:"+name); }

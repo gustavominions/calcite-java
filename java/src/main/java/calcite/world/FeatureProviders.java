@@ -75,7 +75,7 @@ final class FeatureProviders {
             }
             case "minecraft:copy_properties" -> {
                 var child=read(m.get("source"),pass+1);
-                yield (w,r,p)->FeatureFacts.copyProperties(child.state(w,r,p),w.state(p));
+                yield (w,r,p)->copySharedProperties(child.state(w,r,p),w.state(p));
             }
             case "minecraft:random_block" -> {
                 int[] states=facts.resolve("block",m.get("blocks")).stream().mapToInt(SurfaceAssets::state).toArray();
@@ -153,6 +153,21 @@ final class FeatureProviders {
     private static float sampleSlow(TerrainNoise noise,float scale,Pos p) { return noise.sample(p.x()*scale,p.y()*scale,p.z()*scale); }
     private static int pick(int count,float noise) { return (int)(Math.clamp((1f+noise)/2f,0f,.9999f)*count); }
     private static int[] states(Object raw) { return ClimateRouter.list(raw).stream().mapToInt(SurfaceAssets::state).toArray(); }
+    private static int copySharedProperties(int target,int source) {
+        var to=REGISTRY.blockAt(target);
+        var from=REGISTRY.blockAt(source);
+        int[] mine=to.indices(target-to.first()),theirs=from.indices(source-from.first());
+        int offset=0;
+        for(int i=0;i<mine.length;i++) {
+            var field=to.props()[i];
+            for(int j=0;j<theirs.length;j++)if(field==from.props()[j]) {
+                mine[i]=theirs[j];
+                break;
+            }
+            offset=offset*field.options().length+mine[i];
+        }
+        return to.first()+offset;
+    }
     private static VanillaWorldRegistries.Property property(int state,String name) {
         for(var prop:REGISTRY.blockAt(state).props()) if(prop.name().equals(name)) return prop;
         return null;
