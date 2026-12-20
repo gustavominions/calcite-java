@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** Canonical saved component data for supported block entities. No component is resolved or dispatched. */
 public final class BlockSavedText {
@@ -19,9 +20,15 @@ public final class BlockSavedText {
     private static final Set<String> COLORS=Set.of("black","dark_blue","dark_green","dark_aqua","dark_red",
             "dark_purple","gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
     private static final class Grammar { static final CommandGrammar VALUE=CommandGrammar.load(); }
+    private enum Format { SAVED, DETACHED_JSON, DETACHED_NBT }
     private BlockSavedText() {}
 
-    public static Projection read(Tag tag) { return read(tag,0); }
+    public static Projection read(Tag tag) { return read(tag,0,Format.SAVED); }
+
+    /** Opt-in for the detached text rig. Existing saved/live consumers keep their own acceptance gates. */
+    public static Projection readDetachedHover(Tag tag,boolean json) {
+        return read(tag,0,json?Format.DETACHED_JSON:Format.DETACHED_NBT);
+    }
 
     public static boolean hasRegistry(String registry) { return Grammar.VALUE.registries.containsKey(registry); }
 
@@ -30,14 +37,14 @@ public final class BlockSavedText {
         return names!=null && names.contains(id);
     }
 
-    private static Projection read(Tag tag,int depth) {
+    private static Projection read(Tag tag,int depth,Format format) {
         if(depth>64) throw new UnsupportedOperationException("saved text nesting budget");
         if(tag instanceof StringTag) return new Projection(tag,null);
         if(tag instanceof ListTag list) {
             var values=new ArrayList<Tag>();
             var errors=new ArrayList<String>();
             for(Tag entry:list.elements()) {
-                var field=read(unwrap(entry),depth+1);
+                var field=read(unwrap(entry),depth+1,format);
                 if(field.tag!=null) values.add(field.tag);
                 if(field.error!=null) errors.add(field.error);
             }
@@ -61,17 +68,17 @@ public final class BlockSavedText {
         if(!(tag instanceof CompoundTag map))
             return fail(either(either("Not a string","Not a list: "+show(tag)),"Not a map: "+show(tag)));
         var fields=map.children();
-        Projection contents=contents(map,depth);
+        Projection contents=contents(map,depth,format);
         var errors=new ArrayList<String>();
         add(errors,contents.error);
         var saved=new HashMap<String,Tag>();
         if(contents.tag instanceof CompoundTag body) saved.putAll(body.children());
         if(fields.containsKey("extra")) {
-            var extra=children(fields.get("extra"),depth+1,true,false);
+            var extra=children(fields.get("extra"),depth+1,true,false,format);
             add(errors,extra.error);
             if(extra.tag instanceof ListTag list && !list.elements().isEmpty()) saved.put("extra",list);
         }
-        style(fields,saved,errors,depth);
+        style(fields,saved,errors,depth,format);
         String diagnostic=join(errors);
         if(contents.tag==null)
             return fail(either(either("Not a string","Not a list: "+show(tag)),diagnostic==null?"No matching codec found":diagnostic));
@@ -79,20 +86,20 @@ public final class BlockSavedText {
         return new Projection(new CompoundTag(saved),diagnostic);
     }
 
-    private static Projection contents(CompoundTag input,int depth) {
+    private static Projection contents(CompoundTag input,int depth,Format format) {
         var f=input.children();
         if(f.containsKey("type")) {
             if(!(f.get("type") instanceof StringTag name)) return fail("Not a string");
             if(!KINDS.contains(name.value())) return fail("Unknown element id: "+name.value());
-            return kind(name.value(),input,depth);
+            return kind(name.value(),input,depth,format);
         }
         for(String name:KINDS) {
-            var candidate=kind(name,input,depth);
+            var candidate=kind(name,input,depth,format);
             if(candidate.error==null) return candidate;
         }
         return fail("No matching codec found");
     }
-    private static Projection kind(String type,CompoundTag input,int depth) {
+    private static Projection kind(String type,CompoundTag input,int depth,Format format) {
         var f=input.children();
         var values=new HashMap<String,Tag>();
         var errors=new ArrayList<String>();
@@ -106,7 +113,7 @@ public final class BlockSavedText {
                 values.put("translate",text);
                 if(f.get("fallback") instanceof StringTag fallback) values.put("fallback",fallback);
                 if(f.containsKey("with")) {
-                    var with=children(f.get("with"),depth+1,false,true);
+                    var with=children(f.get("with"),depth+1,false,true,format);
                     add(errors,with.error);
                     if(with.tag instanceof ListTag list && !list.elements().isEmpty()) values.put("with",list);
                 }
@@ -125,7 +132,7 @@ public final class BlockSavedText {
                 String problem=compiled("selector",pattern.value());
                 if(problem!=null) return fail(problem);
                 values.put("selector",pattern);
-                optional(f,"separator",values,errors,depth+1,false);
+                optional(f,"separator",values,errors,depth+1,false,format);
             }
             case "nbt" -> {
                 if(!(f.get("nbt") instanceof StringTag path)) return fail(stringError(input,"nbt"));
@@ -139,14 +146,14 @@ public final class BlockSavedText {
                 values.put("nbt",path);
                 if(bool(f.get("interpret"))) values.put("interpret",new ByteTag((byte)1));
                 if(bool(f.get("plain"))) values.put("plain",new ByteTag((byte)1));
-                optional(f,"separator",values,errors,depth+1,true);
+                optional(f,"separator",values,errors,depth+1,true,format);
                 values.putAll(((CompoundTag)at.tag).children());
             }
             case "object" -> {
                 var object=objectInfo(input);
                 if(object.tag==null) return object;
                 values.putAll(((CompoundTag)object.tag).children());
-                optional(f,"fallback",values,errors,depth+1,false);
+                optional(f,"fallback",values,errors,depth+1,false,format);
             }
             default -> throw new AssertionError(type);
         }
@@ -258,7 +265,7 @@ public final class BlockSavedText {
         return name.chars().allMatch(c -> c>32 && c<127) ? null : "Player name contained disallowed characters: '"+name+"'";
     }
 
-    private static void style(Map<String,Tag> fields,Map<String,Tag> saved,List<String> problems,int depth) {
+    private static void style(Map<String,Tag> fields,Map<String,Tag> saved,List<String> problems,int depth,Format format) {
         if(fields.containsKey("color")) {
             Tag raw=fields.get("color");
             if(raw instanceof StringTag name) {
@@ -280,12 +287,13 @@ public final class BlockSavedText {
             else add(problems,"Not a number");
         }
         if(fields.containsKey("click_event")) {
+            if(format!=Format.SAVED)throw new UnsupportedOperationException("click actions are outside detached hover");
             var event=click(fields.get("click_event"));
             add(problems,event.error);
             if(event.tag!=null) saved.put("click_event",event.tag);
         }
         if(fields.containsKey("hover_event")) {
-            var event=hover(fields.get("hover_event"),depth+1);
+            var event=hover(fields.get("hover_event"),depth+1,format);
             add(problems,event.error);
             if(event.tag!=null) saved.put("hover_event",event.tag);
         }
@@ -339,16 +347,20 @@ public final class BlockSavedText {
         // The saved payload is opaque: this code never routes it to an executor, URL or client.
         return new Projection(new CompoundTag(Map.of("action",action,member,text)),null);
     }
-    private static Projection hover(Tag tag,int depth) {
+    private static Projection hover(Tag tag,int depth,Format format) {
         if(!(tag instanceof CompoundTag event)) return fail("Not a map: "+show(tag));
         var f=event.children();
         if(!(f.get("action") instanceof StringTag action)) return fail(stringError(event,"action"));
         if(action.value().equals("show_text")) {
             if(!f.containsKey("value")) return fail(missing(event,"value"));
-            var content=read(unwrap(f.get("value")),depth);
+            var content=read(unwrap(f.get("value")),depth,format);
             return new Projection(content.tag==null?null:new CompoundTag(Map.of("action",action,"value",content.tag)),content.error);
         }
-        if(!action.value().equals("show_item")) throw new UnsupportedOperationException("saved hover action kind");
+        if(format!=Format.SAVED&&action.value().equals("show_entity"))return hoverEntity(event,action,depth,format);
+        if(!action.value().equals("show_item")) {
+            if(format!=Format.SAVED)return fail("Unknown element name: "+action.value());
+            throw new UnsupportedOperationException("saved hover action kind");
+        }
         if(!(f.get("id") instanceof StringTag id)) return fail(stringError(event,"id"));
         String problem=CommandItemValueCodecs.entryError(id.value(),Grammar.VALUE.registries.get("minecraft:item"),"minecraft:item",false);
         if(problem!=null) return fail(problem);
@@ -359,7 +371,10 @@ public final class BlockSavedText {
         result.put("id",new StringTag(normalized));
         if(f.containsKey("count")) {
             int value=integer(f.get("count"));
-            if(value<1 || value>99) throw new UnsupportedOperationException("saved hover item count diagnostic");
+            if(value<1 || value>99) {
+                if(format!=Format.SAVED)return fail("Value must be within range [1;99]: "+value);
+                throw new UnsupportedOperationException("saved hover item count diagnostic");
+            }
             if(value!=1) result.put("count",new IntTag(value));
         }
         if(f.containsKey("components") && !(f.get("components") instanceof CompoundTag map && map.children().isEmpty()))
@@ -367,7 +382,67 @@ public final class BlockSavedText {
         return new Projection(new CompoundTag(result),null);
     }
 
-    private static Projection children(Tag raw,int depth,boolean nonempty,boolean primitives) {
+    private static Projection hoverEntity(CompoundTag event,StringTag action,int depth,Format format) {
+        var fields=event.children();
+        if(!(fields.get("id") instanceof StringTag id))return fail(stringError(event,"id"));
+        String problem=CommandItemValueCodecs.entryError(id.value(),Grammar.VALUE.entities,"minecraft:entity_type",false);
+        if(problem!=null)return fail(problem);
+        Tag raw=fields.get("uuid");
+        if(raw==null)return fail(format==Format.DETACHED_NBT?"No key uuid in MapLike":missing(event,"uuid"));
+        int[] parts;
+        if(raw instanceof StringTag text){
+            try {
+                var uuid=UUID.fromString(text.value());
+                long high=uuid.getMostSignificantBits(),low=uuid.getLeastSignificantBits();
+                parts=new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low};
+            }catch(IllegalArgumentException malformed){
+                String message="Invalid UUID "+text.value();
+                if(format==Format.DETACHED_JSON)
+                    message=either("Not a json array: "+jsonString(text.value()),message+": "+malformed.getMessage());
+                return fail(message);
+            }
+        }else if(raw instanceof IntArrayTag ints)parts=ints.value();
+        else if(raw instanceof ListTag list){
+            parts=new int[list.elements().size()];
+            for(int i=0;i<parts.length;i++){
+                Tag entry=unwrap(list.elements().get(i));
+                if(!numeric(entry))return fail("Not a number: "+show(entry));
+                parts[i]=integer(entry);
+            }
+        }else parts=new int[0];
+        if(parts.length!=4)return fail("Input is not a list of 4 ints");
+        var out=new HashMap<String,Tag>();
+        out.put("action",action);
+        out.put("id",new StringTag(qualified(id.value())));
+        out.put("uuid",new IntArrayTag(parts));
+        if(fields.containsKey("name")){
+            var name=read(unwrap(fields.get("name")),depth,format);
+            if(name.error!=null)return fail(name.error);
+            if(name.tag!=null)out.put("name",name.tag);
+        }
+        return new Projection(new CompoundTag(out),null);
+    }
+
+    private static String jsonString(String raw){
+        var out=new StringBuilder("\"");
+        for(int i=0;i<raw.length();i++)switch(raw.charAt(i)){
+            case '"' -> out.append("\\\"");
+            case '\\' -> out.append("\\\\");
+            case '\n' -> out.append("\\n");
+            case '\r' -> out.append("\\r");
+            case '\t' -> out.append("\\t");
+            case '\b' -> out.append("\\b");
+            case '\f' -> out.append("\\f");
+            default -> {
+                char ch=raw.charAt(i);
+                if(ch<32||ch=='\u2028'||ch=='\u2029')out.append(String.format("\\u%04x",(int)ch));
+                else out.append(ch);
+            }
+        }
+        return out.append('"').toString();
+    }
+
+    private static Projection children(Tag raw,int depth,boolean nonempty,boolean primitives,Format format) {
         if(!(raw instanceof ListTag list)) return fail("Not a list: "+show(raw));
         if(nonempty && list.elements().isEmpty()) return fail("List must have contents");
         var result=new ArrayList<Tag>();
@@ -375,16 +450,16 @@ public final class BlockSavedText {
         for(Tag t:list.elements()) {
             t=unwrap(t);
             if(primitives && numeric(t)) { result.add(t);continue; }
-            var p=read(t,depth);
+            var p=read(t,depth,format);
             add(errors,primitives && p.tag==null && p.error!=null
                     ? either("This value needs to be parsed as component",p.error) : p.error);
             if(p.tag!=null) result.add(p.tag);
         }
         return new Projection(list(result),join(errors));
     }
-    private static void optional(Map<String,Tag> fields,String key,Map<String,Tag> result,List<String> errors,int depth,boolean loose) {
+    private static void optional(Map<String,Tag> fields,String key,Map<String,Tag> result,List<String> errors,int depth,boolean loose,Format format) {
         if(!fields.containsKey(key)) return;
-        var read=read(fields.get(key),depth);
+        var read=read(fields.get(key),depth,format);
         if(loose&&read.error!=null) return;
         add(errors,read.error);
         if(read.tag!=null) result.put(key,read.tag);

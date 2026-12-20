@@ -31,10 +31,11 @@ final class TextLiteralOracle {
     private static final Set<String> SCORE_KEYS = Set.of("name", "objective");
     private static final List<String> WIRE_FIELDS = List.of("text", "translate", "keybind", "score", "selector", "nbt",
             "interpret", "plain", "separator", "entity", "block", "storage", "atlas", "sprite", "player", "hat", "fallback", "with",
-            "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
+            "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "hover_event", "insertion", "font");
     private static final Set<String> KEYS = Set.of("type", "object", "text", "translate", "keybind", "with", "atlas", "sprite", "player", "hat",
             "score", "selector", "separator", "nbt", "interpret", "plain", "source", "entity", "block", "storage",
-            "fallback", "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
+            "fallback", "extra", "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "hover_event", "insertion", "font");
+    private static final Set<String> HOVER_FIELDS=Set.of("action","id","uuid","name","value","count","components");
     private static final Set<String> PROFILE_KEYS = Set.of("name", "id");
     private static final Set<String> SIMPLE_FIELDS = Set.of("type","text","translate","fallback","with","keybind");
     private static final Set<String> COMPLEX_KINDS = Set.of("score","selector","nbt","object");
@@ -103,7 +104,7 @@ final class TextLiteralOracle {
         } else throw outside();
 
         boolean validOnly = check(tag, 0, language != null);
-        var saved = BlockSavedText.read(tag);
+        var saved = BlockSavedText.readDetachedHover(tag,input.containsKey("json"));
         if (saved.error() != null) {
             if (validOnly) throw outside();
             return new Result(Map.of("error", saved.error()), List.of());
@@ -482,11 +483,43 @@ final class TextLiteralOracle {
                     yield BlockSavedText.list(args.stream().map(arg->translationArgument(arg,depth+2,booleanArguments)).toList());
                 }
                 case "shadow_color" -> jsonShadow(item);
+                case "hover_event" -> hoverFromJson(item,depth+1,booleanArguments);
                 default -> fromJson(item,depth+1,booleanArguments);
             }));
             return new CompoundTag(fields);
         }
         throw outside();
+    }
+
+    private static Tag hoverFromJson(Object raw,int depth,Set<Tag> booleanArguments) {
+        if(depth>MAX_DEPTH||!(raw instanceof Map<?,?> map)||!HOVER_FIELDS.containsAll(map.keySet()))throw outside();
+        var fields=new HashMap<String,Tag>();
+        map.forEach((key,value)->fields.put((String)key,switch((String)key){
+            case "name","value" -> fromJson(value,depth+1,booleanArguments);
+            case "action","id" -> {
+                if(!(value instanceof String text))throw outside();
+                yield new StringTag(text);
+            }
+            case "uuid" -> {
+                if(value instanceof String text)yield new StringTag(text);
+                if(!(value instanceof List<?> list)||list.stream().anyMatch(x->!(x instanceof NumberToken)))throw outside();
+                var ints=new int[list.size()];
+                try {
+                    for(int i=0;i<ints.length;i++)ints[i]=Integer.parseInt(((NumberToken)list.get(i)).text());
+                }catch(NumberFormatException invalid){throw outside();}
+                yield new IntArrayTag(ints);
+            }
+            case "count" -> {
+                if(!(value instanceof NumberToken count))throw outside();
+                yield narrowNumber(count.text());
+            }
+            case "components" -> {
+                if(!(value instanceof Map<?,?> components)||!components.isEmpty())throw outside();
+                yield new CompoundTag(Map.of());
+            }
+            default -> throw outside();
+        }));
+        return new CompoundTag(fields);
     }
 
     private static Tag translationArgument(Object value,int depth,Set<Tag> booleanArguments) {
@@ -618,10 +651,30 @@ final class TextLiteralOracle {
                     if(!numeric(value)&&(!(value instanceof ListTag channels)||channels.elements().size()!=4||
                             channels.elements().stream().map(BlockSavedText::unwrap).anyMatch(v->!numeric(v))))throw outside();
                 }
+                case "hover_event" -> checkHover(value,depth+1,translates);
                 default -> { if (!flag(value)) throw outside(); }
             }
         }
         return validOnly;
+    }
+
+    private static void checkHover(Tag raw,int depth,boolean translates){
+        if(depth>MAX_DEPTH||!(raw instanceof CompoundTag hover)||!HOVER_FIELDS.containsAll(hover.children().keySet()))
+            throw outside();
+        for(var field:hover.children().entrySet())switch(field.getKey()){
+            case "action","id" -> {if(!scalarString(field.getValue()))throw outside();}
+            case "name","value" -> check(field.getValue(),depth+1,translates);
+            case "uuid" -> {
+                if(!scalarString(field.getValue())&&!(field.getValue() instanceof IntArrayTag)
+                        &&!(field.getValue() instanceof ListTag list&&list.elements().stream().allMatch(TextLiteralOracle::numeric)))
+                    throw outside();
+            }
+            case "count" -> {if(!numeric(field.getValue()))throw outside();}
+            case "components" -> {
+                if(!(field.getValue() instanceof CompoundTag data)||!data.children().isEmpty())throw outside();
+            }
+            default -> throw outside();
+        }
     }
 
     private static void checkProfile(Tag tag) {
@@ -654,10 +707,21 @@ final class TextLiteralOracle {
             if (fields.containsKey(key)) ordered.put(key, switch (key) {
                 case "player" -> fields.get(key);
                 case "score" -> scoreNetworkOrder((CompoundTag) fields.get(key));
+                case "hover_event" -> hoverNetworkOrder((CompoundTag)fields.get(key));
                 default -> networkOrder(fields.get(key));
             });
         }
         return new CompoundTag(ordered);
+    }
+
+    private static Tag hoverNetworkOrder(CompoundTag hover){
+        var fields=hover.children();
+        var out=new HashMap<String,Tag>(16);
+        out.put("action",fields.get("action"));
+        for(String key:List.of("id","uuid","name","count","value"))
+            if(fields.containsKey(key))out.put(key,key.equals("name")||key.equals("value")
+                    ?networkOrder(fields.get(key)):fields.get(key));
+        return new CompoundTag(out);
     }
 
     private static Tag scoreNetworkOrder(CompoundTag score) {
@@ -675,11 +739,18 @@ final class TextLiteralOracle {
         var sorted = new TreeMap<String, Object>();
         ((CompoundTag) tag).children().forEach((key, child) -> sorted.put(key,switch(key){
             case "shadow_color" -> ((IntTag)child).value();
+            case "hover_event" -> hoverToJson((CompoundTag)child,booleanArguments);
             case "with" -> ((ListTag)child).elements().stream().map(BlockSavedText::unwrap)
                     .map(argument->booleanArguments.contains(argument)?((ByteTag)argument).value()!=0
                             :numeric(argument)?new NumberToken(numberText(argument)):toJson(argument,booleanArguments)).toList();
             default -> toJson(child,booleanArguments);
         }));
+        return sorted;
+    }
+
+    private static Object hoverToJson(CompoundTag hover,Set<Tag> bools){
+        var sorted=new TreeMap<String,Object>();
+        hover.children().forEach((key,value)->sorted.put(key,key.equals("count")?((IntTag)value).value():toJson(value,bools)));
         return sorted;
     }
 
