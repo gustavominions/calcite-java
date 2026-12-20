@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
+import calcite.wire.PlayWorldPackets;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.FreshStockLighting;
@@ -30,10 +31,11 @@ public final class TicketedStockWithdrawalTest {
 
     public static void main(String[] args)throws Exception {
         withdrawnWorkerFinishesBeforeReplacement();
+        replacedHolderRequeuesOnlyCurrentView();
         invalidBodyNeverBecomesFull();
         shutdownAbandonsNewWorkButKeepsInstalledBodies();
         shutdownDrainsLaterStoresAfterAnError();
-        System.out.println("Stock withdrawal and shutdown: independent work, valid bodies and ordered store drains");
+        System.out.println("Stock withdrawal and shutdown: independent work, ready-again views, valid bodies and ordered store drains");
     }
 
     private static void withdrawnWorkerFinishesBeforeReplacement()throws Exception {
@@ -77,6 +79,78 @@ public final class TicketedStockWithdrawalTest {
             assert !chunks.advance(TARGET,false)&&reads.get()==2;
             assert chunks.ready(TARGET).orElseThrow().sections()[0]==2;
         }
+    }
+
+    private static void replacedHolderRequeuesOnlyCurrentView()throws Exception {
+        var graph=new ChunkDistanceManager();
+        var jobs=new QueuedWorkers();
+        var loads=new AtomicInteger();
+        try(var chunks=chunks(graph,jobs,at->{
+            assert at.equals(TARGET);
+            return Optional.of(body(at,(byte)loads.incrementAndGet()));
+        });var here=SavedChunkViewSource.ticketed(chunks);var moving=SavedChunkViewSource.ticketed(chunks)){
+            var first=new PlayerChunkView(here,PlayerChunkView.Rate.vanilla(),1024);
+            var second=new PlayerChunkView(moving,PlayerChunkView.Rate.vanilla(),1024);
+            var near=new PlayerChunkView.View(TARGET,2);
+            var far=new PlayerChunkView.View(INDEPENDENT,2);
+            first.track(near,true);second.track(near,true);
+            completeHolder(graph,chunks,jobs);
+            sendMarker(here,first,1);sendMarker(moving,second,1);
+            here.pumpStock(first,0);moving.pumpStock(second,0);
+            assert first.next(TARGET,false).isEmpty()&&second.next(TARGET,false).isEmpty();
+
+            withdrawHolder(graph,chunks);
+            moving.takeStockReady(second);
+            var leaving=second.track(far,true);
+            assert leaving.forgotten().contains(TARGET);
+            var forget=leaving.packets().get(leaving.forgotten().indexOf(TARGET)+1);
+            assert PlayWorldPackets.readForgetChunk(forget).equals(TARGET);
+
+            completeHolder(graph,chunks,jobs);
+            here.takeStockReady(first);moving.takeStockReady(second);
+            assert first.pending(TARGET)&&!first.sent(TARGET);
+            assert !second.pending(TARGET)&&!second.sent(TARGET)&&second.next(INDEPENDENT,false).isEmpty();
+            try{
+                first.sendNext(TARGET,false,batch->{throw new IOException("egress full");});
+                throw new AssertionError("rejected batch was accepted");
+            }catch(IOException expected){assert expected.getMessage().equals("egress full");}
+            assert first.pending(TARGET)&&!first.sent(TARGET)&&first.unacknowledged()==0;
+            sendMarker(here,first,2);
+
+            second.track(near,true);sendMarker(moving,second,2);
+            withdrawHolder(graph,chunks);
+            completeHolder(graph,chunks,jobs);
+            moving.takeStockReady(second);
+            var afterArrival=second.track(far,true);
+            assert !afterArrival.forgotten().contains(TARGET)&&!second.pending(TARGET);
+            sendMarker(here,first,3);
+            here.pumpStock(first,0);
+            assert first.next(TARGET,false).isEmpty()&&loads.get()==3;
+        }
+    }
+
+    private static void completeHolder(ChunkDistanceManager graph,TicketedStockChunks chunks,QueuedWorkers jobs)throws IOException{
+        wanted(graph,TARGET);
+        assert chunks.advance(TARGET,true);
+        jobs.take().run();
+        assert !chunks.advance(TARGET,false)&&chunks.ready(TARGET).isPresent();
+    }
+
+    private static void withdrawHolder(ChunkDistanceManager graph,TicketedStockChunks chunks) {
+        graph.removeTicket(TARGET.pack(),Type.PREGEN,33);
+        settle(graph);chunks.reap();
+        assert chunks.ready(TARGET).isEmpty();
+    }
+
+    private static void sendMarker(SavedChunkViewSource source,PlayerChunkView view,int marker)throws IOException {
+        source.pumpStock(view,0);
+        view.sendNext(TARGET,false,batch->{
+            assert batch.chunks().equals(List.of(TARGET));
+            assert ChunkPacket.decode(batch.packets().get(1)).sections()[0]==marker;
+            assert view.pending(TARGET)&&!view.sent(TARGET)&&view.unacknowledged()==0;
+        });
+        assert view.sent(TARGET)&&view.unacknowledged()==1;
+        view.batchReceived(9);
     }
 
     private static void invalidBodyNeverBecomesFull()throws Exception {

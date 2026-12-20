@@ -44,6 +44,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         final AtomicBoolean permitted=new AtomicBoolean(true);
         Future<Optional<FreshStockLighting.Full>> job;
         FreshStockLighting.Full full;
+        long readyOrder;
         SavedChunkFeed.LoadedChunk editable;
         boolean pinned;
         IOException failure;
@@ -62,6 +63,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Map<ChunkPos,Work> work=new HashMap<>();
     private final Map<ChunkPos,Future<Optional<FreshStockLighting.Full>>> withdrawing=new HashMap<>();
     private boolean stopping,closed;
+    private long lastReadyOrder;
 
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                                ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime){
@@ -127,6 +129,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     current.permitted.set(false);throw current.failure;
                 }else {
                     current.full=full;
+                    current.readyOrder=++lastReadyOrder;
                     becameFull.accept(position);
                 }
             }catch(InterruptedException interrupted){
@@ -172,12 +175,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return current!=null&&current.demand.equals(demand)&&(current.full!=null||current.failure!=null);
     }
 
+    long lastReadyOrder(){check();return lastReadyOrder;}
+
+    long readyOrder(ChunkPos position){
+        check();var current=sendable(position);return current==null?0:current.readyOrder;
+    }
+
     @Override public Optional<ChunkPacket> ready(ChunkPos position){
-        check();
+        check();var current=sendable(position);
+        return current==null?Optional.empty():Optional.of(current.full.packet());
+    }
+
+    private Work sendable(ChunkPos position){
         var current=work.get(position);
-        if(current==null||current.full==null||
-                tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty())return Optional.empty();
-        return Optional.of(current.full.packet());
+        return current!=null&&current.full!=null&&
+                tickets.fullDemand(position.pack()).filter(current.demand::equals).isPresent()?current:null;
     }
 
     public Optional<FreshStockLighting.Full> full(ChunkPos position){

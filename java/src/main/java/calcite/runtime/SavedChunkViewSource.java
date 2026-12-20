@@ -23,6 +23,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     private final LinkedHashMap<ChunkPos,ChunkPacket> ready=new LinkedHashMap<>();
     private final HashMap<ChunkPos,Failure> failed=new HashMap<>();
     private boolean closed;
+    private long lastSeenReady;
     private Predicate<ChunkPos> ticketed;
     private UnaryOperator<ChunkPacket> projection;
 
@@ -37,6 +38,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     }
     private SavedChunkViewSource(TicketedStockChunks frontier){
         this.frontier=Objects.requireNonNull(frontier);reader=null;loader=null;limit=64;
+        lastSeenReady=frontier.lastReadyOrder();
     }
     /** The shared level owns this frontier and settles its ticket graph before Play views pump. */
     public static SavedChunkViewSource ticketed(TicketedStockChunks frontier){return new SavedChunkViewSource(frontier);}
@@ -76,7 +78,16 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
      * Accept at most requestBudget new reads per world tick. Publish finished reads in submission
      * order; keep at most slots worth of requested/ready-but-unsent chunks. Retire moved-out work.
      */
-    public void pump(PlayerChunkView view,int requestBudget)throws java.io.IOException{
+    public void pump(PlayerChunkView view,int requestBudget)throws IOException{
+        pump(view,requestBudget,false);
+    }
+
+    void pumpStock(PlayerChunkView view,int requestBudget)throws IOException{
+        requireStockView(view);
+        pump(view,requestBudget,true);
+    }
+
+    private void pump(PlayerChunkView view,int requestBudget,boolean orderedReady)throws IOException{
         owner();if(closed)throw new IllegalStateException("saved view source closed");
         if(requestBudget<0||requestBudget>limit)throw new IllegalArgumentException("invalid per-tick read budget");
         if(frontier!=null){
@@ -91,13 +102,14 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
                     if(frontier.advance(at,requestBudget>0))requestBudget--;
                     if(frontier.ready(at).isPresent()){
                         failed.remove(at);
-                        if(!view.sent(at)&&!view.pending(at))view.readyAgain(at);
+                        if(!orderedReady&&!view.sent(at)&&!view.pending(at))view.readyAgain(at);
                     }
                 }catch(java.io.IOException failure){
                     String message=Objects.toString(failure.getMessage(),"stock chunk unavailable");
                     failed.put(at,new Failure(FailureKind.UNSENDABLE,message.substring(0,Math.min(512,message.length()))));
                 }
             }
+            if(orderedReady)takeStockReady(view);
             return;
         }
         List<ChunkPos> active=view.tracked();var visible=new HashSet<>(active);
@@ -135,6 +147,30 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
             catch(RejectedExecutionException noSlot){break;}
         }
     }
+    private record Arrival(ChunkPos position,long order) {}
+
+    /** Take level-owned completions before changing the old view or offering a chunk batch. */
+    void takeStockReady(PlayerChunkView view){
+        requireStockView(view);
+        long through=frontier.lastReadyOrder();
+        if(through==lastSeenReady)return;
+        var arrived=new ArrayList<Arrival>();
+        for(var at:view.tracked()){
+            if(!eligible(at))continue;
+            long order=frontier.readyOrder(at);
+            if(order>lastSeenReady)arrived.add(new Arrival(at,order));
+        }
+        arrived.sort(Comparator.comparingLong(Arrival::order));
+        for(var entry:arrived)view.readyAgain(entry.position());
+        lastSeenReady=through;
+    }
+
+    private void requireStockView(PlayerChunkView view){
+        owner();
+        if(closed||frontier==null||!view.uses(this))
+            throw new IllegalStateException("stock ready arrivals require their own live view");
+    }
+
     private void cancel(Future<?> task){task.cancel(true);if(task instanceof Runnable r)loader.remove(r);}
     @Override public void close(){
         owner();if(closed)return;closed=true;

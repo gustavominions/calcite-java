@@ -815,7 +815,7 @@ public final class BoundedPlayTranscript {
                 else if(id==KEEP_ALIVE){
                     var d=PacketRegistry.Direction.SERVERBOUND;
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now)){
-                        moveView(s,e.latest,outputs);
+                        moveView(e,e.latest,outputs);
                         endKeepAlive(e,outputs);return;
                     }
                 }else if(s.peerCommand!=null&&id==PreparedOrdinaryHelp.PACKET){
@@ -916,7 +916,7 @@ public final class BoundedPlayTranscript {
             if(s.localEdit!=null)s.localEdit.broadcastStock(outputs::add);
             if(s.vitals!=null)s.vitals.tick(end.snapshot(),outputs::add);
             if(e.eof&&e.inbound.isEmpty()){e.emit(outputs.bodies);finish(e,CloseReason.PEER_EOF);return;}
-            moveView(s,end.snapshot(),outputs);
+            moveView(e,end.snapshot(),outputs);
             if(s.options!=null){
                 var dirty=s.options.takeDirtyMetadata();
                 if(dirty.isPresent())outputs.add(PlayEntityMetadata.write(dirty.orElseThrow()));
@@ -944,7 +944,8 @@ public final class BoundedPlayTranscript {
         var s=e.session;
         // A saved-realm handoff waits for this realm's teleport ack before opening its chunk window.
         if(s.awaitingRealmAck>=0)return;
-        s.saved.pump(s.view,s.readBudget);
+        if(s.sharedChunkBarrier())s.saved.pumpStock(s.view,s.readBudget);
+        else s.saved.pump(s.view,s.readBudget);
         if(s.orb!=null)e.emit(s.orb.observe(snapshot,s.view));
         if(s.sharedChunkBarrier())s.view.sendNext(chunk(snapshot),false,batch->{
             if(!e.canTrack())throw new IOException("chunk batch recipient is no longer active");
@@ -1089,8 +1090,10 @@ public final class BoundedPlayTranscript {
         byte[] correction=reply.correctionPacket();if(correction!=null)outputs.add(correction);
     }
     private static ChunkPos chunk(AuthoritativeMovement.Snapshot pos){return ChunkPos.containing(pos.position().x(),pos.position().z());}
-    private static void moveView(Session s,AuthoritativeMovement.Snapshot snapshot,TickOutput outputs)throws IOException{
+    private static void moveView(Exchange e,AuthoritativeMovement.Snapshot snapshot,TickOutput outputs)throws IOException{
+        var s=e.session;
         if(s.awaitingRealmAck>=0)return;
+        if(s.sharedChunkBarrier()&&e.canTrack())s.saved.takeStockReady(s.view);
         var policy=s.optionsSetup;
         var next=s.options==null
                 ?s.view.track(new PlayerChunkView.View(chunk(snapshot),s.radius),snapshot.profile().body().alive())
