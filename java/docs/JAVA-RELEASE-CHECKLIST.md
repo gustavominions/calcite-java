@@ -26,7 +26,8 @@ not measurements of the current working tree. See [parity status](JAVA-PARITY-ST
 - [ ] Verify authenticated production sessions with multiple clients, world
   streaming, interactions, dimension changes, autosave and restart. Exercise
   disconnect and write-failure isolation. Isolated fixtures do not close this
-  gate.
+  gate. Use the [stock-client acceptance runbook](JAVA-STOCK-CLIENT-ACCEPTANCE.md)
+  for the two-player edit and cold restart check.
 - [ ] Verify live world generation, simulation, persistence and migrations on a
   pinned seed/edit/restart corpus. Include historical saves and unknown data.
   Keep supplemental fixtures outside the sealed denominator.

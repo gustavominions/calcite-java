@@ -43,6 +43,12 @@ Its default bind is loopback. `--port 0` selects an available port and
 only the JDK. The [optional Netty module](wire-netty/README.md) also supports
 status and ping only; it does not enable playable login.
 
+The separate `--play` mode opens a stock world with Mojang online verification.
+Run `java -jar target/jdk-build/calcite-java.jar --play --help` for its required
+local inputs. See the [stock-client acceptance gate](docs/JAVA-STOCK-CLIENT-ACCEPTANCE.md)
+for the two-player join, edit, and restart checks. This mode is not the default
+status listener.
+
 For a no-listener check of an existing save:
 
 ```sh
@@ -110,9 +116,9 @@ Keep the source and journals; this is not an automatic or crash-atomic recovery.
   is deferred until functional parity.
 - Foundations include region scheduling, protocol and storage codecs,
   partial world/light and gameplay models, and a trusted Java plugin host.
-  Full online login, playable world streaming, vanilla world generation,
-  entities/AI/redstone, native and Wasm plugin execution, and full oracle
-  replay/parity are not provided by this milestone.
+  The `--play` path includes a stock-world runtime and a Mojang verifier.
+  The sealed-case score and controlled tests do not certify end-to-end client
+  interoperability, complete live gameplay, or production readiness.
 - Trusted Java plugins run with process privileges, not in a sandbox. No
   Minecraft JAR, client, or original resource files are bundled; compact numeric compatibility tables are documented with their extractors.
 

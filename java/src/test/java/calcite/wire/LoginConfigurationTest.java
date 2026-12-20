@@ -62,7 +62,7 @@ public final class LoginConfigurationTest {
         failsUnsolicitedConfigReply(false);
         denied();
         rejectsInvalidIntegrity();
-        rejectsPrematureFinish();
+        ignoresPrematureFinish();
         System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, signed chat/ACK, registry reload, denial and integrity passed");
     }
 
@@ -635,15 +635,27 @@ public final class LoginConfigurationTest {
         }
     }
 
-    private static void rejectsPrematureFinish() throws Exception {
+    private static void ignoresPrematureFinish() throws Exception {
         var flow = new LoginConfigurationSession((name, digest, peer) -> Optional.of(AUTHENTICATED), configuration(),
                 SERVER_SESSION_ID, 34, false);
-        try (Fixture fixture = new Fixture(flow, x -> { throw new AssertionError("not admitted"); })) {
+        var admitted = new AtomicInteger();
+        try (Fixture fixture = new Fixture(flow, result -> {
+            check(result.profile().equals(AUTHENTICATED) && result.acceptedAllKnownPacks(), "admitted without verified registries");
+            admitted.incrementAndGet();
+            return PlayJoinPacketsTest.fixture();
+        })) {
             fixture.client.begin(false);
             fixture.client.awaitEncryption();
             fixture.client.awaitConfiguration(34);
             fixture.client.send(ConfigurationPackets.acceptedFinish());
-            awaitFailure(fixture, "before registry synchronization");
+            fixture.client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND, PACKS));
+            ConfigurationPackets.readRegistry(fixture.client.receive());
+            ConfigurationPackets.readTags(fixture.client.receive());
+            check(Arrays.equals(ConfigurationPackets.finish(),fixture.client.receive()),"registry synchronization still precedes finish");
+            check(admitted.get()==0 && !fixture.result.isDone(),"premature finish admitted the connection");
+            fixture.client.send(ConfigurationPackets.acceptedFinish());
+            check(fixture.result.get(4,TimeUnit.SECONDS).acceptedAllKnownPacks() && admitted.get()==1,
+                    "matching finish permits one admission");
         }
     }
 

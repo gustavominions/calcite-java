@@ -162,8 +162,9 @@ public final class ServerDataPacks {
     public RegistryTagDeclarations.Collected tags(String group, List<Pack<byte[]>> stock) {
         var packs = new ArrayList<>(stock);
         packs.addAll(layers);
-        return RegistryTagDeclarations.collect(group,
-                PackResourceStacks.stacks(packs, "tags/" + group, ".json"),
+        String folder = "tags/" + group;
+        return RegistryTagDeclarations.collect(folder,
+                PackResourceStacks.stacks(packs, folder, ".json"),
                 i -> i < stock.size() ? "vanilla" : enabled.get(i - stock.size()));
     }
 

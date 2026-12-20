@@ -1,6 +1,10 @@
 package calcite.world;
 
+import calcite.game.AuthoritativeMovement;
+import calcite.game.Vec3;
 import calcite.runtime.PlayerSaveFiles;
+import calcite.runtime.SavedPlayerPosition;
+import calcite.wire.NbtCodec.*;
 import calcite.runtime.PreparedCohortService;
 import calcite.runtime.PreparedJoinPresentation;
 import calcite.runtime.TickRate;
@@ -16,6 +20,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +32,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Encrypted native loopback admissions against one saved-world cohort owner. */
 public final class PreparedCohortTcpTest {
     private static final UUID A=new UUID(501,1), B=new UUID(501,8), SERVER=new UUID(33,44);
+    private static final Vec3 A_START=new Vec3(8.5,64,8.5), B_START=new Vec3(8.5,64,8.75),
+            A_MOVED=new Vec3(8.6,64,8.5), A_CANCELLED=new Vec3(8.7,64,8.5);
     private static final LoginPackets.Profile ALPHA=new LoginPackets.Profile(A,"CohortAlpha",List.of());
     private static final LoginPackets.Profile BETA=new LoginPackets.Profile(B,"CohortBeta",List.of());
 
@@ -37,14 +44,20 @@ public final class PreparedCohortTcpTest {
         Path root=Files.createTempDirectory("calcite-cohort-tcp-");
         try {
             SavedWorldStartTest.setUp(root);
-            SavedWorldTcpAdmissionTest.addTerrain(root);
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-            saves.save(B,saves.load(A).orElseThrow().data());
-            exercise(root,registries);
+            savedPlayer(saves,A,A_START);
+            savedPlayer(saves,B,B_START);
+            Files.deleteIfExists(root.resolve("players/data/"+A+".dat_old"));
+            exercise(root,registries,false);
+            checkStored(saves,A,A_MOVED,16,7);
+            checkStored(saves,B,B_START,0,0);
+            exercise(root,registries,true);
+            checkStored(saves,A,A_MOVED,16,7);
+            checkStored(saves,B,B_START,0,0);
             try(var reopened=SavedWorldStart.open(root)){
                 SavedWorldTcpAdmissionTest.equal(reopened.metadata().name(),"Earlier world");
             }
-            System.out.println("Prepared cohort TCP: two admissions, duplicate rejection, independent departure and reconnect");
+            System.out.println("Prepared cohort TCP: two admissions, move veto, independent saves and warm/cold reconnect");
         } finally {
             try(var paths=Files.walk(root)){
                 for(var file:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
@@ -52,10 +65,37 @@ public final class PreparedCohortTcpTest {
         }
     }
 
-    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registries)throws Exception {
+    private static void savedPlayer(PlayerSaveFiles saves,UUID id,Vec3 pos)throws Exception {
+        saves.save(id,PlayerSaveFiles.withPose(new CompoundTag(Map.of("fixture_owner",new StringTag(id.toString()),
+                "SelectedItemSlot",new IntTag(5),"Inventory",new ListTag(10,List.of(
+                        new CompoundTag(Map.of("Slot",new ByteTag((byte)5),"count",new IntTag(3),
+                                "id",new StringTag("minecraft:stone"))))))),
+                "minecraft:overworld",new SavedPlayerPosition.Position(pos.x(),pos.y(),pos.z()),
+                new SavedPlayerPosition.Rotation(0,0)));
+    }
+
+    private static void checkStored(PlayerSaveFiles saves,UUID id,Vec3 expected,float yaw,float pitch)throws Exception {
+        var saved=saves.load(id).orElseThrow();
+        SavedWorldTcpAdmissionTest.equal(saved.from(),PlayerSaveFiles.From.CURRENT);
+        var pose=SavedPlayerPosition.read(saved.data());
+        SavedWorldTcpAdmissionTest.equal(pose.position(),Optional.of(new SavedPlayerPosition.Position(expected.x(),expected.y(),expected.z())));
+        SavedWorldTcpAdmissionTest.equal(pose.rotation(),Optional.of(new SavedPlayerPosition.Rotation(yaw,pitch)));
+        SavedWorldTcpAdmissionTest.equal(saved.data().children().get("fixture_owner"),new StringTag(id.toString()));
+        SavedWorldTcpAdmissionTest.equal(saved.data().children().get("SelectedItemSlot"),new IntTag(5));
+        var stock=(ListTag)saved.data().children().get("Inventory");
+        SavedWorldTcpAdmissionTest.equal(stock.elements().size(),1);
+        var item=(CompoundTag)stock.elements().getFirst();
+        SavedWorldTcpAdmissionTest.equal(item.children().get("count"),new IntTag(3));
+        SavedWorldTcpAdmissionTest.equal(item.children().get("id"),new StringTag("minecraft:stone"));
+    }
+
+    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registries,boolean cold)throws Exception {
         var stop=new AtomicBoolean();
         var players=new AtomicReference<List<PreparedCohortService.Player>>(List.of());
         var interaction=new AtomicReference<PreparedCohortService.Interaction>();
+        var cancellation=new AtomicBoolean();
+        Path data=root.resolve("players/data");
+        byte[] originalA=Files.readAllBytes(data.resolve(A+".dat")),originalB=Files.readAllBytes(data.resolve(B+".dat"));
         var rate=new TickRate();
         var tab=new PlayRecipePackets.BookTab(false,false);
         var empty=PlayRecipePackets.RegistryEntries.empty();
@@ -80,6 +120,14 @@ public final class PreparedCohortTcpTest {
                     players.set(current);return !stop.get();
                 }
                 public void interacted(PreparedCohortService.Interaction event){interaction.set(event);}
+                public boolean listensForMovement(boolean block){return !block;}
+                public AuthoritativeMovement.Cancel cancelMovement(PreparedCohortService.Player player,AuthoritativeMovement.Proposed move){
+                    if(player.id().equals(A)&&move.destination().equals(A_CANCELLED)){
+                        cancellation.set(true);
+                        return AuthoritativeMovement.Cancel.MOVE;
+                    }
+                    return AuthoritativeMovement.Cancel.NONE;
+                }
             };
             var drive=service.submit(()->PreparedCohortService.run(listener,root,registries,verifier,policy,
                     (ack,placed)->view,observer));
@@ -94,15 +142,50 @@ public final class PreparedCohortTcpTest {
                     SavedWorldTcpAdmissionTest.until(()->contains(players.get(),A)&&contains(players.get(),B));
                     observePeer(first,B,second.entity());
                     observePeer(second,A,first.entity());
-                    var moved=new calcite.game.Vec3(-.5,64,-.4);
-                    SavedWorldTcpAdmissionTest.move(first.client(),moved,16,7);
+                    checkJoin(first,cold?A_MOVED:A_START,cold?16:0,cold?7:0);
+                    checkJoin(second,B_START,0,0);
+                    if(cold){
+                        a.shutdownOutput();b.shutdownOutput();
+                        SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),A)&&!contains(players.get(),B));
+                        return;
+                    }
+
+                    SavedWorldTcpAdmissionTest.move(first.client(),A_CANCELLED,85,14);
+                    for(int i=0;i<128;i++){
+                        byte[] packet=first.readAndObserve();
+                        if(!name(packet).equals("player_position"))continue;
+                        var correction=PlayJoinBootstrap.readPosition(packet);
+                        checkPosition(correction,A_START,0,0);
+                        SavedWorldTcpAdmissionTest.ack(first.client(),correction);
+                        break;
+                    }
+                    SavedWorldTcpAdmissionTest.require(cancellation.get(),"prebound cancellation hook did not veto verified move");
+                    SavedWorldTcpAdmissionTest.until(()->contains(players.get(),A));
+                    SavedWorldTcpAdmissionTest.move(first.client(),A_MOVED,16,7);
                     boolean synced=false;
                     for(int i=0;i<128&&!synced;i++){
                         byte[] packet=second.readAndObserve();
-                        if(name(packet).equals("entity_position_sync")&&PlayEntityPackets.read(packet) instanceof PlayEntityPackets.Sync sync
-                                &&sync.entity()==first.entity()&&sync.path() instanceof PlayEntityPackets.LinearPosition position){
-                            var p=position.position();
-                            synced=Math.abs(p.x()-moved.x())<1e-7&&Math.abs(p.y()-moved.y())<1e-7&&Math.abs(p.z()-moved.z())<1e-7;
+                        switch(name(packet)){
+                            case "entity_position_sync" -> {
+                                if(PlayEntityPackets.read(packet) instanceof PlayEntityPackets.Sync sync
+                                        &&sync.entity()==first.entity()){
+                                    var p=switch(sync.path()){
+                                        case PlayEntityPackets.LinearPosition linear -> linear.position();
+                                        case PlayEntityPackets.SteppedPosition steps -> steps.steps().getLast().position();
+                                    };
+                                    synced=new Vec3(p.x(),p.y(),p.z()).equals(A_MOVED);
+                                }
+                            }
+                            case "move_entity_pos","move_entity_pos_rot" -> {
+                                if(PlayEntityPackets.read(packet) instanceof PlayEntityPackets.Delta delta&&delta.entity()==first.entity()){
+                                    var offset=switch(delta.path()){
+                                        case PlayEntityPackets.LinearDelta linear -> linear.offset();
+                                        case PlayEntityPackets.SteppedDelta steps -> steps.steps().getFirst().offset();
+                                    };
+                                    synced=offset.x()==Math.round(A_MOVED.x()*4096)-Math.round(A_START.x()*4096)
+                                            &&offset.y()==0&&offset.z()==0;
+                                }
+                            }
                         }
                     }
                     SavedWorldTcpAdmissionTest.require(synced,"other peer did not receive accepted movement");
@@ -125,8 +208,12 @@ public final class PreparedCohortTcpTest {
                     a.shutdownOutput();
                     Path backup=root.resolve("players/data/"+A+".dat_old");
                     SavedWorldTcpAdmissionTest.until(()->Files.exists(backup)&&!contains(players.get(),A)&&contains(players.get(),B));
+                    SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(originalA,Files.readAllBytes(backup)),"wrong first-player backup");
+                    SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(originalB,Files.readAllBytes(data.resolve(B+".dat"))),
+                            "peer save changed while still connected");
                     reconnect.connect(address);reconnect.setSoTimeout(20000);
                     var third=join(reconnect,ALPHA,address.getPort());
+                    checkJoin(third,A_MOVED,16,7);
                     SavedWorldTcpAdmissionTest.require(third.entity()!=first.entity()&&third.entity()!=second.entity(),"reconnect reused a live entity ID");
                     SavedWorldTcpAdmissionTest.until(()->contains(players.get(),A)&&contains(players.get(),B));
                     b.shutdownOutput();reconnect.shutdownOutput();
@@ -135,9 +222,9 @@ public final class PreparedCohortTcpTest {
             } finally {
                 stop.set(true);
                 var result=drive.get(20,TimeUnit.SECONDS);
-                SavedWorldTcpAdmissionTest.require(result.exits().stream().filter(e->e.saved()&&e.failure().isEmpty()).count()==3,
-                        "three verified Play sessions must save independently");
-                SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->!e.saved()&&e.failure().isPresent()),
+                SavedWorldTcpAdmissionTest.require(result.exits().stream().filter(e->e.saved()&&e.failure().isEmpty()).count()==(cold?2:3),
+                        "verified Play sessions must save independently: "+result.exits());
+                if(!cold)SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->!e.saved()&&e.failure().isPresent()),
                         "duplicate must be recorded as a failed admission");
             }
         }
@@ -147,7 +234,8 @@ public final class PreparedCohortTcpTest {
         return players.stream().anyMatch(p->p.id().equals(id)&&p.motion().loaded()&&!p.motion().awaitingTeleport());
     }
 
-    private record Peer(SavedWorldTcpAdmissionTest.Client client,int entity,Set<UUID> tabs,Set<Integer> spawned){
+    private record Peer(SavedWorldTcpAdmissionTest.Client client,int entity,Set<UUID> tabs,Set<Integer> spawned,
+                        PlayJoinBootstrap.PlayerPosition initial){
         byte[] readAndObserve()throws Exception {
             var packet=client.read();observe(packet,tabs,spawned);return packet;
         }
@@ -174,12 +262,22 @@ public final class PreparedCohortTcpTest {
                 "peer tab and entity must be visible");
     }
 
+    private static void checkPosition(PlayJoinBootstrap.PlayerPosition actual,Vec3 expected,float yaw,float pitch){
+        SavedWorldTcpAdmissionTest.equal(new Vec3(actual.x(),actual.y(),actual.z()),expected);
+        SavedWorldTcpAdmissionTest.equal(actual.yaw(),yaw);
+        SavedWorldTcpAdmissionTest.equal(actual.pitch(),pitch);
+    }
+
+    private static void checkJoin(Peer peer,Vec3 expected,float yaw,float pitch){
+        checkPosition(peer.initial(),expected,yaw,pitch);
+    }
+
     private static Peer join(Socket socket,LoginPackets.Profile profile,int port)throws Exception {
         var client=new SavedWorldTcpAdmissionTest.Client(socket);
         client.configure(profile,port,profile.id(),SERVER);
         SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(client.read(),ConfigurationPackets.finish()),"configuration finish");
         client.send(ConfigurationPackets.acceptedFinish());
-        int entity=-1;boolean positioned=false;
+        int entity=-1;PlayJoinBootstrap.PlayerPosition initial=null;
         var tabs=new HashSet<UUID>();var spawned=new HashSet<Integer>();
         for(int i=0;i<128;i++) {
             byte[] packet=client.read();
@@ -191,13 +289,13 @@ public final class PreparedCohortTcpTest {
                     var position=PlayJoinBootstrap.readPosition(packet);
                     SavedWorldTcpAdmissionTest.ack(client,position);
                     client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
-                    positioned=true;
+                    initial=position;
                 }
                 case "chunk_batch_finished" -> {
                     PlayWorldPackets.readBatchFinish(packet);
                     client.send(PlayWorldPackets.writeBatchAcknowledged(30));
-                    SavedWorldTcpAdmissionTest.require(entity>0&&positioned,"chunk sent before join");
-                    return new Peer(client,entity,tabs,spawned);
+                    SavedWorldTcpAdmissionTest.require(entity>0&&initial!=null,"chunk sent before join");
+                    return new Peer(client,entity,tabs,spawned,initial);
                 }
                 default -> {}
             }

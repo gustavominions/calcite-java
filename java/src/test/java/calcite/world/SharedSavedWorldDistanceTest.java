@@ -290,9 +290,18 @@ public final class SharedSavedWorldDistanceTest {
             settings.put("lerp_time",new NbtCodec.LongTag(1));
             settings.put("lerp_target",new NbtCodec.DoubleTag(19));
             writeBorderFixture(file,settings);
-            try(var bad=SavedWorldStart.open(root)){
-                throw new AssertionError("unexpected live moving border: "+bad.border());
-            }catch(IOException refused){require(refused.getMessage().contains("unsupported saved world border"),"unrelated moving border refusal");}
+            byte[] movingFile=Files.readAllBytes(file);
+            try(var moving=SavedWorldStart.open(root)){
+                var border=moving.liveBorder("fixture:deep");
+                equal(border.packet(),new PlayLevelInfoPackets.Border(LOCAL_BORDER.x(),LOCAL_BORDER.z(),
+                        LOCAL_BORDER.oldSize(),19,1,LOCAL_BORDER.absoluteMaxSize(),LOCAL_BORDER.warningBlocks(),LOCAL_BORDER.warningTime()));
+                var other=moving.border("minecraft:overworld");
+                border.tick();
+                equal(border.packet(),new PlayLevelInfoPackets.Border(LOCAL_BORDER.x(),LOCAL_BORDER.z(),
+                        19,19,0,LOCAL_BORDER.absoluteMaxSize(),LOCAL_BORDER.warningBlocks(),LOCAL_BORDER.warningTime()));
+                equal(moving.border("minecraft:overworld"),other);
+            }
+            require(Arrays.equals(Files.readAllBytes(file),movingFile),"read-only moving border fixture wrote its file");
             settings.put("lerp_time",new NbtCodec.LongTag(0));writeBorderFixture(file,settings);
             var before=bytesByRelativePath(root);
             try(var checked=SavedWorldStart.open(root)){

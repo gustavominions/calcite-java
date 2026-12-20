@@ -318,6 +318,8 @@ final class OnlineServer {
                         var schedule=functionCommands.schedule(command,permission,false,world.functions(),
                                 world.scheduledFunctions(),world.gameTime());
                         if(schedule.isPresent())return schedule;
+                        var storage=dataCommands.execute(command,permission,false);
+                        if(storage.isPresent())return storage;
                         String[] parts=command.split(" ",-1);
                         if(permission>=2&&parts.length>=2&&parts.length<=3&&parts[0].equals("gamerule")) {
                             String name=parts[1].startsWith("minecraft:")?parts[1].substring(10):parts[1];

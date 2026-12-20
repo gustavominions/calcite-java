@@ -5,6 +5,7 @@ import calcite.game.BlockPos;
 import calcite.game.Vec3;
 import calcite.world.NetherPortalGeometry;
 import calcite.world.PortalGeometry;
+import calcite.world.StockGameRules;
 import calcite.world.VanillaWorldRegistries;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
@@ -15,9 +16,51 @@ import java.util.Optional;
 final class PlayerPortalTravel {
     private static final String OVER="minecraft:overworld", NETHER="minecraft:the_nether", END="minecraft:the_end";
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
-    private BlockPos contact;
+    enum Kind { NETHER, END }
+    private final Progress progress=new Progress();
     private String contactDimension;
-    private int ticks, cooldown;
+
+    static final class Progress {
+        private static final int PLAYER_COOLDOWN=10;
+        private Kind kind;
+        private int ticks,cooldown;
+
+        boolean tick(Kind touching,int wait) {
+            if(cooldown>0)cooldown--;
+            if(touching!=null&&cooldown>0) {
+                cooldown=PLAYER_COOLDOWN;
+                return false;
+            }
+            if(touching==null) {
+                ticks=Math.max(0,ticks-4);
+                if(ticks==0)kind=null;
+                return false;
+            }
+            if(kind!=touching) {
+                kind=touching;
+                ticks=0;
+            }
+            // the native portal checks the number of elapsed ticks before counting this tick
+            if(ticks>=wait)return true;
+            ticks++;
+            return false;
+        }
+
+        void finished(boolean moved) {
+            kind=null;
+            ticks=0;
+            if(moved)cooldown=PLAYER_COOLDOWN;
+        }
+    }
+
+    static int waitForNether(StockGameRules rules,AuthoritativeMovement.Mode mode) {
+        boolean invulnerable=mode==AuthoritativeMovement.Mode.CREATIVE||mode==AuthoritativeMovement.Mode.SPECTATOR;
+        return rules.value(invulnerable?"players_nether_portal_creative_delay":"players_nether_portal_default_delay");
+    }
+
+    static boolean allowsNetherDestination(StockGameRules rules,String destination) {
+        return !NETHER.equals(destination)||rules.flag("allow_entering_nether_using_portals");
+    }
     private java.util.concurrent.CompletableFuture<Optional<BlockPos>> lookup;
     private String lookupDimension;
     private BlockPos lookupOrigin, selected;
@@ -36,8 +79,8 @@ final class PlayerPortalTravel {
     }
     void finished(PreparedCohortService.Transfer request,boolean moved) {
         if(request!=pending)return;
-        pending=null; arrivalRequest=null; arrival=null; ticks=0; contact=null; clearLookup();
-        if(moved)cooldown=300;
+        pending=null; arrivalRequest=null; arrival=null; clearLookup();
+        progress.finished(moved);
     }
     private String name(int state) {
         String text=registry.commandText(state);
@@ -96,20 +139,23 @@ final class PlayerPortalTravel {
                 ||motion.profile().posture().riding()||motion.profile().posture().sleeping())return Optional.empty();
         var source=world.level(dimension);
         var c=touching(source,motion);
-        if(c==null){contact=null;contactDimension=null;ticks=0;clearLookup();if(cooldown>0)cooldown--;return Optional.empty();}
-        if(cooldown>0){cooldown=300;return Optional.empty();}
+        if(!dimension.equals(contactDimension)){
+            progress.finished(false);
+            contactDimension=dimension;
+            clearLookup();
+        }
+        if(c==null){progress.tick(null,0);clearLookup();return Optional.empty();}
         String destination=c.nether()?(dimension.equals(OVER)?NETHER:dimension.equals(NETHER)?OVER:null):
                 (dimension.equals(OVER)?END:dimension.equals(END)?OVER:null);
-        if(destination==null){ticks=0;return Optional.empty();}
-        if(!dimension.equals(contactDimension)||!c.at().equals(contact)){
-            // Adjacent blocks in the same portal must not restart the delay.
-            boolean same=dimension.equals(contactDimension)&&contact!=null&&
-                    source.block(contact).orElse(-1)==source.block(c.at()).orElse(-2)&&c.nether();
-            if(!same)ticks=0;
-            contact=c.at();contactDimension=dimension;
+        if(destination==null){progress.tick(null,0);clearLookup();return Optional.empty();}
+        var rules=c.nether()?world.stockGameRules():null;
+        if(rules!=null&&!allowsNetherDestination(rules,destination)){
+            progress.finished(false);
+            clearLookup();
+            return Optional.empty();
         }
-        int delay=c.nether()&&motion.profile().mode()!=AuthoritativeMovement.Mode.CREATIVE?80:1;
-        if(++ticks<delay)return Optional.empty();
+        int delay=rules==null?0:waitForNether(rules,motion.profile().mode());
+        if(!progress.tick(c.nether()?Kind.NETHER:Kind.END,delay))return Optional.empty();
         var pos=motion.position();
         int tx,ty,tz;
         if(c.nether()) {

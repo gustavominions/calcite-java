@@ -34,6 +34,14 @@ public final class StockWorldStartupOptionsTest {
             var generator=(CompoundTag)overworld.children().get("generator");
             check(generator.children().get("type").equals(new StringTag(isFlat?"minecraft:flat":"minecraft:noise")),
                     "saved generator type");
+            var nether=(CompoundTag)dimensions.children().get("minecraft:the_nether");
+            var netherGenerator=(CompoundTag)nether.children().get("generator");
+            var netherSource=(CompoundTag)netherGenerator.children().get("biome_source");
+            check(nether.children().get("type").equals(new StringTag("minecraft:the_nether")),"saved nether dimension type");
+            check(netherGenerator.children().get("settings").equals(new StringTag("minecraft:nether")),"saved nether noise settings");
+            check(netherSource.children().get("preset").equals(new StringTag("minecraft:nether")),"saved nether biome preset");
+            ClimateBiomeSource.read(java.util.Map.of("type",((StringTag)netherSource.children().get("type")).value(),
+                    "preset",((StringTag)netherSource.children().get("preset")).value()));
         }
         StockWorldInitializer.class.getMethod("createFlat",Path.class,Path.class,long.class,boolean.class);
         StockWorldInitializer.class.getMethod("createNormal",Path.class,Path.class,long.class,boolean.class);

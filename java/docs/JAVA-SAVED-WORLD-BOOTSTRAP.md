@@ -74,6 +74,9 @@ java -jar target/jdk-build/calcite-java.jar --check-world /path/to/world \
 Use the [local pinned 26.4.1 registry export](JAVA-VANILLA-REGISTRIES.md).
 Preflight verifies its digest and the save's registry references, metadata,
 bounds, and FULL/lit columns required by the bounded world-spawn preload.
+It includes stock block-entity projections, such as the bonus chest,
+without opening the detached non-ticketed admission seam to those blocks.
+It still refuses nonempty entity sidecars in the checked columns.
 It takes a read-only shared lock on the existing `session.lock`; a missing,
 nonregular or busy lock is refused. It neither creates nor changes world
 files. It checks only the spawn preload, not every region or any player save.

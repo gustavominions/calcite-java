@@ -60,6 +60,8 @@ public final class StockWorldInitializer {
                     JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
         }
         var generator = StockWorldGeneration.open(settings, OVERWORLD, surfaces, carvers, facts, structures);
+        StockWorldGeneration.open(settings, NETHER, surfaces, carvers, facts, structures);
+        StockWorldGeneration.open(settings, END, surfaces, carvers, facts, structures);
         var registry = VanillaWorldRegistries.v26_4_1();
         var ticks = new SavedChunkTicks(new SavedChunkTicks.Names() {
             public String name(int id) {
@@ -159,7 +161,8 @@ public final class StockWorldInitializer {
         var flat = compound(entry("type", name("minecraft:flat")), entry("settings", compound(
                 entry("layers", new ListTag(10, layers)), entry("biome", name("minecraft:plains")),
                 entry("features", OFF), entry("lakes", OFF))));
-        var nether = noise("minecraft:nether", compound(entry("type", name("minecraft:multi_noise")), entry("preset", name(NETHER))));
+        var nether = noise("minecraft:nether", compound(entry("type", name("minecraft:multi_noise")),
+                entry("preset", name("minecraft:nether"))));
         var end = noise("minecraft:end", compound(entry("type", name(END))));
         var normal = noise(OVERWORLD, compound(entry("type", name("minecraft:multi_noise")), entry("preset", name(OVERWORLD))));
         var dimensions = compound(entry(OVERWORLD, stem(OVERWORLD, flatWorld ? flat : normal)), entry(NETHER, stem(NETHER, nether)), entry(END, stem(END, end)));

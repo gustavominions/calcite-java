@@ -30,22 +30,27 @@ public final class StockDataCommands {
         }
         public String toString(){return namespace+":"+path;}
     }
-    private Path file(Id id)throws IOException {
+    private Path file(Id id,boolean create)throws IOException {
         Path data=root.resolve("data");
         if(!Files.isDirectory(data,LinkOption.NOFOLLOW_LINKS))throw new IOException("missing world data directory");
         Path namespace=data.resolve(id.namespace);
-        if(!Files.exists(namespace,LinkOption.NOFOLLOW_LINKS))Files.createDirectory(namespace);
+        if(Files.notExists(namespace,LinkOption.NOFOLLOW_LINKS)) {
+            if(!create)return null;
+            Files.createDirectory(namespace);
+        }
         if(!Files.isDirectory(namespace,LinkOption.NOFOLLOW_LINKS))throw new IOException("invalid storage namespace");
         return namespace.resolve("command_storage.dat");
     }
     private CompoundTag read(Id id)throws IOException {
-        var root=StockCommandFiles.read(file(id));
+        var path=file(id,false);
+        if(path==null)return new CompoundTag(Map.of());
+        var root=StockCommandFiles.read(path);
         if(root.children().get("data") instanceof CompoundTag data&&data.children().get("contents") instanceof CompoundTag contents
                 &&contents.children().get(id.path) instanceof CompoundTag result)return result;
         return new CompoundTag(Map.of());
     }
     private void write(Id id,CompoundTag result)throws IOException {
-        var file=file(id);var root=StockCommandFiles.read(file);
+        var file=file(id,true);var root=StockCommandFiles.read(file);
         var data=root.children().get("data") instanceof CompoundTag d?d:new CompoundTag(Map.of());
         var contents=data.children().get("contents") instanceof CompoundTag c?c:new CompoundTag(Map.of());
         var fields=new LinkedHashMap<>(contents.children());

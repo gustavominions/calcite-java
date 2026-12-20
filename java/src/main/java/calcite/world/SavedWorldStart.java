@@ -1313,7 +1313,7 @@ public final class SavedWorldStart implements AutoCloseable {
             world.checkRegistries(world.registry(registry));
             var start=world.level.spawn();
             var realm=world.realm(start.dimension()).orElseThrow();
-            var chunks=world.load(realm,start.pos().x(),start.pos().z(),world.spawnSearch(realm,start.pos()),false);
+            var chunks=world.load(realm,start.pos().x(),start.pos().z(),world.spawnSearch(realm,start.pos()),false,null,true);
             world.savedShapes();
             return new Preflight(realm.name(),world.realms.size(),chunks.columns().size(),chunks.wireBytes());
         }
@@ -2027,10 +2027,18 @@ public final class SavedWorldStart implements AutoCloseable {
         return load(realm,x,z,radius,fingerprint,null);
     }
     private LoadedColumns load(Realm realm,int x,int z,int radius,boolean fingerprint,ChunkPos orb)throws IOException {
+        return load(realm,x,z,radius,fingerprint,orb,ticketedBootstrap);
+    }
+    private LoadedColumns load(Realm realm,int x,int z,int radius,boolean fingerprint,ChunkPos orb,
+                               boolean projectBlockEntities)throws IOException {
         var folder=dimensionPath(realm.name());
         var region=directory(folder+"/region",true);
         var entityDir=directory(folder+"/entities",false);
-        var feed=chunkFeed(region,realm,ticketedBootstrap?FreshStockLighting::project:(c,n)->Optional.empty());
+        SavedChunkFeed.BlockEntityProjection projection=(c,n)->Optional.empty();
+        if(ticketedBootstrap)projection=FreshStockLighting::project;
+        else if(projectBlockEntities)projection=(c,n)->Optional.of(FreshStockLighting.project(c,n)
+                .orElseThrow(()->new IOException("unsupported saved block entity at "+c)));
+        var feed=chunkFeed(region,realm,projection);
         var entityStore=ticketedBootstrap&&orb==null?new ItemEntityAnvil(entityDir):null;
         var chunks=new HashMap<ChunkPos,Column>();
         MessageDigest digest=null;
@@ -2047,7 +2055,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     source=feed.readLoaded(p);
                 }
                 var loaded=source.orElseThrow(()->new IOException("missing required FULL Anvil chunk "+p));
-                if(!ticketedBootstrap&&!loaded.entityPositions().isEmpty())throw new IOException("block entities are not activated by the saved bootstrap");
+                if(!projectBlockEntities&&!loaded.entityPositions().isEmpty())throw new IOException("block entities are not activated by the saved bootstrap");
                 if(entityStore!=null)entityStore.read(p);
                 else if(orb==null)requireNoSavedEntities(entityDir,p);
                 var packet=loaded.packet();

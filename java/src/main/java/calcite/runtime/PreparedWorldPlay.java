@@ -53,6 +53,7 @@ import java.util.function.BiFunction;
 public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.random.RandomGenerator replayRandom;
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
+    private AuthoritativeMovement.MoveGate cohortMovement;
 
     /** Bind the tape before publishing the prepared peer to its owner. */
     void withCohortReplay(ReplayInputTape tape,long connection){
@@ -455,6 +456,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var motion = ticketLevel==null&&joined.mode()==PlayJoinPackets.GameMode.SURVIVAL
                 ? new AuthoritativeMovement(collision, pos, rotation)
                 : SavedPlayerPosition.stockJoinMotion(collision,pos,rotation,joined.savedData(),joined.mode(),abilities);
+        if(cohortMovement!=null)motion.moveGate(cohortMovement);
         if(dryWalking) {
             var at=motion.snapshot();
             var standing=at.box().deflate(1.0e-7);
@@ -1146,8 +1148,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     void withCohortMovement(AuthoritativeMovement.MoveGate gate) {
-        if (peerUsed.get() || entry == null) throw new IllegalStateException("cohort movement cannot be bound");
-        entry.motion().moveGate(gate);
+        if (peerUsed.get() || entry != null || cohortMovement != null)
+            throw new IllegalStateException("cohort movement already bound or started");
+        cohortMovement=Objects.requireNonNull(gate);
     }
 
     void withCohortHeldSelection(HeldSelection callback){
