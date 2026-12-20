@@ -138,8 +138,7 @@ final class TemplateDecoration {
             int previous=w.state(pos);
             if(!w.set(pos,state,flags))continue;
             if(facts.blockEntity(state)) {
-                long loot=b.data()!=null&&b.data().children().containsKey("LootTable")?random.nextLong():0;
-                w.templateEntity(pos,state,b.data(),loot);
+                w.templateEntity(pos,state,b.data(),random);
             }
             liquids.placed(pos,state,previous);
             joins.placed(pos);

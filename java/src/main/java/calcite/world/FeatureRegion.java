@@ -446,14 +446,21 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:chest",fields);
     }
     /** Install a template's saved block entity after its rotated state has been placed. */
-    void templateEntity(Pos p,int state,CompoundTag data,long seed) {
+    void templateEntity(Pos p,int state,CompoundTag data,WorldgenRandom random) {
         String kind=StockTemplateBlockEntities.kind(state,data);
         var fields=new HashMap<String,Tag>(data==null?Map.of():data.children());
+        boolean randomizable=switch(kind) {
+            case "minecraft:barrel","minecraft:chest","minecraft:trapped_chest","minecraft:crafter",
+                 "minecraft:dispenser","minecraft:dropper","minecraft:hopper","minecraft:shulker_box",
+                 "minecraft:decorated_pot" -> true;
+            default -> false;
+        };
+        if(data!=null&&randomizable)fields.put("LootTableSeed",new LongTag(random.nextLong()));
         if(fields.containsKey("LootTable")) {
             fields.remove("Items");
-            if(seed!=0)fields.put("LootTableSeed",new LongTag(seed));
-            else fields.remove("LootTableSeed");
-        }
+            if(kind.equals("minecraft:brushable_block")||kind.equals("minecraft:decorated_pot"))fields.remove("item");
+            if(fields.get("LootTableSeed") instanceof LongTag seed&&seed.value()==0)fields.remove("LootTableSeed");
+        } else fields.remove("LootTableSeed");
         setBlockEntity(p,kind,fields);
     }
 

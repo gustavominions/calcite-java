@@ -4,6 +4,8 @@ import calcite.test.StandaloneSkip;
 import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.StringTag;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -21,6 +23,8 @@ public final class FeatureRegionBoundaryTest {
         var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
         var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
         var region=new FeatureRegion(0,0,facts,chunks,0L,null,null,0,16);
+        var samples=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
+        templateLootDraws(new FeatureRegion(0,0,facts,samples,0L,null,null,0,16),samples.get(4));
         var center=chunks.get(4);
         var below=new FeatureRegion.Pos(3,-17,7);
         var above=new FeatureRegion.Pos(1,0,5);
@@ -50,10 +54,10 @@ public final class FeatureRegionBoundaryTest {
         int locked=FeatureFacts.property(repeater,"locked","true");
         if(StockTemplateCircuits.update(region,diode,repeater,4,FeatureRegion.AIR,"RepeaterBlock")==locked)
             throw new AssertionError("pending comparator powered its neighbor");
-        region.templateEntity(side,comparator,new CompoundTag(Map.of("OutputSignal",new IntTag(7))),0);
+        region.templateEntity(side,comparator,new CompoundTag(Map.of("OutputSignal",new IntTag(7))),WorldgenRandom.legacy(1));
         if(StockTemplateCircuits.update(region,diode,repeater,4,FeatureRegion.AIR,"RepeaterBlock")!=locked)
             throw new AssertionError("saved comparator output did not lock its neighbor");
-        region.templateEntity(side,comparator,new CompoundTag(Map.of("OutputSignal",new ByteTag((byte)7))),0);
+        region.templateEntity(side,comparator,new CompoundTag(Map.of("OutputSignal",new ByteTag((byte)7))),WorldgenRandom.legacy(1));
         if(StockTemplateCircuits.update(region,diode,locked,4,FeatureRegion.AIR,"RepeaterBlock")==locked)
             throw new AssertionError("non-int comparator output held the lock");
 
@@ -69,6 +73,31 @@ public final class FeatureRegionBoundaryTest {
         if(!digest.equals("c43f0973ce7f6b86f5511fbca24522c58c07e64e7eb4dbee0a30781e4ae34e83"))
             throw new AssertionError("height-edge feature transcript differs: "+digest);
     }
+    private static void templateLootDraws(FeatureRegion region,FeatureRegion.Chunk chunk) {
+        var p=new FeatureRegion.Pos(6,-8,8);
+        var random=WorldgenRandom.xoroshiro(743);var ref=WorldgenRandom.xoroshiro(743);
+        int sand=SurfaceAssets.state("minecraft:suspicious_sand"),chest=SurfaceAssets.state("minecraft:chest");
+        var data=new CompoundTag(Map.of("LootTable",new StringTag("minecraft:archaeology/desert_well"),
+                "LootTableSeed",new LongTag(123)));
+        region.set(p,sand,2);
+        region.templateEntity(p,sand,data,random);
+        var brush=FeatureRegion.blockEntityTags(chunk).getFirst().children();
+        if(!new LongTag(123).equals(brush.get("LootTableSeed"))||random.nextLong()!=ref.nextLong())
+            throw new AssertionError("brushable block must keep its processor seed without drawing");
+        region.set(p,chest,2);
+        region.templateEntity(p,chest,data,random);
+        var loot=FeatureRegion.blockEntityTags(chunk).getFirst().children();
+        if(!new LongTag(ref.nextLong()).equals(loot.get("LootTableSeed")))
+            throw new AssertionError("randomizable container must replace its processor seed");
+        region.templateEntity(p,chest,new CompoundTag(Map.of()),random);
+        ref.nextLong();
+        if(FeatureRegion.blockEntityTags(chunk).getFirst().children().containsKey("LootTableSeed")
+                ||random.nextLong()!=ref.nextLong())throw new AssertionError("draw even when no loot table is saved");
+        region.templateEntity(p,chest,null,random);
+        if(random.nextLong()!=ref.nextLong())throw new AssertionError("no template entity data must not draw");
+        region.set(p,FeatureRegion.AIR,2);
+    }
+
     private static Map<?,?> simple(String block) {
         return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:"+block)),
                 "placement",List.of());

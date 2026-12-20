@@ -306,8 +306,7 @@ final class StructureTemplatePlacement {
         if(!region.set(block.pos,block.state,flags))
             throw new UnsupportedOperationException("structure write outside the feature region");
         if(facts.blockEntity(block.state)) {
-            long seed=block.data!=null&&block.data.children().containsKey("LootTable")?random.nextLong():0;
-            region.templateEntity(block.pos,block.state,block.data,seed);
+            region.templateEntity(block.pos,block.state,block.data,random);
         }
     }
 

@@ -76,8 +76,7 @@ final class RuinedPortalPlacement {
                 var p=new FeatureRegion.Pos(b.x(),b.y(),b.z());
                 set(p,b.state(),2);
                 if(facts.blockEntity(b.state())) {
-                    long seed=b.data()!=null&&b.data().children().containsKey("LootTable")?random.nextLong():0;
-                    region.templateEntity(p,b.state(),b.data(),seed);
+                    region.templateEntity(p,b.state(),b.data(),random);
                 }
             }
             if(!template.entityAnchors().isEmpty())throw new UnsupportedOperationException("ruined portal template entities");
