@@ -58,6 +58,7 @@ final class LiveFireworks {
     private final Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Rocket> rockets=new LinkedHashMap<>();
+    private final ResidentTurns<Rocket> turns=new ResidentTurns<>();
     private final Map<Integer,AuthoritativeMovement.Snapshot> followers=new LinkedHashMap<>();
     private final ArrayDeque<Event> events=new ArrayDeque<>();
     private long serial;
@@ -101,9 +102,9 @@ final class LiveFireworks {
     void follow(int entity,AuthoritativeMovement.Snapshot player){followers.put(entity,player);}
     void forgetPlayer(int entity){followers.remove(entity);}
     int attachedCount(int entity){return (int)rockets.values().stream().filter(r->r.attached!=null&&r.attached==entity).count();}
-    void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate)throws IOException {
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate)throws IOException {
         var ticking=Set.copyOf(active);
-        for(var r:List.copyOf(rockets.values())){
+        for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
             var from=r.column();if(!ticking.contains(from))continue;
             if(r.life==0)event(r,false);
             if(r.attached!=null){

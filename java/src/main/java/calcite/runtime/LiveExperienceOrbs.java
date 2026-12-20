@@ -33,6 +33,7 @@ final class LiveExperienceOrbs {
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private final Map<UUID,Resident> orbs=new LinkedHashMap<>();
+    private final ResidentTurns<Resident> turns=new ResidentTurns<>();
     private final Map<UUID,ExperienceOrb.Player> viewers=new LinkedHashMap<>();
     private final java.util.ArrayDeque<Pickup> collections=new java.util.ArrayDeque<>();
     private long serial;
@@ -87,7 +88,7 @@ final class LiveExperienceOrbs {
     void viewer(UUID key,ExperienceOrb.Player player){viewers.put(key,player);}
     void forgetPlayer(int entity){viewers.values().removeIf(player->player.id()==entity);}
     @FunctionalInterface interface Activate { void at(ChunkPos pos)throws IOException; }
-    void tick(Collection<ChunkPos> ticking,long gameTime,Activate activate)throws IOException {
+    void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long gameTime,Activate activate)throws IOException {
         var active=java.util.Set.copyOf(ticking);
         var players=List.copyOf(viewers.values());viewers.clear();
         var world=new ExperienceOrb.World(){
@@ -101,7 +102,7 @@ final class LiveExperienceOrbs {
             public void applyBlockEffects(ExperienceOrb o,Vec3 old){physics.applyBlockEffects(o,old);}
             public void matchMerges(ExperienceOrb o){merge(o);}
         };
-        for(var r:List.copyOf(orbs.values())){
+        for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
             var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
             var from=r.column();o.tick(world,gameTime,players,List.of());var to=r.column();
             if(!from.equals(to)){

@@ -12,7 +12,6 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,7 +32,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             return byComplete!=0?byComplete:Long.compare(order,other.order);}
     }
     private final Map<Long,Listing> awaitingEntityList=new LinkedHashMap<>();
-    private final LinkedHashSet<Long> entityList=new LinkedHashSet<>();
+    private final Map<Long,Long> entityList=new LinkedHashMap<>();
     private long bodyClock;
     private boolean closed,dirty,blockBodiesDirty;
     private java.util.function.IntConsumer playerLeft;
@@ -166,12 +165,19 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean entitiesTicking(ChunkPos at) {
         check();
         long key=at.pack();
-        return graph.simulationLevel(key)<=ChunkDistanceManager.ENTITY_LEVEL&&entityList.contains(key)
+        return graph.simulationLevel(key)<=ChunkDistanceManager.ENTITY_LEVEL&&entityList.containsKey(key)
                 &&chunks.ready(at).isPresent();
     }
 
     List<ChunkPos> entityTickingColumns() {
-        check();return entityList.stream().map(ChunkPos::unpack).filter(this::entitiesTicking).toList();
+        check();return entityList.keySet().stream().map(ChunkPos::unpack).filter(this::entitiesTicking).toList();
+    }
+
+    Map<ChunkPos,Long> entityListing() {
+        check();
+        var listed=new LinkedHashMap<ChunkPos,Long>();
+        entityList.forEach((key,order)->listed.put(ChunkPos.unpack(key),order));
+        return listed;
     }
 
     private void entityDemandChanged(long key,boolean demanded) {
@@ -284,7 +290,7 @@ public final class TicketedStockLevel implements AutoCloseable {
                 graph.promote();chunks.reap();settleBlockBodies();
                 fullAt.keySet().removeIf(key->chunks.ready(ChunkPos.unpack(key)).isEmpty());
                 awaitingEntityList.entrySet().stream().sorted(Map.Entry.comparingByValue())
-                        .map(Map.Entry::getKey).forEach(entityList::add);
+                        .map(Map.Entry::getKey).forEach(key->entityList.put(key,++bodyClock));
                 awaitingEntityList.clear();dirty=false;return;
             }
         }

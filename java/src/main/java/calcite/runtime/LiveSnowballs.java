@@ -40,6 +40,7 @@ final class LiveSnowballs {
     private final Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
+    private final ResidentTurns<Ball> turns=new ResidentTurns<>();
     private record Player(int entity,Aabb box) {}
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final LiveResidentMobs mobs;
@@ -91,9 +92,9 @@ final class LiveSnowballs {
         if(player.loaded()&&player.profile().body().alive())players.put(id,new Player(entity,player.box().inflate(.3,.3,.3)));
     }
     void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}
-    void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate)throws IOException{
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate)throws IOException{
         var ticking=Set.copyOf(active);
-        for(var ball:List.copyOf(balls.values())){
+        for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
             var v=ball.velocity;
             var end=new Vec3(ball.pos.x()+v.x(),ball.pos.y()+v.y(),ball.pos.z()+v.z());

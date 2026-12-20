@@ -113,6 +113,8 @@ public final class LiveItemEntities {
     private final ArrayDeque<Pickup> pickups=new ArrayDeque<>();
     private long pickupSerial;
     private final Set<ChunkPos> dirty = new HashSet<>();
+    private final ResidentTurns<Item> turns=new ResidentTurns<>();
+    private Map<ChunkPos,Long> previousListing=Map.of();
     private final LiveExperienceOrbs orbs;
     private final LiveFireworks fireworks;
     private final LiveSnowballs snowballs;
@@ -504,12 +506,22 @@ public final class LiveItemEntities {
             return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,decoded.stack());
         } catch (RuntimeException bad) { throw bad; }
     }
-    /** Tick only entity-ticking columns. Newly loaded columns join the next pass. */
+    /** Tick only the owner's entity-ticking columns. */
     public void tick(Collection<ChunkPos> ticking,long gameTime,int difficulty) throws IOException {
+        tickResidents(ticking,List.of(),gameTime,difficulty);
+    }
+    void tick(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException {
+        check();
+        var relisted=listing.entrySet().stream().filter(e->!e.getValue().equals(previousListing.get(e.getKey())))
+                .map(Map.Entry::getKey).toList();
+        tickResidents(ticking,relisted,gameTime,difficulty);
+        previousListing=Map.copyOf(listing);
+    }
+    private void tickResidents(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long gameTime,int difficulty)throws IOException {
         check();
         var active=new LinkedHashSet<>(ticking);
         for (var pos : active) if (world.available(pos)) activate(pos);
-        var turn=List.copyOf(items.values());
+        var turn=turns.snapshot(items,relisted,Item::column,i->ResidentTurns.section(i.position.y()));
         for (var i : turn) {
             if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;
             var from=i.column(); var old=i.position;
@@ -546,11 +558,11 @@ public final class LiveItemEntities {
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); items.remove(i.uuid);
         }
-        orbs.tick(ticking,gameTime,this::activate);
-        fireworks.tick(ticking,this::activate);
+        orbs.tick(ticking,relisted,gameTime,this::activate);
+        fireworks.tick(ticking,relisted,this::activate);
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
-        mobs.tick(ticking,this::activate,difficulty,this);
-        snowballs.tick(ticking,this::activate);
+        mobs.tick(ticking,relisted,this::activate,difficulty,this);
+        snowballs.tick(ticking,relisted,this::activate);
     }
     private long untouchedCount(String category){
         long count=0;

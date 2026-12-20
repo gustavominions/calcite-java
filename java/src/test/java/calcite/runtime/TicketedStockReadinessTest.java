@@ -171,6 +171,7 @@ public final class TicketedStockReadinessTest {
             assert level.entityTickingColumns().isEmpty();
             level.settleBetweenTicks();
             assert level.entityTickingColumns().equals(List.of(later,CENTER)):level.entityTickingColumns();
+            var old=level.entityListing();
 
             for(int i=0;i<=Type.ENDER_PEARL.timeout;i++)level.ageTickets(true);
             assert level.available(later)&&level.entityTickingColumns().equals(List.of(CENTER));
@@ -179,6 +180,8 @@ public final class TicketedStockReadinessTest {
             level.promoteWaitingBodies();
             level.settleBetweenTicks();
             assert level.entityTickingColumns().equals(List.of(CENTER,later)):level.entityTickingColumns();
+            assert level.entityListing().get(CENTER).equals(old.get(CENTER));
+            assert level.entityListing().get(later)>old.get(later);
         }
     }
 

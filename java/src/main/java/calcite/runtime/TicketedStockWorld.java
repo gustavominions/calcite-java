@@ -221,7 +221,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(items==null)return;
         var full=level.fullDemand();
         var ticking=level.entityTickingColumns();
-        if(normal)items.tick(ticking,timeline.gameTime,timeline.difficulty.difficulty().ordinal());
+        if(normal)items.tick(ticking,level.entityListing(),timeline.gameTime,timeline.difficulty.difficulty().ordinal());
         // Release only after persisting moved, merged or collected items.
         var held=new java.util.HashSet<>(full);
         if(items.hasColumnsOutside(held) || ++itemTicks>=600){

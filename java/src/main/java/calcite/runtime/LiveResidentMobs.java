@@ -136,6 +136,7 @@ final class LiveResidentMobs {
     private final java.util.function.Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
+    private final ResidentTurns<Mob> turns=new ResidentTurns<>();
     private final ArrayDeque<Integer> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
@@ -267,10 +268,10 @@ final class LiveResidentMobs {
             default -> false;
         };
     }
-    void tick(Collection<ChunkPos> active,LiveExperienceOrbs.Activate activate,int difficulty,
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,int difficulty,
               LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
-        for(var m:List.copyOf(mobs.values())){
+        for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
             m.growthParticles=List.of();
             m.eggSound=null;
             var from=m.column();if(!ticking.contains(from))continue;
