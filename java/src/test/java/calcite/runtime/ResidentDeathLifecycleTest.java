@@ -12,6 +12,7 @@ import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlaySoundPackets;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.PlayJoinBootstrap;
@@ -82,6 +83,7 @@ public final class ResidentDeathLifecycleTest {
             checkInvulnerability(Files.createDirectory(directory.resolve("invulnerability")));
             checkNameTag(Files.createDirectory(directory.resolve("name-tag")),registry);
             checkFeeding(Files.createDirectory(directory.resolve("feeding")));
+            checkAgeLock(Files.createDirectory(directory.resolve("age-lock")));
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -370,6 +372,70 @@ public final class ResidentDeathLifecycleTest {
         equal(field(store,adult,"InLove"),new IntTag(600));
         equal(field(store,baby,"Age"),new IntTag(-1960));
         equal(field(store,baby,"ForcedAge"),new IntTag(440));
+    }
+
+    private static void checkAgeLock(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var baby=new UUID(11,1);
+        var calf=new LinkedHashMap<String,Tag>(protectedMob(baby,"minecraft:pig",4.5,false,0).children());
+        calf.put("Age",new IntTag(-200));
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(calf)),1,()->{});
+        var residents=owner(store);
+        residents.activate(COLUMN);
+        var target=residents.mobTarget(residents.mobViews().getFirst().entity()).orElseThrow();
+        var stock=new StockPlayInventoryOwner(null,7,()->true);
+        var inventory=stock.inventory();
+        var off=PlayerInventory.Equipment.OFFHAND;
+        int item=StockItemData.id("minecraft:golden_dandelion");
+        var two=new Stack(item,2,List.of());var one=new Stack(item,1,List.of());
+        inventory.setWorn(off,two);
+        stock.ingress().attach();
+        stock.broadcastCommandInventory(ignored->{});
+        var self=new java.util.ArrayList<byte[]>();
+
+        equal(PreparedWorldPlay.applyResidentAgeLock(residents,target,stock,1,one,false,self::add),null);
+        equal(self.size(),0);
+        equal(inventory.worn(off),two);
+        var locked=PreparedWorldPlay.applyResidentAgeLock(residents,target,stock,1,two,false,self::add);
+        checkLockSound(locked,"minecraft:item.golden_dandelion.use");
+        equal(self.size(),2);
+        equal(java.util.Arrays.equals(self.getFirst(),locked.packet()),true);
+        var slot=PlayContainerPackets.readSlot(self.getLast(),ScalarItemStacks.builtin().stockMapCodec());
+        equal(slot.slot(),(short)45);equal(slot.stack(),one);
+        equal(inventory.worn(off),one);
+        residents.flush(2,()->{});
+        equal(field(store,baby,"AgeLocked"),new ByteTag((byte)1));
+        equal(field(store,baby,"Age"),new IntTag(-24000));
+        equal(field(store,baby,"PersistenceRequired"),new ByteTag((byte)1));
+
+        self.clear();
+        for(int tick=1;tick<=40;tick++)residents.tick(List.of(),tick,2);
+        equal(PreparedWorldPlay.applyResidentAgeLock(residents,target,stock,1,one,false,self::add),null);
+        equal(self.size(),0);
+        for(int tick=41;tick<80;tick++)residents.tick(List.of(COLUMN),tick,2);
+        equal(PreparedWorldPlay.applyResidentAgeLock(residents,target,stock,1,one,false,self::add),null);
+        equal(self.size(),0);
+        residents.tick(List.of(COLUMN),80,2);
+        var unlocked=PreparedWorldPlay.applyResidentAgeLock(residents,target,stock,1,one,true,self::add);
+        checkLockSound(unlocked,"minecraft:item.golden_dandelion.unuse");
+        equal(self.size(),1);
+        equal(inventory.worn(off),one);
+        residents.flush(3,()->{});
+        equal(field(store,baby,"AgeLocked"),new ByteTag((byte)0));
+        equal(field(store,baby,"Age"),new IntTag(-24000));
+        equal(field(store,baby,"PersistenceRequired"),new ByteTag((byte)1));
+        var reopened=owner(store);
+        reopened.activate(COLUMN);
+        equal(reopened.mobViews().getFirst().ageLocked(),false);
+    }
+
+    private static void checkLockSound(LiveItemEntities.ResidentSound sound,String name)throws Exception {
+        if(sound==null)throw new AssertionError("missing age lock sound");
+        var packet=(PlaySoundPackets.At)PlaySoundPackets.decode(sound.packet());
+        equal(packet.holder(),new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockBreakSoundId(name)));
+        equal(packet.source(),PlaySoundPackets.Source.PLAYERS);
+        equal(packet.position(),PlaySoundPackets.Position.fromBlocks(4.5,64.5,.5));
+        equal(packet.volume(),1F);equal(packet.pitch(),1F);
     }
 
     private static boolean floatingFlag(byte[] packet)throws Exception {

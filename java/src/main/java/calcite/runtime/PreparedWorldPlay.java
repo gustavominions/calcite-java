@@ -1146,26 +1146,44 @@ public final class PreparedWorldPlay implements AutoCloseable {
             play.emitPreparedPeer(changed?List.of(shorn.packet(),stockInventory.contentPacket()):List.of(shorn.packet()));
             return shorn;
         }
-        boolean ageLock=item.equals("minecraft:golden_dandelion");
-        var sound=ageLock?items.useGoldenDandelion(target):items.dyeSheep(target,stack);
+        if(item.equals("minecraft:golden_dandelion")){
+            var packets=new ArrayList<byte[]>();
+            var sound=applyResidentAgeLock(items,target,stockInventory,hand,stack,creative,packets::add);
+            if(!packets.isEmpty())play.emitPreparedPeer(packets);
+            return sound;
+        }
+        var sound=items.dyeSheep(target,stack);
         if(sound==null){
-            if(!ageLock){
-                var packets=new ArrayList<byte[]>();
-                feedResident(items,target,stockInventory,punch,hand,stack,entry.join().player(),creative,
-                        motion.profile().body().alive(),packets::add);
-                if(!packets.isEmpty())play.emitPreparedPeer(packets);
-            }
+            var packets=new ArrayList<byte[]>();
+            feedResident(items,target,stockInventory,punch,hand,stack,entry.join().player(),creative,
+                    motion.profile().body().alive(),packets::add);
+            if(!packets.isEmpty())play.emitPreparedPeer(packets);
             return null;
         }
         if(!creative){
-            if(hand==1)inv.setWorn(off,stack.count()==1?null:
-                    new calcite.wire.ScalarItemStacks.Stack(stack.item(),stack.count()-1,stack.patch()));
+            if(hand==1)inv.setWorn(off,stack.count()==1?null:new Stack(stack.item(),stack.count()-1,stack.patch()));
             else if(!stockInventory.consumeHeld(stack))throw new IllegalStateException("held stack changed");
-            var content=stockInventory.contentPacket();
-            play.emitPreparedPeer(ageLock?List.of(sound.packet(),content):List.of(content));
-        }else if(ageLock)play.emitPreparedPeer(List.of(sound.packet()));
+            play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
+        }
         return sound;
     }
+
+    static LiveItemEntities.ResidentSound applyResidentAgeLock(LiveItemEntities items,LiveResidentMobs.Target target,
+            StockPlayInventoryOwner owner,int hand,Stack observed,boolean creative,Consumer<byte[]> output)throws IOException {
+        if((hand!=0&&hand!=1)||observed==null||observed.item()!=calcite.world.StockItemData.id("minecraft:golden_dandelion"))
+            return null;
+        var inventory=owner.inventory();
+        int slot=hand==1?45:36+owner.selected();
+        if(!Objects.equals(inventory.menuSlot(slot),observed))return null;
+        var sound=items.useGoldenDandelion(target);
+        if(sound==null)return null;
+        if(!creative)inventory.setMenuSlot(slot,observed.count()==1?null:
+                new Stack(observed.item(),observed.count()-1,observed.patch()));
+        output.accept(sound.packet());
+        if(!creative)owner.broadcastCommandInventory(output);
+        return sound;
+    }
+
     static AnimalGrowth.Feeding feedResident(LiveItemEntities items,LiveResidentMobs.Target target,
             StockPlayInventoryOwner owner,LivePlayerPunch punch,int hand,Stack observed,UUID player,
             boolean creative,boolean alive,Consumer<byte[]> output)throws ProtocolException {
