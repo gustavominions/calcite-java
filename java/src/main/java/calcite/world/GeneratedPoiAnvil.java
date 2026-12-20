@@ -21,7 +21,8 @@ final class GeneratedPoiAnvil {
             bySection.computeIfAbsent(y,unused->new ArrayList<>()).add(record);
         }
         var sections=new HashMap<Integer,PoiChunkData.Section>();
-        bySection.forEach((y,rows)->sections.put(y,new PoiChunkData.Section(true,rows)));
+        for(var entry:bySection.entrySet())
+            sections.put(entry.getKey(),PoiChunkData.generatedSection(entry.getValue()));
         var chunk=new PoiChunkData.Chunk(minSection,sectionCount,sections);
         byte[] bytes=ChunkSidecarNbt.write(PoiChunkData.writeCurrent(chunk));
         try(var region=AnvilRegionFile.open(directory,pos.regionX(),pos.regionZ(),true)){

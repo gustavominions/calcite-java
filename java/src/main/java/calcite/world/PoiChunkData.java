@@ -5,8 +5,10 @@ package calcite.world;
 
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec.*;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -277,6 +279,15 @@ public final class PoiChunkData {
         var table = new Slots();
         for (Record record : incoming) table.add(record, log);
         return table.writeOrder();
+    }
+
+    static Section generatedSection(List<Record> records) throws IOException {
+        // SectionPos.blocksInside visits x, then y, then z before registering the points.
+        var scan = new ArrayList<>(records);
+        scan.sort(Comparator.comparingInt(Record::z).thenComparingInt(Record::y).thenComparingInt(Record::x));
+        var placed = register(scan, new ArrayList<>());
+        if (placed.size() != scan.size()) throw new IOException("duplicate generated POI position");
+        return new Section(true, placed);
     }
 
     /** Fastutil short-key table ordering, including the special zero slot and rehash direction. */
