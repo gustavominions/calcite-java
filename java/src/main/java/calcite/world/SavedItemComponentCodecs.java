@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.command.BlockSavedText;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.StockDispenseName;
+import calcite.wire.StockItemOrnaments;
 import calcite.wire.StockItemTuning;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
@@ -311,7 +312,7 @@ final class SavedItemComponentCodecs {
             return typedRecord(name,body);
         };
     }
-    private Codec dispenseSound() {
+    private Codec soundHolder() {
         Codec named=registry("sound_event");
         Codec range=t->{
             var value=dispenseFloat(t);
@@ -331,7 +332,7 @@ final class SavedItemComponentCodecs {
     }
     private Codec dispenseBehavior() {
         Codec provider=dispenseFloatProvider();
-        Codec sound=requiredRecord(req("sound",dispenseSound()),req("volume",provider),req("pitch",provider));
+        Codec sound=requiredRecord(req("sound",soundHolder()),req("volume",provider),req("pitch",provider));
         Codec shoot=requiredRecord(req("offset",SavedItemComponentCodecs::dispenseOffset),
                 req("scale",SavedItemComponentCodecs::dispenseDouble),
                 req("uncertainty",SavedItemComponentCodecs::dispenseRange),req("power",SavedItemComponentCodecs::dispenseRange),
@@ -484,8 +485,57 @@ final class SavedItemComponentCodecs {
             return new Decoded(new CompoundTag(out),join(errors));
         };
     }
-    private Codec inlineHolder(String registry) {
-        return t->t instanceof CompoundTag?ok(t):registry(registry).read(t);
+    private static Decoded instrumentFloat(Tag raw,boolean positive) {
+        Number n=number(raw);
+        if(n==null)return bad("Not a number");
+        float value=n.floatValue();
+        int order=Float.compare(value,0f);
+        if(!Float.isFinite(value)||order<0||positive&&order==0)
+            return bad((positive?"Value must be positive: ":"Value must be non-negative: ")+value);
+        return ok(new FloatTag(value));
+    }
+    private Codec inlineTrimPattern() {
+        Codec fields=requiredRecord(req("asset_id",ID),req("description",TEXT),opt("decal",BOOL));
+        return raw->{
+            var read=fields.read(raw);
+            if(!(read.value() instanceof CompoundTag row))return read;
+            var out=new LinkedHashMap<>(row.children());
+            out.putIfAbsent("decal",new ByteTag((byte)0));
+            return new Decoded(new CompoundTag(out),read.error());
+        };
+    }
+    private Codec inlineHolder(String registry,StockItemOrnaments.Registry stock,Codec direct) {
+        String key="minecraft:"+registry;
+        return value->{
+            if(value instanceof StringTag text) {
+                var id=parseId(text.value());
+                if(id.error()==null) {
+                    var known=authenticatedNames.apply(key);
+                    boolean present=known!=null?known.contains(id.id()):StockItemOrnaments.Named.parse(stock,id.id())!=null;
+                    return present?ok(new StringTag(id.id())):bad("Failed to get element "+id.id()+" from registry "+key);
+                }
+            }
+            return direct.read(value);
+        };
+    }
+    private Codec trimMaterial() {
+        return inlineHolder("trim_material",StockItemOrnaments.Registry.MATERIAL,
+                requiredRecord(req("palette_id",ID),req("description",TEXT)));
+    }
+    private Codec trimPattern() {
+        return inlineHolder("trim_pattern",StockItemOrnaments.Registry.PATTERN,inlineTrimPattern());
+    }
+    private Codec bannerLayers() {
+        var pattern=inlineHolder("banner_pattern",StockItemOrnaments.Registry.BANNER,
+                requiredRecord(req("asset_id",ID),req("translation_key",STRING)));
+        var layer=requiredRecord(req("pattern",pattern),req("color",dye()));
+        return list(raw->layer.read(BlockSavedText.unwrap(raw)));
+    }
+    private Codec instrument() {
+        return inlineHolder("instrument",StockItemOrnaments.Registry.INSTRUMENT,
+                requiredRecord(req("sound_event",soundHolder()),
+                        req("use_duration",tag->instrumentFloat(tag,false)),req("range",tag->instrumentFloat(tag,true)),
+                        def("durability_damage",NONNEG,new IntTag(0)),req("description",TEXT)));
     }
     private Codec resolvable(Codec number) {
         return t->t instanceof StringTag?ID.read(t):number.read(t);
@@ -554,8 +604,8 @@ final class SavedItemComponentCodecs {
             case "attribute_modifiers" -> attribute();
             case "profile" -> profile();
             case "bees" -> list(record(req("entity_data",typed("entity_type")),req("ticks_in_hive",INT),req("min_ticks_in_hive",INT)));
-            case "trim" -> record(req("material",inlineHolder("trim_material")),req("pattern",inlineHolder("trim_pattern")));
-            case "banner_patterns" -> list(record(req("pattern",inlineHolder("banner_pattern")),req("color",dye())));
+            case "trim" -> requiredRecord(req("material",trimMaterial()),req("pattern",trimPattern()));
+            case "banner_patterns" -> bannerLayers();
             case "sign_text_front","sign_text_back" -> sign();
             case "lodestone_tracker" -> record(opt("target",record(req("dimension",ID),req("pos",vector(3)))),
                     def("tracked",BOOL,new ByteTag((byte)1)));
@@ -563,11 +613,11 @@ final class SavedItemComponentCodecs {
             case "dye","base_color" -> dye();
             case "dyed_color" -> rgb();
             case "map_id" -> INT;
-            case "break_sound" -> ID;
+            case "break_sound" -> soundHolder();
             case "mob_visibility" -> record(req("targeting_entity_types",holders("entity_type")),req("visibility",rangeFloat(0,10,false)));
             case "debug_stick_state" -> debugProperties();
-            case "instrument" -> inlineHolder("instrument");
-            case "provides_trim_material" -> inlineHolder("trim_material");
+            case "instrument" -> instrument();
+            case "provides_trim_material" -> trimMaterial();
             case "provides_pottery_pattern" -> registry("decorated_pot_pattern");
             case "damage_type" -> registry("damage_type");
             case "block_transformer" -> registry("block_transformer");
