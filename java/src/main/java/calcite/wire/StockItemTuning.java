@@ -31,6 +31,34 @@ public final class StockItemTuning {
             return new DamageType(id);
         }
     }
+    private static final List<String> TRANSFORMERS = List.of("axe", "hoe", "honeycomb", "shovel");
+
+    public record Transformer(int id) implements ScalarItemStacks.Value {
+        public Transformer {
+            if (id < 0 || id >= TRANSFORMERS.size()) throw new IllegalArgumentException("unknown stock block transformer");
+        }
+        public String name() { return "minecraft:" + TRANSFORMERS.get(id); }
+        public static Transformer parse(String key) {
+            if (key == null || !key.startsWith("minecraft:")) return null;
+            int id = TRANSFORMERS.indexOf(key.substring(10));
+            return id < 0 ? null : new Transformer(id);
+        }
+        static Transformer read(PacketReader r) throws ProtocolException {
+            int id = StockItemWireDiagnostic.varInt(r);
+            if (id < 0 || id >= TRANSFORMERS.size()) throw StockItemWireDiagnostic.unknownId(id);
+            return new Transformer(id);
+        }
+        static Transformer forItem(int item) {
+            if (item < 1049 || item > 1082) return null;
+            return switch ((item - 1049) % 5) {
+                case 0 -> new Transformer(3);
+                case 2 -> new Transformer(0);
+                case 3 -> new Transformer(1);
+                default -> null;
+            };
+        }
+    }
+
     public record Charge(float value) implements ScalarItemStacks.Value {
         public Charge {
             if (!unitFloat(value)) throw new IllegalArgumentException("stock minimum charge outside bounds");

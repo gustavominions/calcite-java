@@ -378,6 +378,15 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type == Component.BLOCK_TRANSFORMER) {
+                String name = string(value);
+                if (name == null) why = stringError(value, nbt);
+                else {
+                    var parsed = BlockEntitySaveOracle.parseId(name);
+                    typed = StockItemTuning.Transformer.parse(parsed.id());
+                    if (typed == null) why = parsed.id() == null ? parsed.error()
+                            : "Failed to get element " + parsed.id() + " from registry minecraft:block_transformer";
+                }
             } else if (type.blockFilter()) {
                 var selection = readStoredBlockFilter(value,nbt);
                 if (selection == null) return Read.unsupported("block selector outside the passive stock subset");
@@ -1843,6 +1852,7 @@ public final class StockItemData {
             }
             case StockItemTuning.Charge charge -> new FloatTag(charge.value());
             case StockItemTuning.DamageType type -> new StringTag(type.name());
+            case StockItemTuning.Transformer transformer -> new StringTag(transformer.name());
             case StockItemTuning.UseEffects use -> {
                 var fields = new HashMap<String,Tag>();
                 if (use.sprint()) fields.put("can_sprint", new ByteTag((byte)1));
@@ -2160,6 +2170,7 @@ public final class StockItemData {
             }
             case StockItemTuning.Charge charge -> { return hashFloat(charge.value()); }
             case StockItemTuning.DamageType type -> { return hashString(type.name()); }
+            case StockItemTuning.Transformer transformer -> { return hashString(transformer.name()); }
             case StockItemTuning.UseEffects use -> {
                 var fields = new ArrayList<HashEntry>();
                 if (use.sprint()) fields.add(new HashEntry(hashString("can_sprint"), hash(new FlagValue(true))));

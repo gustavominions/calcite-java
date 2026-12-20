@@ -47,6 +47,7 @@ C	66	minecraft:ominous_bottle_amplifier
 C	5	minecraft:use_effects
 C	7	minecraft:minimum_attack_charge
 C	8	minecraft:damage_type
+C	43	minecraft:block_transformer
 C	34	minecraft:glider
 C	22	minecraft:intangible_projectile
 C	70	minecraft:lodestone_tracker
