@@ -36,6 +36,16 @@ public final class StockItemData {
 
     private StockItemData() {}
 
+    /** Whether a saved stack is enabled by the world's feature flags. Empty stacks are enabled. */
+    public static boolean isItemEnabled(Tag stack, int enabledFeatures) {
+        if (!(stack instanceof CompoundTag compound)) return true;
+        var fields = compound.children();
+        if (fields.get("count") instanceof IntTag count && count.value() <= 0) return true;
+        if (fields.get("id") instanceof StringTag id && id.value().equals("minecraft:air")) return true;
+        // Every stock item in this version requires the vanilla feature set.
+        return (enabledFeatures & LevelData.VANILLA_FEATURES) != 0;
+    }
+
     public record Read(DecodedStatus status, Stack stack, String diagnostic, boolean partial) {
         public enum DecodedStatus { OK, INVALID, UNSUPPORTED }
         public static Read ok(Stack stack) { return new Read(DecodedStatus.OK, stack, null, false); }

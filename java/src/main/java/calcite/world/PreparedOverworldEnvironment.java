@@ -28,27 +28,33 @@ public final class PreparedOverworldEnvironment {
 
     private final boolean weathered;
     private final EnvironmentAttributes.Sampler skyLight;
-    private Weather weather;
+    private final SavedWeather weather;
     private Levels levels;
 
     public PreparedOverworldEnvironment(Weather weather, boolean weathered, Map<?, ?> attributes, List<Map<?, ?>> timelines) {
+        this(new SavedWeather(weather), weathered, attributes, timelines);
+    }
+
+    /** Share the server's saved weather while retaining independent level fade values. */
+    public PreparedOverworldEnvironment(SavedWeather weather, boolean weathered, Map<?, ?> attributes, List<Map<?, ?>> timelines) {
         this.weather = Objects.requireNonNull(weather);
         this.weathered = weathered;
         this.skyLight = EnvironmentAttributes.compile(SKY, attributes, timelines, weathered, CLOCK::equals);
-        float rain = weathered && weather.raining() ? 1f : 0f;
-        levels = new Levels(rain, 0f, rain > 0f && weather.thundering() ? 1f : 0f, 0f);
+        float rain = weathered && weather.state().raining() ? 1f : 0f;
+        levels = new Levels(rain, 0f, rain > 0f && weather.state().thundering() ? 1f : 0f, 0f);
     }
 
-    public Weather weather() { return weather; }
+    public Weather weather() { return weather.state(); }
     public Levels levels() { return levels; }
 
     /** Use the level's own bounded random source. The rule gates timers, not the visible levels. */
     public List<Event> advanceWeather(boolean runsNormally, boolean advanceWeather, IntUnaryOperator nextInt) {
         if (!runsNormally || !weathered) return List.of();
-        if (advanceWeather) advanceTimers(nextInt);
+        if (advanceWeather) weather.advanceTimers(nextInt);
+        var current = weather.state();
         var before = levels;
-        levels = new Levels(fade(before.rain(), weather.raining()), before.rain(),
-                fade(before.thunder(), weather.thundering()), before.thunder());
+        levels = new Levels(fade(before.rain(), current.raining()), before.rain(),
+                fade(before.thunder(), current.thundering()), before.thunder());
 
         var events = new ArrayList<Event>(5);
         if (before.rain() != levels.rain()) events.add(new Event(Change.RAIN_LEVEL, levels.rain(), false));
@@ -68,25 +74,5 @@ public final class PreparedOverworldEnvironment {
         return new Sky(light, (int) (15f - light));
     }
 
-    private void advanceTimers(IntUnaryOperator nextInt) {
-        int clear = weather.clearTime(), rain = weather.rainTime(), thunder = weather.thunderTime();
-        boolean raining = weather.raining(), thundering = weather.thundering();
-        if (clear > 0) {
-            clear--;
-            thunder = thundering ? 0 : 1;
-            rain = raining ? 0 : 1;
-            thundering = raining = false;
-        } else {
-            if (thunder > 0) {
-                if (--thunder == 0) thundering = !thundering;
-            } else thunder = thundering ? between(nextInt, 3600, 15600) : between(nextInt, 12000, 180000);
-            if (rain > 0) {
-                if (--rain == 0) raining = !raining;
-            } else rain = raining ? between(nextInt, 12000, 24000) : between(nextInt, 12000, 180000);
-        }
-        weather = new Weather(clear, rain, thunder, raining, thundering, true);
-    }
-
-    private static int between(IntUnaryOperator nextInt, int min, int max) { return nextInt.applyAsInt(max - min + 1) + min; }
     private static float fade(float before, boolean on) { return Math.clamp(on ? before + .01f : before - .01f, 0f, 1f); }
 }

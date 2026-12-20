@@ -35,6 +35,28 @@ public final class HistoricalWorldgenSettings {
         return value instanceof CompoundTag c && c.children().get("generator") instanceof CompoundTag g
                 && GENERATORS.contains(string(g.children().get("type")));
     }
+    private record Dimensions(LinkedHashMap<String,Tag> typed, LinkedHashMap<String,Tag> unread) {
+        LinkedHashMap<String,Tag> merged() {
+            var out = new LinkedHashMap<>(unread);
+            out.putAll(typed);
+            return out;
+        }
+    }
+    // CompoundListCodec stops collecting successful entries at its first failure.
+    private static Dimensions readDimensions(Map<String,Tag> input) {
+        var typed = new LinkedHashMap<String,Tag>();
+        var unread = new LinkedHashMap<String,Tag>();
+        boolean failed = false;
+        for (var entry : input.entrySet()) {
+            if (reads(entry.getValue())) {
+                if (!failed) typed.put(qualified(entry.getKey()), entry.getValue());
+            } else {
+                unread.put(entry.getKey(), entry.getValue());
+                failed = true;
+            }
+        }
+        return new Dimensions(typed, unread);
+    }
     private static Tag typedString(Tag value, int key, boolean biome) {
         if (!(value instanceof StringTag s)) return value;
         String name = s.value();
@@ -147,11 +169,10 @@ public final class HistoricalWorldgenSettings {
         boolean active = false;
         for (int key : KEYS) if (from * 10 < key && key <= to * 10) active = true;
         if (!active) return root;
-        var dims = new LinkedHashMap<String,Tag>();
-        dimensions.children().forEach((name, value) -> {
-            if (reads(value)) dims.put(qualified(name), typed((CompoundTag)value, 0, from < 2832 ? 2551 : 2832));
-            else dims.put(name, value);
-        });
+        Dimensions split = readDimensions(dimensions.children());
+        var dims = split.typed();
+        dims.replaceAll((name, value) -> typed((CompoundTag)value, 0, from < 2832 ? 2551 : 2832));
+        var unread = split.unread();
         CompoundTag result = root;
         for (int key : KEYS) {
             if (from * 10 >= key || key > to * 10) continue;
@@ -162,7 +183,7 @@ public final class HistoricalWorldgenSettings {
                 dims.putAll(stockDimensions(seed == null ? 0 : seed.longValue()));
             }
             if (key == 28330 || key == 28520) {
-                for (Tag value : dims.values())
+                for (Tag value : new Dimensions(dims, unread).merged().values())
                     if (!(value instanceof CompoundTag c) || !(c.children().get("type") instanceof StringTag))
                         throw new UnsupportedOperationException("Unable load old custom worlds.");
             }
@@ -170,13 +191,19 @@ public final class HistoricalWorldgenSettings {
                 Tag dim = dims.get(OVERWORLD);
                 if (reads(dim)) dims.put(OVERWORLD, height((CompoundTag)dim, truth(result.children().get(HEIGHT), true)));
                 result = put(result, HEIGHT, null);
-                dims.replaceAll((name, value) -> reads(value) ? typed((CompoundTag)value, 0, 2832) : value);
-            } else if (key == 29670) dims.replaceAll((name, value) -> flattenDimension(value));
+                split = readDimensions(new Dimensions(dims, unread).merged());
+                dims = split.typed();
+                unread = split.unread();
+                dims.replaceAll((name, value) -> typed((CompoundTag)value, 0, 2832));
+            } else if (key == 29670) {
+                dims.replaceAll((name, value) -> flattenDimension(value));
+                unread.replaceAll((name, value) -> flattenDimension(value));
+            }
             else if (key != 25580 && key != 26930 && key != 27070 && key != 28250 && key != 28330 && key != 28520) {
                 int schema = key < 28320 ? 2551 : 2832;
-                dims.replaceAll((name, value) -> reads(value) ? typed((CompoundTag)value, key, schema) : value);
+                dims.replaceAll((name, value) -> typed((CompoundTag)value, key, schema));
             }
         }
-        return put(result, "dimensions", new CompoundTag(dims));
+        return put(result, "dimensions", new CompoundTag(new Dimensions(dims, unread).merged()));
     }
 }
