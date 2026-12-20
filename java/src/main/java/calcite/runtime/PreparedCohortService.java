@@ -252,6 +252,7 @@ public final class PreparedCohortService {
         var exits=new ArrayList<Exit>();
         var tracking=new PreparedPeerTracking();
         var plates=new LivePressurePlates();
+        var tickSamples=new TickDebugSamples<Slot>();
         var ticketed=new CompletableFuture<TicketedWorld>();
         try(listener;var world=SavedWorldStart.openWithPlayerPoseContinuity(path);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
@@ -456,6 +457,8 @@ public final class PreparedCohortService {
                     afterTick.beforeTick(number);
                     // Retire exits that arrived between ticks before levels use their previous positions.
                     for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
+                    if(worldFactory!=null)tickSamples.begin(now,current.previousWorkNanos(),
+                            slot->eligibleTickDebug(slot,afterTick),(slot,packet)->slot.owner.sendPeer(packet));
                     if(worldFactory!=null)runWorldPhase(ticketed.getNow(null),number,
                             age->broadcastActive(gates,afterTick,age));
                     var live=new ArrayList<PreparedWorldPlay>();
@@ -547,7 +550,10 @@ public final class PreparedCohortService {
                     tracking.tickPlayerList(live);
                     if(!afterTick.continuePlaying(number,List.copyOf(players)))current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
-                    else if(worldFactory!=null)ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true));
+                    else if(worldFactory!=null){
+                        ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true));
+                        tickSamples.finish(gates.snapshot().stream().filter(slot->eligibleTickDebug(slot,afterTick)).toList());
+                    }
                     return true;
                 }catch(IOException|RuntimeException failure){
                     tickFailure.set(failure instanceof IOException io?io:new IOException("cohort owner failed",failure));
@@ -602,6 +608,12 @@ public final class PreparedCohortService {
     }
 
     /** Save each detached player in admission order before the shared world flush (CAL-1416). */
+    private static boolean eligibleTickDebug(Slot slot,AfterTick actions) {
+        if(slot.owner==null||slot.finished||slot.closed||!slot.owner.requestsTickTime())return false;
+        var id=slot.owner.peerId();
+        return actions.allowPlayer(id)&&actions.operatorLevel(id)>0;
+    }
+
     private static void broadcastActive(Gates gates,AfterTick actions,List<byte[]> packets) {
         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
                 &&actions.allowPlayer(slot.owner.peerId())&&slot.owner.peerState().isPresent())

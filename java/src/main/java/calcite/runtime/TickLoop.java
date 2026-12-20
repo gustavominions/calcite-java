@@ -46,6 +46,7 @@ public final class TickLoop implements AutoCloseable {
     private final CountDownLatch stopped = new CountDownLatch(1);
     private volatile boolean stop;
     private volatile long completed;
+    private long previousWorkNanos;
     private volatile Throwable failure;
     private Thread owner;
     public TickLoop(TickRate rate, LongPredicate tick) {
@@ -126,6 +127,7 @@ public final class TickLoop implements AutoCloseable {
         else stopped.countDown();
     }
     public long completedTicks() { return completed; }
+    long previousWorkNanos() {return previousWorkNanos;}
     public Optional<Throwable> failure() { return Optional.ofNullable(failure); }
     public void awaitStopped() throws InterruptedException { stopped.await(); }
     private void run(Runnable startOnOwner) {
@@ -171,7 +173,8 @@ public final class TickLoop implements AutoCloseable {
             boolean accepted=tick.test(now);
             long done = nanoTime.getAsLong();
             if(accepted){
-                rate.recordWork(done-now);
+                previousWorkNanos=done-now;
+                rate.recordWork(previousWorkNanos);
                 completed++;
             }
             if (sprint) {

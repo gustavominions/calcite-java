@@ -1288,6 +1288,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 && play.preparedViewContains(pos);
     }
 
+    boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}
     boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}
     boolean sendSystemChat(byte[] body){bindOwner();return play.emitPreparedSystemChat(body);}
 

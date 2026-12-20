@@ -112,6 +112,7 @@ public final class BoundedPlayTranscript {
         private OptionsSetup optionsSetup;
         private PlayClientOptions options;
         private PlayOptionsAudience.Member optionsMember;
+        private boolean tickTimeRequested;
         private PeerInput peerInput;
         private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
@@ -536,6 +537,11 @@ public final class BoundedPlayTranscript {
         catch(IOException saturated){e.stopInput(saturated);return false;}
     }
 
+    boolean requestsTickTime() {
+        var e=activePreparedPlay();
+        return e!=null&&e.session.tickTimeRequested;
+    }
+
     boolean emitPreparedSystemChat(byte[] body) {
         var e=activePreparedPlay();
         if(e==null)return false;
@@ -837,6 +843,8 @@ public final class BoundedPlayTranscript {
                         outputs.add(body);
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
+                }else if(id==calcite.wire.PlayTickDebugPackets.SUBSCRIPTION_REQUEST&&s.ticketLevel!=null){
+                    s.tickTimeRequested=calcite.wire.PlayTickDebugPackets.requestsTickTime(packet);
                 }else if(id==CLIENT_COMMAND&&(s.statistics!=null||s.stockOwner!=null||s.respawn!=null)){
                     var action=PlayRespawnPackets.readClientCommand(packet);
                     if(action==PlayRespawnPackets.ClientCommand.REQUEST_STATS&&s.statistics!=null)
