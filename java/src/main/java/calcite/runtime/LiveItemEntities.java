@@ -27,6 +27,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -506,7 +507,7 @@ public final class LiveItemEntities {
     /** Tick only entity-ticking columns. Newly loaded columns join the next pass. */
     public void tick(Collection<ChunkPos> ticking,long gameTime,int difficulty) throws IOException {
         check();
-        var active=Set.copyOf(ticking);
+        var active=new LinkedHashSet<>(ticking);
         for (var pos : active) if (world.available(pos)) activate(pos);
         var turn=List.copyOf(items.values());
         for (var i : turn) {

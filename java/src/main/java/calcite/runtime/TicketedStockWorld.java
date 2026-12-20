@@ -220,7 +220,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
         if(items==null)return;
         var full=level.fullDemand();
-        var ticking=full.stream().filter(level::entitiesTicking).toList();
+        var ticking=level.entityTickingColumns();
         if(normal)items.tick(ticking,timeline.gameTime,timeline.difficulty.difficulty().ordinal());
         // Release only after persisting moved, merged or collected items.
         var held=new java.util.HashSet<>(full);

@@ -43,6 +43,7 @@ public final class ChunkDistanceManager {
     }
     public record Holder(long serial,int level,EntityReadiness readiness,int waiting) {}
     public record Demand(long holderSerial, long epoch) {}
+    @FunctionalInterface public interface EntityDemandListener { void changed(long chunk,boolean demanded); }
     private record Unload(long chunk,long serial) {}
 
     private final class Holders implements ChunkLevelTracker.LevelStore {
@@ -100,10 +101,12 @@ public final class ChunkDistanceManager {
                     throw new IllegalStateException("holder already ticks entities while entering ticking range");
                 holder.readiness = EntityReadiness.WAITING;
                 waitingOrder.add(chunk);
+                entityDemand.changed(chunk,true);
             } else if (was && !now) {
                 waitingOrder.remove(chunk);
                 waiters(holder,chunk,MainKind.RELEASE);
                 holder.readiness = EntityReadiness.UNLOADED;
+                entityDemand.changed(chunk,false);
             }
             holder.previous = holder.level;
         }
@@ -199,6 +202,7 @@ public final class ChunkDistanceManager {
     }
 
     private final Holders holders = new Holders();
+    private final EntityDemandListener entityDemand;
     private final RadiusLevels simulated = new RadiusLevels(NOT_SIMULATED-1,NOT_SIMULATED,false),
             natural = new RadiusLevels(SPAWN_RADIUS,SPAWN_RADIUS+2,false),
             playerLevels = new RadiusLevels(PLAYER_RADIUS,PLAYER_RADIUS+2,true);
@@ -218,6 +222,9 @@ public final class ChunkDistanceManager {
         if (simulation) simulationGraph.update(chunk,level,decreased,simulated);
         else loadingGraph.update(chunk,level,decreased,holders);
     });
+
+    public ChunkDistanceManager(){this((chunk,demanded)->{});}
+    public ChunkDistanceManager(EntityDemandListener listener){entityDemand=Objects.requireNonNull(listener);}
 
     public boolean addTicket(long chunk,Ticket ticket) { return tickets.add(chunk,ticket); }
     public boolean removeTicket(long chunk,Type type,int level) { return tickets.remove(chunk,type,level); }

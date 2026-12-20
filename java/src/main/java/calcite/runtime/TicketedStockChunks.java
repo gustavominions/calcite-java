@@ -58,6 +58,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final SavedChunkFeed.Dimension dimension;
     private final SavedChunkTicks tickCodec;
     private final LongSupplier gameTime;
+    private final java.util.function.Consumer<ChunkPos> becameFull;
     private final Map<ChunkPos,Work> work=new HashMap<>();
     private final Map<ChunkPos,Future<Optional<FreshStockLighting.Full>>> withdrawing=new HashMap<>();
     private boolean stopping,closed;
@@ -65,15 +66,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                                ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime){
         this(tickets,storage,generate,workers,sky,tickCodec,gameTime,
-                new SavedChunkFeed.Dimension(-64,24,sky));
+                new SavedChunkFeed.Dimension(-64,24,sky),ignored->{});
     }
     TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                         ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime,
-                        SavedChunkFeed.Dimension dimension){
+                        SavedChunkFeed.Dimension dimension,java.util.function.Consumer<ChunkPos> becameFull){
         this.tickets=Objects.requireNonNull(tickets);this.storage=Objects.requireNonNull(storage);
         this.generate=Objects.requireNonNull(generate);this.workers=Objects.requireNonNull(workers);this.sky=sky;
         this.tickCodec=Objects.requireNonNull(tickCodec);this.gameTime=Objects.requireNonNull(gameTime);
         this.dimension=Objects.requireNonNull(dimension);
+        this.becameFull=Objects.requireNonNull(becameFull);
     }
 
     /** Call after the ticket graph has published its current FULL demand. */
@@ -123,7 +125,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         ||full.document()!=null&&!full.document().position().equals(position)){
                     current.failure=new IOException("loaded chunk position differs from its ticket");
                     current.permitted.set(false);throw current.failure;
-                }else current.full=full;
+                }else {
+                    current.full=full;
+                    becameFull.accept(position);
+                }
             }catch(InterruptedException interrupted){
                 Thread.currentThread().interrupt();throw new IOException("chunk completion interrupted",interrupted);
             }catch(ExecutionException failed){

@@ -35,6 +35,7 @@ public final class TicketedStockReadinessTest {
     public static void main(String[] args)throws Exception {
         blockAndEntityPhasesNeedSeparateReadiness();
         bodyCompletionReleasesTheExistingDispatcher();
+        residentPromotionsUseFullCompletionOrder();
         savedDelaysStartAtBlockBodyPreparation();
         tickingWithdrawalKeepsFullBody();
         closedQueuesAttemptIndependentColumns();
@@ -152,6 +153,32 @@ public final class TicketedStockReadinessTest {
             assert Set.copyOf(level.fullDemand()).equals(wave);
             level.settleBetweenTicks();
             assert level.fullDemand().stream().anyMatch(next->!wave.contains(next));
+        }
+    }
+
+    private static void residentPromotionsUseFullCompletionOrder()throws Exception {
+        try(var level=level()) {
+            var later=new ChunkPos(1,0);
+            var last=new ChunkPos(0,-2);
+            var pearl=new TicketSavedData.Restored(later,new Ticket(Type.ENDER_PEARL,31));
+            level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,31))));
+            level.restoreTickets(List.of(pearl));
+            for(var at:level.fullDemand())if(!at.equals(last))install(level,at);
+            level.promoteWaitingBodies();
+            assert level.entityTickingColumns().isEmpty();
+            install(level,last);
+            level.promoteWaitingBodies();
+            assert level.entityTickingColumns().isEmpty();
+            level.settleBetweenTicks();
+            assert level.entityTickingColumns().equals(List.of(later,CENTER)):level.entityTickingColumns();
+
+            for(int i=0;i<=Type.ENDER_PEARL.timeout;i++)level.ageTickets(true);
+            assert level.available(later)&&level.entityTickingColumns().equals(List.of(CENTER));
+            level.restoreTickets(List.of(pearl));
+            for(var at:level.fullDemand())if(!level.available(at))install(level,at);
+            level.promoteWaitingBodies();
+            level.settleBetweenTicks();
+            assert level.entityTickingColumns().equals(List.of(CENTER,later)):level.entityTickingColumns();
         }
     }
 

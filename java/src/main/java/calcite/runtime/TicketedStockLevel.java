@@ -11,6 +11,9 @@ import java.io.IOException;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -19,12 +22,19 @@ import java.util.function.LongSupplier;
 /** Shared owner for player tickets and stock column work in one dimension. */
 public final class TicketedStockLevel implements AutoCloseable {
     private final Thread owner=Thread.currentThread();
-    private final ChunkDistanceManager graph=new ChunkDistanceManager();
+    private final ChunkDistanceManager graph=new ChunkDistanceManager(this::entityDemandChanged);
     private final TicketedStockChunks chunks;
     private record Player(ChunkPos position,boolean holds) {}
     private final Map<Integer,Player> players=new HashMap<>();
-    private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new java.util.LinkedHashMap<>();
-    private final java.util.Set<Long> awaitingEntityList=new java.util.HashSet<>();
+    private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new LinkedHashMap<>();
+    private final Map<Long,Long> fullAt=new HashMap<>(),waitingSince=new HashMap<>();
+    private record Listing(long complete,long order) implements Comparable<Listing> {
+        public int compareTo(Listing other){int byComplete=Long.compare(complete,other.complete);
+            return byComplete!=0?byComplete:Long.compare(order,other.order);}
+    }
+    private final Map<Long,Listing> awaitingEntityList=new LinkedHashMap<>();
+    private final LinkedHashSet<Long> entityList=new LinkedHashSet<>();
+    private long bodyClock;
     private boolean closed,dirty,blockBodiesDirty;
     private java.util.function.IntConsumer playerLeft;
     private int nextHold=-1;
@@ -59,7 +69,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         graph.viewDistance(view);graph.simulationDistance(simulation);
         var bounds=dimension.equals("minecraft:overworld")?new SavedChunkFeed.Dimension(-64,24,sky)
                 :new SavedChunkFeed.Dimension(0,16,sky);
-        chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds);
+        chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull);
     }
 
     /** Mutable, ticket-owned column. Call only on the world owner thread. */
@@ -156,19 +166,45 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean entitiesTicking(ChunkPos at) {
         check();
         long key=at.pack();
-        var holder=graph.holder(key);
-        return graph.simulationLevel(key)<=ChunkDistanceManager.ENTITY_LEVEL&&holder!=null
-                &&holder.readiness()==ChunkDistanceManager.EntityReadiness.READY&&!awaitingEntityList.contains(key)
+        return graph.simulationLevel(key)<=ChunkDistanceManager.ENTITY_LEVEL&&entityList.contains(key)
                 &&chunks.ready(at).isPresent();
+    }
+
+    List<ChunkPos> entityTickingColumns() {
+        check();return entityList.stream().map(ChunkPos::unpack).filter(this::entitiesTicking).toList();
+    }
+
+    private void entityDemandChanged(long key,boolean demanded) {
+        if(demanded)waitingSince.put(key,++bodyClock);
+        else{
+            waitingSince.remove(key);awaitingEntityList.remove(key);entityList.remove(key);
+        }
     }
 
     /** Complete the holder future in registration order; bodies enter the entity list between ticks. */
     void promoteWaitingBodies() {
         check();
-        for(long key:graph.waitingChunks())if(readySquare(ChunkPos.unpack(key),2)&&graph.markEntityReady(key,false)) {
-            awaitingEntityList.add(key);
-            dirty=true;
+        for(long key:graph.waitingChunks()) {
+            var ready=lastFull(ChunkPos.unpack(key));
+            if(ready==0)continue;
+            long since=waitingSince.get(key);
+            boolean atOnce=since>ready;
+            if(graph.markEntityReady(key,atOnce)) {
+                waitingSince.remove(key);
+                awaitingEntityList.put(key,new Listing(atOnce?since:ready,atOnce?0:-since));
+                dirty=true;
+            }
         }
+    }
+
+    private long lastFull(ChunkPos center) {
+        long last=0;
+        for(int dz=-2;dz<=2;dz++)for(int dx=-2;dx<=2;dx++) {
+            var at=new ChunkPos(center.x()+dx,center.z()+dz);
+            if(chunks.ready(at).isEmpty())return 0;
+            last=Math.max(last,fullAt.get(at.pack()));
+        }
+        return last;
     }
 
     private boolean readySquare(ChunkPos center,int radius) {
@@ -182,11 +218,10 @@ public final class TicketedStockLevel implements AutoCloseable {
     void pin(ChunkPos at){check();chunks.pin(at);}
     void unpin(ChunkPos at){check();chunks.unpin(at);}
     boolean startWork(ChunkPos at,boolean start)throws IOException {
-        check();
-        boolean ready=chunks.ready(at).isPresent();
-        boolean launched=chunks.advance(at,start);
-        if(!ready&&chunks.ready(at).isPresent())blockBodiesDirty=true;
-        return launched;
+        check();return chunks.advance(at,start);
+    }
+    private void becameFull(ChunkPos at) {
+        fullAt.put(at.pack(),++bodyClock);blockBodiesDirty=true;
     }
     void stopLaunching(){check();chunks.stopLaunching();}
 
@@ -246,7 +281,11 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(graph.main())changed=true;
             if(!changed){
                 graph.dropUnloaded();while(graph.unload()){}
-                graph.promote();chunks.reap();settleBlockBodies();awaitingEntityList.clear();dirty=false;return;
+                graph.promote();chunks.reap();settleBlockBodies();
+                fullAt.keySet().removeIf(key->chunks.ready(ChunkPos.unpack(key)).isEmpty());
+                awaitingEntityList.entrySet().stream().sorted(Map.Entry.comparingByValue())
+                        .map(Map.Entry::getKey).forEach(entityList::add);
+                awaitingEntityList.clear();dirty=false;return;
             }
         }
         throw new IllegalStateException("ticket graph did not settle");
@@ -255,5 +294,8 @@ public final class TicketedStockLevel implements AutoCloseable {
         var p=Objects.requireNonNull(player).position();return ChunkPos.containing(p.x(),p.z());
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("ticket level owner scope");}
-    @Override public void close(){check();closed=true;chunks.close();players.clear();blockBodies.clear();awaitingEntityList.clear();}
+    @Override public void close(){
+        check();closed=true;chunks.close();players.clear();blockBodies.clear();fullAt.clear();waitingSince.clear();
+        awaitingEntityList.clear();entityList.clear();
+    }
 }
