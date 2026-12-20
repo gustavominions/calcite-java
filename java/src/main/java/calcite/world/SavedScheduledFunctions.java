@@ -64,7 +64,6 @@ public final class SavedScheduledFunctions {
             };
             out.schedule(name, time.longValue(), new Callback(kind, text(callback, "id")));
         }
-        out.dirty=false;
         return out;
     }
 
