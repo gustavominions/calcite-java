@@ -71,7 +71,7 @@ final class LiveFireworks {
                 ||f.get("ShotAtAngle") instanceof ByteTag angle&&angle.value()!=0
                 || !(f.get("FireworksItem") instanceof CompoundTag item))return false;
         var stack=StockItemData.fromSavedPlay(item).stack();
-        var pos=LiveItemEntities.vector(f.get("Pos"));var velocity=LiveItemEntities.vector(f.get("Motion"));
+        var pos=LiveItemEntities.savedPosition(f.get("Pos"));var velocity=LiveItemEntities.strictSavedVector(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket")||pos==null||velocity==null
                 ||uuid==null||Math.hypot(Math.hypot(velocity.x(),velocity.z()),velocity.y())>16

@@ -50,7 +50,7 @@ final class LiveExperienceOrbs {
     boolean load(CompoundTag tag,ChunkPos expected)throws IOException {
         var f=tag.children();
         if(!new StringTag("minecraft:experience_orb").equals(f.get("id")))return false;
-        Vec3 p=LiveItemEntities.vector(f.get("Pos")),v=LiveItemEntities.savedMotion(f.get("Motion"));
+        Vec3 p=LiveItemEntities.savedPosition(f.get("Pos")),v=LiveItemEntities.savedMotion(f.get("Motion"));
         var rotation=ResidentRotation.load(f.get("Rotation"));
         UUID uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(p==null||v==null||rotation==null||uuid==null||!ChunkPos.containing(p.x(),p.z()).equals(expected))return false;

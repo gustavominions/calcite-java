@@ -92,7 +92,7 @@ public final class ResidentRotationTest {
             var reopened=owner(store);
             reopened.activate(COLUMN);
             persistedFacts(reopened,expected,motion);
-            savedItemPositionArrays(directory.resolve("positions"));
+            savedPositionArrays(directory.resolve("positions"));
             savedRocketRotation(directory.resolve("rockets"));
         }finally{
             try(var paths=Files.walk(directory)){
@@ -153,7 +153,7 @@ public final class ResidentRotationTest {
         equal(new ResidentRotation(full.yaw(),full.pitch()),expected);
     }
 
-    private static void savedItemPositionArrays(Path directory)throws Exception {
+    private static void savedPositionArrays(Path directory)throws Exception {
         var store = new ItemEntityAnvil(directory);
         var neighbor = new ChunkPos(1,0);
         var sameColumn = List.of(new Vec3(3,-22,5),new Vec3(10,64,8),new Vec3(14,70,11));
@@ -166,6 +166,17 @@ public final class ResidentRotationTest {
             fields.put("Pos",tags.get(i));
             rows.add(new CompoundTag(fields));
         }
+        var residentPositions = List.of(new Vec3(2,65,8),new Vec3(4,66,9),new Vec3(6,67,10),new Vec3(8,68,11));
+        rows.add(positioned("minecraft:cow",20,new ByteArrayTag(new byte[]{2,65,8}),null));
+        rows.add(positioned("minecraft:experience_orb",21,new IntArrayTag(new int[]{4,66,9,100}),null));
+        rows.add(positioned("minecraft:snowball",22,new LongArrayTag(new long[]{6,67,10}),null));
+        rows.add(positioned("minecraft:firework_rocket",23,new IntArrayTag(new int[]{8,68,11}),vector(ZERO)));
+        var wrongColumn = positioned("minecraft:cow",24,new IntArrayTag(new int[]{16,65,8}),null);
+        var shortPosition = positioned("minecraft:snowball",25,new IntArrayTag(new int[]{6,67}),null);
+        var wrongMotion = positioned("minecraft:firework_rocket",26,new IntArrayTag(new int[]{8,68,11}),
+                new ByteArrayTag(new byte[]{0,0,0}));
+        rows.addAll(List.of(wrongColumn,shortPosition,wrongMotion));
+
         var adjacentFields = new LinkedHashMap<>(row("minecraft:item",new UUID(8,10),floats(0,0),null).children());
         adjacentFields.put("Pos",vector(new Vec3(17,64,1)));
         store.initializeIfAbsent(COLUMN,rows,15,()->{});
@@ -176,6 +187,7 @@ public final class ResidentRotationTest {
         var live = owner(store);
         live.activate(COLUMN);
         equal(live.views().stream().map(LiveItemEntities.View::position).toList(),sameColumn);
+        equal(residentPositions(live),residentPositions);
         if(!Arrays.equals(original,Files.readAllBytes(file)))throw new AssertionError("activation wrote the MCA");
         live.drop(null,APPLE,POSITION,ZERO,10).orElseThrow();
         live.flush(17,()->{});
@@ -183,17 +195,44 @@ public final class ResidentRotationTest {
         for(var item:store.read(COLUMN).entities())saved.put(LiveItemEntities.uuid(item.children().get("UUID")),item);
         for(int i=0;i<sameColumn.size();i++)
             equal(saved.get(new UUID(8,i)).children().get("Pos"),vector(sameColumn.get(i)));
-        for(int i=sameColumn.size();i<rows.size();i++)equal(saved.get(new UUID(8,i)),rows.get(i));
+        for(int i=sameColumn.size();i<tags.size();i++)equal(saved.get(new UUID(8,i)),rows.get(i));
+        for(int i=0;i<residentPositions.size();i++)
+            equal(saved.get(new UUID(8,20+i)).children().get("Pos"),vector(residentPositions.get(i)));
+        equal(saved.get(new UUID(8,24)),wrongColumn);
+        equal(saved.get(new UUID(8,25)),shortPosition);
+        equal(saved.get(new UUID(8,26)),wrongMotion);
 
         var reopened = owner(store);
         reopened.activate(COLUMN);
         equal(reopened.views().stream().filter(v->v.uuid().getMostSignificantBits()==8)
                 .map(LiveItemEntities.View::position).toList(),sameColumn);
+        equal(residentPositions(reopened),residentPositions);
         byte[] published = Files.readAllBytes(file);
         equal(frame(original,neighbor),frame(published,neighbor));
         try(var region=AnvilRegionFile.openReadOnly(directory,0,0)){
             equal(region.timestamp(neighbor),16);
         }
+    }
+
+    private static CompoundTag positioned(String kind,int id,Tag position,Tag motion)throws Exception{
+        var fields = new LinkedHashMap<>(row(kind,new UUID(8,id),floats(0,0),motion).children());
+        fields.put("Pos",position);
+        if(kind.equals("minecraft:firework_rocket")){
+            fields.put("Life",new IntTag(4));
+            fields.put("LifeTime",new IntTag(25));
+            fields.put("FireworksItem",StockItemData.toSavedPlay(
+                    new Stack(StockItemData.id("minecraft:firework_rocket"),1,List.of())));
+        }
+        return new CompoundTag(fields);
+    }
+
+    private static List<Vec3> residentPositions(LiveItemEntities live){
+        var positions = new java.util.ArrayList<Vec3>();
+        live.mobViews().forEach(v->positions.add(v.position()));
+        live.orbViews().forEach(v->positions.add(v.position()));
+        live.snowballViews().forEach(v->positions.add(v.position()));
+        live.fireworkViews().forEach(v->positions.add(v.position()));
+        return positions;
     }
 
     private static ByteBuffer frame(byte[] file,ChunkPos chunk){

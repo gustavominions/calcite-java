@@ -728,7 +728,7 @@ public final class LiveItemEntities {
         if (!new StringTag("minecraft:item").equals(f.get("id")) || !(f.get("Item") instanceof CompoundTag stack))
             return Optional.empty();
         var decoded=StockItemData.fromSavedPlay(stack);
-        var pos=itemPosition(f.get("Pos")); var vel=savedMotion(f.get("Motion"));
+        var pos=savedPosition(f.get("Pos")); var vel=savedMotion(f.get("Motion"));
         UUID uuid=uuid(f.get("UUID"));
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null || pos==null || vel==null
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
@@ -758,14 +758,14 @@ public final class LiveItemEntities {
     private static ListTag vector(Vec3 v) {
         return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));
     }
-    static Vec3 vector(Tag tag) {
+    static Vec3 strictSavedVector(Tag tag) {
         if (!(tag instanceof ListTag l) || l.elementType()!=6 || l.elements().size()!=3) return null;
         var v=new Vec3(((DoubleTag)l.elements().get(0)).value(),((DoubleTag)l.elements().get(1)).value(),
                 ((DoubleTag)l.elements().get(2)).value());
         return finite(v)?v:null;
     }
     /** Body.load accepts numeric arrays as well as the canonical saved double list. */
-    private static Vec3 itemPosition(Tag tag) {
+    static Vec3 savedPosition(Tag tag) {
         Vec3 pos = switch (tag) {
             case ByteArrayTag array -> {
                 byte[] axes = array.value();
@@ -779,7 +779,7 @@ public final class LiveItemEntities {
                 long[] axes = array.value();
                 yield axes.length < 3 ? null : new Vec3(axes[0],axes[1],axes[2]);
             }
-            case null, default -> vector(tag);
+            case null, default -> strictSavedVector(tag);
         };
         return pos != null && finite(pos) ? pos : null;
     }

@@ -60,7 +60,7 @@ final class LiveSnowballs {
         var f=root.children();
         if(!new StringTag("minecraft:snowball").equals(f.get("id"))||!(f.get("Item") instanceof CompoundTag item))return false;
         var stack=StockItemData.fromSavedPlay(item).stack();
-        var pos=LiveItemEntities.vector(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
+        var pos=LiveItemEntities.savedPosition(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
         var rotation=ResidentRotation.load(f.get("Rotation"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:snowball")||pos==null||vel==null
