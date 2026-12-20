@@ -112,6 +112,10 @@ public final class StockCraftingRecipes {
                             result(fields.get("result"))));
                     continue;
                 }
+                if (kind.equals("minecraft:crafting_special_bannerduplicate")) {
+                    dynamic.add(new BannerCopy(ingredient(fields.get("banner"),tags),result(fields.get("result"))));
+                    continue;
+                }
                 if (kind.equals("minecraft:crafting_special_shielddecoration")) {
                     dynamic.add(new ShieldDecoration(ingredient(fields.get("banner"),tags),
                             ingredient(fields.get("target"),tags),result(fields.get("result"))));
@@ -198,6 +202,43 @@ public final class StockCraftingRecipes {
     }
 
     private interface Dynamic { Stack make(List<Stack> grid); }
+
+    Stack retainedBanner(Stack stack,List<Stack> grid) {
+        for (Dynamic recipe:dynamic) {
+            if (stack!=null && recipe instanceof BannerCopy copy && copy.source(grid)==stack)
+                return new Stack(stack.item(),1,stack.patch());
+        }
+        return null;
+    }
+
+    private record BannerCopy(Ingredient<Stack> banner,Stack result) implements Dynamic {
+        Stack source(List<Stack> grid) {
+            var items=ScalarItemStacks.builtin();
+            Stack patterned=null,blank=null;
+            for (Stack entry:grid) {
+                if (entry==null) continue;
+                if (!banner.matches(entry)||entry.item()!=result.item()) return null;
+                var effective=items.effective(entry,Component.BANNER_PATTERNS);
+                if (effective instanceof Banner layers && !layers.layers().isEmpty()) {
+                    if (patterned!=null||layers.layers().size()>6||!layers.namedLayers()) return null;
+                    patterned=entry;
+                } else {
+                    if (blank!=null) return null;
+                    blank=entry;
+                }
+            }
+            return blank==null?null:patterned;
+        }
+
+        public Stack make(List<Stack> grid) {
+            Stack source=source(grid);
+            if (source==null) return null;
+            var patch=new LinkedHashMap<Component,Change>();
+            for (var part:source.patch()) patch.put(part.component(),part);
+            for (var part:result.patch()) patch.put(part.component(),part);
+            return new Stack(result.item(),result.count(),List.copyOf(patch.values()));
+        }
+    }
 
     private record ShieldDecoration(Ingredient<Stack> banner,Ingredient<Stack> target,Stack result) implements Dynamic {
         public Stack make(List<Stack> grid) {

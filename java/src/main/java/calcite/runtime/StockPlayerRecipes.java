@@ -108,7 +108,8 @@ public final class StockPlayerRecipes {
             }
             @Override public Stack specialRemainder(Stack stack, List<Stack> grid) {
                 if (stack.item() == id("written_book") && cloneBook(grid) != null) return new Stack(stack.item(), 1, stack.patch());
-                return remainder(stack);
+                Stack banner=catalog==null?null:catalog.retainedBanner(stack,grid);
+                return banner==null?remainder(stack):banner;
             }
         };
     }
