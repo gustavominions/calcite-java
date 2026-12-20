@@ -28,9 +28,11 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -45,11 +47,14 @@ public final class StockCraftingRecipes {
     private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String ROOT = "data/minecraft/recipe/";
     private final List<Recipe<Stack>> recipes;
+    private final Map<Recipe<Stack>,String> names;
     private final List<Dynamic> dynamic;
     private final int unsupported;
 
-    private StockCraftingRecipes(List<Recipe<Stack>> recipes, List<Dynamic> dynamic, int unsupported) {
+    private StockCraftingRecipes(List<Recipe<Stack>> recipes, Map<Recipe<Stack>,String> names,
+            List<Dynamic> dynamic, int unsupported) {
         this.recipes = List.copyOf(recipes);
+        this.names = Collections.unmodifiableMap(new IdentityHashMap<>(names));
         this.dynamic = List.copyOf(dynamic);
         this.unsupported = unsupported;
     }
@@ -88,11 +93,12 @@ public final class StockCraftingRecipes {
         }
         if (documents.isEmpty()) throw new ProtocolException("stock recipe documents missing");
         var recipes = new ArrayList<Recipe<Stack>>();
+        var names = new IdentityHashMap<Recipe<Stack>,String>();
         var dynamic = new ArrayList<Dynamic>();
         int unsupported = 0;
-        for (String document : documents.values()) {
+        for (var document : documents.entrySet()) {
             try {
-                Object parsed = JsonReader.parseTree(document);
+                Object parsed = JsonReader.parseTree(document.getValue());
                 if (!(parsed instanceof Map<?,?> fields)) throw new Unsupported();
                 String kind = string(fields.get("type"));
                 if (kind.equals("minecraft:crafting_special_firework_rocket")) {
@@ -158,10 +164,11 @@ public final class StockCraftingRecipes {
                 }
                 if (!kind.equals("minecraft:crafting_shaped") && !kind.equals("minecraft:crafting_shapeless")) continue;
                 Stack result = result(fields.get("result"));
+                Recipe<Stack> recipe;
                 if (kind.equals("minecraft:crafting_shapeless")) {
                     var ingredients = new ArrayList<Ingredient<Stack>>();
                     for (Object value : list(fields.get("ingredients"))) ingredients.add(ingredient(value, tags));
-                    recipes.add(new Recipe<>(1, 1, ingredients, true, result));
+                    recipe = new Recipe<>(1, 1, ingredients, true, result);
                 } else {
                     var keys = new HashMap<Character,Ingredient<Stack>>();
                     if (!(fields.get("key") instanceof Map<?,?> key)) throw new Unsupported();
@@ -189,14 +196,18 @@ public final class StockCraftingRecipes {
                         else if (keys.containsKey(symbol)) cells.add(keys.get(symbol));
                         else throw new Unsupported();
                     }
-                    recipes.add(new Recipe<>(right - left, bottom - top, cells, false, result));
+                    recipe = new Recipe<>(right - left, bottom - top, cells, false, result);
                 }
+                recipes.add(recipe);
+                String path = document.getKey();
+                names.put(recipe,"minecraft:"+path.substring(ROOT.length(),path.length()-5));
             } catch (Unsupported | IllegalArgumentException unavailable) { unsupported++; }
         }
-        return new StockCraftingRecipes(recipes, dynamic, unsupported);
+        return new StockCraftingRecipes(recipes, names, dynamic, unsupported);
     }
 
     public List<Recipe<Stack>> recipes() { return recipes; }
+    String recipeId(Recipe<Stack> recipe) { return names.get(recipe); }
     public int unsupportedOrdinaryRecipes() { return unsupported; }
 
     Stack special(List<Stack> grid) {

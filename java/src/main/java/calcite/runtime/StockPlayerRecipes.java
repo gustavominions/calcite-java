@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Built-in ordinary recipes that fit the player's two-by-two crafting grid. */
 public final class StockPlayerRecipes {
@@ -91,7 +93,12 @@ public final class StockPlayerRecipes {
         return stacks(enabled, null);
     }
     public static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog) {
+        return stacks(enabled,catalog,ignored->null);
+    }
+    static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
+            Function<Recipe<Stack>,Consumer<List<Stack>>> receipts) {
         return new PlayerCrafting.Stacks<>() {
+            @Override public Consumer<List<Stack>> recipeReceipt(Recipe<Stack> recipe) { return receipts.apply(recipe); }
             @Override public Stack remainder(Stack stack) {
                 return switch (StockItemData.name(stack.item())) {
                     case "minecraft:water_bucket", "minecraft:lava_bucket", "minecraft:milk_bucket" -> stack("bucket", 1);

@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.function.Consumer;
 
 /** Ordinary crafting on a positioned grid. Recipe order is the loaded recipe manager's order. */
 public final class PlayerCrafting<S> {
@@ -46,6 +47,8 @@ public final class PlayerCrafting<S> {
         default S special(List<S> grid, int width, int height) { return null; }
         /** A special recipe may return its source item to the grid. */
         default S specialRemainder(S stack, List<S> grid) { return remainder(stack); }
+        /** Optional owner receipt for a registered recipe, invoked only after a successful take. */
+        default Consumer<List<S>> recipeReceipt(Recipe<S> recipe) { return null; }
     }
     private final World<S> world;
     private final Stacks<S> stacks;
@@ -62,7 +65,9 @@ public final class PlayerCrafting<S> {
         this.layout = Objects.requireNonNull(layout);
     }
 
-    private record Match<S>(S result, boolean[] used, boolean special) {}
+    private record Match<S>(S result, boolean[] used, Recipe<S> ordinary) {
+        boolean special() { return ordinary == null; }
+    }
 
     private Match<S> match(List<S> slots) {
         boolean occupied = false;
@@ -76,7 +81,7 @@ public final class PlayerCrafting<S> {
                 int present = 0;
                 for (int n = 1; n <= layout.cells(); n++) if (slots.get(n) != null) present++;
                 if (present == recipe.ingredients().size() && assign(recipe, slots, 0, used))
-                    return new Match<>(recipe.result(), used, false);
+                    return new Match<>(recipe.result(), used, recipe);
             } else {
                 for (int y = 0; y <= layout.height() - recipe.height(); y++) for (int x = 0; x <= layout.width() - recipe.width(); x++)
                     for (boolean mirror : new boolean[]{false, true}) {
@@ -90,7 +95,7 @@ public final class PlayerCrafting<S> {
                             if (!ingredient.matches(slots.get(slot + 1))) { ok = false; break; }
                             used[slot] = ingredient.accepts() != null;
                         }
-                        if (ok) return new Match<>(recipe.result(), used, false);
+                        if (ok) return new Match<>(recipe.result(), used, recipe);
                     }
             }
         }
@@ -102,7 +107,7 @@ public final class PlayerCrafting<S> {
             used[i] = stack != null;
         }
         S result = stacks.special(Collections.unmodifiableList(grid), layout.width(), layout.height());
-        return result == null ? null : new Match<>(result, used, true);
+        return result == null ? null : new Match<>(result, used, null);
     }
     private boolean assign(Recipe<S> recipe, List<S> slots, int index, boolean[] used) {
         if (index == recipe.ingredients().size()) return true;
@@ -172,6 +177,9 @@ public final class PlayerCrafting<S> {
                 cursor = size(result, count(cursor) + count(result));
             } else if (!insert(next, result, true)) break;
             boolean fits = true;
+            var receipt = match.special() ? null : stacks.recipeReceipt(match.ordinary());
+            List<S> usedGrid = receipt == null ? List.of()
+                    : Collections.unmodifiableList(new ArrayList<>(next.subList(1, 1 + layout.cells())));
             List<S> grid = match.special() ? new ArrayList<>(next.subList(1, 1 + layout.cells())) : List.of();
             for (int i = 0; i < layout.cells(); i++) if (match.used()[i]) {
                 int n = i + 1;
@@ -201,6 +209,7 @@ public final class PlayerCrafting<S> {
                 world.setCraftingTableOffhand(next.get(layout.slotCount()));
             if (!world.sameStack(world.carried(), cursor)) world.setCarried(cursor);
             world.crafted(result,counted);
+            if (receipt != null) receipt.accept(usedGrid);
             refresh();
             if (input != Input.QUICK_MOVE) break;
         }
