@@ -177,8 +177,9 @@ public final class PlacedFeatureSlice {
         if(!(input.get("settings") instanceof String settings))return false;
         boolean overworld=settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
-        boolean finalFloor=overworld&&FINAL_FLOOR.contains(name);
-        if(!stockDirectSteps(steps,finalFloor))return false;
+        String extraHeight=!overworld?null:FINAL_FLOOR.contains(name)?"OCEAN_FLOOR":
+                name.equals("minecraft:pale_moss_patch")?"MOTION_BLOCKING_NO_LEAVES":null;
+        if(!stockDirectSteps(steps,extraHeight))return false;
         int minY=overworld?-64:0, height=overworld?384:256;
         if(!List.of((long)minY,(long)height).equals(input.get("level"))
                 ||!placeOps(input.get("ops"),minY,minY+height))return false;
@@ -190,7 +191,7 @@ public final class PlacedFeatureSlice {
         }
     }
 
-    private static boolean stockDirectSteps(List<?> steps,boolean finalFloor) {
+    private static boolean stockDirectSteps(List<?> steps,String extraHeight) {
         if(steps.isEmpty())return true;
         if(steps.size()==1&&steps.getFirst() instanceof Map<?,?> layered&&layered.size()==2
                 &&"minecraft:count_on_every_layer".equals(layered.get("type")))
@@ -201,7 +202,7 @@ public final class PlacedFeatureSlice {
         Object height=steps.get(2);
         return FULL_HEIGHT.equals(height)||heightmap("WORLD_SURFACE_WG").equals(height)
                 ||heightmap("OCEAN_FLOOR_WG").equals(height)||heightmap("MOTION_BLOCKING").equals(height)
-                ||finalFloor&&heightmap("OCEAN_FLOOR").equals(height);
+                ||extraHeight!=null&&heightmap(extraHeight).equals(height);
     }
 
     private static boolean inlineSimple(Object configured,List<?> steps){

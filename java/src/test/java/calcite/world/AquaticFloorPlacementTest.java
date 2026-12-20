@@ -13,7 +13,11 @@ public final class AquaticFloorPlacementTest {
         for(String name:List.of("kelp","sea_pickle","seagrass_mid","seagrass_short","seagrass_slightly_less_short","seagrass_tall",
                 "birch_tall","swamp_oak","pale_garden_vegetation","mangrove_vegetation","trees_water"))
             if(!slice.supportsStockDirect(input(name,"OCEAN_FLOOR",4)))throw new AssertionError("stock final floor rejected: "+name);
-        if(slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",17))
+        if(!slice.supportsStockDirect(input("pale_moss_patch","MOTION_BLOCKING_NO_LEAVES",4)))
+            throw new AssertionError("pale moss cannot reach its surface");
+        if(slice.supportsStockDirect(input("pale_moss_patch","OCEAN_FLOOR",4))
+                ||slice.supportsStockDirect(input("sea_pickle","MOTION_BLOCKING_NO_LEAVES",4))
+                ||slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",17))
                 ||slice.supportsStockDirect(input("sea_pickle","BAD_HEIGHT",4))
                 ||slice.supportsStockDirect(input("forest_rock","OCEAN_FLOOR",4))
                 ||slice.supportsStockDirect(input("oak","OCEAN_FLOOR",4)))
