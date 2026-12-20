@@ -156,6 +156,7 @@ public final class ScalarItemStacks {
             return this == ENTITY_DATA || this == BLOCK_ENTITY_DATA || this == COMPOSTABLE || this == COOKING_FUEL || this == BREWING_FUEL;
         }
         public boolean blockFilter() { return this == CAN_BREAK || this == CAN_PLACE_ON; }
+        public boolean savedCosmetic() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE; }
         private boolean modelData() { return this == CUSTOM_MODEL_DATA || this == TOOLTIP_STYLE || this == NOTE_BLOCK_SOUND; }
         public boolean inertMetadata() { return this == CUSTOM_DATA || this == BUCKET_ENTITY_DATA || this == BLOCK_STATE; }
         private boolean presentation() { return this == ITEM_NAME || this == ITEM_MODEL || this == RARITY || this == BREAK_SOUND
@@ -476,7 +477,7 @@ public final class ScalarItemStacks {
     /** Detached stock presentation fields; does not load models or play sounds. */
     public PlayContainerPackets.StackCodec<Stack> stockPresentationCodec() { return slotCodec(View.STOCK_PRESENTATION); }
 
-    /** Detached stock map IDs in addition to the presentation projection. */
+    /** Clientbound stock maps and the cosmetic saved-slot presentation projection. */
     public PlayContainerPackets.StackCodec<Stack> stockMapCodec() { return slotCodec(View.STOCK_MAP); }
 
     /** ItemStackTemplate uses item before count and cannot represent an empty stack. */
@@ -1325,6 +1326,7 @@ public final class ScalarItemStacks {
 
     private static boolean allowed(Component c, View view) {
         if (c.wireOnly()) return view == View.STOCK_MODELS;
+        if (c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;

@@ -69,12 +69,16 @@ public final class StockItemData {
     public static Read fromSaved(CompoundTag input) { return fromSaved(input, false); }
 
     /** The live inventory accepts the stock book and presentation projection. */
-    public static Read fromSavedPlay(CompoundTag input) { return fromSaved(input, true); }
+    public static Read fromSavedPlay(CompoundTag input) { return fromSaved(input, true, true); }
 
     static Read fromSaved(CompoundTag input, boolean detached) {
+        return fromSaved(input, detached, false);
+    }
+
+    private static Read fromSaved(CompoundTag input, boolean detached, boolean savedCosmetics) {
         var root = new LinkedHashMap<String, Object>();
         root.putAll(input.children());
-        return fromFields(root, true, detached, new StockTree(false), 0);
+        return fromFields(root, true, detached, new StockTree(false, savedCosmetics), 0);
     }
 
     // Detached data pack format: original JsonOps reads only present, typed component entries.
@@ -86,9 +90,13 @@ public final class StockItemData {
     }
 
     private static final class StockTree {
-        private final boolean extended;
+        private final boolean extended, savedCosmetics;
         private int nodes;
-        StockTree(boolean extended) { this.extended = extended; }
+        StockTree(boolean extended) { this(extended, false); }
+        StockTree(boolean extended, boolean savedCosmetics) {
+            this.extended = extended;
+            this.savedCosmetics = savedCosmetics;
+        }
         boolean take(int depth) {
             return depth <= ScalarItemStacks.BUNDLE_DEPTH && ++nodes <= ScalarItemStacks.STOCK_TREE_NODES;
         }
@@ -148,7 +156,8 @@ public final class StockItemData {
                 }
             }
             Component type = COMPONENTS.get(canonical);
-            if (type == null || !detached && detachedOnly(type) || !tree.extended && oracleOnly(type))
+            if (type == null || !detached && detachedOnly(type)
+                    || !tree.extended && oracleOnly(type) && !(tree.savedCosmetics && type.savedCosmetic()))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             Value typed = null;
@@ -318,7 +327,7 @@ public final class StockItemData {
                     if (typed == null) why = "Unknown element name: " + color;
                 }
             } else if (type == Component.CUSTOM_MODEL_DATA) {
-                typed = readModelData(value, nbt);
+                typed = readModelData(value, nbt, tree.savedCosmetics);
                 if (typed == null) return Read.unsupported("malformed or oversized model data channel");
             } else if (type == Component.CUSTOM_DATA || type == Component.BUCKET_ENTITY_DATA) {
                 typed = readMetadata(value,nbt);
@@ -633,9 +642,10 @@ public final class StockItemData {
         return new EnchantmentInput(ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(levels)), null);
     }
 
-    private static StockModelData readModelData(Object value, boolean nbt) {
+    private static StockModelData readModelData(Object value, boolean nbt, boolean savedCosmetics) {
         var fields = record(value);
-        if (fields == null) return null;
+        if (fields == null || savedCosmetics && !Set.of("floats","flags","strings","colors").containsAll(fields.keySet()))
+            return null;
         var floats = new ArrayList<Float>();
         var flags = new ArrayList<Boolean>();
         var strings = new ArrayList<String>();
