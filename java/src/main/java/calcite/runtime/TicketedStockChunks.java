@@ -59,6 +59,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final SavedChunkTicks tickCodec;
     private final LongSupplier gameTime;
     private final Map<ChunkPos,Work> work=new HashMap<>();
+    private final Map<ChunkPos,Future<Optional<FreshStockLighting.Full>>> withdrawing=new HashMap<>();
     private boolean closed;
 
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
@@ -91,12 +92,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(current!=null&&current.failure!=null)throw current.failure;
         if(current==null){
             if(!canStart)return false;
+            var previous=withdrawing.get(position);
+            if(previous!=null){
+                if(!previous.isDone())return false;
+                withdrawing.remove(position);
+            }
             var created=new Work(demand);
             long time=gameTime.getAsLong();
             created.job=workers.submit(()->{
                 if(!created.permitted.get())return Optional.empty();
                 var existing=storage.load(position);
-                if(existing.isPresent()||!created.permitted.get())return existing;
+                if(!created.permitted.get())return Optional.empty();
+                if(existing.isPresent())return existing;
                 var cohort=generate.begin(position);
                 while(created.permitted.get()&&cohort.advance()){}
                 if(!created.permitted.get())return Optional.empty();
@@ -109,12 +116,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             return true;
         }else if(current.full==null&&current.job.isDone()){
             try{
-                current.full=current.job.get().orElse(null);
-                if(current.full==null)retire(position,current);
-                else if(!current.full.packet().position().equals(position)){
+                var full=current.job.get().orElse(null);
+                if(full==null)retire(position,current);
+                else if(!full.packet().position().equals(position)
+                        ||full.document()!=null&&!full.document().position().equals(position)){
                     current.failure=new IOException("loaded chunk position differs from its ticket");
                     current.permitted.set(false);throw current.failure;
-                }
+                }else current.full=full;
             }catch(InterruptedException interrupted){
                 Thread.currentThread().interrupt();throw new IOException("chunk completion interrupted",interrupted);
             }catch(ExecutionException failed){
@@ -134,7 +142,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var at=entry.getKey();var current=entry.getValue();
             if(!current.pinned&&tickets.fullDemand(at.pack()).filter(current.demand::equals).isEmpty())retire(at,current);
         }
+        reapWithdrawals();
     }
+
+    void reapWithdrawals(){check();withdrawing.values().removeIf(Future::isDone);}
 
     public int buffered(){check();return work.size();}
 
@@ -208,8 +219,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     private void retire(ChunkPos position,Work current){
         current.permitted.set(false);
-        // Do not interrupt a storage publication that already acquired its permit.
-        work.remove(position,current);
+        // The old result is no longer admissible, but its worker may still be finishing the slot.
+        if(work.remove(position,current)&&!current.job.isDone())withdrawing.put(position,current.job);
     }
     private void check(){
         if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("chunk frontier requires its live owner");
@@ -217,6 +228,6 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     @Override public void close(){
         check();closed=true;
         for(var current:work.values())current.permitted.set(false);
-        work.clear();
+        work.clear();withdrawing.clear();
     }
 }

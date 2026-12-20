@@ -234,6 +234,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     public void settleBetweenTicks(){
         check();
         if(!dirty) {
+            chunks.reapWithdrawals();
             if(blockBodiesDirty)settleBlockBodies();
             return;
         }

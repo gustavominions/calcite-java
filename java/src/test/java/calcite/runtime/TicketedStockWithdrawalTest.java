@@ -1,0 +1,131 @@
+package calcite.runtime;
+
+import calcite.game.ChunkDistanceManager;
+import calcite.game.ChunkTickets.Ticket;
+import calcite.game.ChunkTickets.Type;
+import calcite.world.ChunkPacket;
+import calcite.world.ChunkPos;
+import calcite.world.FreshStockLighting;
+import calcite.world.SavedChunkTicks;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class TicketedStockWithdrawalTest {
+    private static final ChunkPos TARGET=new ChunkPos(-12,-29),INDEPENDENT=new ChunkPos(15,20);
+    private static final ChunkPacket.Light LIGHT=ChunkPacket.Light.fromLayers(List.of(),List.of());
+    private static final SavedChunkTicks.Queues EMPTY=new SavedChunkTicks.Queues(List.of(),List.of());
+    private static final SavedChunkTicks.Names NAMES=new SavedChunkTicks.Names() {
+        public String name(int kind){return "minecraft:air";}
+        public int id(String name){return 0;}
+    };
+
+    public static void main(String[] args)throws Exception {
+        withdrawnWorkerFinishesBeforeReplacement();
+        invalidBodyNeverBecomesFull();
+        System.out.println("Stock withdrawal: stale owner drained, independent slot advanced, invalid body rejected");
+    }
+
+    private static void withdrawnWorkerFinishesBeforeReplacement()throws Exception {
+        var graph=new ChunkDistanceManager();
+        var jobs=new QueuedWorkers();
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var reads=new AtomicInteger();
+        try(var chunks=chunks(graph,jobs,position->{
+            if(position.equals(TARGET)&&reads.incrementAndGet()==1){
+                entered.countDown();
+                try{
+                    if(!release.await(5,TimeUnit.SECONDS))throw new IOException("withdrawal release timed out");
+                }catch(InterruptedException failure){throw new IOException(failure);}
+                return Optional.of(body(position,(byte)1));
+            }
+            return Optional.of(body(position,(byte)2));
+        })) {
+            wanted(graph,TARGET);
+            assert chunks.advance(TARGET,true);
+            var old=Thread.ofPlatform().start(jobs.take());
+            try{
+                assert entered.await(5,TimeUnit.SECONDS);
+                graph.removeTicket(TARGET.pack(),Type.PREGEN,33);
+                settle(graph);
+                chunks.reap();
+                wanted(graph,TARGET);
+                wanted(graph,INDEPENDENT);
+                assert !chunks.advance(TARGET,true)&&chunks.ready(TARGET).isEmpty();
+                assert chunks.advance(INDEPENDENT,true);
+                jobs.take().run();
+                assert !chunks.advance(INDEPENDENT,false)&&chunks.ready(INDEPENDENT).isPresent();
+                assert reads.get()==1;
+            }finally{
+                release.countDown();
+                assert old.join(Duration.ofSeconds(5));
+            }
+            assert chunks.ready(TARGET).isEmpty();
+            assert chunks.advance(TARGET,true);
+            jobs.take().run();
+            assert !chunks.advance(TARGET,false)&&reads.get()==2;
+            assert chunks.ready(TARGET).orElseThrow().sections()[0]==2;
+        }
+    }
+
+    private static void invalidBodyNeverBecomesFull()throws Exception {
+        var graph=new ChunkDistanceManager();
+        var jobs=new QueuedWorkers();
+        try(var chunks=chunks(graph,jobs,ignored->Optional.of(body(INDEPENDENT,(byte)3)))) {
+            wanted(graph,TARGET);
+            assert chunks.advance(TARGET,true);
+            jobs.take().run();
+            try{
+                chunks.advance(TARGET,false);
+                throw new AssertionError("mismatched body accepted");
+            }catch(IOException expected){
+                assert expected.getMessage().equals("loaded chunk position differs from its ticket");
+            }
+            assert chunks.ready(TARGET).isEmpty()&&chunks.full(TARGET).isEmpty()&&chunks.editable(TARGET).isEmpty();
+            assert chunks.readyForTicketExpiry(TARGET);
+        }
+    }
+
+    private static FreshStockLighting.Full body(ChunkPos at,byte marker) {
+        return new FreshStockLighting.Full(new ChunkPacket(at,List.of(),new byte[]{marker},List.of(),LIGHT),EMPTY);
+    }
+
+    private static void wanted(ChunkDistanceManager graph,ChunkPos pos){
+        graph.addTicket(pos.pack(),new Ticket(Type.PREGEN,33));
+        settle(graph);
+    }
+
+    private static void settle(ChunkDistanceManager graph){while(graph.update()){} }
+
+    @FunctionalInterface private interface Read { Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException; }
+
+    private static TicketedStockChunks chunks(ChunkDistanceManager graph,QueuedWorkers jobs,Read read) {
+        var storage=new TicketedStockChunks.Storage() {
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos)throws IOException{return read.load(pos);}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit){
+                throw new AssertionError("withdrawal proof must not publish");
+            }
+        };
+        return new TicketedStockChunks(graph,storage,at->{throw new AssertionError("withdrawal proof must not generate");},
+                jobs,true,new SavedChunkTicks(NAMES,NAMES),()->0L);
+    }
+
+    private static final class QueuedWorkers extends AbstractExecutorService {
+        private final ArrayDeque<Runnable> jobs=new ArrayDeque<>();
+        Runnable take(){return jobs.removeFirst();}
+        public void execute(Runnable job){jobs.addLast(job);}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long time,TimeUnit unit){return false;}
+    }
+}
