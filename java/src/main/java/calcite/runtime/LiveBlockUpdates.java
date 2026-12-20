@@ -439,6 +439,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             tickObserver(pos,s,kind);
             return;
         }
+        if(is(s,"target")) {
+            if(targetPower(s)!=0)set(pos,with(s,"power","0"));
+            return;
+        }
+        if(lightningRod(s)) {
+            tickLightningRod(pos,s,kind);
+            return;
+        }
         String coral=livingCoral(s);
         if(coral!=null) {
             tickCoral(pos,s,coral);
@@ -564,6 +572,26 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         if(distance!=leafDistance(s))set(pos,with(s,"distance",Integer.toString(distance)));
     }
+    private boolean lightningRod(int s) {
+        return switch(name(s)) {
+            case "minecraft:lightning_rod","minecraft:exposed_lightning_rod",
+                 "minecraft:weathered_lightning_rod","minecraft:oxidized_lightning_rod",
+                 "minecraft:waxed_lightning_rod","minecraft:waxed_exposed_lightning_rod",
+                 "minecraft:waxed_weathered_lightning_rod","minecraft:waxed_oxidized_lightning_rod" -> true;
+            default -> false;
+        };
+    }
+    private int targetPower(int s) {
+        return Integer.parseInt(prop(s,"power"));
+    }
+    private void tickLightningRod(BlockPos pos,int s,int kind) {
+        var facing=facing(s);
+        if(facing==null)return;
+        try {
+            if(flag(s,"powered")&&world.replace(pos,with(s,"powered","false"),3).isEmpty())return;
+        } catch(IOException failure) { throw new UncheckedIOException(failure); }
+        neighbors.around(facing.opposite().move(pos),kind,pos,null,null);
+    }
     private void tickObserver(BlockPos pos,int s,int kind) {
         Direction front=facing(s);
         if(front==null)return;
@@ -654,17 +682,20 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     public boolean conductor(int s, BlockPos pos) {
         // Stock opaque full blocks conduct strong signals.
-        return fluids.solid(s) && !fluids.liquidBlock(s) && !is(s,"redstone_wire") && !is(s,"observer");
+        return is(s,"target") || fluids.solid(s) && !fluids.liquidBlock(s)
+                && !is(s,"redstone_wire") && !is(s,"observer") && !lightningRod(s);
     }
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater")
-                || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer");
+                || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
+                || is(s,"target") || lightningRod(s);
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
         if (button(s)) return flag(s,"powered") ? 15 : 0;
         if (is(s,"redstone_block")) return 15;
-        if (is(s,"lever")) return flag(s,"powered") ? 15 : 0;
+        if (is(s,"lever") || lightningRod(s)) return flag(s,"powered") ? 15 : 0;
+        if (is(s,"target")) return targetPower(s);
         if (is(s,"redstone_wire")) {
             if(!wires||d==Direction.DOWN)return 0;
             if(d==Direction.UP)return wirePower(s);
@@ -679,6 +710,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (plate(s)) return d==Direction.UP?platePower(s):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if (is(s,"repeater") || is(s,"observer")) return weak(s,pos,d,wires);
+        if (lightningRod(s)) return flag(s,"powered") && facing(s)==d ? 15 : 0;
         if (is(s,"lever")) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if ((is(s,"redstone_torch") || is(s,"redstone_wall_torch")) && d == Direction.DOWN && flag(s,"lit")) return 15;
         return is(s,"redstone_wire") && wires ? weak(s,pos,d,true) : 0;
