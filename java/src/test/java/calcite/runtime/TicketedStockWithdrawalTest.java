@@ -1,6 +1,10 @@
 package calcite.runtime;
 
+import calcite.game.Aabb;
+import calcite.game.AuthoritativeMovement;
 import calcite.game.ChunkDistanceManager;
+import calcite.game.PlayMotionBinding;
+import calcite.game.Vec3;
 import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
 import calcite.wire.PlayWorldPackets;
@@ -32,10 +36,11 @@ public final class TicketedStockWithdrawalTest {
     public static void main(String[] args)throws Exception {
         withdrawnWorkerFinishesBeforeReplacement();
         replacedHolderRequeuesOnlyCurrentView();
+        deathReleasesOnlyThePlayerTickets();
         invalidBodyNeverBecomesFull();
         shutdownAbandonsNewWorkButKeepsInstalledBodies();
         shutdownDrainsLaterStoresAfterAnError();
-        System.out.println("Stock withdrawal and shutdown: independent work, ready-again views, valid bodies and ordered store drains");
+        System.out.println("Stock withdrawal and shutdown: independent work, ready-again and death views, valid bodies and ordered store drains");
     }
 
     private static void withdrawnWorkerFinishesBeforeReplacement()throws Exception {
@@ -152,6 +157,85 @@ public final class TicketedStockWithdrawalTest {
         assert view.sent(TARGET)&&view.unacknowledged()==1;
         view.batchReceived(9);
     }
+
+    private static void deathReleasesOnlyThePlayerTickets()throws Exception {
+        var jobs=new QueuedWorkers();
+        var collision=new AuthoritativeMovement.World() {
+            public AuthoritativeMovement.Physics simulate(AuthoritativeMovement.Snapshot old,Vec3 delta,boolean ground){
+                throw new AssertionError("death/respawn does not simulate movement");
+            }
+            public boolean boxFree(AuthoritativeMovement.Snapshot state,Aabb box){return true;}
+            public boolean collidesWithAnythingNew(AuthoritativeMovement.Snapshot state,Aabb box,Vec3 at){return false;}
+            public boolean noBlocksAround(AuthoritativeMovement.Snapshot state){return true;}
+        };
+        var facing=new AuthoritativeMovement.Angles(0,0);
+        var player=new AuthoritativeMovement(collision,center(TARGET),facing);
+        var motion=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+        var storage=new TicketedStockChunks.Storage() {
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos){return Optional.of(body(pos,(byte)4));}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit){
+                throw new AssertionError("death/respawn does not generate columns");
+            }
+        };
+        try(var level=new TicketedStockLevel(2,2,storage,pos->{throw new AssertionError("unexpected generation");},
+                jobs,true,new SavedChunkTicks(NAMES,NAMES),()->0L)) {
+            var source=level.view();
+            var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),1024);
+            var departed=new ArrayList<Integer>();
+            level.onPlayerLeave(departed::add);
+            try(var session=new BoundedPlayTranscript.Session(motion,view,source,2,1,motion.snapshot(),(who,step)->{})
+                    .withTicketedPlayer(level,42)) {
+                level.settleBetweenTicks();
+                assert level.fullDemand().contains(TARGET)&&!level.fullDemand().contains(INDEPENDENT);
+                var beside=new ChunkPos(TARGET.x()+1,TARGET.z());
+                for(var at:List.of(TARGET,beside)){
+                    assert level.startWork(at,true);
+                    jobs.take().run();
+                    assert !level.startWork(at,false)&&level.available(at);
+                }
+                view.track(new PlayerChunkView.View(TARGET,2),true);
+                assert view.next(TARGET,false).getFirst().chunks().contains(TARGET);
+                var delta=List.of(new PlayWorldPackets.BiomeData(TARGET,new byte[]{0}));
+                assert view.biomeUpdate(delta).isPresent();
+                view.readyAgain(beside);
+                assert view.pending(beside)&&view.unacknowledged()==1;
+                try(var hold=level.holdSpawn(INDEPENDENT)) {
+                    player.die();
+                    session.retireTicketedDeathView();
+                    session.retireTicketedDeathView();
+                    level.settleBetweenTicks();
+                    assert departed.equals(List.of(42));
+                    assert !level.fullDemand().contains(TARGET)&&level.fullDemand().contains(INDEPENDENT);
+                    assert view.layout().isEmpty()&&view.tracked().isEmpty()&&!view.pending(beside)&&!view.sent(TARGET);
+                    assert view.biomeUpdate(delta).isEmpty()&&view.next(TARGET,false).isEmpty();
+                    try{
+                        session.arriveTicketed(level,motion.snapshot());
+                        throw new AssertionError("dead player reacquired destination tickets");
+                    }catch(IllegalStateException expected){assert expected.getMessage().contains("requires a live player");}
+                    assert level.startWork(INDEPENDENT,true);
+                    jobs.take().run();
+                    assert !level.startWork(INDEPENDENT,false)&&level.available(INDEPENDENT);
+
+                    try(var arrival=level.view()){
+                        var next=view.rebuildCarryingFlow(arrival,1024);
+                        assert next.unacknowledged()==1&&next.layout().isEmpty();
+                        var teleport=motion.respawn(collision,center(INDEPENDENT),facing);
+                        assert teleport.id()>0&&motion.snapshot().awaitingTeleport();
+                        session.arriveTicketed(level,motion.snapshot());
+                        next.track(new PlayerChunkView.View(INDEPENDENT,2),true);
+                        assert next.pending(INDEPENDENT)&&!next.sent(INDEPENDENT)&&next.next(INDEPENDENT,false).isEmpty();
+                        hold.close();
+                        level.settleBetweenTicks();
+                        assert !level.fullDemand().contains(TARGET)&&level.fullDemand().contains(INDEPENDENT);
+                    }
+                }
+            }
+            level.settleBetweenTicks();
+            assert departed.equals(List.of(42,42))&&!level.fullDemand().contains(INDEPENDENT);
+        }
+    }
+
+    private static Vec3 center(ChunkPos at){return new Vec3(at.x()*16+.5,64,at.z()*16+.5);}
 
     private static void invalidBodyNeverBecomesFull()throws Exception {
         var graph=new ChunkDistanceManager();

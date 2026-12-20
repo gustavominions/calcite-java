@@ -894,6 +894,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             deathDimension=dimension;deathPosition=motion.position();
             vitals.died(dimension,deathPosition,prepared.keepInventory());
             if(motion.profile().body().alive())entry.motion().die();
+            if(prepareSpawn)play.retirePreparedDeathView();
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
             if(prepareSpawn)publishDeath();

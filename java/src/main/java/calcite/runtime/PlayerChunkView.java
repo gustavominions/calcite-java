@@ -153,6 +153,13 @@ public final class PlayerChunkView {
         boolean moved=old==null||!old.center.equals(next.center);
         return new Delta(moved?Optional.of(next.center):Optional.empty(),lost);
     }
+    /** Death clears the view without Forget packets; the connection still owns batch flow. */
+    void retire(){
+        owner();
+        for(var at:tracked)pending.remove(at.pack());
+        seen.clear();tracked=List.of();view=null;
+    }
+
     public void readyAgain(ChunkPos chunk){
         owner();if(view!=null&&view.sees(chunk)){seen.remove(chunk);pending.add(chunk.pack());}
     }
