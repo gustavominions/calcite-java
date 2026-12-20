@@ -14,7 +14,7 @@ from merge_parity_inventory import (
     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge, single_platform_inventory,
     threshold_result,
 )
-from parity_inventory import Axis, VERSION, sha
+from parity_inventory import Axis, CALX_TEXT, VERSION, sha
 
 
 class MergeInventoryTest(unittest.TestCase):
@@ -166,6 +166,29 @@ class MergeInventoryTest(unittest.TestCase):
                 windows[flag] = True
                 with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
                     self.merged(linux, windows)
+
+    def test_calx_text_requires_matching_bundle_and_hello_and_keeps_profiles_separate(self):
+        linux, windows = self.report("linux"), self.report("windows")
+        for report in (linux, windows):
+            report[LITERAL_TEXT] = True
+            report["java_adapter"]["probes"]["text"] = 1
+            report["replay_inputs"]["java_assets_sha256"]["vanilla_bundle"] = "f" * 64
+        linux[CALX_TEXT] = True
+        with self.assertRaisesRegex(ValueError, "lacks a matching Hello"):
+            self.merged(linux, windows)
+        linux["java_adapter"]["about"]["text_json"] = "calx-utf8"
+        with self.assertRaisesRegex(ValueError, "different Java bytes, assets or options"):
+            self.merged(linux, windows)
+        windows[CALX_TEXT] = True
+        windows["java_adapter"]["about"]["text_json"] = "calx-utf8"
+        merged = merge([linux, windows], {}, self.probes, self.scopes)
+        self.assertTrue(merged["replay_inputs"]["options"][CALX_TEXT])
+        windows["replay_inputs"]["java_assets_sha256"]["vanilla_bundle"] = None
+        with self.assertRaisesRegex(ValueError, "lacks a matching Hello"):
+            self.merged(linux, windows)
+        linux.pop(CALX_TEXT)
+        with self.assertRaisesRegex(ValueError, "lacks a matching Hello"):
+            self.merged(linux)
 
     def test_storage_profiles_require_evidence_and_consistent_options(self):
         for flag in (WORLD_FOLDER, *sorted(FILEFIX_FLAGS)):

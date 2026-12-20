@@ -56,6 +56,11 @@ final class TextLiteralOracle {
     }
 
     static Result run(Map<String,Object> input,List<byte[]> blobs,Map<String,String> language,BundledJsonTree reader) throws IOException {
+        return run(input,blobs,language,reader,BundledJsonTree.Decoding.VANILLA_UTF16);
+    }
+
+    static Result run(Map<String,Object> input,List<byte[]> blobs,Map<String,String> language,BundledJsonTree reader,
+            BundledJsonTree.Decoding decoding) throws IOException {
         if (!blobs.isEmpty()) throw new IllegalArgumentException("text takes no blobs");
         if (input.size() != 1) throw outside();
         Tag tag;
@@ -63,7 +68,7 @@ final class TextLiteralOracle {
         if (input.get("json") instanceof String json && json.length() <= 16_384) {
             Object value;
             if(reader!=null) {
-                var parsed=reader.read(json);
+                var parsed=reader.read(json,decoding);
                 if(parsed.syntaxError()!=null)
                     return new Result(Map.of("exception","JsonSyntaxException","error",parsed.syntaxError()),List.of());
                 value=parsed.value();

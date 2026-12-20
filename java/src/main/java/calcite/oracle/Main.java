@@ -22,6 +22,7 @@ import calcite.world.ChunkNbtOracle;
 import calcite.world.CarverAssets;
 import calcite.world.CarversOracle;
 import calcite.world.EnvironmentOracle;
+import calcite.world.BundledJsonTree;
 import calcite.world.ChunkOracle;
 import calcite.world.EntityPoiOracle;
 import calcite.world.LevelDataOracle;
@@ -75,6 +76,7 @@ public final class Main {
         boolean blockEntity = false;
         boolean worldFolder = false;
         boolean literalText = false;
+        boolean calxText = false;
         boolean directDensity = false;
         boolean savedDataFix = false;
         boolean unaryDensity = false;
@@ -110,6 +112,7 @@ public final class Main {
             else if (args[i].equals("--experimental-block-entity") && !blockEntity) blockEntity = true;
             else if (args[i].equals("--experimental-world-folder") && !worldFolder) worldFolder = true;
             else if (args[i].equals("--text-literal-slice") && !literalText) literalText = true;
+            else if (args[i].equals("--text-calx-utf8") && !calxText) calxText = true;
             else if (args[i].equals("--density-direct-slice") && !directDensity) directDensity = true;
             else if (args[i].equals("--datafix-saved-slice") && !savedDataFix) savedDataFix = true;
             else if (args[i].equals("--density-unary-slice") && !unaryDensity) unaryDensity = true;
@@ -144,7 +147,7 @@ public final class Main {
                 structurePath = Path.of(args[++i]);
             else if (args[i].equals("--features-stock-slice") && featureFactsPath == null && i + 1 < args.length)
                 featureFactsPath = Path.of(args[++i]);
-            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--carver-assets PATH] [--structure-assets PATH] [--features-stock-slice PATH] [--experimental-command-parse] [--experimental-block-entity] [--experimental-world-folder] [--text-literal-slice] [--density-direct-slice] [--density-unary-slice] [--density-arithmetic-slice] [--density-rounding-slice] [--density-power-slice] [--density-selector-slice] [--density-noise-slice] [--density-blended-slice] [--density-extended-slice] [--datafix-saved-slice] [--datafix-flat-worldgen-slice] [--datafix-structure-palette-slice] [--datafix-progress-slice] [--datafix-legacy-progress-slice] [--datafix-scoreboard-slice] [--datafix-legacy-worldgen-slice] [--datafix-noise-worldgen-slice] [--datafix-map-data-slice] [--filefix-post-layout-slice] [--filefix-split-level-slice] [--filefix-legacy-level-slice] [--packs-directory-slice]");
+            else throw new IllegalArgumentException("usage: java calcite.oracle.Main [--intrinsics] [--items-stock-slice] [--registry-snapshot PATH] [--vanilla-bundle PATH] [--surface-assets PATH] [--carver-assets PATH] [--structure-assets PATH] [--features-stock-slice PATH] [--experimental-command-parse] [--experimental-block-entity] [--experimental-world-folder] [--text-literal-slice] [--text-calx-utf8] [--density-direct-slice] [--density-unary-slice] [--density-arithmetic-slice] [--density-rounding-slice] [--density-power-slice] [--density-selector-slice] [--density-noise-slice] [--density-blended-slice] [--density-extended-slice] [--datafix-saved-slice] [--datafix-flat-worldgen-slice] [--datafix-structure-palette-slice] [--datafix-progress-slice] [--datafix-legacy-progress-slice] [--datafix-scoreboard-slice] [--datafix-legacy-worldgen-slice] [--datafix-noise-worldgen-slice] [--datafix-map-data-slice] [--filefix-post-layout-slice] [--filefix-split-level-slice] [--filefix-legacy-level-slice] [--packs-directory-slice]");
         }
         if (structurePath != null && (surfacePath == null || vanillaBundle == null))
             throw new IllegalArgumentException("--structure-assets requires both --surface-assets and --vanilla-bundle");
@@ -158,6 +161,8 @@ public final class Main {
             throw new IllegalArgumentException("--features-stock-slice requires --surface-assets and --carver-assets");
         if (directoryPacks && vanillaBundle == null)
             throw new IllegalArgumentException("--packs-directory-slice requires --vanilla-bundle");
+        if(calxText && (!literalText || vanillaBundle == null))
+            throw new IllegalArgumentException("--text-calx-utf8 requires --text-literal-slice and --vanilla-bundle");
         DirectoryPackProbe packs = directoryPacks ? DirectoryPackProbe.openStock(vanillaBundle) : null;
         RegistrySnapshotOracle registry = registryPath == null ? null : RegistrySnapshotOracle.open(registryPath);
         EnvironmentOracle environment = vanillaBundle == null ? null : EnvironmentOracle.open(vanillaBundle,literalText,extendedDensity);
@@ -171,7 +176,7 @@ public final class Main {
                 : PlacedFeatureSlice.open(surface,carvers,featureFactsPath,structures==null?null:structures.definitions(),
                     structures==null?null:structures.pools(),vanillaBundle);
         run(new DataInputStream(new BufferedInputStream(System.in)),
-                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, packs, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder, features, literalText, directDensity, savedDataFix, unaryDensity, flatWorldgenFix, arithmeticDensity, structurePaletteFix, roundingDensity, powerDensity, progressFix, selectorDensity, legacyProgressFix, noiseDensity, scoreboardFix, blendedDensity, extendedDensity, legacyWorldgenFix, noiseWorldgenFix, mapDataFix, postLayoutFileFix, splitLevelFileFix, legacyLevelFileFix);
+                new DataOutputStream(new BufferedOutputStream(System.out)), intrinsic, registry, environment, packs, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder, features, literalText, calxText, directDensity, savedDataFix, unaryDensity, flatWorldgenFix, arithmeticDensity, structurePaletteFix, roundingDensity, powerDensity, progressFix, selectorDensity, legacyProgressFix, noiseDensity, scoreboardFix, blendedDensity, extendedDensity, legacyWorldgenFix, noiseWorldgenFix, mapDataFix, postLayoutFileFix, splitLevelFileFix, legacyLevelFileFix);
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic) throws IOException {
@@ -179,11 +184,11 @@ public final class Main {
     }
 
     static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment) throws IOException {
-        run(in, out, intrinsic, registry, environment, null, false, false, null, null, null, false, false, null, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false);
+        run(in, out, intrinsic, registry, environment, null, false, false, null, null, null, false, false, null, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false);
     }
 
     private static void run(DataInputStream in, DataOutputStream out, boolean intrinsic, RegistrySnapshotOracle registry,
-                            EnvironmentOracle environment, DirectoryPackProbe packs, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity, boolean worldFolder, PlacedFeatureSlice features, boolean literalText, boolean directDensity, boolean savedDataFix, boolean unaryDensity, boolean flatWorldgenFix, boolean arithmeticDensity, boolean structurePaletteFix, boolean roundingDensity, boolean powerDensity, boolean progressFix, boolean selectorDensity, boolean legacyProgressFix, boolean noiseDensity, boolean scoreboardFix, boolean blendedDensity, boolean extendedDensity, boolean legacyWorldgenFix, boolean noiseWorldgenFix, boolean mapDataFix, boolean postLayoutFileFix, boolean splitLevelFileFix, boolean legacyLevelFileFix) throws IOException {
+                            EnvironmentOracle environment, DirectoryPackProbe packs, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity, boolean worldFolder, PlacedFeatureSlice features, boolean literalText, boolean calxText, boolean directDensity, boolean savedDataFix, boolean unaryDensity, boolean flatWorldgenFix, boolean arithmeticDensity, boolean structurePaletteFix, boolean roundingDensity, boolean powerDensity, boolean progressFix, boolean selectorDensity, boolean legacyProgressFix, boolean noiseDensity, boolean scoreboardFix, boolean blendedDensity, boolean extendedDensity, boolean legacyWorldgenFix, boolean noiseWorldgenFix, boolean mapDataFix, boolean postLayoutFileFix, boolean splitLevelFileFix, boolean legacyLevelFileFix) throws IOException {
         var configured = new LinkedHashMap<>(PROBES);
         if (packs != null) configured.put("packs", 2);
         if (stockItems) configured.put("items", 1);
@@ -213,11 +218,12 @@ public final class Main {
                             "game_version", "26.4.1", "probes", configured,
                             "about", Map.of("java.vm.version", System.getProperty("java.vm.version"),
                                     "os.arch", System.getProperty("os.arch"),
-                                    "config", intrinsic ? "intrinsics" : "strict-math")), List.of());
+                                    "config", intrinsic ? "intrinsics" : "strict-math",
+                                    "text_json", calxText ? "calx-utf8" : "default")), List.of());
                 }
                 case "run" -> {
                     if (!introduced) throw new IOException("hello must precede run");
-                    var result = handle(f, intrinsic, registry, environment, packs, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder, features, literalText, directDensity, savedDataFix, unaryDensity, flatWorldgenFix, arithmeticDensity, structurePaletteFix, roundingDensity, powerDensity, progressFix, selectorDensity, legacyProgressFix, noiseDensity, scoreboardFix, blendedDensity, extendedDensity, legacyWorldgenFix, noiseWorldgenFix, mapDataFix, postLayoutFileFix, splitLevelFileFix, legacyLevelFileFix);
+                    var result = handle(f, intrinsic, registry, environment, packs, stockItems, commandParse, surface, carvers, structures, blockEntity, worldFolder, features, literalText, calxText, directDensity, savedDataFix, unaryDensity, flatWorldgenFix, arithmeticDensity, structurePaletteFix, roundingDensity, powerDensity, progressFix, selectorDensity, legacyProgressFix, noiseDensity, scoreboardFix, blendedDensity, extendedDensity, legacyWorldgenFix, noiseWorldgenFix, mapDataFix, postLayoutFileFix, splitLevelFileFix, legacyLevelFileFix);
                     emit(out, result.header, result.blobs);
                 }
                 case "bye" -> {
@@ -230,7 +236,7 @@ public final class Main {
         }
     }
 
-    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, DirectoryPackProbe packs, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity, boolean worldFolder, PlacedFeatureSlice features, boolean literalText, boolean directDensity, boolean savedDataFix, boolean unaryDensity, boolean flatWorldgenFix, boolean arithmeticDensity, boolean structurePaletteFix, boolean roundingDensity, boolean powerDensity, boolean progressFix, boolean selectorDensity, boolean legacyProgressFix, boolean noiseDensity, boolean scoreboardFix, boolean blendedDensity, boolean extendedDensity, boolean legacyWorldgenFix, boolean noiseWorldgenFix, boolean mapDataFix, boolean postLayoutFileFix, boolean splitLevelFileFix, boolean legacyLevelFileFix) throws IOException {
+    private static Frame handle(Frame f, boolean intrinsic, RegistrySnapshotOracle registry, EnvironmentOracle environment, DirectoryPackProbe packs, boolean stockItems, boolean commandParse, SurfaceAssets surface, CarverAssets carvers, Structures structures, boolean blockEntity, boolean worldFolder, PlacedFeatureSlice features, boolean literalText, boolean calxText, boolean directDensity, boolean savedDataFix, boolean unaryDensity, boolean flatWorldgenFix, boolean arithmeticDensity, boolean structurePaletteFix, boolean roundingDensity, boolean powerDensity, boolean progressFix, boolean selectorDensity, boolean legacyProgressFix, boolean noiseDensity, boolean scoreboardFix, boolean blendedDensity, boolean extendedDensity, boolean legacyWorldgenFix, boolean noiseWorldgenFix, boolean mapDataFix, boolean postLayoutFileFix, boolean splitLevelFileFix, boolean legacyLevelFileFix) throws IOException {
         var h = new LinkedHashMap<String,Object>();
         h.put("type", "result");
         h.put("id", f.header.get("id"));
@@ -352,7 +358,8 @@ public final class Main {
                     try {
                         if (!literalText) throw new UnsupportedOperationException("text requires --text-literal-slice");
                         var result = TextLiteralOracle.run(input,f.blobs,environment==null?null:environment.language(),
-                                environment==null?null:environment.componentJson());
+                                environment==null?null:environment.componentJson(),
+                                calxText?BundledJsonTree.Decoding.CALX_UTF8:BundledJsonTree.Decoding.VANILLA_UTF16);
                         h.put("output", result.output());
                         yield new Frame(h, result.blobs());
                     } catch (UnsupportedOperationException unsupported) {

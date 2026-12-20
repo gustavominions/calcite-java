@@ -31,7 +31,7 @@ final class StructureTemplatePlacement {
         this.templates=templates; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz;
     }
 
-    void place(StructureStarts.Piece piece,WorldgenRandom random) {
+    void place(StructureStarts.Piece piece,WorldgenRandom random,FeatureRegion.Pos reference) {
         if(piece.id().equals("minecraft:ecp")) {
             endCity(piece.extra(),random);
             return;
@@ -51,7 +51,7 @@ final class StructureTemplatePlacement {
         for(int i=0;i<TURNS.length;i++) if(TURNS[i].equals(name)) turn=i;
         if(turn<0) throw new IllegalArgumentException("unknown jigsaw rotation "+name);
         boolean ignore=data.get("liquid_settings") instanceof StringTag s&&s.value().equals("ignore_waterlogging");
-        element(compound(data.get("pool_element")),x,y,z,turn,ignore,random);
+        element(compound(data.get("pool_element")),x,y,z,turn,ignore,random,reference);
     }
 
     private void mansion(Map<String,Tag> data,WorldgenRandom random) {
@@ -208,7 +208,8 @@ final class StructureTemplatePlacement {
         }
     }
 
-    private boolean element(CompoundTag element,int x,int y,int z,int turn,boolean ignoreWater,WorldgenRandom random) {
+    private boolean element(CompoundTag element,int x,int y,int z,int turn,boolean ignoreWater,WorldgenRandom random,
+                            FeatureRegion.Pos reference) {
         var fields=element.children();
         String kind=string(fields.get("element_type"));
         switch(kind) {
@@ -225,7 +226,7 @@ final class StructureTemplatePlacement {
             }
             case "minecraft:list_pool_element" -> {
                 for(Tag child:list(fields.get("elements")))
-                    if(!element(compound(child),x,y,z,turn,ignoreWater,random))return false;
+                    if(!element(compound(child),x,y,z,turn,ignoreWater,random,reference))return false;
                 return true;
             }
             case "minecraft:single_pool_element", "minecraft:legacy_single_pool_element" -> { }
@@ -265,7 +266,7 @@ final class StructureTemplatePlacement {
             var placed=new StockStructureProcessors.Block(bx,by,bz,state,data);
             for(var p:processors) {
                 if(StockStructureProcessors.capped(p))continue;
-                placed=processing.apply(p,placed,block.y(),x,y,z);
+                placed=processing.apply(p,placed,block.y(),reference.x(),reference.y(),reference.z());
                 if(placed==null)break;
             }
             if(placed==null)continue;
@@ -277,7 +278,7 @@ final class StructureTemplatePlacement {
             if(legacy&&(result.equals("minecraft:air")||result.equals("minecraft:structure_block")))continue;
             candidates.add(new StockStructureProcessors.Entry(placed,block.y()));
         }
-        processing.finish(processors,candidates,x,y,z,null);
+        processing.finish(processors,candidates,x,y,z,reference,null);
         for(var entry:candidates) {
             var placed=entry.block();
             int bx=placed.x(),by=placed.y(),bz=placed.z(),state=placed.state();

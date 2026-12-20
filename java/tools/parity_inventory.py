@@ -21,6 +21,7 @@ from score_oracle import blob, digest, exchange, parse_cases
 
 HERE = Path(__file__).resolve().parent
 DIVERGENCES = HERE / "reference" / "pinned-upstream-divergences.json"
+CALX_TEXT = "explicit_calx_text_utf8"
 JAVA_OPTION_ENV = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 JAVA_HELLO_KEYS = ("os.arch", "java.vm.version", "config")
 SESSION_BATCH_PROBE = "structures"
@@ -85,6 +86,13 @@ def java_launch_inputs(command, cwd):
     require(not any(options), "recorded replay requires JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS and _JAVA_OPTIONS unset or empty")
     options = sha(json.dumps(options).encode())
     return str(launcher), {"launcher_sha256": executable_hash, "options_env_sha256": options}
+
+
+def verify_text_profile(hello, calx_text, literal_text, has_bundle):
+    advertised = hello.get("about", {}).get("text_json", "default")
+    require(advertised == ("calx-utf8" if calx_text else "default")
+            and (not calx_text or (literal_text and has_bundle and hello["probes"].get("text") == 1)),
+            "Calx text replay option lacks a matching Hello, text probe or bundle")
 
 
 def java_hello_profile(hello):
@@ -378,6 +386,8 @@ def main():
                         help="Opt in to the detached world_folder save trace oracle (Linux or Windows; links require Linux)")
     parser.add_argument("--items-stock-slice", action="store_true", help="Opt in to measuring the incomplete items probe")
     parser.add_argument("--text-literal-slice", action="store_true", help="Opt in to detached literal text replay")
+    parser.add_argument("--text-calx-utf8", action="store_true",
+                        help="Match Calx's UTF-8 scalar JSON component decoding; requires text slice and bundle")
     parser.add_argument("--density-direct-slice", action="store_true", help="Opt in to detached gradient, distance, axis and marker replay")
     parser.add_argument("--density-unary-slice", action="store_true", help="Opt in to detached stock unary density replay")
     parser.add_argument("--density-arithmetic-slice", action="store_true", help="Opt in to detached binary arithmetic and clamp density replay")
@@ -429,6 +439,8 @@ def main():
         require(not (a.filefix_post_layout_slice or a.filefix_split_level_slice or a.filefix_legacy_level_slice)
                 or platform.system() in ("Linux", "Windows"),
                 "virtual filefix supports Linux and Windows only")
+        require(not a.text_calx_utf8 or (a.text_literal_slice and a.vanilla_bundle),
+                "--text-calx-utf8 requires --text-literal-slice and --vanilla-bundle")
         require(not a.packs_directory_slice or a.vanilla_bundle, "directory packs require --vanilla-bundle")
         require(not a.experimental_block_entity or a.vanilla_bundle, "block_entity requires --vanilla-bundle")
         require(not a.carver_assets or a.surface_assets, "carver assets require a local surface export")
@@ -467,6 +479,8 @@ def main():
                 java_command.append("--items-stock-slice")
             if a.text_literal_slice:
                 java_command.append("--text-literal-slice")
+            if a.text_calx_utf8:
+                java_command.append("--text-calx-utf8")
             if a.density_direct_slice:
                 java_command.append("--density-direct-slice")
             if a.density_unary_slice:
@@ -533,6 +547,7 @@ def main():
                 jp, j_hello = stack.enter_context(adapter(java_command, upstream, "calcite-java"))
                 native, n_hello = (stack.enter_context(adapter(native_command, upstream, "calcite"))
                                    if native_command is not None else (None, None))
+            verify_text_profile(j_hello, a.text_calx_utf8, a.text_literal_slice, a.vanilla_bundle is not None)
             progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello,
                                    selected_native, progress, before_case, fixture_files=manifest["fixture_files"])
@@ -577,6 +592,8 @@ def main():
             result["cases_per_adapter_session"] = a.cases_per_session
         if a.text_literal_slice:
             result["explicit_literal_text_slice"] = True
+        if a.text_calx_utf8:
+            result[CALX_TEXT] = True
         if a.density_direct_slice:
             result["explicit_direct_density_slice"] = True
         if a.density_unary_slice:

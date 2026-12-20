@@ -63,6 +63,10 @@ final class StockStructurePlacement {
             long decoration=random.setDecorationSeed(seed,cx<<4,cz<<4);
             random.setFeatureSeed(decoration,current,step);
             for(var start:referenced) {
+              if(start.pieces().isEmpty())continue;
+              var first=start.pieces().getFirst().box();
+              var reference=new FeatureRegion.Pos(first.minX()+(first.maxX()-first.minX()+1)/2,first.minY(),
+                      first.minZ()+(first.maxZ()-first.minZ()+1)/2);
               for(int i=0;i<start.pieces().size();i++) {
                 var piece=start.pieces().get(i);
                 var b=piece.box(); int x=cx<<4,z=cz<<4;
@@ -105,7 +109,7 @@ final class StockStructurePlacement {
                 } else if(StrongholdPlacement.supports(piece.id())) {
                     var updated=strongholds.place(piece,random);
                     if(updated!=piece)starts.replacePiece(start,i,updated);
-                } else templates.place(piece,random);
+                } else templates.place(piece,random,reference);
               }
               if(!start.pieces().isEmpty()&&start.pieces().getFirst().id().equals("minecraft:wmp"))mansionFoundation(start);
             }

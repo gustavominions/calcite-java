@@ -2,6 +2,9 @@ package calcite.world;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.Reader;
+import java.io.StringReader;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -15,7 +18,13 @@ import calcite.data.JsonReader.NumberToken;
 
 /** Passive Gson tree parsing using only the library in the verified local vanilla bundle. */
 public final class BundledJsonTree {
+    public enum Decoding { VANILLA_UTF16, CALX_UTF8 }
+
     private final Method parse,isNull,isArray,isObject,isNumber,isBoolean,string,flag,entries;
+    private final Constructor<?> reader;
+    private final Object lenient;
+    private final Method setStrictness,peek,beginArray,endArray,beginObject,endObject,hasNext,nextName,
+            nextString,nextBoolean,nextNull;
 
     private BundledJsonTree(ClassLoader loader) throws ReflectiveOperationException {
         var element=loader.loadClass("com.google.gson.JsonElement");
@@ -29,6 +38,21 @@ public final class BundledJsonTree {
         string=element.getMethod("getAsString");
         flag=element.getMethod("getAsBoolean");
         entries=loader.loadClass("com.google.gson.JsonObject").getMethod("entrySet");
+        var stream=loader.loadClass("com.google.gson.stream.JsonReader");
+        var strictness=loader.loadClass("com.google.gson.Strictness");
+        reader=stream.getConstructor(Reader.class);
+        lenient=strictness.getField("LENIENT").get(null);
+        setStrictness=stream.getMethod("setStrictness",strictness);
+        peek=stream.getMethod("peek");
+        beginArray=stream.getMethod("beginArray");
+        endArray=stream.getMethod("endArray");
+        beginObject=stream.getMethod("beginObject");
+        endObject=stream.getMethod("endObject");
+        hasNext=stream.getMethod("hasNext");
+        nextName=stream.getMethod("nextName");
+        nextString=stream.getMethod("nextString");
+        nextBoolean=stream.getMethod("nextBoolean");
+        nextNull=stream.getMethod("nextNull");
     }
 
     static BundledJsonTree open(byte[] jar) throws IOException {
@@ -58,16 +82,55 @@ public final class BundledJsonTree {
 
     public record Parsed(Object value,String syntaxError) {}
 
-    public Parsed read(String json) {
-        try { return new Parsed(tree(parse.invoke(null,json),0),null); }
+    public Parsed read(String json,Decoding decoding) {
+        try {
+            Object validated=parse.invoke(null,json);
+            if(decoding==Decoding.VANILLA_UTF16 || (boolean)isNull.invoke(validated))
+                return new Parsed(tree(validated,0),null);
+            // Preserve the bundled parser's validation and diagnostics, but convert keys
+            // before insertion: a Gson tree would already have merged raw UTF-16 names.
+            Object stream=reader.newInstance(new StringReader(json));
+            setStrictness.invoke(stream,lenient);
+            return new Parsed(calxTree(stream,0),null);
+        }
         catch(InvocationTargetException ex) {
             Throwable cause=ex.getCause();
             if(cause.getClass().getName().equals("com.google.gson.JsonSyntaxException"))
-                return new Parsed(null,cause.getMessage());
+                return new Parsed(null,decoding==Decoding.CALX_UTF8 && cause.getMessage()!=null
+                        ?JsonReader.componentString(cause.getMessage()):cause.getMessage());
             throw new IllegalStateException("bundled component JSON reader failed",cause);
         } catch(ReflectiveOperationException ex) {
             throw new IllegalStateException("bundled component JSON reader failed",ex);
         }
+    }
+
+    // Calx json/strict.calx quoted/unquoted convert to UTF-8 before JsonObject's put.
+    private Object calxTree(Object stream,int depth)throws ReflectiveOperationException {
+        if(depth>255)throw new IllegalArgumentException("component JSON tree exceeds depth limit");
+        return switch(((Enum<?>)peek.invoke(stream)).name()) {
+            case "BEGIN_ARRAY" -> {
+                beginArray.invoke(stream);
+                var result=new ArrayList<Object>();
+                while((boolean)hasNext.invoke(stream))result.add(calxTree(stream,depth+1));
+                endArray.invoke(stream);
+                yield result;
+            }
+            case "BEGIN_OBJECT" -> {
+                beginObject.invoke(stream);
+                var result=new LinkedHashMap<String,Object>();
+                while((boolean)hasNext.invoke(stream)) {
+                    String name=JsonReader.componentString((String)nextName.invoke(stream));
+                    result.put(name,calxTree(stream,depth+1));
+                }
+                endObject.invoke(stream);
+                yield result;
+            }
+            case "STRING" -> JsonReader.componentString((String)nextString.invoke(stream));
+            case "NUMBER" -> new NumberToken((String)nextString.invoke(stream));
+            case "BOOLEAN" -> nextBoolean.invoke(stream);
+            case "NULL" -> {nextNull.invoke(stream);yield null;}
+            default -> throw new IllegalStateException("unexpected validated Gson token");
+        };
     }
 
     private Object tree(Object element,int depth) throws ReflectiveOperationException {

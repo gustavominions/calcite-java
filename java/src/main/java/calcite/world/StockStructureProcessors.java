@@ -22,6 +22,11 @@ final class StockStructureProcessors {
 
     /** Apply capped delegates after the ordinary per-block processors have run. */
     void finish(List<Map<?,?>> processors,List<Entry> blocks,int x,int y,int z,WorldgenRandom placementRandom) {
+        finish(processors,blocks,x,y,z,new FeatureRegion.Pos(x,y,z),placementRandom);
+    }
+
+    void finish(List<Map<?,?>> processors,List<Entry> blocks,int x,int y,int z,FeatureRegion.Pos reference,
+                WorldgenRandom placementRandom) {
         for(var processor:processors) {
             if(!capped(processor)||blocks.isEmpty())continue;
             var random=new WorldgenRandom.Legacy(region.seed()).forkPositional().at(x,y,z);
@@ -36,7 +41,7 @@ final class StockStructureProcessors {
             for(int index:order) {
                 if(replaced>=most)break;
                 var entry=blocks.get(index);
-                var after=apply(delegate,entry.block(),entry.templateY(),x,y,z,placementRandom);
+                var after=apply(delegate,entry.block(),entry.templateY(),reference.x(),reference.y(),reference.z(),placementRandom);
                 if(after!=null&&!after.equals(entry.block())) {
                     blocks.set(index,new Entry(after,entry.templateY()));
                     replaced++;

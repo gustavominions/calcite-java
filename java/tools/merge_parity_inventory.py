@@ -11,8 +11,8 @@ import sys
 
 sys.dont_write_bytecode = True
 from parity_inventory import (
-    MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES, java_hello_profile,
-    read_sealed_cases, reference_description,
+    CALX_TEXT, MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES, java_hello_profile,
+    read_sealed_cases, reference_description, verify_text_profile,
 )
 from reference_profiles import VERSION, add_reference_argument, load_reference, require
 
@@ -75,6 +75,7 @@ def report_profile(report, reference):
             and all(value is None or digest(value) for value in assets.values()), "invalid Java fingerprint")
     flags = {name: report[name] for name in FLAGS}
     flags[LITERAL_TEXT] = report.get(LITERAL_TEXT, False)
+    flags[CALX_TEXT] = report.get(CALX_TEXT, False)
     flags[DIRECT_DENSITY] = report.get(DIRECT_DENSITY, False)
     flags[UNARY_DENSITY] = report.get(UNARY_DENSITY, False)
     flags[ARITHMETIC_DENSITY] = report.get(ARITHMETIC_DENSITY, False)
@@ -93,6 +94,8 @@ def report_profile(report, reference):
     flags[POST_LAYOUT_FILEFIX] = report.get(POST_LAYOUT_FILEFIX, False)
     flags.update((name, report.get(name, False)) for name in ADDITIONAL_FLAGS)
     require(all(type(flag) is bool for flag in flags.values()), "invalid replay flags")
+    verify_text_profile(report["java_adapter"], flags[CALX_TEXT], flags[LITERAL_TEXT],
+                        assets["vanilla_bundle"] is not None)
     if system == "windows":
         advertised = report["java_adapter"]["probes"]
         if flags[WORLD_FOLDER]:

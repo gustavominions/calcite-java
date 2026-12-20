@@ -56,6 +56,20 @@ or a certificate of full live server parity. Two text inputs deliberately
 differ between the upstream references; a byte match under one decoding
 profile is not evidence of a match under another.
 
+### Text decoding profiles
+
+With `--text-literal-slice` and `--vanilla-bundle`, the default text oracle
+retains unpaired UTF-16 surrogates as Vanilla does. Add `--text-calx-utf8` to
+read lenient JSON component strings and keys as Calx does: unmatched halves
+become U+FFFD before component and NBT encoding. Valid pairs remain intact.
+The setting affects only the text probe. It is reported by the adapter and
+verified at replay and merge time.
+
+The two profiles intentionally disagree on the upstream lone-surrogate
+cases. Each run still reports both comparison axes against the unchanged
+references. Do not merge shards from different text profiles or treat the
+result of two separate runs as one configuration's score.
+
 ### Cross-platform coverage checkpoint, `0309a9df9`
 
 For the sealed 26.4.1 strict-math inventory, the Windows report supplied
