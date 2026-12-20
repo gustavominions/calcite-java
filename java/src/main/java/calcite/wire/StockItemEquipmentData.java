@@ -80,20 +80,32 @@ public final class StockItemEquipmentData {
         }
     }
 
+    public record DirectSound(Float fixedRange) {}
+    private record SoundHolder(String id, DirectSound direct) {}
+
     public record Equippable(Slot slot, String equipSound, String asset, String cameraOverlay, References entities,
                              boolean dispensable, boolean swappable, boolean damageOnHurt,
-                             boolean equipOnInteract, boolean canBeSheared, String shearingSound)
+                             boolean equipOnInteract, boolean canBeSheared, String shearingSound,
+                             DirectSound directEquipSound, DirectSound directShearingSound)
             implements ScalarItemStacks.Value {
+        public Equippable(Slot slot, String equipSound, String asset, String cameraOverlay, References entities,
+                          boolean dispensable, boolean swappable, boolean damageOnHurt,
+                          boolean equipOnInteract, boolean canBeSheared, String shearingSound) {
+            this(slot,equipSound,asset,cameraOverlay,entities,dispensable,swappable,damageOnHurt,equipOnInteract,
+                    canBeSheared,shearingSound,null,null);
+        }
         public Equippable {
             Objects.requireNonNull(slot);
             checkId(equipSound); checkId(asset); checkId(cameraOverlay); checkId(shearingSound);
+            if (directEquipSound != null && equipSound == null || directShearingSound != null && shearingSound == null)
+                throw new IllegalArgumentException("direct stock equipment sound requires an identifier");
             if (entities != null && entities.registry() != Registry.ENTITIES)
                 throw new IllegalArgumentException("invalid stock allowed entity types");
         }
         public CompoundTag saved() {
             var fields = new HashMap<String,Tag>();
             fields.put("slot", new StringTag(slot.name().toLowerCase(Locale.ROOT)));
-            if (equipSound != null) fields.put("equip_sound", new StringTag(equipSound));
+            if (equipSound != null) fields.put("equip_sound", savedSound(equipSound,directEquipSound));
             if (asset != null) fields.put("asset_id", new StringTag(asset));
             if (cameraOverlay != null) fields.put("camera_overlay", new StringTag(cameraOverlay));
             if (entities != null) fields.put("allowed_entities", entities.saved());
@@ -102,27 +114,31 @@ public final class StockItemEquipmentData {
             if (!damageOnHurt) fields.put("damage_on_hurt", flag(false));
             if (equipOnInteract) fields.put("equip_on_interact", flag(true));
             if (canBeSheared) fields.put("can_be_sheared", flag(true));
-            if (shearingSound != null) fields.put("shearing_sound", new StringTag(shearingSound));
+            if (shearingSound != null) fields.put("shearing_sound", savedSound(shearingSound,directShearingSound));
             return new CompoundTag(fields);
         }
         static Equippable read(ScalarItemStacks items, PacketReader r) throws ProtocolException {
             int index = r.varInt();
             Slot slot = index < 0 || index >= Slot.values().length ? Slot.MAINHAND : Slot.values()[index];
             try {
-                return new Equippable(slot, StockItemUseData.readSound(items,r), readId(r), readId(r),
-                        r.bool() ? References.read(items,r,Registry.ENTITIES) : null,
-                        r.bool(),r.bool(),r.bool(),r.bool(),r.bool(),StockItemUseData.readSound(items,r));
+                SoundHolder equip=readSound(items,r);
+                String asset=readId(r), overlay=readId(r);
+                References entities=r.bool()?References.read(items,r,Registry.ENTITIES):null;
+                boolean dispensable=r.bool(), swappable=r.bool(), damage=r.bool(), interact=r.bool(), sheared=r.bool();
+                SoundHolder shear=readSound(items,r);
+                return new Equippable(slot,equip.id(),asset,overlay,entities,dispensable,swappable,damage,interact,sheared,
+                        shear.id(),equip.direct(),shear.direct());
             } catch (IllegalArgumentException invalid) { throw new ProtocolException("invalid stock equipment metadata"); }
         }
         void write(ScalarItemStacks items, PacketWriter w) throws ProtocolException {
             w.varInt(slot.ordinal());
-            StockItemUseData.writeSound(items,w,equipSound);
+            writeSound(items,w,equipSound,directEquipSound);
             writeId(w,asset);
             writeId(w,cameraOverlay);
             w.bool(entities != null);
             if (entities != null) entities.write(items,w);
             w.bool(dispensable).bool(swappable).bool(damageOnHurt).bool(equipOnInteract).bool(canBeSheared);
-            StockItemUseData.writeSound(items,w,shearingSound);
+            writeSound(items,w,shearingSound,directShearingSound);
         }
     }
 
@@ -147,7 +163,34 @@ public final class StockItemEquipmentData {
     private static void checkId(String value) {
         if (value != null && !ScalarItemStacks.stockModelId(value)) throw new IllegalArgumentException("invalid stock equipment ID");
     }
-    private static String readId(PacketReader r) throws ProtocolException { return r.bool() ? r.string(256) : null; }
+    private static Tag savedSound(String id, DirectSound direct) {
+        var name=new StringTag(id);
+        if(direct==null)return name;
+        Float range=direct.fixedRange();
+        return new CompoundTag(range==null?Map.of("sound_id",name):
+                Map.of("sound_id",name,"range",new FloatTag(range==0f?0f:range)));
+    }
+    private static SoundHolder readSound(ScalarItemStacks items, PacketReader r) throws ProtocolException {
+        if(!r.bool())return new SoundHolder(null,null);
+        int id=r.varInt();
+        if(id<0)throw new ProtocolException("negative stock equipment sound holder");
+        if(id==0)return new SoundHolder(ConfigurationPackets.id(r.string(256)),new DirectSound(r.bool()?r.f32():null));
+        try { return new SoundHolder(items.stockBreakSoundName(id-1),null); }
+        catch(IndexOutOfBoundsException unknown) { throw new ProtocolException("unknown stock equipment sound"); }
+    }
+    private static void writeSound(ScalarItemStacks items,PacketWriter w,String id,DirectSound direct)
+            throws ProtocolException {
+        if(direct==null) {
+            StockItemUseData.writeSound(items,w,id);
+            return;
+        }
+        Float range=direct.fixedRange();
+        w.bool(true).varInt(0).string(id,256).bool(range!=null);
+        if(range!=null)w.f32(range);
+    }
+    private static String readId(PacketReader r) throws ProtocolException {
+        return r.bool()?ConfigurationPackets.id(r.string(256)):null;
+    }
     private static void writeId(PacketWriter w,String id) {
         w.bool(id != null);
         if (id != null) w.string(id,256);
