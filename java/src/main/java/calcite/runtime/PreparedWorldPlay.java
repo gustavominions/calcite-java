@@ -24,6 +24,7 @@ import calcite.wire.PinnedStockRecipeUpdate;
 import calcite.wire.PlayJoinPackets;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayPreChunkJoin;
+import calcite.wire.PlaySoundPackets;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.ProtocolException;
 import calcite.wire.NbtCodec.StringTag;
@@ -130,7 +131,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private LiveResidentMobTracker residentMobTracker;
     private final LiveFireworkDamage fireworkDamage=new LiveFireworkDamage();
     private final LiveMobDamage mobDamage=new LiveMobDamage();
-    private int experiencePickupDelay;
+    private int experiencePickupDelay, playerTicks, lastLevelUp;
     private TicketedStockLevel.SpawnHold deathHold;
     private boolean deathSettled,respawnRequested;
     private String deathDimension;
@@ -663,6 +664,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         int difficulty=ticketWorld==null?playDifficulty:ticketWorld.difficulty()
                 .map(d->d.difficulty().ordinal()).orElse(playDifficulty);
         if(combat!=null&&play.hasActivePreparedPlay()){
+            playerTicks++;
             combat.tick();
             vitals.tick(difficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
@@ -697,6 +699,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     if(experiencePickupDelay>0)experiencePickupDelay--;
                     java.util.Map<Long,List<byte[]>> itemMenuChanges=java.util.Map.of();
                     List<byte[]> orbEffects=List.of();
+                    byte[] levelUpSound=null;
                     if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
                         itemMenuChanges=collectItems(items,peerId(),entry.join().entityId(),
                                 motion.box().inflate(1,.5,1),stockInventory);
@@ -710,7 +713,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                                 int left=stockInventory.repairExperience(orb.value());
                                 var packets=new ArrayList<byte[]>();
                                 if(left!=orb.value())packets.add(stockInventory.contentPacket());
-                                if(left>0)packets.add(vitals.giveExperience(left));
+                                if(left>0){
+                                    int priorLevel=vitals.status().experience().level();
+                                    byte[] experience=vitals.giveExperience(left);
+                                    levelUpSound=orbLevelUpSound(priorLevel,vitals.status().experience().level(),motion.position());
+                                    if(levelUpSound!=null)packets.add(levelUpSound);
+                                    packets.add(experience);
+                                }
                                 orbEffects=packets;
                             }
                         }
@@ -722,6 +731,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(!orbEffects.isEmpty())play.emitPreparedPeer(orbEffects);
+                    if(levelUpSound!=null&&peerSound!=null){
+                        var source=peerState().orElse(null);
+                        if(source!=null)peerSound.accept(source,levelUpSound);
+                    }
                     if(orbTracker!=null){
                         var packets=orbTracker.refresh(items.orbViews(),items.orbCollections(),motion.position(),play::preparedViewContains);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
@@ -742,6 +755,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
+    }
+
+    private byte[] orbLevelUpSound(int priorLevel,int level,Vec3 at)throws ProtocolException {
+        if((float)lastLevelUp>=(float)playerTicks-100F)return null;
+        long first=((long)Math.max(0,priorLevel)/5+1)*5;
+        if(first>level)return null;
+        int id=ScalarItemStacks.builtin().stockSoundId("minecraft:entity.player.levelup");
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),Math.min(first/30F,1F)*.75F,1F,
+                java.util.concurrent.ThreadLocalRandom.current().nextLong());
+        byte[] packet=sound.encode();
+        lastLevelUp=playerTicks;
+        return packet;
     }
 
     static java.util.Map<Long,List<byte[]>> collectItems(LiveItemEntities items,UUID player,int entity,
@@ -1008,7 +1034,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(fireworkTracker!=null)fireworkTracker.reset();
         if(snowballTracker!=null)snowballTracker.reset();
         if(residentMobTracker!=null)residentMobTracker.reset();
-        experiencePickupDelay=0;
+        experiencePickupDelay=0;playerTicks=0;lastLevelUp=0;
         publishedRealmChange(from);
     }
 
