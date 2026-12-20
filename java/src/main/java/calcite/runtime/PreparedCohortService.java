@@ -113,6 +113,8 @@ public final class PreparedCohortService {
     /** Owner-thread access to the live player controls during plugin callbacks. */
     public interface PluginPlayers {
         Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
+        /** Detached inventory in plugin slot order, with empty slots preserved. */
+        Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID player);
         boolean mode(UUID player, calcite.wire.PlayJoinPackets.GameMode mode) throws IOException;
         boolean abilities(UUID player, calcite.wire.PlayJoinPackets.Abilities abilities) throws IOException;
     }
@@ -804,6 +806,9 @@ public final class PreparedCohortService {
                                 }
                                 @Override public Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID id) {
                                     var player=find(id);return player==null?Optional.empty():player.pluginAbilities();
+                                }
+                                @Override public Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID id) {
+                                    var player=find(id);return player==null?Optional.empty():player.pluginInventory();
                                 }
                                 @Override public boolean mode(UUID id,calcite.wire.PlayJoinPackets.GameMode mode)throws IOException {
                                     var player=find(id);return player!=null&&player.changeGameMode(mode);

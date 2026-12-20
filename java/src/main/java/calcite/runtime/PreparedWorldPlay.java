@@ -196,6 +196,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Apply a server-authorized game mode change on the player owner. */
     private PlayJoinPackets.Abilities pluginAbilityState;
 
+    /** The plugin ABI numbers hotbar, main inventory, armor, then offhand. */
+    Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> pluginInventory() {
+        bindOwner();
+        if(stockInventory==null||entry==null||!play.hasActivePreparedPlay())return Optional.empty();
+        var inventory=stockInventory.inventory();
+        int selected=stockInventory.selected();
+        var slots=new ArrayList<Optional<calcite.wire.ScalarItemStacks.Stack>>(41);
+        for(int slot=0;slot<41;slot++) {
+            // PlayerInventory uses command slot IDs for equipment.
+            int id=slot<36?slot:slot==40?99:100+slot-36;
+            slots.add(Optional.ofNullable(inventory.slot(id,selected)));
+        }
+        return Optional.of(List.copyOf(slots));
+    }
+
     Optional<PlayJoinPackets.Abilities> pluginAbilities() {
         bindOwner();
         if(entry==null||!play.hasActivePreparedPlay()||pluginAbilityState==null)return Optional.empty();

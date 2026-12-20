@@ -98,14 +98,19 @@ public final class DensityGradient {
     private static Coordinate coordinate(Object raw) {
         if (!(raw instanceof Map<?,?> anchor)) return new Coordinate(0, integer(raw));
         String[] parts = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
-        Coordinate found = null;
-        for (int i = 0; i < parts.length; i++) {
-            if (!(anchor.get(parts[i]) instanceof Long num) || num < -2032 || num > 2031) continue;
-            if (found != null) throw new IllegalArgumentException("ambiguous gradient anchor");
-            found = new Coordinate(i + 1, num.intValue());
-        }
+        Integer[] values = new Integer[4];
+        for (int i = 0; i < parts.length; i++)
+            if (anchor.get(parts[i]) instanceof Long num && num >= -2032 && num <= 2031) values[i]=num.intValue();
+        // The codec nests exclusive alternatives from the right.
+        Coordinate inner=exclusive(values[2],3,values[3]==null?null:new Coordinate(4,values[3]));
+        Coordinate middle=exclusive(values[1],2,inner);
+        Coordinate found=exclusive(values[0],1,middle);
         if (found == null) throw new IllegalArgumentException("no gradient anchor");
         return found;
+    }
+
+    private static Coordinate exclusive(Integer value,int kind,Coordinate other) {
+        return value==null?other:other==null?new Coordinate(kind,value):null;
     }
 
     private static String word(Object raw) {

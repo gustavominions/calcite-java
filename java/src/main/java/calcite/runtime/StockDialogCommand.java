@@ -90,21 +90,31 @@ public final class StockDialogCommand {
         String dialog=action.equals("show")&&in.more()?in.take():null;
         if(in.more()||action.equals("show")&&dialog==null)return Optional.empty();
         NbtCodec.Tag inline=null;
+        List<NbtCodec.Tag> labels=List.of();
+        List<DialogPackets.Nested> nested=List.of();
         String validation=command;
         if(dialog!=null&&dialog.startsWith("{")){
             var read=CommandSnbtPrefix.read(dialog,0);
             if(read.isEmpty()||!(read.get().value() instanceof NbtCodec.CompoundTag value)||read.get().end()!=dialog.length())
                 return Optional.empty();
             try{
-                var clean=DialogPackets.withoutButtonActions(value);
+                var clean=DialogPackets.prepareInline(value);
                 int start=command.lastIndexOf(dialog);
-                validation=command.substring(0,start)+CommandSnbtPrefix.print(clean)+command.substring(start+dialog.length());
+                validation=command.substring(0,start)+CommandSnbtPrefix.print(clean.dialog())+command.substring(start+dialog.length());
+                labels=clean.labels();
+                nested=clean.nested();
                 inline=value;
             }catch(IllegalArgumentException unsupported){return Optional.empty();}
         }
         try {
             var parsed=CommandParser.parse(validation,permission,name->name.equals("minecraft:dialog")?registry.entryNames(name):null);
             if(parsed.output().get("error")!=null)return Optional.empty();
+            for(var label:labels){
+                String check="dialog show @s {type:'minecraft:notice',title:"+CommandSnbtPrefix.print(label)+"}";
+                if(CommandParser.parse(check,permission,name->name.equals("minecraft:dialog")?registry.entryNames(name):null)
+                        .output().get("error")!=null)return Optional.empty();
+            }
+            for(var child:nested)if(!validChild(child,permission,registry,0))return Optional.empty();
         } catch(CommandParser.UnsupportedArgument unsupported){return Optional.empty();}
         List<PreparedCohortService.Player> targets;
         try {targets=StockPlayerSelectors.select(selector,source,players);}
@@ -123,5 +133,37 @@ public final class StockDialogCommand {
                 DialogPackets.write(calcite.wire.MinecraftProtocol.State.PLAY,packet));
         String key="commands.dialog."+action+(targets.size()==1?".single":".multiple");
         return reply(feedback,false,key,targets.size()==1?text(targets.getFirst().name()):number(targets.size()));
+    }
+
+    private static boolean validChild(DialogPackets.Nested nestedDialog,int permission,PinnedVanillaRegistrySnapshot registry,int depth)throws IOException {
+        if(depth>=16)return false;
+        var child=nestedDialog.value();
+        if(child instanceof NbtCodec.StringTag name){
+            String raw=name.value();
+            if(raw.startsWith("#")){
+                if(!nestedDialog.allowTag())return false;
+                raw=raw.substring(1);
+                String tag=raw.indexOf(':')<0?"minecraft:"+raw:raw;
+                return ConfigurationPackets.readTags(registry.tagPacket()).stream()
+                        .filter(group->group.registry().equals("minecraft:dialog"))
+                        .flatMap(group->group.tags().stream()).anyMatch(entry->entry.name().equals(tag));
+            }
+            String id=raw.indexOf(':')<0?"minecraft:"+raw:raw;
+            return registry.networkId("minecraft:dialog",id).isPresent();
+        }
+        if(!(child instanceof NbtCodec.CompoundTag map))return false;
+        try{
+            var clean=DialogPackets.prepareInline(map);
+            String command="dialog show @s "+CommandSnbtPrefix.print(clean.dialog());
+            if(CommandParser.parse(command,permission,name->name.equals("minecraft:dialog")?registry.entryNames(name):null)
+                    .output().get("error")!=null)return false;
+            for(var label:clean.labels()){
+                String check="dialog show @s {type:'minecraft:notice',title:"+CommandSnbtPrefix.print(label)+"}";
+                if(CommandParser.parse(check,permission,name->name.equals("minecraft:dialog")?registry.entryNames(name):null)
+                        .output().get("error")!=null)return false;
+            }
+            for(var nested:clean.nested())if(!validChild(nested,permission,registry,depth+1))return false;
+            return true;
+        }catch(IllegalArgumentException|CommandParser.UnsupportedArgument unsupported){return false;}
     }
 }

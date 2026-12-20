@@ -37,6 +37,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.IntFunction;
@@ -167,10 +168,15 @@ public final class StockCraftingRecipes {
                 }
                 if (kind.equals("minecraft:crafting_transmute")) {
                     var template = fields.get("result");
-                    if (!(template instanceof Map<?,?> out) || out.containsKey("components") &&
-                            (!(out.get("components") instanceof Map<?,?> c) || !c.isEmpty())) throw new Unsupported();
+                    if (template instanceof String name) template = Map.of("id", name);
+                    if (!(template instanceof Map<?,?> out) || !out.keySet().stream()
+                            .allMatch(Set.of("id", "count", "components")::contains)) throw new Unsupported();
                     Integer item = out.containsKey("id") ? StockItemData.id(string(out.get("id"))) : null;
                     int count = out.containsKey("count") ? integer(out.get("count")) : 1;
+                    // Decode the explicit template patch even when its item is supplied by the input.
+                    var resolved = new LinkedHashMap<Object,Object>(out);
+                    if (item == null) resolved.put("id", "minecraft:stone");
+                    Stack decoded = result(resolved);
                     int min = 1, max = 1;
                     if (fields.containsKey("material_count")) {
                         Object range = fields.get("material_count");
@@ -181,7 +187,7 @@ public final class StockCraftingRecipes {
                     }
                     if (count < 1 || count > 99 || min < 1 || max < min || max > 8) throw new Unsupported();
                     dynamic.add(new DynamicEntry(specialId,new Transmute(ingredient(fields.get("input"), tags), ingredient(fields.get("material"), tags),
-                            item, count, min, max, Boolean.TRUE.equals(fields.get("add_material_count_to_result")))));
+                            item, count, min, max, Boolean.TRUE.equals(fields.get("add_material_count_to_result")), decoded.patch())));
                     continue;
                 }
                 if (!kind.equals("minecraft:crafting_shaped") && !kind.equals("minecraft:crafting_shapeless")) continue;
@@ -441,8 +447,8 @@ public final class StockCraftingRecipes {
     }
 
     /** TransmuteRecipe preserves the input patch and counts material slots, not stack quantities. */
-    private record Transmute(Ingredient<Stack> input, Ingredient<Stack> material, Integer item, int count,
-                             int min, int max, boolean addMaterials) implements Dynamic {
+    record Transmute(Ingredient<Stack> input, Ingredient<Stack> material, Integer item, int count,
+                             int min, int max, boolean addMaterials, List<Change> templatePatch) implements Dynamic {
         public Stack make(List<Stack> grid) {
             Stack found = null;
             int materials = 0;
@@ -457,13 +463,27 @@ public final class StockCraftingRecipes {
             int amount = count + (addMaterials ? materials : 0);
             if (amount > 99) return null;
             int target = item == null ? found.item() : item;
-            if (amount == 1 && target == found.item()) return null;
-            return new Stack(target, amount, found.patch());
+            var patch = new LinkedHashMap<Component,Change>();
+            for (Change change : found.patch()) patch.put(change.component(), change);
+            for (Change change : templatePatch) patch.put(change.component(), change);
+            Stack result = new Stack(target, amount, List.copyOf(patch.values()));
+            if (amount == 1 && target == found.item()) {
+                var items = ScalarItemStacks.builtin();
+                boolean same = true;
+                for (Component component : Component.values()) {
+                    if (!Objects.equals(items.effective(found, component), items.effective(result, component))) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same) return null;
+            }
+            return result;
         }
     }
 
     /** DyeRecipe mixes texture colors with the existing dyed color and retains the target patch. */
-    private record Dye(Ingredient<Stack> target, Ingredient<Stack> dye, Stack result) implements Dynamic {
+    record Dye(Ingredient<Stack> target, Ingredient<Stack> dye, Stack result) implements Dynamic {
         private static final int[] TEXTURE = {16383998,16351261,13061821,3847130,16701501,8439583,15961002,4673362,
                 10329495,1481884,8991416,3949738,8606770,6192150,11546150,1908001};
         public Stack make(List<Stack> grid) {
@@ -493,6 +513,7 @@ public final class StockCraftingRecipes {
                     | ((int)(green * ((float)brightness / n) / most) << 8) | (int)(blue * ((float)brightness / n) / most);
             var changes = new LinkedHashMap<Component,Change>();
             for (Change change : base.patch()) changes.put(change.component(), change);
+            for (Change change : result.patch()) changes.put(change.component(), change);
             changes.put(Component.DYED_COLOR, new Change(Component.DYED_COLOR, new DyedColor(rgb)));
             return new Stack(result.item(), result.count(), List.copyOf(changes.values()));
         }

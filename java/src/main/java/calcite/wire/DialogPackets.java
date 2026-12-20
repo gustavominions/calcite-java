@@ -142,23 +142,130 @@ public final class DialogPackets {
     private static NbtCodec.StringTag str(String s){return new NbtCodec.StringTag(s);}
     private static NbtCodec.CompoundTag compound(Map<String,NbtCodec.Tag> fields){return new NbtCodec.CompoundTag(fields);}
 
-    /** Validate the supported button actions and remove them for the separate dialog schema validator. */
-    public static NbtCodec.CompoundTag withoutButtonActions(NbtCodec.CompoundTag dialog){
+    /** A schema-validation view. The original dialog is retained for the wire. */
+    public record Nested(NbtCodec.Tag value,boolean allowTag) {}
+    public record InlineValidation(NbtCodec.CompoundTag dialog,List<NbtCodec.Tag> labels,List<Nested> nested) {
+        public InlineValidation { labels=List.copyOf(labels);nested=List.copyOf(nested); }
+    }
+    /** Validate actions and controls, which the separate dialog schema validator does not inspect. */
+    public static InlineValidation prepareInline(NbtCodec.CompoundTag dialog){
         var fields=new LinkedHashMap<>(dialog.children());
+        var labels=new java.util.ArrayList<NbtCodec.Tag>();
+        var nested=new java.util.ArrayList<Nested>();
+        var inputs=fields.remove("inputs");
+        if(inputs!=null){
+            if(!(inputs instanceof NbtCodec.ListTag list))throw new IllegalArgumentException("dialog inputs");
+            for(var input:list.elements())control(listElement(input),labels);
+        }
         for(String key:List.of("action","yes","no","exit_action")){
-            if(fields.get(key) instanceof NbtCodec.CompoundTag button)fields.put(key,withoutAction(button));
+            if(fields.get(key) instanceof NbtCodec.CompoundTag button)fields.put(key,withoutAction(button,nested));
         }
         if(fields.get("actions") instanceof NbtCodec.ListTag buttons){
             var clean=new java.util.ArrayList<NbtCodec.Tag>();
-            for(var item:buttons.elements()){
+            for(var wrapped:buttons.elements()){
+                var item=listElement(wrapped);
                 if(!(item instanceof NbtCodec.CompoundTag button))throw new IllegalArgumentException("dialog button");
-                clean.add(withoutAction(button));
+                clean.add(withoutAction(button,nested));
             }
             fields.put("actions",new NbtCodec.ListTag(buttons.elementType(),clean));
         }
-        return compound(fields);
+        if(fields.get("type") instanceof NbtCodec.StringTag type
+                &&(type.value().equals("minecraft:dialog_list")||type.value().equals("dialog_list"))){
+            var dialogs=fields.remove("dialogs");
+            if(dialogs instanceof NbtCodec.ListTag list)for(var item:list.elements())nested.add(new Nested(listElement(item),false));
+            else if(dialogs instanceof NbtCodec.StringTag)nested.add(new Nested(dialogs,true));
+            else throw new IllegalArgumentException("dialog list");
+            // The schema validator does not handle dialog_list. Its common and exit fields
+            // have the same shapes as multi_action, whose required actions can be supplied here.
+            fields.put("type",str("minecraft:multi_action"));
+            numberField(dialog,"button_width",false,1024);
+            fields.put("actions",new NbtCodec.ListTag(10,List.of(compound(Map.of("label",str(""))))));
+        }
+        return new InlineValidation(compound(fields),labels,nested);
     }
-    private static NbtCodec.CompoundTag withoutAction(NbtCodec.CompoundTag button){
+    private static void control(NbtCodec.Tag input,List<NbtCodec.Tag> labels){
+        if(!(input instanceof NbtCodec.CompoundTag map))throw new IllegalArgumentException("dialog input");
+        String key=stringField(map,"key");
+        for(int i=0;i<key.length();i++)if(key.charAt(i)!='_'&&!Character.isLetterOrDigit(key.charAt(i)))
+            throw new IllegalArgumentException("dialog input key");
+        String type=stringField(map,"type");
+        if(type.startsWith("minecraft:"))type=type.substring(10);
+        labelField(map,"label",true,labels);
+        switch(type){
+            case "boolean" -> {
+                numberField(map,"initial",false);
+                optionalString(map,"on_true");optionalString(map,"on_false");
+            }
+            case "number_range" -> {
+                numberField(map,"width",false,1024);
+                double start=numberField(map,"start",true),end=numberField(map,"end",true);
+                double initial=numberField(map,"initial",false),step=numberField(map,"step",false);
+                if(map.children().containsKey("initial")&&(initial<Math.min(start,end)||initial>Math.max(start,end))
+                        ||map.children().containsKey("step")&&!(step>0))throw new IllegalArgumentException("dialog range");
+                optionalString(map,"label_format");
+            }
+            case "single_option" -> {
+                numberField(map,"width",false,1024);numberField(map,"label_visible",false);
+                if(!(map.children().get("options") instanceof NbtCodec.ListTag options)||options.elements().isEmpty())
+                    throw new IllegalArgumentException("dialog options");
+                int picked=0;
+                for(var wrapped:options.elements()){
+                    var option=listElement(wrapped);
+                    if(option instanceof NbtCodec.StringTag)continue;
+                    if(!(option instanceof NbtCodec.CompoundTag entry))throw new IllegalArgumentException("dialog option");
+                    stringField(entry,"id");labelField(entry,"display",false,labels);
+                    if(numberField(entry,"initial",false)!=0)picked++;
+                }
+                if(picked>1)throw new IllegalArgumentException("multiple initial options");
+            }
+            case "text" -> {
+                numberField(map,"width",false,1024);numberField(map,"label_visible",false);
+                optionalString(map,"initial");
+                double max=numberField(map,"max_length",false);
+                if(!map.children().containsKey("max_length"))max=32;
+                if(max<1||map.children().get("initial") instanceof NbtCodec.StringTag initial&&initial.value().length()>max)
+                    throw new IllegalArgumentException("dialog text length");
+                if(map.children().get("multiline") instanceof NbtCodec.CompoundTag multi){
+                    if(multi.children().containsKey("max_lines")&&numberField(multi,"max_lines",true)<1)
+                        throw new IllegalArgumentException("dialog lines");
+                    numberField(multi,"height",false,512);
+                }else if(map.children().containsKey("multiline"))throw new IllegalArgumentException("dialog multiline");
+            }
+            default -> throw new IllegalArgumentException("dialog input type");
+        }
+    }
+    /** NBT represents heterogeneous lists with anonymous compound wrappers. */
+    private static NbtCodec.Tag listElement(NbtCodec.Tag tag){
+        if(tag instanceof NbtCodec.CompoundTag map&&map.children().size()==1&&map.children().containsKey(""))
+            return map.children().get("");
+        return tag;
+    }
+    private static void labelField(NbtCodec.CompoundTag map,String key,boolean required,List<NbtCodec.Tag> labels){
+        var value=map.children().get(key);
+        if(value!=null)labels.add(value);
+        else if(required)throw new IllegalArgumentException("missing dialog label");
+    }
+    private static void optionalString(NbtCodec.CompoundTag map,String key){
+        if(map.children().containsKey(key))stringField(map,key);
+    }
+    private static double numberField(NbtCodec.CompoundTag map,String key,boolean required){
+        var value=map.children().get(key);
+        if(value==null&&!required)return 0;
+        if(value==null)throw new IllegalArgumentException("missing dialog numeric field "+key);
+        return switch(value){
+            case NbtCodec.ByteTag n -> n.value(); case NbtCodec.ShortTag n -> n.value();
+            case NbtCodec.IntTag n -> n.value(); case NbtCodec.LongTag n -> n.value();
+            case NbtCodec.FloatTag n -> n.value(); case NbtCodec.DoubleTag n -> n.value();
+            default -> throw new IllegalArgumentException("dialog numeric field "+key);
+        };
+    }
+    private static double numberField(NbtCodec.CompoundTag map,String key,boolean required,int max){
+        double value=numberField(map,key,required);
+        if((required||map.children().containsKey(key))&&(value<1||value>max||value!=(int)value))
+            throw new IllegalArgumentException("dialog numeric range "+key);
+        return value;
+    }
+    private static NbtCodec.CompoundTag withoutAction(NbtCodec.CompoundTag button,List<Nested> nested){
         var fields=new LinkedHashMap<>(button.children());
         var action=fields.remove("action");
         if(action==null)return button;
@@ -173,7 +280,7 @@ public final class DialogPackets {
                 String value=stringField(a,"url");
                 try{
                     var uri=java.net.URI.create(value);
-                    if(uri.getHost()==null||!("http".equalsIgnoreCase(uri.getScheme())||"https".equalsIgnoreCase(uri.getScheme())))
+                    if(!("http".equalsIgnoreCase(uri.getScheme())||"https".equalsIgnoreCase(uri.getScheme())))
                         throw new IllegalArgumentException("dialog URL");
                 }catch(IllegalArgumentException invalid){throw new IllegalArgumentException("dialog URL",invalid);}
             }
@@ -187,6 +294,12 @@ public final class DialogPackets {
                 if(name.equals("dynamic/custom")&&a.children().containsKey("additions")
                         &&!(a.children().get("additions") instanceof NbtCodec.CompoundTag))
                     throw new IllegalArgumentException("dialog additions");
+            }
+            case "show_dialog" -> {
+                var child=a.children().get("dialog");
+                if(!(child instanceof NbtCodec.StringTag)&&!(child instanceof NbtCodec.CompoundTag))
+                    throw new IllegalArgumentException("nested dialog");
+                nested.add(new Nested(child,false));
             }
             case "dynamic/run_command" -> {
                 String template=stringField(a,"template");
@@ -212,7 +325,7 @@ public final class DialogPackets {
     }
     private static void chatString(NbtCodec.CompoundTag tag,String key){
         String value=stringField(tag,key);
-        if(value.length()>256||value.chars().anyMatch(c->c<32||c==127||c==167))throw new IllegalArgumentException("dialog command");
+        if(value.chars().anyMatch(c->c<32||c==127||c==167))throw new IllegalArgumentException("dialog command");
     }
 
     public static byte[] write(State state, Packet packet) throws IOException {

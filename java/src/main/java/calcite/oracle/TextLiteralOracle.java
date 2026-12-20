@@ -111,8 +111,15 @@ final class TextLiteralOracle {
         }
         StringBuilder plain = new StringBuilder();
         appendPlain(saved.tag(),plain,language,booleanArguments);
-        return new Result(Map.of("json", Json.stringifyStableComponent(toJson(saved.tag(),booleanArguments)), "plain", plain.toString()),
+        // The rig's UTF-8 output replaces unpaired UTF-16 units with '?'. NBT's
+        // modified UTF-8 retains those units, so project only the textual output.
+        return new Result(Map.of("json", wireText(Json.stringifyStableComponent(toJson(saved.tag(),booleanArguments))),
+                        "plain", wireText(plain.toString())),
                 List.of(NbtCodec.writeNetwork(networkOrder(saved.tag()))));
+    }
+
+    private static String wireText(String text) {
+        return new String(text.getBytes(java.nio.charset.StandardCharsets.UTF_8),java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static boolean containsClick(Tag tag) {
@@ -747,7 +754,7 @@ final class TextLiteralOracle {
     }
 
     private static boolean scalarString(Tag tag) {
-        return tag instanceof StringTag s && s.value().codePoints().noneMatch(c -> c >= 0xd800 && c <= 0xdfff);
+        return tag instanceof StringTag;
     }
 
     private static Tag networkOrder(Tag tag) {

@@ -143,8 +143,10 @@ public final class StockItemUtility {
             entries = Collections.unmodifiableMap(copy);
         }
         static DebugProperties read(PacketReader r) throws ProtocolException {
+            Tag tag;
+            try {tag=NbtCodec.readNetwork(r,DEBUG_READ);}
+            catch(IOException invalid){throw StockItemWireDiagnostic.nbtFailure(invalid);}
             try {
-                var tag = NbtCodec.readNetwork(r, DEBUG_READ);
                 if (tag instanceof CompoundTag compound) {
                     var fields = new HashMap<String,String>();
                     for (var e : compound.children().entrySet()) {
@@ -154,7 +156,7 @@ public final class StockItemUtility {
                     }
                     return new DebugProperties(fields);
                 }
-            } catch (IOException | IllegalArgumentException invalid) {
+            } catch (IllegalArgumentException invalid) {
                 throw new ProtocolException("invalid stock debug selections");
             }
             throw new ProtocolException("stock debug selections require a compound");

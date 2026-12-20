@@ -31,6 +31,23 @@ public final class StockItemWireDiagnostic {
         return failure("java.lang.IllegalArgumentException: No value with id " + id);
     }
 
+    static ProtocolException nbtFailure(java.io.IOException cause) {
+        if(cause instanceof ProtocolException p && message(p)!=null)return p;
+        String message=cause.getMessage();
+        String prefix="NBT collection exceeds configured limit: ";
+        if(message!=null && message.startsWith(prefix)) {
+            String[] parts=message.substring(prefix.length()).split(" x ");
+            try {
+                long count=Long.parseLong(parts[0]),width=Long.parseLong(parts[1]);
+                long bytes=count*width;
+                if(count>=0 && width>0 && bytes>2097152)
+                    return failure("net.minecraft.nbt.NbtAccounterException: Tried to read NBT tag that was too big; tried to allocate: 24 + "
+                            +bytes+" bytes where max allowed: 2097152");
+            } catch(RuntimeException ignored) { }
+        }
+        return failure("net.minecraft.nbt.ReportedNbtException: Loading NBT data");
+    }
+
     static int varInt(PacketReader reader) throws ProtocolException {
         try { return reader.varInt(); }
         catch (ProtocolException failure) { throw forByteRead(reader, failure); }

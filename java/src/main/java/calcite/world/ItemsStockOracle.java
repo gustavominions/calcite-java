@@ -74,11 +74,22 @@ public final class ItemsStockOracle {
             fields.put("empty", stack == null);
             if (to.equals("wire")) return Result.yes(fields, List.of(StockItemData.toClientboundStack(stack, true)));
             if (stack == null) return Result.yes(fields, List.of());
-            if (to.equals("nbt")) return Result.yes(fields, List.of(NbtCodec.writeNetwork(StockItemData.toSaved(stack, true))));
+            if (to.equals("nbt")) {
+                String error=StockItemData.encodingError(stack);
+                if(error!=null) {
+                    fields.put("write_error",error);
+                    return Result.yes(fields,List.of());
+                }
+                return Result.yes(fields, List.of(NbtCodec.writeNetwork(StockItemData.toSaved(stack, true))));
+            }
             var hash = StockItemData.hashVisible(stack, true);
             var added = new TreeMap<String, Object>();
             for (var e : hash.added().entrySet()) added.put(NAMES.get(e.getKey()), e.getValue());
             for (var change : stack.patch()) {
+                if(change.value()!=null) {
+                    String error=StockItemData.encodingError(change.component(),change.value());
+                    if(error!=null)added.put(change.component().key(),"error: "+error);
+                }
                 if (!change.component().wireOnly() || change.value() == null) continue;
                 String key = change.component().key();
                 added.put(key,"error: Component of type " + key + " is not encodable");

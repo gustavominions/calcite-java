@@ -59,6 +59,8 @@ public final class StockScoreboardCommands {
         return tag.children().get(name) instanceof StringTag s?s.value():fallback;
     }
     private static int value(CompoundTag tag){return tag!=null&&tag.children().get("Score") instanceof IntTag n?n.value():0;}
+    /** Detached scoreboard data for owner-thread chat presentation. */
+    public synchronized CompoundTag chatData(){return new CompoundTag(new LinkedHashMap<>(other));}
     private static CompoundTag with(CompoundTag tag,String key,Tag value) {
         var fields=new LinkedHashMap<>(tag.children());
         if(value==null)fields.remove(key);else fields.put(key,value);

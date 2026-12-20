@@ -115,7 +115,8 @@ public final class NbtCodec {
         }
         private int count(int elementBytes) throws ProtocolException {
             int n = reader.i32();
-            if (n < 0 || n > limits.collectionLength()) throw new ProtocolException("NBT collection exceeds configured limit");
+            if (n < 0 || n > limits.collectionLength())
+                throw new ProtocolException("NBT collection exceeds configured limit: "+n+" x "+elementBytes);
             if ((long) n * elementBytes > Integer.MAX_VALUE) throw new ProtocolException("NBT collection byte count overflows");
             checkBytes(n * elementBytes);
             return n;

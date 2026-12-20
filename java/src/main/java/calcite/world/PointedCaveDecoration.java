@@ -97,7 +97,7 @@ final class PointedCaveDecoration {
             water=!options.containsKey("allow_water_placement")||SurfaceAssets.bool(options.get("allow_water_placement"));
         }
         boolean place(FeatureRegion w,WorldgenRandom r,Pos p) {
-            if(!open(w.state(p)))return false;
+            if(!emptyWater(w,w.state(p)))return false;
             int h=height.draw(r);float wet=wetness.draw(r),den=density.draw(r);
             int xr=radius.draw(r),zr=radius.draw(r);
             for(int dx=-xr;dx<=xr;dx++)for(int dz=-zr;dz<=zr;dz++) {
@@ -123,13 +123,13 @@ final class PointedCaveDecoration {
             int s=w.state(p);
             if(FeatureFacts.block(s).equals("minecraft:water")||FeatureFacts.blockId(s)==FeatureFacts.blockId(shape.base)
                     ||FeatureFacts.blockId(s)==FeatureFacts.blockId(shape.pointed)
-                    ||FeatureFacts.block(w.state(step(p,1))).equals("minecraft:water"))return false;
-            for(int d:HORIZONTAL)if(!beside(w.state(step(p,d))))return false;
-            return beside(w.state(step(p,0)));
+                    ||w.facts().fluid(w.state(step(p,1)))==1)return false;
+            for(int d:HORIZONTAL)if(!beside(w,w.state(step(p,d))))return false;
+            return beside(w,w.state(step(p,0)));
         }
-        private boolean beside(int s) {
+        private boolean beside(FeatureRegion w,int s) {
             String tag="minecraft:base_stone_overworld";
-            return FeatureFacts.block(s).equals("minecraft:water")||facts.hasTag("block",tag)
+            return w.facts().fluid(s)==1||facts.hasTag("block",tag)
                     &&facts.resolve("block","#"+tag).contains(FeatureFacts.block(s));
         }
         private void replace(FeatureRegion w,Pos p,int d,int n) {

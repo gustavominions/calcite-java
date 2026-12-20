@@ -1787,6 +1787,43 @@ public final class StockItemData {
     /** Unnamed root as used by ItemStack.CODEC; this is not validateStrict or a creative grant. */
     public static CompoundTag toSaved(Stack raw) throws ProtocolException { return toSaved(raw, false); }
 
+    /** Persistent codecs validate ranges even when the network stream accepted the value. */
+    public static String encodingError(Stack stack) {
+        if(stack==null)return null;
+        if(stack.count()<1 || stack.count()>99)return "Value must be within range [1;99]: "+stack.count();
+        for(var change:stack.patch()) if(change.value()!=null) {
+            String error=encodingError(change.component(),change.value());
+            if(error!=null)return error;
+        }
+        return null;
+    }
+
+    public static String encodingError(Component component,Value value) {
+        if(value instanceof NumberValue n) {
+            int x=n.value();
+            return switch(component) {
+                case DAMAGE,REPAIR_COST -> x<0?"Value must be non-negative: "+x:null;
+                case MAX_STACK_SIZE -> x<1||x>99?"Value must be within range [1;99]: "+x:null;
+                case MAX_DAMAGE -> x<1?"Value must be positive: "+x:null;
+                default -> null;
+            };
+        }
+        if(value instanceof StockItemContents.Template t)return encodingError(t.stack());
+        if(value instanceof StockItemContents.Projectiles p) {
+            for(var stack:p.stacks()){String e=encodingError(stack);if(e!=null)return e;}
+        }
+        if(value instanceof BundleValue b) {
+            for(var stack:b.contents()){String e=encodingError(stack);if(e!=null)return e;}
+        }
+        if(value instanceof ContainerValue c) {
+            for(var stack:c.occupied().values()){String e=encodingError(stack);if(e!=null)return e;}
+        }
+        if(value instanceof StockItemContents.Pot p) {
+            for(int i=0;i<4;i++){String e=encodingError(p.side(i));if(e!=null)return e;}
+        }
+        return null;
+    }
+
     public static CompoundTag toSavedPlay(Stack raw) throws ProtocolException {
         Stack stack = normalizePlay(raw);
         return stack == null ? null : saved(stack, false, false);

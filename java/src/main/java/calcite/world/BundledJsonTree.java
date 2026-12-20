@@ -88,6 +88,7 @@ public final class BundledJsonTree {
         }
         if((boolean)isBoolean.invoke(element)) return flag.invoke(element);
         String text=(String)string.invoke(element);
-        return (boolean)isNumber.invoke(element)?new NumberToken(text):JsonReader.componentString(text);
+        // Component strings retain UTF-16 units through NBT serialization.
+        return (boolean)isNumber.invoke(element)?new NumberToken(text):text;
     }
 }

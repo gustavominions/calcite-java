@@ -26,14 +26,22 @@ public final class StockWorldInitializer {
     private StockWorldInitializer() {}
 
     public static void createFlat(Path destination, Path assets, long seed) throws IOException {
-        create(destination, assets, seed, true);
+        create(destination, assets, seed, true, false);
     }
 
     public static void createNormal(Path destination, Path assets, long seed) throws IOException {
-        create(destination, assets, seed, false);
+        create(destination, assets, seed, false, false);
     }
 
-    private static void create(Path destination, Path assets, long seed, boolean flatWorld) throws IOException {
+    public static void createFlat(Path destination, Path assets, long seed, boolean bonusChest) throws IOException {
+        create(destination, assets, seed, true, bonusChest);
+    }
+
+    public static void createNormal(Path destination, Path assets, long seed, boolean bonusChest) throws IOException {
+        create(destination, assets, seed, false, bonusChest);
+    }
+
+    private static void create(Path destination, Path assets, long seed, boolean flatWorld, boolean bonusChest) throws IOException {
         Path target = destination.toAbsolutePath().normalize();
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null) throw new IOException("invalid world destination");
@@ -44,7 +52,7 @@ public final class StockWorldInitializer {
         var surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         var carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         Path facts = assets.resolve("features.gz");
-        CompoundTag settings = settings(seed, flatWorld);
+        CompoundTag settings = settings(seed, flatWorld, bonusChest);
         StockWorldGeneration.Structures structures = null;
         if (!flatWorld) {
             var bundle = assets.resolve("server-26.4.1.jar");
@@ -114,9 +122,18 @@ public final class StockWorldInitializer {
                 }
             }
             var level = new LevelData(target.getFileName().toString(), 0, new LevelData.Difficulty("normal", false, false),
-                    false, 0, new LevelData.Spawn(OVERWORLD, spawn, 0, 0), true, List.of(), false, List.of(), List.of(),
+                    false, 0, new LevelData.Spawn(OVERWORLD, spawn, 0, 0), !bonusChest, List.of(), false, List.of(), List.of(),
                     Optional.empty(), Optional.of(new LevelData.DataPacks(List.of("vanilla"), List.of())), LevelData.VANILLA_FEATURES);
             LevelDatFile.saveCurrent(stage, level, System.currentTimeMillis());
+            if (bonusChest) {
+                // Finish the same exclusive startup used when reopening an uninitialized save.
+                // The staged directory is still private and is published only after this succeeds.
+                try (var world = SavedWorldStart.openForStockStartup(stage, null, null, 0)) {
+                    world.initializeStockSpawn(surfaces, carvers, facts, structures, ticks);
+                }
+                // The previous level was a private, uninitialized staging image.
+                Files.deleteIfExists(stage.resolve("level.dat_old"));
+            }
             // No replacement is requested. A competing creator must retain its own world.
             Files.move(stage, target);
         } finally {
@@ -134,7 +151,7 @@ public final class StockWorldInitializer {
         return cohort.take().orElseThrow(() -> new IOException("flat generation did not complete"));
     }
 
-    private static CompoundTag settings(long seed, boolean flatWorld) {
+    private static CompoundTag settings(long seed, boolean flatWorld, boolean bonusChest) {
         var layers = new ArrayList<Tag>();
         layers.add(layer(1, "minecraft:bedrock"));
         layers.add(layer(2, "minecraft:dirt"));
@@ -147,7 +164,7 @@ public final class StockWorldInitializer {
         var normal = noise(OVERWORLD, compound(entry("type", name("minecraft:multi_noise")), entry("preset", name(OVERWORLD))));
         var dimensions = compound(entry(OVERWORLD, stem(OVERWORLD, flatWorld ? flat : normal)), entry(NETHER, stem(NETHER, nether)), entry(END, stem(END, end)));
         return compound(entry("seed", new LongTag(seed)), entry("generate_structures", new ByteTag((byte)(flatWorld ? 0 : 1))),
-                entry("bonus_chest", OFF), entry("dimensions", dimensions));
+                entry("bonus_chest", new ByteTag((byte)(bonusChest ? 1 : 0))), entry("dimensions", dimensions));
     }
 
     private static CompoundTag layer(int height, String block) {

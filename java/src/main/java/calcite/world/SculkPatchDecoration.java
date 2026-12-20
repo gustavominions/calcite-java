@@ -120,7 +120,7 @@ final class SculkPatchDecoration {
         int s=w.state(step(p,d));return w.facts().sturdy(s,d^1)||w.facts().collisionFace(s,d^1);
     }
     private boolean regrow(FeatureRegion w,Pos p,int old,int mask) {
-        if(!air(old)&&!(named(old,"water")&&w.facts().fluidSource(old)))return false;
+        if(!air(old)&&!(w.facts().fluid(old)==1&&w.facts().fluidSource(old)))return false;
         int s=vein;boolean any=false;
         for(int d=0;d<6;d++)if((mask&(1<<d))!=0&&attach(w,p,d)) { s=FeatureFacts.property(s,FeaturePredicates.direction(d),"true");any=true; }
         if(!any)return false;

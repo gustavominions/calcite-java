@@ -61,7 +61,7 @@ import java.util.random.RandomGenerator;
 final class OnlineServer {
     static final String HELP = """
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
-          [--create-seed SEED | --create-flat-seed SEED] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]... [--native-plugin ID=FILE]...
+          [--create-seed SEED | --create-flat-seed SEED] [--bonus-chest] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]... [--native-plugin ID=FILE]...
           [--wasm-world-write ID]... [--native-world-write ID]...
           [--operator UUID=LEVEL]...
           [--record-replay NEW_FILE]
@@ -72,6 +72,7 @@ final class OnlineServer {
         stonecutter.tsv and recipe-book.tsv. The world must already exist unless
         a creation seed is given. --create-seed creates a normal world with structures.
         --create-flat-seed creates a classic flat world without structures. Both require a new path.
+        --bonus-chest adds the initial bonus chest when creating a world.
         Online authentication requires access to the Mojang session service.
         --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
         Recording creates a new file containing Play input, including player chat.
@@ -87,7 +88,7 @@ final class OnlineServer {
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
         """;
 
-    private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, String host, int port, int players, long ticks,
+    private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
                            Map<UUID,Integer> operators) {}
@@ -111,6 +112,7 @@ final class OnlineServer {
             if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
                     &&!key.equals("--native-plugin")&&!key.equals("--native-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
+            if(key.equals("--bonus-chest"))continue;
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -155,6 +157,8 @@ final class OnlineServer {
         if (world == null || assets == null || port < 0 || port > 65535 || players < 2 || players > 64 || ticks < 1)
             throw new IllegalArgumentException("world, assets or limits invalid");
         if(createSeed!=null&&createFlatSeed!=null)throw new IllegalArgumentException("choose one world creation seed");
+        if(seen.contains("--bonus-chest")&&createSeed==null&&createFlatSeed==null)
+            throw new IllegalArgumentException("bonus chest requires a world creation seed");
         if(rescueMiB<16||rescueMiB>256||seen.contains("--rescue-journal-max-mb")&&rescueJournal==null)
             throw new IllegalArgumentException("rescue size requires a journal and must be 16 through 256 MiB");
         if(wasm.keySet().stream().anyMatch(plugins::containsKey)
@@ -164,7 +168,7 @@ final class OnlineServer {
             throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
         if (!nativePlugins.keySet().containsAll(nativeWorldWrite))
             throw new IllegalArgumentException("world-write grant requires a matching native plugin");
-        return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, host, port, players, ticks,
+        return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
                 Map.copyOf(operators));
@@ -256,8 +260,8 @@ final class OnlineServer {
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast));
         if (opts.createSeed != null || opts.createFlatSeed != null) {
-            if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed);
-            else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed);
+            if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest);
+            else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed,opts.bonusChest);
             System.out.println("Created world: " + opts.world);
         }
         if(opts.recordReplay!=null){
@@ -351,9 +355,15 @@ final class OnlineServer {
                             calcite.wire.AuthenticatedPlayChat.CommandAccepted command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
                         if(command.arguments().isEmpty())return command(player,command.command(),players,access);
-                        return calcite.runtime.StockSignedMessageCommands.execute(command,operatorLevel(player.id()),
-                                player,players,access::deliverSigned,id->Optional.empty(),
-                                calcite.runtime.StockSignedMessageCommands.PLAIN);
+                        try {
+                            var names=calcite.runtime.StockChatNames.context(
+                                    java.util.Objects.requireNonNull(scoreboard.get()).chatData(),players,p->Optional.empty());
+                            return calcite.runtime.StockSignedMessageCommands.execute(command,operatorLevel(player.id()),
+                                    player,players,access::deliverSigned,names,names,
+                                    calcite.runtime.StockSignedMessageCommands.selectors(names));
+                        } catch(IllegalArgumentException invalidTeamData) {
+                            return Optional.empty();
+                        }
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {

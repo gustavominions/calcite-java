@@ -25,7 +25,11 @@ public record StockItemMetadata(CompoundTag saved) implements ScalarItemStacks.V
         Tag tag;
         try {
             tag=NbtCodec.readNetwork(r,WIRE);
+            if(tag instanceof End)throw StockItemWireDiagnostic.failure("io.netty.handler.codec.DecoderException: Expected non-null compound tag");
             if (tag instanceof CompoundTag compound) return new StockItemMetadata(compound);
+        } catch (ProtocolException invalid) {
+            if(StockItemWireDiagnostic.message(invalid)!=null)throw invalid;
+            throw StockItemWireDiagnostic.nbtFailure(invalid);
         } catch (IOException | IllegalArgumentException unsupported) {
             throw new ProtocolException("stock item metadata outside bounds");
         }

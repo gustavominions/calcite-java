@@ -59,7 +59,7 @@ public final class LiveChunkLighting {
 
     /** Admit one group of columns in a single light initialization phase. */
     public void arriveAll(List<LoadedChunk> incoming) {
-        arriveAll(incoming, true);
+        arriveMixed(incoming.stream().map(c -> new Admission(c, true)).toList());
     }
 
     /**
@@ -68,17 +68,23 @@ public final class LiveChunkLighting {
      * is initialized. Call finishStep to advance ready columns.
      */
     public void arriveUnlit(List<LoadedChunk> incoming) {
-        arriveAll(incoming, false);
+        arriveMixed(incoming.stream().map(c -> new Admission(c, false)).toList());
     }
 
-    private void arriveAll(List<LoadedChunk> incoming, boolean savedLit) {
+    /** A column and its saved light validity, for a single initialization phase. */
+    public record Admission(LoadedChunk column, boolean savedLit) {
+        public Admission { Objects.requireNonNull(column); }
+    }
+
+    public void arriveMixed(List<Admission> incoming) {
         check();
         var group = List.copyOf(incoming);
         if (group.isEmpty()) return;
         var positions = new java.util.LinkedHashSet<ChunkPos>();
         var preparedSources = new HashMap<ChunkPos, SkyLightSources>();
         var arrivals = new ArrayList<WorldLighting.Arrival>();
-        for (var column : group) {
+        for (var admission : group) {
+            var column = admission.column();
             var at = column.position();
             if (!positions.add(at) || columns.containsKey(at) || column.world().minY() != dimension.minY()
                     || column.world().sectionCount() != dimension.sections()
@@ -91,14 +97,18 @@ public final class LiveChunkLighting {
                 source.fillFrom();
                 preparedSources.put(at, source);
             }
-            arrivals.add(new WorldLighting.Arrival(at, savedLit, column.block(),
+            arrivals.add(new WorldLighting.Arrival(at, admission.savedLit(), column.block(),
                     dimension.hasSky() ? column.sky() : List.of()));
         }
-        for (var column : group) columns.put(column.position(), column);
+        for (var admission : group) {
+            var column = admission.column();
+            columns.put(column.position(), column);
+        }
         sources.putAll(preparedSources);
         batch.addTask(() -> published(lighting.initializeArrivals(arrivals, List.copyOf(positions))));
         initialized.addAll(positions);
-        if (!savedLit) awaitingLight.addAll(positions);
+        for (var admission : group)
+            if (!admission.savedLit()) awaitingLight.add(admission.column().position());
     }
 
     /** Whether this admitted column still needs its source propagation step. */

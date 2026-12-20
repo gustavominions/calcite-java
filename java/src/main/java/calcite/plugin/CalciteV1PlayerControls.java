@@ -1,7 +1,9 @@
 package calcite.plugin;
 
 import calcite.runtime.PreparedCohortService;
+import calcite.wire.NbtCodec;
 import calcite.wire.PlayJoinPackets;
+import calcite.world.StockItemData;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -11,11 +13,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /** Player control proposals are applied by the live player owner after a successful callback. */
 public final class CalciteV1PlayerControls implements CalciteV1HostServices.Factory {
+    // Reserve the upper generation bit for event snapshots.
+    private static final AtomicLong INVENTORY_SERIAL = new AtomicLong();
+    private static final long INVENTORY_LIMIT = 0x007f_ffff_ffff_ffffL;
     private final Supplier<PreparedCohortService.PluginPlayers> owners;
     public CalciteV1PlayerControls(Supplier<PreparedCohortService.PluginPlayers> owners) {
         this.owners = Objects.requireNonNull(owners);
@@ -35,6 +42,8 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         private final Map<UUID, PlayJoinPackets.Abilities> projected = new HashMap<>();
         private final Map<UUID, Integer> modes = new HashMap<>();
         private final List<Change> changes = new ArrayList<>();
+        private final Map<Long, Long> inventoryHandles = new HashMap<>();
+        private final Map<Long, List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventories = new HashMap<>();
         private boolean done;
         Loan(CalciteV1.Invocation invocation, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
             this.invocation = invocation; this.players = players; this.admission = admission;
@@ -45,6 +54,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
+            if (id == 37 || id >= 68 && id <= 70) return inventory(id, args);
             if (id != 34 && id != 145 && id != 146) return Reply.status(CalciteV1.UNSUPPORTED);
             int scope = invocation.token().scope();
             if (scope != CalciteV1.Scope.REGION.code() || players == null || admission == null)
@@ -93,6 +103,42 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             return Reply.status(0);
         }
 
+        private Reply inventory(int id, List<Argument> args) {
+            long raw = args.getFirst().bits();
+            if (id == 37) {
+                if (invocation.token().scope() != CalciteV1.Scope.REGION.code() || players == null || admission == null)
+                    return Reply.status(CalciteV1.WRONG_PHASE);
+                var player = players.session(CalciteV1.Scope.REGION.code(), raw);
+                if (player == null || player.departing()) return Reply.status(-3);
+                if (!admission.owns(player)) return Reply.status(-11);
+                Long existing = inventoryHandles.get(raw);
+                if (existing != null) return Reply.word(existing, 8);
+                var sink = owners.get();
+                if (sink == null) return Reply.status(CalciteV1.UNSUPPORTED);
+                var slots = sink.inventory(player.identity().uuid()).orElse(null);
+                if (slots == null) return Reply.status(-3);
+                if (slots.size() != 41) return Reply.status(-19);
+                long serial = INVENTORY_SERIAL.updateAndGet(n -> n >= INVENTORY_LIMIT ? n : n + 1);
+                if (serial >= INVENTORY_LIMIT) return Reply.status(-15);
+                long handle = CalciteV1.Handle.make(5, serial, (int) (serial >>> 32)).raw();
+                inventoryHandles.put(raw, handle);
+                inventories.put(handle, List.copyOf(slots));
+                return Reply.word(handle, 8);
+            }
+            var slots = inventories.get(raw);
+            if (slots == null) return Reply.status(-3);
+            if (id == 68) return Reply.status(slots.size());
+            long slot = args.get(1).bits();
+            if (slot >= slots.size()) return Reply.status(-1);
+            if (id == 70) return Reply.status(CalciteV1.UNSUPPORTED);
+            var stack = slots.get((int) slot).orElse(null);
+            if (stack == null) return Reply.value(new byte[0]);
+            try {
+                var saved = StockItemData.toSavedPlay(stack);
+                return saved == null ? Reply.status(-19) : Reply.value(NbtCodec.writeNetwork(saved));
+            } catch (IOException invalid) { return Reply.status(-19); }
+        }
+
         @Override public void finish(boolean success) {
             check(); done = true;
             if (!success) return;
@@ -106,6 +152,8 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
                 }
             } catch (IOException e) { throw new UncheckedIOException(e); }
         }
-        @Override public void close() { done = true; changes.clear(); projected.clear(); modes.clear(); }
+        @Override public void close() {
+            done = true; changes.clear(); projected.clear(); modes.clear(); inventoryHandles.clear(); inventories.clear();
+        }
     }
 }

@@ -417,7 +417,7 @@ public final class ScalarItemStacks {
 
     public record Stack(int item, int count, List<Change> patch) {
         public Stack {
-            if (item < 0 || count < 1 || count > 99) throw new IllegalArgumentException("bad scalar stack item/count");
+            if (item < 0 || count == 0) throw new IllegalArgumentException("bad scalar stack item/count");
             patch = List.copyOf(patch);
             if (patch.size() > DETACHED_PATCH_BUDGET) throw new IllegalArgumentException("scalar component patch exceeds bound");
         }
@@ -576,6 +576,8 @@ public final class ScalarItemStacks {
 
     private Stack normalize(Stack stack, View view, boolean preservePatch) throws ProtocolException {
         if (stack == null) return null;
+        if(view!=View.STOCK_MODELS && (stack.count()<1 || stack.count()>99))
+            throw new ProtocolException("scalar item count exceeds stock codec range");
         ItemFacts defaults = knownItem(stack.item());
         if (stack.patch().size() > patchBudget(view)) throw new ProtocolException("scalar component patch exceeds bound");
         var changes = new LinkedHashMap<Component, Value>();
@@ -602,10 +604,11 @@ public final class ScalarItemStacks {
                 throw new ProtocolException("item name siblings outside the selected item projection");
             if (view != View.STOCK_MODELS && c.value() instanceof PotionValue potion && potion.hasPresentation())
                 throw new ProtocolException("custom potion appearance only belongs to the detached projection");
-            if (view != View.BASIC) checkValue(c.component(), c.value());
+            if (view != View.BASIC && !(view==View.STOCK_MODELS && c.value() instanceof NumberValue))
+                checkValue(c.component(), c.value());
             changes.put(c.component(), c.value());
         }
-        return normalize(stack.item(), stack.count(), defaults, changes, preservePatch);
+        return normalize(stack.item(), stack.count(), defaults, changes, preservePatch,view==View.STOCK_MODELS);
     }
 
     /**
@@ -641,7 +644,7 @@ public final class ScalarItemStacks {
             item = readStackInt(r, detached);
             if (detached) checkDetachedItemId(item);
             count = readStackInt(r, detached);
-            if (count < 0 || !detached && (item == air || count == 0))
+            if (!detached && (item == air || count <= 0))
                 throw new ProtocolException("empty stock item template");
         } else {
             count = readStackInt(r, detached);
@@ -662,8 +665,6 @@ public final class ScalarItemStacks {
             // Each entry consumes at least one byte, so the packet bounds the work here.
             adding=Math.max(0,adding);
             removing=Math.max(0,removing);
-            if((long)adding+removing>r.remaining())
-                throw new ProtocolException("stock component patch exceeds available bytes");
         } else {
             adding = r.count(patchBound);
             removing = r.count(patchBound);
@@ -691,7 +692,7 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
-            if (view != View.BASIC) checkValue(type, value);
+            if (view != View.BASIC && !(detached && value instanceof NumberValue)) checkValue(type, value);
             changes.put(type, value);
         }
         for (int n = 0; n < removing; n++) {
@@ -705,7 +706,7 @@ public final class ScalarItemStacks {
         }
         if (detached && template && (item == air || count == 0))
             throw StockItemWireDiagnostic.failure("java.lang.IllegalStateException: Item must be non-empty");
-        return normalize(item, count, defaults, changes, template && detached);
+        return normalize(item, count, defaults, changes, template && detached,detached);
     }
 
     private static int readStackInt(PacketReader reader, boolean detached) throws ProtocolException {
@@ -714,6 +715,19 @@ public final class ScalarItemStacks {
 
     private void checkDetachedItemId(int item) throws ProtocolException {
         if (item < 0 || item >= items.length) throw StockItemWireDiagnostic.unknownId(item);
+    }
+
+    Component detachedComponent(int id) throws ProtocolException {
+        try {return knownComponent(id,View.STOCK_MODELS);}
+        catch(UnsupportedStack outside){throw new ProtocolException(outside.getMessage());}
+    }
+    Value readDetachedComponent(PacketReader reader,Component component) throws ProtocolException {
+        try {return readValue(reader,component,View.STOCK_MODELS,new StockTree(),0);}
+        catch(UnsupportedStack outside){throw new ProtocolException(outside.getMessage());}
+    }
+    void writeDetachedComponent(PacketWriter writer,Component component,Value value) throws ProtocolException {
+        if(component==Component.INTANGIBLE_PROJECTILE)writer.u8(10).u8(0);
+        else writeValue(writer,value,View.STOCK_MODELS,new StockTree(),0);
     }
 
     private Value readValue(PacketReader r, Component key, View view, StockTree budget, int depth)
@@ -1138,14 +1152,13 @@ public final class ScalarItemStacks {
     }
 
     private Stack normalize(int item, int count, ItemFacts facts, LinkedHashMap<Component, Value> changes,
-                            boolean preservePatch) throws ProtocolException {
+                            boolean preservePatch, boolean detached) throws ProtocolException {
         if (item == air) return null;
-        if (count > 99) throw new ProtocolException("scalar item count exceeds stock codec range");
         var patch = new ArrayList<Change>();
         for (var e : changes.entrySet()) {
             Component type = e.getKey();
             Value v = e.getValue();
-            checkValue(type, v);
+            if(!(detached && v instanceof NumberValue))checkValue(type, v);
             // a detached template's explicit patch is kept until it is applied to a real stack
             if (preservePatch || !Objects.equals(v, facts.defaults().get(type))) patch.add(new Change(type, v));
         }

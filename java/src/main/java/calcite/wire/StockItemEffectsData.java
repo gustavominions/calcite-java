@@ -206,10 +206,15 @@ public final class StockItemEffectsData {
         }
     }
     private static List<Effect> readEffects(ScalarItemStacks items, PacketReader r) throws ProtocolException {
-        int count = r.count(LIMIT);
-        var result = new ArrayList<Effect>(count);
+        int count = r.varInt();
+        if(count<0)throw StockItemWireDiagnostic.failure("java.lang.IllegalArgumentException: Illegal Capacity: "+count);
+        var result = new ArrayList<Effect>(Math.min(count,LIMIT));
         try {
-            for (int i = 0; i < count; i++) result.add(switch (Type.values()[r.count(Type.values().length - 1)]) {
+            for (int i = 0; i < count; i++) {
+                int type=r.varInt();
+                if(type<0||type>=Type.values().length)throw StockItemWireDiagnostic.unknownId(type);
+                if(i>=LIMIT)throw new ProtocolException("too many stock effect descriptors");
+                result.add(switch (Type.values()[type]) {
                 case APPLY_EFFECTS -> {
                     int n = r.count(LIMIT);
                     var effects = new ArrayList<Instance>(n);
@@ -229,7 +234,8 @@ public final class StockItemEffectsData {
                     var sound = readSound(items, r);
                     yield new Sound(sound.id(), sound.inline(), sound.range());
                 }
-            });
+                });
+            }
         } catch (IllegalArgumentException invalid) {
             throw new ProtocolException("invalid stock effect descriptor");
         }

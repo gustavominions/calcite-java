@@ -42,8 +42,9 @@ public record StockItemLabel(Tag saved) implements ScalarItemStacks.Value {
 
     static StockItemLabel read(PacketReader r) throws ProtocolException {
         final Tag raw;
+        try { raw=readRaw(r); }
+        catch(IOException invalid) { throw StockItemWireDiagnostic.nbtFailure(invalid); }
         try {
-            raw = readRaw(r);
             if (raw instanceof ByteTag || raw instanceof ShortTag || raw instanceof IntTag
                     || raw instanceof LongTag || raw instanceof FloatTag || raw instanceof DoubleTag) {
                 var invalid = BlockSavedText.read(raw);
@@ -55,7 +56,7 @@ public record StockItemLabel(Tag saved) implements ScalarItemStacks.Value {
                 return new StockItemLabel(parsed.tag());
         } catch (ProtocolException invalid) {
             if (StockItemWireDiagnostic.message(invalid) != null) throw invalid;
-        } catch (IOException | IllegalArgumentException unsupported) {
+        } catch (IllegalArgumentException unsupported) {
             // Refuse shapes that this passive projection cannot represent.
         }
         throw new ProtocolException("item label outside the passive wire projection");

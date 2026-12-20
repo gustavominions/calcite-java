@@ -477,11 +477,11 @@ public final class CalciteV1Core implements AutoCloseable {
             case 59, 61, 65 -> worldBlocksWrite(id, memory, args);
             case 66 -> chunkAt(memory, args[0], (int)args[1], (int)args[2], args[3]);
             case 67 -> chunkNbtRead(memory, args[0], args[1]);
-            case 68 -> eventEdits instanceof EventInventory ? inventorySize(args[0])
+            case 68 -> eventInventory(args[0]) ? inventorySize(args[0])
                     : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
-            case 69 -> eventEdits instanceof EventInventory ? inventoryGet(memory, args[0], (int) args[1], args[2], args[3])
+            case 69 -> eventInventory(args[0]) ? inventoryGet(memory, args[0], (int) args[1], args[2], args[3])
                     : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
-            case 70 -> eventEdits instanceof EventInventory ? inventorySet(memory, args[0], args[2], args[3])
+            case 70 -> eventInventory(args[0]) ? inventorySet(memory, args[0], args[2], args[3])
                     : CalciteV1HostServices.Wire.dispatch(this, hostServices, id, memory, args);
             case 72 -> itemMake(memory, args[0], (int) args[1], args[2], args[3], args[4], args[5]);
             case 73 -> itemComponent(memory, args[0], args[1], args[2], args[3], args[4]);
@@ -755,6 +755,10 @@ public final class CalciteV1Core implements AutoCloseable {
         if (raw == TARGETS) return CalciteV1.UNSUPPORTED;
         // Free removes the lookup, not a retained result or the cumulative allocation charge.
         return scratch != null && scratch.remove(raw) != null ? CalciteV1.OK : STALE_HANDLE;
+    }
+
+    private boolean eventInventory(long raw) {
+        return eventEdits instanceof EventInventory view && (raw == view.snapshot() || hostServices == null);
     }
 
     private int inventorySize(long raw) {

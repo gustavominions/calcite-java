@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.wire.StockItemUseData.References;
 import calcite.wire.StockItemUseData.Registry;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.StockItemData;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -47,9 +48,20 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
             writeWord(w,maximum);
         }
     }
-    public record Selector(References blocks, Map<String,Matcher> state, StockItemMetadata nbt) {
+    private static final List<String> TESTS=List.of("damage","enchantments","stored_enchantments","potion_contents",
+            "custom_data","container","bundle_contents","firework_explosion","fireworks","writable_book_content",
+            "written_book_content","attribute_modifiers","trim","jukebox_playable","villager/variant");
+    public record Partial(boolean test,String key,Tag value) {}
+    public record Selector(References blocks, Map<String,Matcher> state, StockItemMetadata nbt,
+                           Map<ScalarItemStacks.Component,ScalarItemStacks.Value> exact,List<Partial> partial) {
         public Selector(References blocks, Map<String,Matcher> state) { this(blocks, state, null); }
+        public Selector(References blocks, Map<String,Matcher> state, StockItemMetadata nbt) {
+            this(blocks,state,nbt,Map.of(),List.of());
+        }
         public Selector {
+            exact=Collections.unmodifiableMap(new LinkedHashMap<>(exact));
+            partial=List.copyOf(partial);
+            if(exact.size()>256 || partial.size()>64)throw new IllegalArgumentException("stock selector tests outside bounds");
             if (blocks != null && blocks.registry() != Registry.BLOCKS)
                 throw new IllegalArgumentException("selector requires stock block references");
             if (state != null) {
@@ -71,6 +83,16 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
                 fields.put("state",new CompoundTag(settings));
             }
             if (nbt != null) fields.put("nbt",new StringTag(CommandSnbtPrefix.print(nbt.saved())));
+            if(!exact.isEmpty()) {
+                var components=new HashMap<String,Tag>();
+                exact.forEach((key,value)->components.put(key.key(),StockItemData.savedComponent(value)));
+                fields.put("components",new CompoundTag(components));
+            }
+            if(!partial.isEmpty()) {
+                var predicates=new HashMap<String,Tag>();
+                partial.forEach(p->predicates.put(p.key(),p.value()));
+                fields.put("predicates",new CompoundTag(predicates));
+            }
             return new CompoundTag(fields);
         }
         void write(ScalarItemStacks items, PacketWriter w) throws ProtocolException {
@@ -86,7 +108,28 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
             }
             w.bool(nbt != null);
             if (nbt != null) nbt.write(w);
-            w.varInt(0).varInt(0); // no component predicate bodies in this projection
+            w.varInt(exact.size());
+            for(var entry:exact.entrySet()) {
+                w.varInt(items.componentId(entry.getKey()));
+                items.writeDetachedComponent(w,entry.getKey(),entry.getValue());
+            }
+            w.varInt(partial.size());
+            for(var p:partial) {
+                w.bool(p.test());
+                String bare=p.key().substring("minecraft:".length());
+                if(p.test()) {
+                    int id=TESTS.indexOf(bare);
+                    if(id<0)throw new ProtocolException("unknown stock component predicate");
+                    w.varInt(id);
+                } else {
+                    var component=java.util.Arrays.stream(ScalarItemStacks.Component.values())
+                            .filter(c->c.key().equals(p.key())).findFirst().orElse(null);
+                    if(component==null)throw new ProtocolException("unknown stock component predicate");
+                    w.varInt(items.componentId(component));
+                }
+                try {w.raw(NbtCodec.writeNetwork(p.value()));}
+                catch(java.io.IOException invalid){throw new ProtocolException("cannot write stock component predicate");}
+            }
         }
     }
 
@@ -112,9 +155,29 @@ public record StockItemBlockFilter(List<Selector> selectors) implements ScalarIt
                     }
                 }
                 StockItemMetadata nbt = r.bool() ? StockItemMetadata.read(r) : null;
-                if (r.varInt() != 0 || r.varInt() != 0)
-                    throw new ProtocolException("component predicates outside passive stock block selectors");
-                selectors.add(new Selector(refs,state,nbt));
+                int exactCount=r.count(256);
+                var exact=new LinkedHashMap<ScalarItemStacks.Component,ScalarItemStacks.Value>();
+                for(int j=0;j<exactCount;j++) {
+                    var component=items.detachedComponent(r.varInt());
+                    exact.put(component,items.readDetachedComponent(r,component));
+                }
+                int partialCount=r.count(64);
+                var partial=new ArrayList<Partial>(partialCount);
+                for(int j=0;j<partialCount;j++) {
+                    boolean test=r.bool();
+                    int id=r.varInt();
+                    String key;
+                    if(test) {
+                        if(id<0||id>=TESTS.size())throw StockItemWireDiagnostic.unknownId(id);
+                        key="minecraft:"+TESTS.get(id);
+                    } else key=items.detachedComponent(id).key();
+                    Tag value;
+                    try {value=NbtCodec.readNetwork(r,new Limits(16,1024,32<<10,256));}
+                    catch(java.io.IOException invalid){throw StockItemWireDiagnostic.nbtFailure(invalid);}
+                    if(value instanceof End)throw StockItemWireDiagnostic.failure("io.netty.handler.codec.DecoderException: Expected non-null compound tag");
+                    partial.add(new Partial(test,key,value));
+                }
+                selectors.add(new Selector(refs,state,nbt,exact,partial));
             }
             return new StockItemBlockFilter(selectors);
         } catch (IllegalArgumentException outside) { throw new ProtocolException("stock block selector outside bounds"); }

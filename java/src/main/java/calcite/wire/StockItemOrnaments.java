@@ -174,8 +174,11 @@ public final class StockItemOrnaments {
             return new CompoundTag(out);
         }
         static MapMarks read(PacketReader r) throws ProtocolException {
+            Tag raw;
+            try {raw=NbtCodec.readNetwork(r,MAP_WIRE);}
+            catch(IOException invalid){throw StockItemWireDiagnostic.nbtFailure(invalid);}
             try {
-                if (NbtCodec.readNetwork(r, MAP_WIRE) instanceof CompoundTag map) {
+                if (raw instanceof CompoundTag map) {
                     var out = new HashMap<String,Mark>();
                     for (var e : map.children().entrySet()) {
                         if (!(e.getValue() instanceof CompoundTag point)) throw new IllegalArgumentException();
@@ -187,7 +190,7 @@ public final class StockItemOrnaments {
                     }
                     return new MapMarks(out);
                 }
-            } catch (IOException | IllegalArgumentException invalid) { }
+            } catch (IllegalArgumentException invalid) { }
             throw new ProtocolException("unsupported stock map decoration payload");
         }
         void write(PacketWriter w) throws ProtocolException {
