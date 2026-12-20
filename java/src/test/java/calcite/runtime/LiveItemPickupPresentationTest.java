@@ -9,6 +9,9 @@ import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayItemEntityPackets;
 import calcite.wire.PlayItemEntityPackets.Take;
 import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks.Change;
+import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.ScalarItemStacks.NumberValue;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.ChunkPos;
 import calcite.world.ItemEntityAnvil;
@@ -72,6 +75,8 @@ public final class LiveItemPickupPresentationTest {
             equal(world.pickup(PLAYER,COLLECTOR,CONTACT,inventory,0),1);
             checkPickup(viewer.refresh(world.views(),world.pickups(),POSITION,p->true),original.get(1),new Take(301,130,1));
 
+            checkInsertionOrder(world,apple.item());
+
             exact(LiveOrbTracker.take(701,130),original.get(2));
             for(byte[] fixture:original){
                 for(int n=0;n<fixture.length;n++)refused(Arrays.copyOf(fixture,n));
@@ -79,6 +84,29 @@ public final class LiveItemPickupPresentationTest {
             }
         }finally{Files.delete(directory);}
         System.out.println("Item pickup: 3 exact native bodies, paired watchers, partial transfer stays silent and final removal follows");
+    }
+
+    private static void checkInsertionOrder(LiveItemEntities world,int apple)throws Exception {
+        var inv=new PlayerInventory<Stack>();
+        var repair=new Change(Component.REPAIR_COST,new NumberValue(3));
+        var damage=new Change(Component.DAMAGE,new NumberValue(1));
+        var incoming=List.of(repair,damage);
+        var resident=List.of(damage,repair);
+        inv.setSlot(0,7,new Stack(apple,60,resident));
+        inv.setSlot(7,7,new Stack(apple,63,resident));
+        inv.setSlot(99,7,new Stack(apple,63,resident));
+        world.drop(null,new Stack(apple,3,incoming),POSITION,ZERO,0).orElseThrow();
+        equal(world.pickup(PLAYER,CONTACT,inv,7),3);
+        equal(inv.slot(7,7),new Stack(apple,64,resident));
+        equal(inv.slot(99,7),new Stack(apple,64,resident));
+        equal(inv.slot(0,7),new Stack(apple,61,resident));
+
+        inv.setSlot(99,7,null);
+        world.drop(null,new Stack(apple,2,List.of()),POSITION,ZERO,0).orElseThrow();
+        equal(world.pickup(PLAYER,CONTACT,inv,7),2);
+        equal(inv.slot(1,7),new Stack(apple,2,List.of()));
+        if(inv.slot(99,7)!=null)throw new AssertionError("inserted into empty offhand");
+        equal(inv.slot(0,7).count(),61);
     }
 
     private static void checkPickup(List<byte[]> packets,byte[] original,Take take)throws Exception{

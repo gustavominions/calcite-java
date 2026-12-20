@@ -588,9 +588,7 @@ public final class LiveItemEntities {
                 public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }
                 public boolean sameItemAndComponents(CompoundTag a,CompoundTag b) {
                     var x=StockItemData.fromSavedPlay(a); var y=StockItemData.fromSavedPlay(b);
-                    if(x.stack()==null||y.stack()==null||x.stack().item()!=y.stack().item())return false;
-                    var left=x.stack().patch();var right=y.stack().patch();
-                    return left.size()==right.size()&&(left.equals(right)||new HashSet<>(left).containsAll(right));
+                    return x.stack()!=null && y.stack()!=null && sameStackKind(x.stack(),y.stack());
                 }
             });
             if (result!=DroppedItem.Merge.NONE) { dirty.add(item.column()); dirty.add(other.column()); }
@@ -610,17 +608,8 @@ public final class LiveItemEntities {
         for (var item : List.copyOf(items.values())) {
             if (!item.data.canPlayerPickUp(player) || !contact.intersects(box(item.position))) continue;
             Stack stack=view(item).stack();
-            int remaining=stack.count();
-            for (int pass=0;pass<2 && remaining>0;pass++) for (int n=0;n<PlayerInventory.SLOTS && remaining>0;n++) {
-                Stack old=inventory.slot(n,selected);
-                if (pass==0 && (old==null || old.item()!=stack.item() || !old.patch().equals(stack.patch()))) continue;
-                if (pass==1 && old!=null) continue;
-                int count=old==null?0:old.count(), max=maximum(stack);
-                int moved=Math.min(remaining,Math.max(0,max-count));
-                if (moved==0) continue;
-                inventory.setSlot(n,selected,new Stack(stack.item(),count+moved,stack.patch()));
-                remaining-=moved; total+=moved;
-            }
+            int remaining=insertPickup(inventory,selected,stack);
+            total+=stack.count()-remaining;
             if (remaining!=stack.count()) {
                 item.data.setCount(remaining); if (remaining==0) item.data.discard();
                 dirty.add(item.column()); pendingTransfers=true;
@@ -635,6 +624,36 @@ public final class LiveItemEntities {
         }
         return total;
     }
+    private static boolean sameStackKind(Stack a,Stack b) {
+        if (a.item()!=b.item()) return false;
+        var left=a.patch(); var right=b.patch();
+        return left.size()==right.size() && (left.equals(right) || new HashSet<>(left).equals(new HashSet<>(right)));
+    }
+
+    private static int insertPickup(PlayerInventory<Stack> inventory,int selected,Stack stack) {
+        int left=stack.count(),max=Math.min(99,maximum(stack));
+        if (selected>=0 && selected<PlayerInventory.HOTBAR_SLOTS)
+            left=mergePickup(inventory,selected,selected,stack,left,max);
+        if (left>0) left=mergePickup(inventory,99,selected,stack,left,max);
+        for (int i=0;i<PlayerInventory.SLOTS && left>0;i++)
+            left=mergePickup(inventory,i,selected,stack,left,max);
+        for (int i=0;i<PlayerInventory.SLOTS && left>0;i++) {
+            if (inventory.slot(i,selected)!=null) continue;
+            int moved=Math.min(max,left);
+            inventory.setSlot(i,selected,new Stack(stack.item(),moved,stack.patch()));
+            left-=moved;
+        }
+        return left;
+    }
+
+    private static int mergePickup(PlayerInventory<Stack> inventory,int slot,int selected,Stack stack,int left,int max) {
+        var old=inventory.slot(slot,selected);
+        if (old==null || old.count()>=max || !sameStackKind(old,stack)) return left;
+        int moved=Math.min(left,max-old.count());
+        inventory.setSlot(slot,selected,new Stack(old.item(),old.count()+moved,old.patch()));
+        return left-moved;
+    }
+
     /** Flush all changed columns after comparing their original sidecar bytes. */
     public void flush(int timestamp,Runnable beginWrite) throws IOException {
         check();
