@@ -114,6 +114,7 @@ public final class BlockEntitySaveOracle {
         switch(type) {
             case "vault" -> BlockSavedSpawners.vault(saved,data);
             case "trial_spawner" -> BlockSavedSpawners.trial(saved,data);
+            case "end_gateway" -> gateway(saved,data);
             case "brewing_stand","decorated_pot","brushable_block" -> containers(type,saved,data,data.names);
             default -> {
                 if(!CONTAINERS.contains(type)&&!FURNACES.contains(type))return;

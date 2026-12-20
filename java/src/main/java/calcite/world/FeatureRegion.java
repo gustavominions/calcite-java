@@ -403,12 +403,23 @@ final class FeatureRegion {
     }
 
     void gatewayExit(Pos p,int[] exit,boolean exact) {
-        if(!blockEntity(p,"minecraft:end_gateway")) return;
+        var c=resolve(p.x,p.z);
+        if(c==null)return;
+        var entry=c.blockEntities.get(p);
+        if(entry==null)return;
+        String kind="minecraft:end_gateway";
         var tags=new HashMap<String,Tag>();
-        tags.put("Age",new LongTag(0));
+        if(entry.real) {
+            if(!(entry.data instanceof CompoundTag saved)||!new StringTag(kind).equals(saved.children().get("id")))return;
+            tags.putAll(saved.children());
+        } else {
+            if(!FeatureFacts.block(state(p)).equals(kind))return;
+            tags.put("Age",new LongTag(0));
+        }
         tags.put("exit_portal",new IntArrayTag(exit));
-        if(exact) tags.put("ExactTeleport",new ByteTag((byte)1));
-        setBlockEntity(p,"minecraft:end_gateway",tags);
+        if(exact)tags.put("ExactTeleport",new ByteTag((byte)1));
+        else tags.remove("ExactTeleport");
+        setBlockEntity(p,kind,tags);
     }
 
     void chestLoot(Pos p,long seed) {
