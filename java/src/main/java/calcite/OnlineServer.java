@@ -5,6 +5,7 @@ import calcite.runtime.StockGiveCommand;
 import calcite.game.PlayerEffects;
 import calcite.plugin.PluginEvent;
 import calcite.plugin.PluginHost;
+import calcite.plugin.PluginPlayerPresence;
 import calcite.plugin.CohortPluginProvider;
 import calcite.runtime.LiveBlockPublications;
 import calcite.runtime.PlayerPlacement;
@@ -38,7 +39,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -163,9 +163,8 @@ final class OnlineServer {
     private static byte[] number(long value) {
         return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array();
     }
-    private static Map<String, byte[]> playerFields(PreparedCohortService.Player player) {
-        return Map.of("uuid", player.id().toString().getBytes(StandardCharsets.UTF_8),
-                "name", player.name().getBytes(StandardCharsets.UTF_8), "entity", number(player.entity()));
+    private static byte[] playerId(PreparedCohortService.Player player) {
+        return player.id().toString().getBytes(StandardCharsets.UTF_8);
     }
 
     private static TickLoop.WatchPolicy watchdog() {
@@ -214,7 +213,7 @@ final class OnlineServer {
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
                     () -> new WireServer.Status(opts.players, count.get(), "Calcite Java"))) {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
-                var previous = new HashMap<UUID, PreparedCohortService.Player>();
+                var presence = new PluginPlayerPresence(plugins);
                 var observer = new PreparedCohortService.AfterTick() {
                     public void worldOpened(PreparedCohortService.TicketedWorld world) {
                         liveWorld.set(world);
@@ -230,21 +229,15 @@ final class OnlineServer {
                         plugins.advanceTick(tick);
                     }
                     public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
-                        var current = new HashMap<UUID, PreparedCohortService.Player>();
-                        for (var player : players) {
-                            current.put(player.id(), player);
-                            if (!previous.containsKey(player.id())) plugins.dispatch(event("player_joined", playerFields(player)));
-                        }
-                        for (var player : previous.values())
-                            if (!current.containsKey(player.id())) plugins.dispatch(event("player_left", playerFields(player)));
-                        previous.clear(); previous.putAll(current); count.set(players.size());
+                        presence.update(players);
+                        count.set(players.size());
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
                         return !stopping.get() && tick < opts.ticks;
                     }
                     public void stopped() { lifecycle.stopping(); }
                     public void interacted(PreparedCohortService.Interaction interaction) {
-                        plugins.dispatch(event("player_interaction", Map.of("source", playerFields(interaction.source()).get("uuid"),
-                                "target", playerFields(interaction.target()).get("uuid"))));
+                        plugins.dispatch(event("player_interaction", Map.of("source", playerId(interaction.source()),
+                                "target", playerId(interaction.target()))));
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {

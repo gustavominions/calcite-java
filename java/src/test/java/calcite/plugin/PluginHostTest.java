@@ -1,5 +1,7 @@
 package calcite.plugin;
 
+import calcite.runtime.PreparedCohortService.Player;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -9,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -42,6 +45,23 @@ public final class PluginHostTest {
                     }
                     if (cx.pluginId().equals("noevents")) {
                         cx.subscribe("touch", PluginContext.Priority.NORMAL, c -> c.log("illegal"));
+                    }
+                    if (cx.pluginId().equals("presence")) {
+                        cx.write(WORLD, data("world"));
+                        for (String name : new String[]{"player_joined", "player_left"})
+                            cx.subscribe(name, PluginContext.Priority.NORMAL, c -> {
+                                var fields = c.currentEvent().fields();
+                                UUID id = UUID.fromString(text(fields.get("uuid")));
+                                long entity = java.nio.ByteBuffer.wrap(fields.get("entity"))
+                                        .order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong();
+                                var session = PluginDataKey.player(id, PluginDataKey.Lifetime.SESSION, "count");
+                                var saved = PluginDataKey.player(id, PluginDataKey.Lifetime.SAVED, "count");
+                                c.log(name + " " + entity + " " + c.read(session).isPresent()
+                                        + " " + c.read(saved).isPresent() + " " + c.read(WORLD).isPresent());
+                                c.write(session, data("session"));
+                                c.write(saved, data("saved"));
+                            });
+                        return;
                     }
                     if (!cx.pluginId().equals("alpha")) return;
                     cx.log("saved " + cx.read(SAVED).map(Fixture::text).orElse("empty"));
@@ -103,6 +123,7 @@ public final class PluginHostTest {
         try {
             Path classes = compileFixture(testRoot);
             runTrustedLifecycle(testRoot, classes);
+            playerPresence(testRoot, classes);
             testLoadAndDependencyOrdering(testRoot, classes);
             verifyAbi();
             System.out.println("PluginHostTest passed: lifecycle, isolation, transactional events/tasks/data, dependency order, ABI gates");
@@ -110,6 +131,31 @@ public final class PluginHostTest {
             try (var contents = Files.walk(testRoot)) {
                 for (Path p : contents.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
             }
+        }
+    }
+
+    private static void playerPresence(Path root, Path classes) throws Exception {
+        var plugin = jar(root, classes, "presence", "events,persistence", "", false);
+        var log = new ArrayList<String>();
+        try (var host = host(root.resolve("presence-store"), Set.of("presence"), log)) {
+            host.loadTrusted(plugin);
+            var presence = new PluginPlayerPresence(host);
+            UUID a = new UUID(1, 1), b = new UUID(1, 2);
+            var first = new Player(a, 10, "minecraft:overworld", null);
+            var other = new Player(b, 11, "minecraft:overworld", null);
+            var transfer = new Player(a, 10, "minecraft:the_nether", null);
+            var reconnect = new Player(a, 12, "minecraft:overworld", null);
+            presence.update(List.of(first, other));
+            presence.update(List.of(transfer, other));
+            presence.update(List.of(reconnect, other));
+            presence.update(List.of(other));
+            presence.update(List.of());
+            presence.update(List.of());
+            var events = log.stream().filter(line -> line.contains(" player_joined ") || line.contains(" player_left "))
+                    .map(line -> line.substring(line.indexOf(" player_")+1)).toList();
+            check(events.equals(List.of("player_joined 10 false false true", "player_joined 11 false false true",
+                    "player_left 10 true true true", "player_joined 12 false true true",
+                    "player_left 12 true true true", "player_left 11 true true true")), "wrong player session lifecycle " + events);
         }
     }
 
