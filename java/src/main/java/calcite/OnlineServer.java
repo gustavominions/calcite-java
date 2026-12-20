@@ -245,6 +245,14 @@ final class OnlineServer {
                         plugins.dispatch(event("player_interaction", Map.of("source", playerId(interaction.source()),
                                 "target", playerId(interaction.target()))));
                     }
+                    @Override public void changedWorld(PreparedCohortService.Player player,String from) {
+                        if(opts.plugins.isEmpty()||from.equals(player.dimension()))return;
+                        // This notification only carries the committed change, not a destination decision.
+                        plugins.dispatch(new PluginEvent("player_change_world",PluginEvent.Scope.REGION,false,
+                                Map.of("player",playerId(player),
+                                        "from",from.getBytes(StandardCharsets.UTF_8),
+                                        "to",player.dimension().getBytes(StandardCharsets.UTF_8)),Set.of()));
+                    }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
