@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.Aabb;
 import calcite.game.AnimalGrowth;
 import calcite.game.DroppedItem;
+import calcite.game.EntityNumbers;
 import calcite.game.PlayerInventory;
 import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
@@ -77,11 +78,13 @@ public final class LiveItemEntities {
         Vec3 position, velocity;
         final ResidentRotation rotation;
         boolean ground;
-        int ticks;
+        int ticks,portalCooldown,unhurt;
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
              ResidentRotation rotation, boolean noGravity, boolean ground) {
             this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
             this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;
+            portalCooldown=EntityNumbers.intOr(original.children().get("PortalCooldown"),0);
+            unhurt=Math.max(0,EntityNumbers.intOr(original.children().get("invulnerable_time"),0));
         }
         ChunkPos column() { return columnOf(position); }
         CompoundTag save() {
@@ -91,6 +94,9 @@ public final class LiveItemEntities {
             fields.put("Pos", vector(position)); fields.put("Motion", vector(velocity));
             fields.put("Rotation",rotation.save());
             fields.put("OnGround", new ByteTag((byte)(ground ? 1 : 0)));
+            fields.put("PortalCooldown",new IntTag(portalCooldown));
+            if(unhurt>0)fields.put("invulnerable_time",new IntTag(unhurt));
+            else fields.remove("invulnerable_time");
             fields.remove("NoGravity");
             if (noGravity) fields.put("NoGravity", new ByteTag((byte)1));
             fields.remove("Owner"); fields.remove("Thrower"); fields.remove("Item");
@@ -526,6 +532,8 @@ public final class LiveItemEntities {
             if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;
             var from=i.column(); var old=i.position;
             i.ticks++;
+            if(i.unhurt>0)i.unhurt--;
+            if(i.portalCooldown>0)i.portalCooldown--;
             i.data.beforeMove();
             var v=i.velocity;
             var fluid=world.fluid(old);
