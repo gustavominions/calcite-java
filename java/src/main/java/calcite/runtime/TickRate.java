@@ -14,6 +14,7 @@ public final class TickRate {
     private int toRun;
     private long freezeRevision;
     private long sprintLeft, sprintGiven, sprintBegan, sprintSpent, generation;
+    private Report completedSprint;
     private final long[] work=new long[100];
     private long workSum;
     private int nextSample,sampleCount;
@@ -61,6 +62,13 @@ public final class TickRate {
         return true;
     }
     public synchronized boolean sprinting() { return sprintGiven > 0; }
+    synchronized boolean sprintHasWork() { return sprintLeft>0; }
+    synchronized void completeTimedSprint(){completedSprint=finishSprint();}
+    synchronized Report takeCompletedSprint(){
+        var report=completedSprint;
+        completedSprint=null;
+        return report;
+    }
     public synchronized long generation() { return generation; }
     public synchronized boolean sprint(int ticks) {
         boolean wasGoing = sprintLeft > 0;

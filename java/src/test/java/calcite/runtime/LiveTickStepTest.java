@@ -22,8 +22,8 @@ public final class LiveTickStepTest {
         List<byte[]> run(String command,int level,boolean feedback)throws Exception {
             return StockPlayerCommands.tickControl(command,level,feedback,rate,steps->
                     packets.add(PlayLevelInfoPackets.writeTickingStep(steps)),state->states.add(
-                            PlayLevelInfoPackets.writeTickingState(new PlayLevelInfoPackets.TickingState(state.rate(),state.frozen()))))
-                    .orElse(null);
+                            PlayLevelInfoPackets.writeTickingState(new PlayLevelInfoPackets.TickingState(state.rate(),state.frozen()))),
+                    ignored->{throw new AssertionError("reported sprint");}).orElse(null);
         }
         void packet(int ticks)throws Exception {
             eq(packets.size(),1);

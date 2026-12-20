@@ -125,7 +125,7 @@ public final class StockCommandTree {
         var children=new ArrayList<>(root.children());
         int tick=nodes.size();children.add(tick);
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("tick"),false,true,
-                List.of(tick+1,tick+2,tick+4,tick+7,tick+8),OptionalInt.empty()));
+                List.of(tick+1,tick+2,tick+4,tick+7,tick+10,tick+11),OptionalInt.empty()));
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("query"),true,false,
                 List.of(),OptionalInt.empty()));
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("rate"),false,false,
@@ -134,6 +134,12 @@ public final class StockCommandTree {
                 new byte[]{3,0x3f,(byte)0x80,0,0,0x46,0x1c,0x40,0},Optional.empty()),true,false,List.of(),OptionalInt.empty()));
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("step"),true,false,
                 List.of(tick+5,tick+6),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("stop"),true,false,
+                List.of(),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,
+                new byte[]{1,0,0,0,1},Optional.empty()),true,false,List.of(),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("sprint"),false,false,
+                List.of(tick+8,tick+9),OptionalInt.empty()));
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("stop"),true,false,
                 List.of(),OptionalInt.empty()));
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,

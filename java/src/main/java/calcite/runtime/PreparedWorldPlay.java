@@ -1288,6 +1288,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}
+    boolean sendSystemChat(byte[] body){bindOwner();return play.emitPreparedSystemChat(body);}
 
     Optional<RuntimeException> localPresenceFault() {
         return localPresence == null ? Optional.empty() : localPresence.fault();

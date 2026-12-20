@@ -536,6 +536,14 @@ public final class BoundedPlayTranscript {
         catch(IOException saturated){e.stopInput(saturated);return false;}
     }
 
+    boolean emitPreparedSystemChat(byte[] body) {
+        var e=activePreparedPlay();
+        if(e==null)return false;
+        var info=e.session.clientOptions().orElseGet(e.authenticated::clientInformation);
+        return info.chatVisibility()!=calcite.wire.ConfigurationPackets.ChatVisibility.HIDDEN
+                &&emitPreparedPeer(List.of(body));
+    }
+
     /** Only the current owner may resolve an expressly chosen tracking recipient. */
     public Optional<SwingViewer> swingViewer(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("Play swing viewer is owner only");

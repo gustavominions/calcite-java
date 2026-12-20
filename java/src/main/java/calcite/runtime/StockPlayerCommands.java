@@ -19,9 +19,13 @@ public final class StockPlayerCommands {
                 throw new IllegalArgumentException("invalid difficulty");
         }
     }
+    @FunctionalInterface public interface SprintReporter {
+        void finished(TickRate.Report report)throws IOException;
+    }
     /** CAL-360 controls with the cohort's existing operator policy. */
     public static Optional<List<byte[]>> tickControl(String command,int permission,boolean feedback,TickRate rate,
-            java.util.function.IntConsumer publishStep,java.util.function.Consumer<TickRate.Snapshot> publishState)throws IOException {
+            java.util.function.IntConsumer publishStep,java.util.function.Consumer<TickRate.Snapshot> publishState,
+            SprintReporter reportSprint)throws IOException {
         if(permission<3||permission>4)return Optional.empty();
         if(command.equals("tick query"))return Optional.of(feedback?tickQuery(rate.work()):List.of());
         if(command.startsWith("tick rate ")){
@@ -32,10 +36,29 @@ public final class StockPlayerCommands {
             publishState.accept(rate.snapshot());
             return tickReply(feedback,false,"commands.tick.rate.success",decimal(value));
         }
+        if(command.equals("tick sprint stop")){
+            if(!rate.sprintHasWork())return tickReply(true,true,"commands.tick.sprint.stop.fail");
+            reportSprint.finished(rate.finishSprint());
+            publishState.accept(rate.snapshot());
+            return tickReply(feedback,false,"commands.tick.sprint.stop.success");
+        }
+        if(command.startsWith("tick sprint ")){
+            var parsed=calcite.command.CommandParser.timeTicks(command.substring(12),1);
+            if(parsed.isEmpty())return Optional.empty();
+            boolean replaced=rate.sprint(parsed.getAsInt());
+            publishState.accept(rate.snapshot());
+            if(!feedback)return Optional.of(List.of());
+            var running=systemText(new TranslatableText("commands.tick.status.sprinting"));
+            return Optional.of(replaced?List.of(systemText(new TranslatableText("commands.tick.sprint.stop.success")),running)
+                    :List.of(running));
+        }
         if(command.equals("tick freeze")||command.equals("tick unfreeze")){
             boolean freeze=command.equals("tick freeze");
             if(freeze){
-                if(rate.sprinting())rate.finishSprint();
+                if(rate.sprintHasWork()){
+                    reportSprint.finished(rate.finishSprint());
+                    publishState.accept(rate.snapshot());
+                }
                 if(rate.stopStepping())publishStep.accept(0);
             }
             rate.setFrozen(freeze);
@@ -58,6 +81,20 @@ public final class StockPlayerCommands {
         publishStep.accept(ticks);
         return tickReply(feedback,false,"commands.tick.step.success",new TranslatableText.Number(new IntTag(ticks)));
     }
+    static byte[] sprintAdminReport(TickRate.Report report)throws IOException {
+        var text=new TranslatableText("commands.tick.sprint.report",Optional.empty(),List.of(
+                new TranslatableText.Number(new IntTag(report.ticksPerSecond())),
+                new TranslatableText.Text(new StringTag(report.millisecondsPerTick()))));
+        var admin=new TranslatableText("chat.type.admin",Optional.empty(),List.of(
+                new TranslatableText.Text(new StringTag("Server")),new TranslatableText.Text(text.toNbt()))).toNbt();
+        var fields=new java.util.HashMap<>(admin.children());
+        fields.put("color",new StringTag("gray"));
+        fields.put("italic",new ByteTag((byte)1));
+        return new PlayChatPresentation.SystemMessage(new CompoundTag(fields),false).encode();
+    }
+    private static byte[] systemText(TranslatableText text)throws IOException {
+        return new PlayChatPresentation.SystemMessage(text.toNbt(),false).encode();
+    }
     private static List<byte[]> tickQuery(TickRate.Work work)throws IOException {
         String mode=work.sprinting()?"sprinting":work.frozen()?"frozen":work.average()>work.target()?"lagging":"running";
         var status=new TranslatableText("commands.tick.status."+mode);
@@ -71,7 +108,7 @@ public final class StockPlayerCommands {
                 List.of(millis(work.p50()),millis(work.p95()),millis(work.p99()),new TranslatableText.Number(new IntTag(100))));
         var packets=new ArrayList<byte[]>(3);
         for(var text:List.of(status,rate,percentiles))
-            packets.add(new PlayChatPresentation.SystemMessage(text.toNbt(),false).encode());
+            packets.add(systemText(text));
         return List.copyOf(packets);
     }
     private static TranslatableText.Text millis(long nanos){return decimal((float)nanos/1_000_000f);}

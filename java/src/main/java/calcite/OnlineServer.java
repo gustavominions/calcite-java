@@ -167,18 +167,22 @@ final class OnlineServer {
         return player.id().toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static TickLoop.WatchPolicy watchdog() {
+    private static calcite.config.OrderedProperties settings() {
         var path=Path.of("server.properties");
-        long maxLate=60_000;
         try {
-            var properties=calcite.config.OrderedProperties.decode(Files.readAllBytes(path)).properties();
-            var raw=properties.get("max-tick-time");
-            if(raw!=null)try{maxLate=Long.parseLong(raw);}catch(NumberFormatException ignored){}
+            return calcite.config.OrderedProperties.decode(Files.readAllBytes(path)).properties();
         }catch(java.nio.file.NoSuchFileException missing){
-            // Use the stock default.
+            // Use the stock defaults.
         }catch(IOException|IllegalArgumentException invalid){
-            System.err.println("Failed to read watchdog setting from " + path + ": " + invalid.getMessage());
+            System.err.println("Failed to read server settings from "+path+": "+invalid.getMessage());
         }
+        return new calcite.config.OrderedProperties();
+    }
+
+    private static TickLoop.WatchPolicy watchdog(calcite.config.OrderedProperties properties) {
+        long maxLate=60_000;
+        var raw=properties.get("max-tick-time");
+        if(raw!=null)try{maxLate=Long.parseLong(raw);}catch(NumberFormatException ignored){}
         if(maxLate<=0)return null;
         return new TickLoop.WatchPolicy(Duration.ofMillis(maxLate),hang->{
             System.err.println("Server Watchdog: tick passed its deadline by " + hang.lateNanos()/1_000_000
@@ -195,13 +199,16 @@ final class OnlineServer {
         var catalog = PinnedStockRecipeBook.load(opts.assets.resolve("recipe-book.tsv"));
         var publications = new LiveBlockPublications();
         var rate = new TickRate();
-        var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit),rate::runs);
+        var properties=settings();
+        var broadcast=properties.get("broadcast-console-to-ops");
+        var factory = new OnlineWorldFactory(opts.assets, registry, (dimension, edit) -> publications.sink(dimension).accept(edit),
+                rate::runs,broadcast==null||Boolean.parseBoolean(broadcast));
         var count = new AtomicInteger();
         var commandFeedback = new AtomicBoolean(true);
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
-                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog());
+                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties));
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10))) {
             plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
@@ -246,7 +253,7 @@ final class OnlineServer {
                                 access::tickingStep,state->{
                                     world.tickRateChanged(state.rate());
                                     access.tickingState(state);
-                                });
+                                },access::sprintFinished);
                         if(tick.isPresent())return tick;
                         var give=StockGiveCommand.execute(command,permission,commandFeedback.get(),player,players,access);
                         if(give.isPresent())return give;

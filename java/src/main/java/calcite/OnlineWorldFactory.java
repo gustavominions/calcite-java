@@ -45,11 +45,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
     private final java.util.function.BooleanSupplier runsNormally;
+    private final boolean broadcastConsoleToOps;
 
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,BiConsumer<String,LiveChunkEditor.Edit> publish,
-                       java.util.function.BooleanSupplier runsNormally)throws IOException {
+                       java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps)throws IOException {
         this.publish=publish;
         this.runsNormally=java.util.Objects.requireNonNull(runsNormally);
+        this.broadcastConsoleToOps=broadcastConsoleToOps;
         surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         facts = assets.resolve("features.gz");
@@ -93,6 +95,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
         var clockSave = save.prepareStockClockSave();
+        boolean reportToOps=broadcastConsoleToOps&&save.commandFeedback();
         var specs = new ArrayList<TicketedStockWorld.Spec>();
         for (var realm : save.realms()) {
             String dimension = realm.name();
@@ -167,6 +170,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void tick() throws IOException { world.tick(); }
+            public boolean sprintReportToOperators() {return reportToOps;}
             public void tickRateChanged(float rate) {metadataCheckpoint.rateChanged(rate);}
             public void completedTick(float rate,boolean sprinting)throws IOException {
                 if(metadataCheckpoint.due(rate,sprinting)){

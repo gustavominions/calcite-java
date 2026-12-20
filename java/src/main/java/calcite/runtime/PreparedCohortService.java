@@ -65,6 +65,7 @@ public final class PreparedCohortService {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
         default void tickingStep(int steps){throw new IllegalStateException("no tick owner");}
         default void tickingState(TickRate.Snapshot state){throw new IllegalStateException("no tick owner");}
+        default void sprintFinished(TickRate.Report report)throws IOException {throw new IllegalStateException("no tick owner");}
     }
     /** A trusted host request, prepared off the tick owner before changing the live player. */
     public record Transfer(UUID player,String dimension,BlockPos feet,AuthoritativeMovement.Angles facing,
@@ -162,6 +163,7 @@ public final class PreparedCohortService {
         /** Advance simulation after the ticket graph settles and before the peer turns. */
         void tick() throws IOException;
         default void tickRateChanged(float rate) {}
+        default boolean sprintReportToOperators(){return false;}
         /** Work due only after a successful, nonterminal server tick. */
         default void completedTick(float rate,boolean sprinting)throws IOException {}
         @Override void close() throws IOException;
@@ -393,6 +395,10 @@ public final class PreparedCohortService {
                                             for(var plan:work)plan.commit();
                                             return true;
                                         }
+                                        @Override public void sprintFinished(TickRate.Report report)throws IOException {
+                                            check();
+                                            reportSprint(report,ticketed.getNow(null),afterTick,gates);
+                                        }
                                         @Override public void tickingState(TickRate.Snapshot state) {
                                             check();
                                             var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
@@ -434,6 +440,18 @@ public final class PreparedCohortService {
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
                             afterTick.worldOpened(ticketed.getNow(null));
                         }
+                    }
+                    var report=policy.rate().takeCompletedSprint();
+                    if(report!=null){
+                        var worldOwner=ticketed.getNow(null);
+                        reportSprint(report,worldOwner,afterTick,gates);
+                        var state=policy.rate().snapshot();
+                        var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
+                                new calcite.wire.PlayLevelInfoPackets.TickingState(state.rate(),state.frozen())));
+                        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
+                            slot.owner.sendPeer(packet);
+                        freezeSent.set(policy.rate().freezeRevision());
+                        if(worldOwner!=null)worldOwner.tickRateChanged(state.rate());
                     }
                     afterTick.beforeTick(number);
                     // Retire exits that arrived between ticks before levels use their previous positions.
@@ -593,6 +611,18 @@ public final class PreparedCohortService {
     }
 
     /** Save each detached player in admission order before the shared world flush (CAL-1416). */
+    private static void reportSprint(TickRate.Report report,TicketedWorld world,AfterTick actions,Gates gates)throws IOException {
+        System.out.println("Sprint completed with "+report.ticksPerSecond()+" ticks per second, or "
+                +report.millisecondsPerTick()+" ms per tick");
+        if(world==null||!world.sprintReportToOperators())return;
+        byte[] body=StockPlayerCommands.sprintAdminReport(report);
+        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished){
+            var peer=slot.owner.peerState().orElse(null);
+            if(peer!=null&&actions.operatorLevel(peer.tab().id())>0&&actions.allowPlayer(peer.tab().id()))
+                slot.owner.sendSystemChat(body);
+        }
+    }
+
     private static void drainPlayers(List<Slot> slots,ExecutorService storage,Duration timeout,List<Exit> exits,
                                      boolean publishPlayers)
             throws InterruptedException,IOException {

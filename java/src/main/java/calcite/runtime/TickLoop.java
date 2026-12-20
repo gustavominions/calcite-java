@@ -160,7 +160,7 @@ public final class TickLoop implements AutoCloseable {
             synchronized (rate) {
                 generation = rate.generation();
                 var state = rate.sprinting() ? rate.sprintTick(now) : TickRate.Sprinting.WAITS;
-                if (state == TickRate.Sprinting.DONE) rate.finishSprint();
+                if (state == TickRate.Sprinting.DONE) rate.completeTimedSprint();
                 sprint = state == TickRate.Sprinting.NOW;
                 interval = rate.nanos();
                 step = sprint ? 0 : interval;

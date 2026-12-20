@@ -16,7 +16,8 @@ public final class LiveTickQueryTest {
     private static List<byte[]> query(TickRate rate,int permission,boolean feedback)throws Exception {
         return StockPlayerCommands.tickControl("tick query",permission,feedback,rate,
                 ignored->{throw new AssertionError("published step");},
-                ignored->{throw new AssertionError("published state");}).orElse(null);
+                ignored->{throw new AssertionError("published state");},
+                ignored->{throw new AssertionError("reported sprint");}).orElse(null);
     }
     private static CompoundTag row(List<byte[]> packets,int index,String key)throws Exception {
         var message=(CompoundTag)PlayChatPresentation.decodeSystem(packets.get(index)).content();
