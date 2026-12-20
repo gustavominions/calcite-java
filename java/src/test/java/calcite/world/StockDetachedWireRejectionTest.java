@@ -54,6 +54,14 @@ public final class StockDetachedWireRejectionTest {
         check(probe(header(1, 0).varInt(horse).varInt(1000), "nbt").output().equals(Map.of("empty", false)),
                 "ordinary enum confused with an unknown registry entry");
 
+        int container = ITEMS.componentId(ScalarItemStacks.Component.CONTAINER);
+        rejects(header(1, 0).varInt(container).varInt(-2), "java.lang.IllegalArgumentException: Illegal Capacity: -2");
+        rejects(header(1, 0).varInt(container).varInt(257), "257 elements exceeded max size of: 256");
+        rejects(header(1, 0).varInt(container).varInt(2).bool(false),
+                "java.lang.IndexOutOfBoundsException: readerIndex(");
+        rejects(header(1, 0).varInt(container).varInt(1).bool(true).varInt(19999),
+                "java.lang.IllegalArgumentException: No value with id 19999");
+
         int explosion = ITEMS.componentId(ScalarItemStacks.Component.FIREWORK_EXPLOSION);
         var marker = header(1, 0).varInt(explosion).varInt(0).varInt(1);
         int offset = marker.toByteArray().length;

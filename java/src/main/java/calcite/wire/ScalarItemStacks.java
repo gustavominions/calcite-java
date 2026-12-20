@@ -767,10 +767,19 @@ public final class ScalarItemStacks {
                 yield new BundleValue(contents);
             }
             case CONTAINER -> {
-                int width = r.count(CONTAINER_WIDTH);
+                boolean detached = view == View.STOCK_MODELS;
+                int width;
+                if (detached) {
+                    width = StockItemWireDiagnostic.varInt(r);
+                    if (width < 0) throw StockItemWireDiagnostic.failure(
+                            "java.lang.IllegalArgumentException: Illegal Capacity: " + width);
+                    if (width > CONTAINER_WIDTH) throw StockItemWireDiagnostic.failure(
+                            width + " elements exceeded max size of: " + CONTAINER_WIDTH);
+                } else width = r.count(CONTAINER_WIDTH);
                 var occupied = new LinkedHashMap<Integer, Stack>();
                 for (int slot = 0; slot < width; slot++) {
-                    if (r.bool()) occupied.put(slot, readStack(r, false, view, budget, depth + 1, true));
+                    if (detached ? StockItemWireDiagnostic.flag(r) : r.bool())
+                        occupied.put(slot, readStack(r, false, view, budget, depth + 1, true));
                 }
                 yield new ContainerValue(width, occupied);
             }
