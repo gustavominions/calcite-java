@@ -257,6 +257,7 @@ public final class LiveBlockUseIngress {
             blocks.placed(at,placed);
             if (player().mode() != calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))
                 throw new IllegalStateException("held stock changed during placement");
+            inventory.countUsed(click.held().item());
             return true;
         }
         @Override public boolean hidden(int dimension, BlockPos pos) { return !visible(pos); }

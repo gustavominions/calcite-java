@@ -12,6 +12,7 @@ import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PlaySoundPackets;
+import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.*;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -117,8 +119,55 @@ public final class LiveBucketStatisticsTest {
                 require(PlaySoundPackets.decode(sounds.get(i)) instanceof PlaySoundPackets.At sound
                         &&sound.holder().equals(new PlaySoundPackets.Direct(names.get(i),Optional.empty())),"bucket sound "+i);
             }
+            placement(world,blocks,shapes,inventory,ledger);
         }
-        System.out.println("Live bucket statistics: one original-item award per committed pickup, pour or hiss; denied, unavailable, full and stale zero.");
+        System.out.println("Live block use statistics: bucket commits and block placement award only the original item.");
+    }
+
+    private static void placement(LivePlayWorld world,LiveBlockUpdates blocks,MovementShapeCatalog shapes,
+            StockPlayInventoryOwner inventory,PlayerStatistics ledger)throws Exception{
+        var bricks=stack("bricks",2);
+        var mode=new Mode[]{Mode.SURVIVAL};
+        var input=new LiveBlockUseIngress(world,blocks,inventory,()->motion(mode[0]),()->false,0,256,
+                p->true,p->false,box->true,hand->{},null,false,shapes,new UUID(0,1));
+        var veto=Face.NORTH.neighbor(BASE);
+        var stale=Face.SOUTH.neighbor(HOT);
+        var substituted=Face.EAST.neighbor(BASE);
+        int cobble=state("cobblestone");
+        input.withPlacement((pos,against,id)->{
+            if(pos.equals(stale))inventory.inventory().setMenuSlot(36,stack("paper",1));
+            return new PreparedCohortService.PlacementDecision(pos.equals(substituted)?cobble:id,pos.equals(veto));
+        });
+        inventory.inventory().setMenuSlot(36,bricks);
+        place(input,BASE,Face.NORTH,1);
+        require(world.state(veto).orElseThrow()==0&&bricks.equals(inventory.held())
+                &&ledger.takeDirty().isEmpty(),"placement veto counts zero");
+
+        place(input,HOT,Face.SOUTH,2);
+        require(world.state(stale).orElseThrow()==0&&inventory.held().equals(stack("paper",1))
+                &&ledger.takeDirty().isEmpty()&&ledger.takeScored().isEmpty(),"stale held stock counts zero");
+
+        inventory.inventory().setMenuSlot(36,bricks);
+        place(input,BASE,Face.EAST,3);
+        require(world.state(substituted).orElseThrow()==cobble&&inventory.held().equals(stack("bricks",1)),
+                "actual approved substitution and one original item used");
+        award(ledger,"bricks",1);
+        require(ledger.value(USED,"minecraft:cobblestone")==0,"do not count the substituted block");
+        place(input,BASE,Face.EAST,4);
+        require(world.state(substituted).orElseThrow()==cobble&&inventory.held().equals(stack("bricks",1))
+                &&ledger.takeDirty().isEmpty()&&ledger.takeScored().isEmpty(),"occupied target does not count again");
+
+        mode[0]=Mode.CREATIVE;
+        place(input,HOT,Face.EAST,5);
+        require(world.state(Face.EAST.neighbor(HOT)).orElseThrow()==state("bricks")&&inventory.held().equals(stack("bricks",1)),
+                "creative place commits without consuming the stack");
+        award(ledger,"bricks",2);
+    }
+
+    private static void place(LiveBlockUseIngress input,BlockPos pos,Face face,int sequence)throws Exception{
+        input.receive(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,pos.pack(),face.ordinal(),
+                face==Face.EAST?1f:.5f,.5f,face==Face.NORTH?0f:face==Face.SOUTH?1f:.5f,
+                false,false,sequence)),ignored->{},CENTER::equals);
     }
 
     private static void award(PlayerStatistics ledger,String item,int total){
@@ -135,12 +184,15 @@ public final class LiveBucketStatisticsTest {
         var hit=new Hit(0,pos,Hand.MAIN,Face.UP,new Vec3(pos.x()+.5,pos.y()+1,pos.z()+.5),false);
         return new Interaction<>(hit,player,state,held,null,false);
     }
-    private static AuthoritativeMovement.Snapshot motion(){
+    private static AuthoritativeMovement.Snapshot motion(){return motion(Mode.SURVIVAL);}
+    private static AuthoritativeMovement.Snapshot motion(Mode mode){
         var pos=new Vec3(3.5,64,2.5);
         var zero=new Vec3(0,0,0);
         var physics=new AuthoritativeMovement.Physics(pos,zero,true,false,false,false,null,false);
         return new AuthoritativeMovement.Snapshot(physics,new AuthoritativeMovement.Angles(0,0),
-                AuthoritativeMovement.Profile.SURVIVAL,pos,pos,zero,0,0,0,false,0,true,false);
+                new AuthoritativeMovement.Profile(mode,AuthoritativeMovement.Abilities.SURVIVAL,
+                        AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER),
+                pos,pos,zero,0,0,0,false,0,true,false);
     }
     private static void load(TicketedStockLevel level,ChunkPos pos)throws Exception {
         require(level.startWork(pos,true),"start "+pos);
