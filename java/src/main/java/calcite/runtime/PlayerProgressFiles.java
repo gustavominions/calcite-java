@@ -4,6 +4,7 @@ import calcite.data.JsonReader;
 import calcite.data.ProgressJson;
 import calcite.wire.MinecraftProtocol;
 import calcite.world.HistoricalPlayerProgress;
+import calcite.world.SavedAdvancementProgress;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -48,6 +50,24 @@ public final class PlayerProgressFiles {
         if (!directory(players) || !directory(folder)) return Optional.empty();
         return readJson(folder.resolve(player + ".json"))
                 .map(document -> HistoricalPlayerProgress.load(kind == Kind.STATISTICS, document.value()));
+    }
+
+    public record TypedAdvancements(List<SavedAdvancementProgress.Progress> progress,Integer sourceVersion,
+                                    HistoricalPlayerProgress.Fallback fallback) {
+        public TypedAdvancements { progress=List.copyOf(progress); }
+    }
+
+    /** Read typed saved claims without granting awards or binding anything to a live registry. */
+    public Optional<TypedAdvancements> loadAdvancements(UUID player)throws IOException {
+        var loaded=load(Kind.ADVANCEMENTS,player).orElse(null);
+        if (loaded==null) return Optional.empty();
+        try {
+            return Optional.of(new TypedAdvancements(SavedAdvancementProgress.read(loaded.data()),
+                    loaded.version(),loaded.fallback()));
+        }
+        catch (IllegalArgumentException malformed) {
+            throw new IOException("Couldn't parse player advancements for "+player,malformed);
+        }
     }
 
     /** Publish a complete ordered advancement snapshot. Caller holds the exclusive world save owner. */
