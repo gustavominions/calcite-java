@@ -7,6 +7,7 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <chicory.version>1.7.5</chicory.version>
+    <skipTests>false</skipTests>
   </properties>
   <dependencies>
     <dependency><groupId>io.github.calcite</groupId><artifactId>calcite-java</artifactId><version>0.1.0-SNAPSHOT</version></dependency>
@@ -18,7 +19,7 @@
       <configuration><compilerArgs><arg>-Xlint:all</arg><arg>-Werror</arg></compilerArgs></configuration></plugin>
     <plugin><groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version>
       <executions><execution><id>fixture</id><phase>test</phase><goals><goal>exec</goal></goals>
-        <configuration><workingDirectory>${project.basedir}</workingDirectory><executable>${java.home}/bin/java</executable>
+        <configuration><skip>${skipTests}</skip><workingDirectory>${project.basedir}</workingDirectory><executable>${java.home}/bin/java</executable>
           <classpathScope>test</classpathScope>
           <arguments><argument>-Xms128m</argument><argument>-Xmx128m</argument><argument>-cp</argument>
             <classpath/><argument>calcite.plugin.wasm.ChicoryEndpointTest</argument></arguments>

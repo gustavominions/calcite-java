@@ -66,7 +66,7 @@ public final class StockEndDecorationTest {
             var body = columns.get(position);
             out.writeInt(position.x());
             out.writeInt(position.z());
-            body.emit(out);
+            body.emit(out, true); // The expected native frame uses structured entity serialization.
             check(body.post.stream().allMatch(List::isEmpty)
                     && body.blocksScheduled.isEmpty() && body.fluidsScheduled.isEmpty(), "unexpected native post work");
             for (int state : body.blocks) if (state != FeatureRegion.AIR && state != endStone) chorus++;

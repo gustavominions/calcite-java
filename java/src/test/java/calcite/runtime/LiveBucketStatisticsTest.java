@@ -45,7 +45,7 @@ public final class LiveBucketStatisticsTest {
         var storage=new Columns();
         var sounds=new ArrayList<byte[]>();
         try(var level=new TicketedStockLevel(2,1,storage,at->{throw new AssertionError("no generation");},
-                    new Immediate(),false,new SavedChunkTicks(UNUSED,UNUSED),()->0L,"minecraft:the_end");
+                    new Immediate(),false,new SavedChunkTicks(UNUSED,UNUSED),()->0L,new SavedChunkFeed.Dimension(0,16,false));
                 var simulation=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),
                     SavedWorldClocks.load(Optional.empty()),new TicketedStockSimulation.Hooks(){
                         public void block(calcite.game.ScheduledBlockTicks.Owned tick){}
@@ -76,7 +76,8 @@ public final class LiveBucketStatisticsTest {
             var lava=stack("lava_bucket",1);
             inventory.inventory().setMenuSlot(36,empty);
             var pickup=click(SOURCE,WATER,empty,false);
-            require(!ordinary.use(pickup,false,0,256,p->true,true,sounds::add),"missing edit neighborhood");
+            var unloaded=click(new BlockPos(19,64,19),WATER,empty,false);
+            require(!ordinary.use(unloaded,false,0,256,p->true,true,sounds::add),"unloaded target");
             load(level,LATE);
             require(!ordinary.use(pickup,false,0,256,p->false,true,sounds::add),"target denied");
             for(int i=0;i<PlayerInventory.SLOTS;i++)inventory.inventory().setSlot(i,0,stack("stone",64));

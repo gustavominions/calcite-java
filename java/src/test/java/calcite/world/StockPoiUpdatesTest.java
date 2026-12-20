@@ -48,13 +48,13 @@ public final class StockPoiUpdatesTest {
         try {
             if (!new GeneratedPoiAnvil(directory).initializeIfAbsent(chunk, 0, 1, points, 1, () -> {}))
                 throw new AssertionError("initial POI save missing");
-            var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections()).orElseThrow();
+            var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections(), null).orElseThrow();
             // Actual pinned Calx faf2c24c PoiChunk.read, PoiSection.remove/add and PoiChunk.write.
             exact(plan.before(), "6b3748d54fa07591894d261864369b8febc6b42b1aca706d31c5ffb653ae9c24");
             exact(plan.after(), "9afd4a6ea210f07547e9e58c9c714d73cc05c6ceba415f68df4fe4a1c9ee6fe9");
-            plan.write(3);
+            plan.write(3, () -> {});
             try {
-                plan.write(4);
+                plan.write(4, () -> {});
                 throw new AssertionError("stale plan could overwrite the newer slot");
             } catch (IOException expected) {
                 if (!expected.getMessage().equals("POI section changed after preparation")) throw expected;
@@ -97,12 +97,12 @@ public final class StockPoiUpdatesTest {
         new GeneratedPoiAnvil(directory).initializeIfAbsent(chunk, 0, 4, Map.of(0,
                 new PoiChunkData.Section(true, List.of(occupied))), 2, () -> {});
         try {
-            StockPoiUpdates.prepare(directory, before, after, 0, 4, List.of());
+            StockPoiUpdates.prepare(directory, before, after, 0, 4, List.of(), null);
             throw new AssertionError("freshly generated column used a disk consistency scan");
         } catch (IOException expected) {
             if (!expected.getMessage().startsWith("saved POI does not match terrain")) throw expected;
         }
-        var edit = StockPoiUpdates.prepare(directory, before, after, 0, 4, before.sections()).orElseThrow();
+        var edit = StockPoiUpdates.prepare(directory, before, after, 0, 4, before.sections(), null).orElseThrow();
         // faf2c24c Pois.load/check/remove/chunk; section 2 wasn't listed, section 3 had a global palette.
         exact(edit.before(), "5f48a075bcb4c344b875db3dac047382bb31d181ab49d0c63646f97124f9e77e");
         exact(edit.after(), "b5f39c80c5949f973a25f9b060b6ece6e194f8c9e271eb44e84b3924cf616c8c");
@@ -111,7 +111,7 @@ public final class StockPoiUpdatesTest {
                 throw new AssertionError("preparing the disk scan changed the slot");
         }
         checkStorage(directory.resolve("world"), before, after, edit);
-        edit.write(6);
+        edit.write(6, () -> {});
         try (var file = AnvilRegionFile.open(directory, -1, 2, true)) {
             if (file.timestamp(chunk) != 6 || !Arrays.equals(file.read(chunk).orElseThrow(), edit.after()))
                 throw new AssertionError("partial POI repair wasn't saved");
@@ -120,7 +120,7 @@ public final class StockPoiUpdatesTest {
             file.write(chunk, ChunkSidecarNbt.write(invalid), AnvilCompression.DEFLATE, 7);
         }
         try {
-            StockPoiUpdates.prepare(directory, before, after, 0, 4, before.sections());
+            StockPoiUpdates.prepare(directory, before, after, 0, 4, before.sections(), null);
             throw new AssertionError("silently treated an invalid section as absent");
         } catch (IOException expected) {
             if (!expected.getMessage().equals("unverified saved POI section")) throw expected;
@@ -151,16 +151,16 @@ public final class StockPoiUpdatesTest {
         Path path = directory.resolve("r." + chunk.regionX() + "." + chunk.regionZ() + ".mca");
         byte[] untouched = Files.readAllBytes(path);
         // Native PoiChunk.read -> Pois.check -> remove: the surviving bell is discovered from disk.
-        var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections()).orElseThrow();
+        var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections(), null).orElseThrow();
         try {
-            StockPoiUpdates.prepare(directory, before, after, 0, 1, List.of());
+            StockPoiUpdates.prepare(directory, before, after, 0, 1, List.of(), null);
             throw new AssertionError("prepared a missing POI removal without a disk terrain witness");
         } catch (IOException absentTerrain) {
             if (!absentTerrain.getMessage().startsWith("saved POI does not match terrain")) throw absentTerrain;
         }
         if (!Arrays.equals(untouched, Files.readAllBytes(path)))
             throw new AssertionError("preparing unlisted POI sections changed the file");
-        plan.write(9);
+        plan.write(9, () -> {});
         try (var file = AnvilRegionFile.openReadOnly(directory, chunk.regionX(), chunk.regionZ())) {
             var root = ChunkSidecarNbt.read(file.read(chunk).orElseThrow());
             var decoded = PoiChunkData.readCurrent(0, 1, root);
@@ -184,7 +184,7 @@ public final class StockPoiUpdatesTest {
             }
             byte[] current = Files.readAllBytes(path);
             try {
-                StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections());
+                StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections(), null);
                 throw new AssertionError("opened an invalid POI sidecar for edit");
             } catch (IOException wrongType) {
                 if (!List.of("invalid saved POI section map","unverified saved POI section")

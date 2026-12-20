@@ -99,7 +99,9 @@ final class StockPoiUpdates {
                         (pos.z()<<4)+((i>>4)&15)),from,to));
             }
         }
-        if(changes.isEmpty())return Optional.ofNullable(staged);
+        // A repair discovered on load remains queued for the POI checkpoint. An unrelated
+        // terrain save must not publish it. Edits below incorporate the staged repair.
+        if(changes.isEmpty())return Optional.empty();
         byte[] original=staged==null?VoidChunkFrontier.read(directory,pos).orElse(null):staged.before();
         byte[] source=staged==null?original:staged.after();
         CompoundTag root=source==null?null:PoiChunkData.upgrade(ChunkSidecarNbt.read(source));
@@ -160,6 +162,8 @@ final class StockPoiUpdates {
                         var prior=previous.get(recordKey(record));
                         if(prior!=null){
                             var recordFields=new LinkedHashMap<>(prior.children());
+                            recordFields.remove("pos");
+                            recordFields.remove("type");
                             recordFields.remove("free_tickets");
                             recordFields.putAll(record.children());
                             tag=new CompoundTag(recordFields);

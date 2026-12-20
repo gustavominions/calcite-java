@@ -136,23 +136,7 @@ public final class ScalarItemStacksTest {
             case NumberValue n -> Integer.toString(n.value());
             case FlagValue f -> Boolean.toString(f.value());
             case UnitValue ignored -> "unit";
-            case ScalarItemStacks.EnchantmentValue ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.BundleValue ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.ContainerValue ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.DisplayProfile ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.ItemLiteral ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.ItemLore ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.FoodValue ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.PotionValue ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.HiveOccupants ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.WritableBook ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.WrittenBook ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.ItemName ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.ItemModel ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.ItemRarity ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.BreakSound ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.DyeColor ignored -> throw new AssertionError("not an allowed scalar");
-            case ScalarItemStacks.DyedColor ignored -> throw new AssertionError("not an allowed scalar");
+            default -> throw new AssertionError("not an allowed scalar: " + v.getClass().getName());
         };
     }
     private static String hex(byte[] bytes) { return HexFormat.of().formatHex(bytes); }

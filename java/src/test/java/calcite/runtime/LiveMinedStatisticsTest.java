@@ -60,7 +60,7 @@ public final class LiveMinedStatisticsTest {
         var mode=new Mode[]{Mode.SURVIVAL};
         var storage=new Columns();
         try(var level=new TicketedStockLevel(2,1,storage,at->{throw new AssertionError("no generation");},
-                new Immediate(),false,new SavedChunkTicks(UNUSED,UNUSED),()->0L,"minecraft:the_nether")){
+                new Immediate(),false,new SavedChunkTicks(UNUSED,UNUSED),()->0L,new calcite.world.SavedChunkFeed.Dimension(0,16,false))){
             level.enter(1,motion(mode[0]));
             level.settleBetweenTicks();
             for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){

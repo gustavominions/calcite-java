@@ -9,6 +9,8 @@ import calcite.plugin.CalciteV1Core;
 import calcite.plugin.CalciteV1EndpointSession;
 import calcite.plugin.CalciteV1EventRegistration;
 import calcite.plugin.CalciteV1WorldBlocks;
+import calcite.plugin.CalciteV1Commands;
+import calcite.plugin.CalciteV1MovementDispatch;
 import calcite.wire.NbtCodec;
 
 import java.io.IOException;

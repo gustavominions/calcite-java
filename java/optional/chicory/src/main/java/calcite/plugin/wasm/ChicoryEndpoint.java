@@ -229,6 +229,31 @@ public final class ChicoryEndpoint implements AutoCloseable {
         return session.cancelHeldSelection(region,players,subject,previous,requested,priority,subscriptions,cancelled,tick);
     }
 
+    public boolean cancelMovement(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+            long subject, calcite.plugin.CalciteV1MovementDispatch.Event event,
+            calcite.game.AuthoritativeMovement.Proposed move, CalciteV1JoinQuit.Priority priority,
+            int subscriptions, boolean cancelled, long tick) {
+        check(State.LOADED);
+        if (session == null) throw new IllegalStateException("no managed session");
+        return session.cancelMovement(region, players, subject, event, move, priority, subscriptions, cancelled, tick);
+    }
+
+    public Result resourcePackStatus(CalciteV1AdmissionView.Net connection,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply, CalciteV1JoinQuit.Priority priority,
+            int subscriptions, long tick) {
+        check(State.LOADED);
+        if (session == null) throw new IllegalStateException("no managed session");
+        return result(session.resourcePackStatus(connection, reply, priority, subscriptions, tick));
+    }
+
+    public Result resourcePackStatus(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
+            long subject, calcite.wire.ConfigurationPackets.ResourcePackReply reply,
+            CalciteV1JoinQuit.Priority priority, int subscriptions, long tick) {
+        check(State.LOADED);
+        if (session == null) throw new IllegalStateException("no managed session");
+        return result(session.resourcePackStatus(region, players, subject, reply, priority, subscriptions, tick));
+    }
+
     public CalciteV1EndpointSession.Result changedWorld(CalciteV1AdmissionView.Region region,
             CalciteV1PlayerView players,long subject,long from,long to,CalciteV1JoinQuit.Priority priority,
             int subscriptions,long tick) {

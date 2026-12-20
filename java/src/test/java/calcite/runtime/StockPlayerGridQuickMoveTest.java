@@ -20,7 +20,7 @@ public final class StockPlayerGridQuickMoveTest {
         var sent=new ArrayList<byte[]>();
         var stats=new PlayerStatistics(false);
         var inventory=owner.inventory();
-        owner.bindCraftStatistics(stats);
+        owner.bindStatistics(stats);
         for(int n=0;n<PlayerInventory.SLOTS;n++) inventory.setSlot(n,3,stack("dirt",64));
         inventory.setMenuSlot(9,stack("oak_log",62));
         inventory.setMenuSlot(39,stack("oak_log",63));
