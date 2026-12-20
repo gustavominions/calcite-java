@@ -37,7 +37,7 @@ public final class HistoricalModernData {
     }
     private static boolean crosses(int from,int to,int key){return from<key&&to>=key;}
     private static String name(Tag value){return value instanceof StringTag s?s.value():"";}
-    private static String qualified(String s){return s.startsWith(":")?"minecraft"+s:s.indexOf(':')<0?"minecraft:"+s:s;}
+    private static String qualified(String s){return s.equals("DUMMY")?s:s.startsWith(":")?"minecraft"+s:s.indexOf(':')<0?"minecraft:"+s:s;}
     private static Tag list(Tag raw,UnaryOperator<Tag> fn) {
         if(!(raw instanceof ListTag values))return raw;
         return ChunkSidecarNbt.mixedList(ChunkSidecarNbt.elements(values).stream().map(fn).toList());

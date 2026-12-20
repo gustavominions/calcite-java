@@ -29,6 +29,8 @@ public final class LiveChunkLighting {
     private final Map<ChunkPos, LoadedChunk> columns = new HashMap<>();
     private final Map<ChunkPos, SkyLightSources> sources = new HashMap<>();
     private final Set<ChunkPos> initialized = new HashSet<>();
+    private final Set<ChunkPos> awaitingLight = new java.util.LinkedHashSet<>();
+    private final Set<ChunkPos> relit = new HashSet<>();
     private final WorldLighting lighting;
     private final LightUpdateBatch batch;
     private final Map<ChunkPos, Set<Integer>> lightSections = new HashMap<>();
@@ -57,6 +59,19 @@ public final class LiveChunkLighting {
 
     /** Admit one group of columns in a single light initialization phase. */
     public void arriveAll(List<LoadedChunk> incoming) {
+        arriveAll(incoming, true);
+    }
+
+    /**
+     * Admit FULL bodies whose light is not yet correct. Their saved layers are installed
+     * during initialization, and their sources are propagated once the surrounding 3x3
+     * is initialized. Call finishStep to advance ready columns.
+     */
+    public void arriveUnlit(List<LoadedChunk> incoming) {
+        arriveAll(incoming, false);
+    }
+
+    private void arriveAll(List<LoadedChunk> incoming, boolean savedLit) {
         check();
         var group = List.copyOf(incoming);
         if (group.isEmpty()) return;
@@ -76,13 +91,20 @@ public final class LiveChunkLighting {
                 source.fillFrom();
                 preparedSources.put(at, source);
             }
-            arrivals.add(new WorldLighting.Arrival(at, true, column.block(),
+            arrivals.add(new WorldLighting.Arrival(at, savedLit, column.block(),
                     dimension.hasSky() ? column.sky() : List.of()));
         }
         for (var column : group) columns.put(column.position(), column);
         sources.putAll(preparedSources);
         batch.addTask(() -> published(lighting.initializeArrivals(arrivals, List.copyOf(positions))));
         initialized.addAll(positions);
+        if (!savedLit) awaitingLight.addAll(positions);
+    }
+
+    /** Whether this admitted column still needs its source propagation step. */
+    public boolean isAwaitingLight(ChunkPos at) {
+        check();
+        return awaitingLight.contains(at);
     }
 
     /** Withdraw only after pending changes for this column have been collected and saved. */
@@ -92,6 +114,7 @@ public final class LiveChunkLighting {
             throw new IllegalStateException("collect pending column changes before withdrawal");
         if (columns.remove(at) == null) return;
         initialized.remove(at);
+        awaitingLight.remove(at);
         sources.remove(at);
         notifications.remove(at);
         batch.addTask(() -> lighting.forgetChunk(at));
@@ -142,9 +165,35 @@ public final class LiveChunkLighting {
         return old;
     }
 
+    // A FULL column can be lit only after its entire surrounding 3x3 is initialized.
+    // Propagate up to the pinned light service's 64-column step together.
+    private void lightReady() {
+        var ready = new ArrayList<ChunkPos>();
+        for (var at : awaitingLight) {
+            boolean complete = true;
+            for (int dx = -1; dx <= 1 && complete; dx++)
+                for (int dz = -1; dz <= 1; dz++)
+                    if (!initialized.contains(new ChunkPos(at.x() + dx, at.z() + dz))) {
+                        complete = false;
+                        break;
+                    }
+            if (complete) ready.add(at);
+            if (ready.size() == 64) break;
+        }
+        for (var at : ready) {
+            lighting.propagateChunk(at);
+            awaitingLight.remove(at);
+            relit.add(at);
+            var sections = lightSections.computeIfAbsent(at, ignored -> new TreeSet<>());
+            int bottom = (dimension.minY() >> 4) - 1;
+            for (int y = bottom; y <= bottom + dimension.sections() + 1; y++) sections.add(y);
+        }
+    }
+
     /** Drain the remainder and project every changed column onto its latest document. */
     public Step finishStep() {
         check();
+        lightReady();
         batch.finishStep();
         var changed = new TreeSet<>(ORDER);
         changed.addAll(lightSections.keySet());
@@ -156,6 +205,11 @@ public final class LiveChunkLighting {
             var document = SavedWorldWritePlan.project(c, c.originalDocument(),
                     lightSections.getOrDefault(at, Set.of()), blockSections.getOrDefault(at, Set.of()),
                     lighting, dimension.hasSky());
+            if (relit.contains(at)) {
+                var fields = new java.util.LinkedHashMap<>(document.tag().children());
+                fields.put("isLightOn", new calcite.wire.NbtCodec.ByteTag((byte) 1));
+                document = document.withTag(new calcite.wire.NbtCodec.CompoundTag(fields));
+            }
             var updated = withDocument(c, document);
             columns.put(at, updated);
             changes.add(new LiveChunkEditor.Change(at, packet(at).orElseThrow(), document));
@@ -168,6 +222,7 @@ public final class LiveChunkLighting {
         lightSections.clear();
         blockSections.clear();
         notifications.clear();
+        relit.clear();
         return new Step(changes, lights);
     }
 

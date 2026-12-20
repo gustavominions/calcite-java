@@ -36,10 +36,15 @@ public final class StockAdvancementCatalog {
     private final Map<String,Definition> definitions;
     private final Map<String,Set<String>> itemTags;
     private final List<Definition> inventory;
+    private final Map<String,List<Definition>> triggers;
     private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {
         definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);
         inventory=defs.values().stream().filter(d->d.criteria.stream()
                 .anyMatch(c->c.trigger.equals("minecraft:inventory_changed"))).toList();
+        var byTrigger=new HashMap<String,List<Definition>>();
+        for(var d:defs.values())for(String trigger:d.criteria.stream().map(Criterion::trigger).distinct().toList())
+            byTrigger.computeIfAbsent(trigger,k->new ArrayList<>()).add(d);
+        triggers=Map.copyOf(byTrigger);
     }
     public static StockAdvancementCatalog load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
         if(!registry.verifiedExport())throw new IOException("advancements require the verified stock registry");
@@ -97,6 +102,7 @@ public final class StockAdvancementCatalog {
     }
     Definition definition(String id){return definitions.get(id);}
     List<Definition> inventory(){return inventory;}
+    List<Definition> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
     private static int integer(Object value,int fallback){
         if(value instanceof NumberToken n)try{return Integer.parseInt(n.text());}catch(NumberFormatException ignored){}
         return fallback;
@@ -107,7 +113,7 @@ public final class StockAdvancementCatalog {
         if(!(value instanceof Map<?,?> r)||!Set.of("min","max").containsAll(r.keySet()))return false;
         return actual>=integer(r.get("min"),Integer.MIN_VALUE)&&actual<=integer(r.get("max"),Integer.MAX_VALUE);
     }
-    private boolean item(Object predicate,Stack stack){
+    boolean item(Object predicate,Stack stack){
         if(stack==null||!(predicate instanceof Map<?,?> p)||!Set.of("items","count").containsAll(p.keySet()))return false;
         if(!range(p.get("count"),stack.count()))return false;
         Object names=p.get("items");

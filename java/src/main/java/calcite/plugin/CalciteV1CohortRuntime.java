@@ -23,6 +23,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     private final Function<String, CalciteV1WorldBlocks.World> worldLevels;
     private PreparedCohortService.TicketedWorld openedWorld;
     private PreparedCohortService.PluginMessages messages;
+    private PreparedCohortService.PluginPlayers playerControls;
     private final Map<UUID, Long> handles = new HashMap<>();
     private final Map<String, Long> worlds = new LinkedHashMap<>();
     private final Map<String, CalciteV1WorldBlocks.World> levels = new HashMap<>();
@@ -53,6 +54,10 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public void bindPluginMessages(PreparedCohortService.PluginMessages messages) {
         this.messages = Objects.requireNonNull(messages);
         next.bindPluginMessages(messages);
+    }
+    @Override public void bindPluginPlayers(PreparedCohortService.PluginPlayers players) {
+        this.playerControls = Objects.requireNonNull(players);
+        next.bindPluginPlayers(players);
     }
 
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
@@ -133,7 +138,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         var services = new CalciteV1EndpointSession.Services(permissions, data,
                 new CalciteV1GlobalTaskService(65536), null, commands, blocks, null, null, null,
                 openedWorld == null ? null : new CalciteV1WorldPlayerServices(openedWorld,
-                        new CalciteV1PlayerMessages(() -> messages)));
+                        new CalciteV1PlayerMessages(() -> messages, new CalciteV1PlayerControls(() -> playerControls))));
         host = new CalciteV1CohortHost(services);
         for (var module : modules) {
             try {
@@ -540,6 +545,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             host=null;
             openedWorld=null;
             messages=null;
+            playerControls=null;
             online.clear();
             identities.clear();
             handles.clear();

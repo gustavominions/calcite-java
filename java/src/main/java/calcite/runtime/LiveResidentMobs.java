@@ -97,10 +97,13 @@ final class LiveResidentMobs {
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground) {}
     record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand) {}
+    record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
         int color;boolean sheared;
-        final int mushroomType;
+        int mushroomType;
+        int lastLightningBolt=-1;
+        Tag mushroomStewEffects;
         final AnimalGrowth growth;
         final Random growthRandom;
         final Random despawnRandom;
@@ -140,6 +143,7 @@ final class LiveResidentMobs {
             var fields=original.children();
             mushroomType=name.equals("minecraft:mooshroom")&&fields.get("Type") instanceof StringTag t
                     &&t.value().equals("brown")?1:0;
+            mushroomStewEffects=name.equals("minecraft:mooshroom")?fields.get("stew_effects"):null;
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
@@ -187,8 +191,11 @@ final class LiveResidentMobs {
             if(name.equals("minecraft:sheep")){
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
-            if(name.equals("minecraft:mooshroom"))
+            if(name.equals("minecraft:mooshroom")){
                 f.put("Type",new StringTag(mushroomType==1?"brown":"red"));
+                if(mushroomStewEffects!=null)f.put("stew_effects",mushroomStewEffects);
+                else f.remove("stew_effects");
+            }
             if(growth!=null)growth.saveFields(f);
             if(namedPersistent)f.put("PersistenceRequired",new ByteTag((byte)1));
             presentation.save(f);
@@ -261,6 +268,10 @@ final class LiveResidentMobs {
     List<Vec3> population(String category,StockSpawnSettings settings){
         return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
                 &&!m.persistent()).map(m->m.pos).toList();
+    }
+    List<SpawnDensity> spawnDensity(){
+        return mobs.values().stream().filter(m->m.health>0&&!m.persistent())
+                .map(m->new SpawnDensity(m.name,m.pos)).toList();
     }
     void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}
     boolean overlapsSpawn(Vec3 at,double width,double height){
@@ -380,7 +391,55 @@ final class LiveResidentMobs {
     boolean ordinaryMushroomStew(Target target){
         var mob=mobs.get(target.uuid());
         return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()
-                &&mob.name.equals("minecraft:mooshroom")&&!mob.original.children().containsKey("stew_effects");
+                &&mob.name.equals("minecraft:mooshroom")&&mob.mushroomStewEffects==null;
+    }
+    /** Calx MushroomCow.thunderHit ignores repeated hits from the same bolt. */
+    boolean mooshroomLightning(UUID uuid,int bolt) {
+        var mob=mobs.get(uuid);
+        if(mob==null||mob.health<=0||!mob.name.equals("minecraft:mooshroom")||mob.lastLightningBolt==bolt)return false;
+        mob.lastLightningBolt=bolt;
+        mob.mushroomType=1-mob.mushroomType;
+        dirty.add(mob.column());
+        return true;
+    }
+    enum FlowerFeed { PASS, FED, ALREADY_FULL }
+    /** The caller consumes the flower and emits the corresponding particles and sound on FED. */
+    FlowerFeed feedMooshroomFlower(Target target,int item) {
+        var mob=mobs.get(target.uuid());
+        if(mob==null||mob.id!=target.entity()||mob.health<=0||mob.baby()
+                ||!mob.name.equals("minecraft:mooshroom")||mob.mushroomType!=1)return FlowerFeed.PASS;
+        String flower=calcite.world.StockItemData.name(item);
+        String effect;
+        int duration;
+        switch(flower){
+            case "minecraft:dandelion","minecraft:golden_dandelion","minecraft:blue_orchid" -> {effect="saturation";duration=7;}
+            case "minecraft:torchflower","minecraft:poppy" -> {effect="night_vision";duration=100;}
+            case "minecraft:allium" -> {effect="fire_resistance";duration=60;}
+            case "minecraft:azure_bluet","minecraft:open_eyeblossom" -> {effect="blindness";duration=220;}
+            case "minecraft:red_tulip","minecraft:orange_tulip","minecraft:white_tulip","minecraft:pink_tulip" -> {effect="weakness";duration=140;}
+            case "minecraft:oxeye_daisy" -> {effect="regeneration";duration=140;}
+            case "minecraft:cornflower" -> {effect="jump_boost";duration=100;}
+            case "minecraft:wither_rose" -> {effect="wither";duration=140;}
+            case "minecraft:lily_of_the_valley" -> {effect="poison";duration=220;}
+            case "minecraft:closed_eyeblossom" -> {effect="nausea";duration=140;}
+            default -> {return FlowerFeed.PASS;}
+        }
+        if(mob.mushroomStewEffects!=null)return FlowerFeed.ALREADY_FULL;
+        mob.mushroomStewEffects=new ListTag(10,List.of(new CompoundTag(Map.of(
+                "id",new StringTag("minecraft:"+effect),"duration",new IntTag(duration)))));
+        dirty.add(mob.column());
+        return FlowerFeed.FED;
+    }
+    /** Read before reserving a suspicious stew result, then clear only after its exchange commits. */
+    Tag mooshroomStewEffects(Target target) {
+        var mob=mobs.get(target.uuid());
+        return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()
+                &&mob.name.equals("minecraft:mooshroom")?mob.mushroomStewEffects:null;
+    }
+    boolean clearMooshroomStewEffects(Target target,Tag observed) {
+        var mob=mobs.get(target.uuid());
+        if(observed==null||mob==null||mob.id!=target.entity()||!Objects.equals(mob.mushroomStewEffects,observed))return false;
+        mob.mushroomStewEffects=null;dirty.add(mob.column());return true;
     }
     Optional<WorldgenRandom.Legacy> shearingRandom(Target target){
         var mob=shearable(target);

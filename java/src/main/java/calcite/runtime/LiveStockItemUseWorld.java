@@ -31,6 +31,8 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     private final Runnable inventoryRepair;
     private final Supplier<Mode> mode;
     private final Consumer<byte[]> peerOutput;
+    private Consumer<Stack> consumed=stack->{};
+    void onConsumed(Consumer<Stack> listener){consumed=java.util.Objects.requireNonNull(listener);}
     private final int entity;
     private byte livingFlags;
     private StockCursorReturn.Plan remainderPlan;
@@ -106,6 +108,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     }
 
     @Override public void consumeListeners(Stack stack, PlayerItemUse.Consumable consumable) {
+        consumed.accept(stack);
         // The component patch is visited before the item's default components.
         var order = new LinkedHashSet<ScalarItemStacks.Component>();
         for (var change : stack.patch()) if (LISTENERS.contains(change.component())) order.add(change.component());

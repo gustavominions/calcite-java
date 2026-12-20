@@ -1030,6 +1030,22 @@ public final class BoundedPlayTranscript {
                         moveView(e,e.latest,outputs);
                         endKeepAlive(e,outputs);return;
                     }
+                }else if(s.peerCommand!=null&&e.chat!=null&&AuthenticatedPlayChat.supportsCommandPacketId(id)){
+                    var decision=e.chat.routeCommand(packet,s.peerCommand.permission(),name->null);
+                    if(decision instanceof AuthenticatedPlayChat.Close close){
+                        endWithTranslation(e,outputs.bodies,close.translationKey(),CloseReason.REJECTED_PACKET);return;
+                    }
+                    if(decision instanceof AuthenticatedPlayChat.Notice notice){
+                        outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
+                    }else if(decision instanceof AuthenticatedPlayChat.CommandAccepted command){
+                        var response=s.peerCommand.executeValidated(command);
+                        if(response.isPresent())for(var body:response.orElseThrow())outputs.add(body);
+                        else outputs.add(new calcite.wire.PlayChatPresentation.SystemMessage(
+                                new calcite.wire.TranslatableText("command.unknown.command").toNbt(),false).encode());
+                    }else throw new ProtocolException("unexpected command routing result");
+                    if(!e.chat.commandProcessed()){
+                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
+                    }
                 }else if(s.peerCommand!=null&&id==PreparedOrdinaryHelp.PACKET){
                     var inbound=calcite.wire.PlayChatPackets.readInbound(packet);
                     if(!(inbound instanceof calcite.wire.PlayChatPackets.Command command))throw new ProtocolException("expected unsigned command");

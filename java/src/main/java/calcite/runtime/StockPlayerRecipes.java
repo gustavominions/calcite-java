@@ -106,6 +106,9 @@ public final class StockPlayerRecipes {
             Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
             Function<String,Consumer<List<Stack>>> specialReceipts, IntFunction<Integer> mapScales) {
         return new PlayerCrafting.Stacks<>() {
+            @Override public Stack craftedResult(Stack result) {
+                return mapScales instanceof StockMapScaling maps ? maps.process(result) : result;
+            }
             @Override public Consumer<List<Stack>> recipeReceipt(Recipe<Stack> recipe) { return receipts.apply(recipe); }
             @Override public Consumer<List<Stack>> specialReceipt(String recipe) { return specialReceipts.apply(recipe); }
             @Override public Stack remainder(Stack stack) {

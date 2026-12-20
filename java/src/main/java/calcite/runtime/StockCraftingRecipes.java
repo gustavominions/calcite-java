@@ -140,7 +140,13 @@ public final class StockCraftingRecipes {
                 if (kind.equals("minecraft:crafting_special_mapextending")) {
                     var map = ingredient(fields.containsKey("map") ? fields.get("map") : "minecraft:filled_map", tags);
                     var material = ingredient(fields.containsKey("material") ? fields.get("material") : "minecraft:paper", tags);
-                    Stack output = fields.containsKey("result") ? result(fields.get("result")) : null;
+                    Object rawOutput = fields.get("result");
+                    if (rawOutput instanceof Map<?,?> out && !out.containsKey("id") && !out.containsKey("item")) {
+                        var resolved = new LinkedHashMap<Object,Object>(out);
+                        resolved.put("id", "minecraft:filled_map");
+                        rawOutput = resolved;
+                    }
+                    Stack output = result(rawOutput);
                     dynamic.add(new DynamicEntry(specialId, new MapExtending(map, material, output)));
                     continue;
                 }

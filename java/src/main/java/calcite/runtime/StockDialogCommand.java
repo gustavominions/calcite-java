@@ -9,12 +9,73 @@ import calcite.world.CommandSnbtPrefix;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.LinkedHashMap;
+import calcite.wire.ConfigurationPackets;
+import calcite.wire.NbtCodec;
+import calcite.wire.MinecraftProtocol;
 
 import static calcite.runtime.StockCommandFeedback.*;
 
 /** Send registered or supported inline dialogs to the selected live players. */
 public final class StockDialogCommand {
     private StockDialogCommand() {}
+
+    /** Host-owned virtual dialogs, confined to the same owner thread as player ingress. */
+    public static final class VirtualDialogs {
+        public interface Host {
+            /** Recheck the live virtual object, its owner and its viewer membership. */
+            boolean owns(long object,UUID viewer);
+            /** Dispatch CALL_KIND_DIALOG to the object's owner only. The returned status is ignored. */
+            void answer(long object,UUID viewer,NbtCodec.CompoundTag input)throws IOException;
+        }
+        @FunctionalInterface public interface Sender { void send(UUID viewer,byte[] packet)throws IOException; }
+        private record Active(long object,long sequence,DialogPackets.Virtual dialog) {}
+        private final Host host;
+        private final Sender sender;
+        private final LinkedHashMap<UUID,Active> active=new LinkedHashMap<>();
+        private Thread owner;
+        private long sequence;
+        public VirtualDialogs(Host host,Sender sender){
+            this.host=java.util.Objects.requireNonNull(host);this.sender=java.util.Objects.requireNonNull(sender);
+        }
+        private void claim(){
+            if(owner==null)owner=Thread.currentThread();
+            else if(owner!=Thread.currentThread())throw new IllegalStateException("virtual dialogs belong to one player owner");
+        }
+        public void show(long object,UUID viewer,DialogPackets.Virtual dialog)throws IOException {
+            claim();
+            if(!host.owns(object,viewer))throw new IllegalArgumentException("dialog is not owned for viewer");
+            long next=++sequence;
+            byte[] packet=DialogPackets.write(MinecraftProtocol.State.PLAY,dialog.show(object,next));
+            sender.send(viewer,packet);
+            active.put(viewer,new Active(object,next,dialog));
+        }
+        /** Forget a dialog when ordinary commands replace it or a player leaves. */
+        public void forget(UUID viewer){claim();active.remove(viewer);}
+        /** Clear only viewers still showing this object. */
+        public void clear(long object)throws IOException {
+            claim();
+            for(var viewer:List.copyOf(active.keySet())){
+                var current=active.get(viewer);
+                if(current!=null&&current.object()==object){
+                    sender.send(viewer,DialogPackets.write(MinecraftProtocol.State.PLAY,DialogPackets.Clear.INSTANCE));
+                    active.remove(viewer);
+                }
+            }
+        }
+        /** Invalid, stale and foreign clicks leave the current dialog intact. */
+        public boolean receive(UUID viewer,long playerHandle,ConfigurationPackets.CustomClickAction click)throws IOException {
+            claim();
+            var current=active.get(viewer);
+            if(current==null||!host.owns(current.object(),viewer))return false;
+            var answer=current.dialog().answer(current.object(),current.sequence(),click);
+            if(answer.isEmpty())return false;
+            active.remove(viewer);
+            host.answer(current.object(),viewer,answer.orElseThrow().input(playerHandle));
+            return true;
+        }
+    }
 
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
@@ -28,8 +89,21 @@ public final class StockDialogCommand {
         String selector=in.take();
         String dialog=action.equals("show")&&in.more()?in.take():null;
         if(in.more()||action.equals("show")&&dialog==null)return Optional.empty();
+        NbtCodec.Tag inline=null;
+        String validation=command;
+        if(dialog!=null&&dialog.startsWith("{")){
+            var read=CommandSnbtPrefix.read(dialog,0);
+            if(read.isEmpty()||!(read.get().value() instanceof NbtCodec.CompoundTag value)||read.get().end()!=dialog.length())
+                return Optional.empty();
+            try{
+                var clean=DialogPackets.withoutButtonActions(value);
+                int start=command.lastIndexOf(dialog);
+                validation=command.substring(0,start)+CommandSnbtPrefix.print(clean)+command.substring(start+dialog.length());
+                inline=value;
+            }catch(IllegalArgumentException unsupported){return Optional.empty();}
+        }
         try {
-            var parsed=CommandParser.parse(command,permission,name->name.equals("minecraft:dialog")?registry.entryNames(name):null);
+            var parsed=CommandParser.parse(validation,permission,name->name.equals("minecraft:dialog")?registry.entryNames(name):null);
             if(parsed.output().get("error")!=null)return Optional.empty();
         } catch(CommandParser.UnsupportedArgument unsupported){return Optional.empty();}
         List<PreparedCohortService.Player> targets;
@@ -38,11 +112,8 @@ public final class StockDialogCommand {
         if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.player");
         DialogPackets.Packet packet;
         if(dialog==null)packet=DialogPackets.Clear.INSTANCE;
-        else if(dialog.startsWith("{")){
-            var read=CommandSnbtPrefix.read(dialog,0);
-            if(read.isEmpty()||read.get().value()==null||read.get().end()!=dialog.length())return Optional.empty();
-            packet=new DialogPackets.Show(new DialogPackets.Inline(read.get().value()));
-        } else {
+        else if(inline!=null)packet=new DialogPackets.Show(new DialogPackets.Inline(inline));
+        else {
             String name=dialog.indexOf(':')<0?"minecraft:"+dialog:dialog;
             var id=registry.networkId("minecraft:dialog",name);
             if(id.isEmpty())return Optional.empty();

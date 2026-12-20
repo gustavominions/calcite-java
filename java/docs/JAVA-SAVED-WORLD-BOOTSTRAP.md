@@ -8,8 +8,14 @@ generator, loading existing columns and publishing missing columns through the
 exclusive stock storage owner. It stages `level.dat_old` and the updated
 `level.dat` after selection, preserving other NBT fields. The clock owner is
 captured after initialization. Ordinary opens and preflight remain read-only
-with respect to saved content and reject uninitialized worlds. Initial bonus
-chests are unsupported and cause startup to fail before generation.
+with respect to saved content and reject uninitialized worlds.
+
+When the saved bonus-chest option is set, startup attempts the stock feature
+at the spawn chunk using the level's nondeterministic random stream. It writes
+the chest's loot-table reference and supported torches, with updated lighting
+and heightmaps. If no suitable position exists, the feature places nothing.
+Changes across columns and level metadata are not crash-atomic. A write failure
+fences the open lease; inspect the save before reopening.
 
 `SavedWorldStart` opens one existing 26.4.1 vanilla world under an explicit
 `session.lock` lease. It reads current `level.dat`,

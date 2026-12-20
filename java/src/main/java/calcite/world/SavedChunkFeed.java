@@ -92,6 +92,19 @@ public final class SavedChunkFeed {
         return vanilla(Path.of("."),dimension,FreshStockLighting::project).decode(document,null);
     }
 
+    /**
+     * Decode a FULL column for the live light owner. An absent or zero isLightOn
+     * requires relighting before the packet is used.
+     */
+    public static LoadedChunk decodeStockForLighting(ChunkNbtDocument document, Dimension dimension) throws IOException {
+        return vanilla(Path.of("."), dimension, FreshStockLighting::project).decode(document, null, true);
+    }
+
+    /** Decode a packet snapshot for admission to the live light owner only. */
+    public ChunkPacket fromDocumentForLighting(ChunkNbtDocument document) throws IOException {
+        return decode(document, null, true).packet();
+    }
+
     Optional<LoadedChunk> readLoaded(ChunkPos position) throws IOException {
         return readLoaded(position, true);
     }
@@ -112,13 +125,20 @@ public final class SavedChunkFeed {
     public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException { return decode(document, null).packet(); }
 
     private LoadedChunk decode(ChunkNbtDocument document, String sourceDigest) throws IOException {
+        return decode(document, sourceDigest, false);
+    }
+
+    private LoadedChunk decode(ChunkNbtDocument document, String sourceDigest, boolean allowUnlit) throws IOException {
         try {
             var root = document.tag().children();
             if (!(root.get("DataVersion") instanceof IntTag version) || version.value() != ChunkNbtDocument.DATA_VERSION_26_4_1)
                 throw new IOException("chunk requires the exact 26.4.1 save version");
             String status = document.status().orElse("");
             if (!status.equals("minecraft:full") && !status.equals("full")) throw new IOException("chunk is not full");
-            if (!(root.get("isLightOn") instanceof ByteTag lit) || lit.value() == 0)
+            var lightFlag = root.get("isLightOn");
+            if (lightFlag != null && !(lightFlag instanceof ByteTag))
+                throw new IOException("invalid chunk light flag");
+            if (!allowUnlit && (!(lightFlag instanceof ByteTag lit) || lit.value() == 0))
                 throw new IOException("chunk requires relighting");
             if (!(root.get("yPos") instanceof IntTag bottom) || bottom.value() != dimension.minSection())
                 throw new IOException("chunk dimension bottom differs");

@@ -121,7 +121,18 @@ public final class StockBlockLoot {
         String key="blocks/"+block.substring(block.indexOf(':')+1);
         var table=tables.get(key);
         if(table==null)throw new UnsupportedLoot("unsupported block loot "+block+": "+rejected.getOrDefault(key,"missing table"));
-        var loot=table.generate(new Context(state,block,tool,java.util.Objects.requireNonNull(random)));
+        return stacks(table.generate(new Context(state,block,tool,java.util.Objects.requireNonNull(random))));
+    }
+
+    /** Roll a named stock table using the context supplied by a loot command. */
+    public List<Stack> namedDrops(String name,Stack tool,RandomGenerator random) {
+        String key=local(name);
+        if(!documents.containsKey(key))throw bad("unknown loot table "+name);
+        var table=table(key,new HashSet<>());
+        return stacks(table.generate(new Context(-1,null,tool,java.util.Objects.requireNonNull(random))));
+    }
+
+    private static List<Stack> stacks(List<Loot> loot) {
         var out=new ArrayList<Stack>();
         for(var part:loot){
             if(part.count()<0||part.count()>4096)throw bad("loot count limit");
@@ -145,7 +156,9 @@ public final class StockBlockLoot {
         try{
             var doc=map(documents.get(key));checkKeys(doc,Set.of("type","pools","functions","random_sequence"));
             String type=optionalString(doc.get("type"),"minecraft:block");
-            if(!type.equals("minecraft:block")&&!type.equals("minecraft:generic"))throw bad("loot context "+type);
+            if(!Set.of("minecraft:block","minecraft:generic","minecraft:chest","minecraft:fishing",
+                    "minecraft:entity","minecraft:gift","minecraft:barter","minecraft:archaeology",
+                    "minecraft:equipment","minecraft:command").contains(type))throw bad("loot context "+type);
             if(key.startsWith("blocks/infested_")){
                 int state=blocks.blockStates().decode(new StringTag("minecraft:"+key.substring("blocks/".length())));
                 var host=InfestedBlocks.hostOf(state);
@@ -280,7 +293,7 @@ public final class StockBlockLoot {
                 var props=map(f.getOrDefault("properties",Map.of()));
                 for(var value:props.values())if(!(value instanceof String))throw bad("block property range");
                 yield c->{
-                    if(!c.block.equals(block))return false;
+                    if(c.state<0||!block.equals(c.block))return false;
                     String text=blocks.commandText(c.state);
                     for(var p:props.entrySet())if(!hasProperty(text,p.getKey(),(String)p.getValue()))return false;
                     return true;

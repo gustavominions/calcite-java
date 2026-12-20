@@ -5,6 +5,9 @@ import calcite.world.VanillaRandomBlockTick;
 import calcite.world.VanillaColumnTick;
 import calcite.world.VanillaPlantHeadTick;
 import calcite.world.VanillaAgeTick;
+import calcite.world.VanillaBuddingTick;
+import calcite.world.VanillaStemTick;
+import calcite.world.VanillaPitcherTick;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Objects;
@@ -46,11 +49,20 @@ final class LiveRandomBlockTicks {
         var column = VanillaColumnTick.tick(before, at, blocks,
                 s -> fluids.solid(s) || fluids.liquid(s).id() == fluids.lavaFluid(), random);
         if (column.isEmpty()) column = VanillaPlantHeadTick.tick(before, at, blocks, random);
+        if (column.isEmpty()) column = VanillaBuddingTick.tick(before, at, blocks,
+                s -> fluids.liquid(s).id() == fluids.waterFluid() && fluids.liquid(s).source(), random);
+        if (column.isEmpty()) column = VanillaStemTick.tick(before, at, blocks,
+                () -> Math.max(level.light(pos, false),
+                        sky ? Math.max(0, level.light(pos, true) - skyDarken.getAsInt()) : 0), random);
+        if (column.isEmpty()) column = VanillaPitcherTick.tick(before, at, blocks,
+                () -> Math.max(level.light(pos, false),
+                        sky ? Math.max(0, level.light(pos, true) - skyDarken.getAsInt()) : 0),
+                () -> world.state(pos.offset(0, 1, 0)).isPresent(), random);
         if (!column.isEmpty()) {
             try {
                 for (var edit : column) {
                     var p = edit.pos();
-                    world.replace(new BlockPos(p.x(), p.y(), p.z()), edit.state(), edit.flags());
+                    if (world.replace(new BlockPos(p.x(), p.y(), p.z()), edit.state(), edit.flags()).isEmpty()) break;
                 }
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             return;

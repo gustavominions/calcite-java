@@ -12,12 +12,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Owner-lane advancement claims. Unsupported triggers leave their criteria untouched. */
 final class PlayerAdvancementLedger {
     private final StockAdvancementCatalog catalog;
     private final LinkedHashMap<String,Object> document=new LinkedHashMap<>();
     private List<Stack> lastInventory;
+    private boolean tickChecked;
     private boolean changed;
     PlayerAdvancementLedger(StockAdvancementCatalog catalog,HistoricalPlayerProgress.Loaded loaded)throws IOException {
         this.catalog=catalog;
@@ -31,6 +33,57 @@ final class PlayerAdvancementLedger {
         }
     }
     record Reward(int experience,List<String> recipes) {}
+    private List<Reward> event(String trigger,long now,java.util.function.Predicate<Map<?,?>> matches){
+        var rewards=new ArrayList<Reward>();
+        for(var definition:catalog.triggeredBy("minecraft:"+trigger))for(var c:definition.criteria())
+            if(c.trigger().equals("minecraft:"+trigger)&&matches.test(c.conditions()))award(definition,c.name(),now,rewards);
+        return rewards;
+    }
+    List<Reward> tick(long now){
+        if(tickChecked)return List.of();
+        tickChecked=true;
+        return event("tick",now,Map::isEmpty);
+    }
+    List<Reward> slept(long now){return event("slept_in_bed",now,Map::isEmpty);}
+    List<Reward> dimension(String from,String to,long now){
+        return event("changed_dimension",now,c->Set.of("from","to").containsAll(c.keySet())
+                &&(!c.containsKey("from")||from.equals(c.get("from")))&&(!c.containsKey("to")||to.equals(c.get("to"))));
+    }
+    List<Reward> consumed(Stack stack,long now){
+        return event("consume_item",now,c->Set.of("item").containsAll(c.keySet())
+                &&(!c.containsKey("item")||catalog.item(c.get("item"),stack)));
+    }
+    List<Reward> recipe(String id,long now){
+        return event("recipe_unlocked",now,c->c.size()==1&&id.equals(c.get("recipes")));
+    }
+    List<Reward> placed(String state,long now){
+        int bracket=state.indexOf('[');
+        String block=bracket<0?state:state.substring(0,bracket);
+        var properties=new java.util.HashMap<String,String>();
+        if(bracket>=0)for(String part:state.substring(bracket+1,state.length()-1).split(",")){
+            int equals=part.indexOf('=');if(equals>0)properties.put(part.substring(0,equals),part.substring(equals+1));
+        }
+        return event("placed_block",now,c->{
+            if(c.size()!=1||!(c.get("location") instanceof Map<?,?> location)
+                    ||!"minecraft:match_block".equals(location.get("type"))
+                    ||!Set.of("type","blocks","state").containsAll(location.keySet()))return false;
+            Object blocks=location.get("blocks");
+            if(!(blocks==null||block.equals(blocks)||(blocks instanceof List<?> list&&list.contains(block))))return false;
+            if(location.get("state") instanceof Map<?,?> required)
+                for(var e:required.entrySet())if(!e.getValue().equals(properties.get(e.getKey())))return false;
+            return true;
+        });
+    }
+    List<Reward> killed(String type,long now){
+        return event("player_killed_entity",now,c->{
+            if(!Set.of("entity").containsAll(c.keySet()))return false;
+            if(!c.containsKey("entity"))return true;
+            if(!(c.get("entity") instanceof Map<?,?> entity)||!"minecraft:entity_properties".equals(entity.get("type"))
+                    ||!"this".equals(entity.get("entity"))||!(entity.get("predicate") instanceof Map<?,?> predicate)
+                    ||predicate.size()!=1)return false;
+            return type.equals(predicate.get("minecraft:entity_type"));
+        });
+    }
     List<Reward> inventory(List<Stack> stacks,long now){
         if(lastInventory!=null&&lastInventory.equals(stacks))return List.of();
         lastInventory=new ArrayList<>(stacks);

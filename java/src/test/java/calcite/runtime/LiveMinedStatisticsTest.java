@@ -80,9 +80,9 @@ public final class LiveMinedStatisticsTest {
                     p->true,p->false,box->true,hand->{},null,false,shapes,new UUID(0,1));
             var ingress=new LiveDiggingIngress(world,inventory,use,()->motion(mode[0]),p->true,1,256,tools,loot,null,null);
             ingress.withBreak((pos,s,drops)->new PreparedCohortService.BreakDecision(pos.equals(VETO),true));
-            mine(ingress,GOOD);
+            mine(ingress,new BlockPos(19,64,19));
             require(world.state(GOOD).orElseThrow()==STONE&&inventory.held().equals(pick)&&statistics.takeDirty().isEmpty(),
-                    "without the edit neighborhood neither wear nor stat commits");
+                    "an unloaded target commits neither wear nor statistics");
             load(level,LATE);
             mine(ingress,VETO);
             require(world.state(VETO).orElseThrow()==STONE&&inventory.held().equals(pick)&&statistics.takeDirty().isEmpty(),
@@ -181,7 +181,16 @@ public final class LiveMinedStatisticsTest {
         }
         public void save(ChunkPos pos,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permit){
             require(permit.get()&&docs.replace(pos,before,after),"match stock storage lease");
-            updates++;
+            // Lighting can save neighboring columns without changing any block states.
+            if (!blockStates(before).equals(blockStates(after))) updates++;
+        }
+        private static java.util.Map<Integer, Object> blockStates(ChunkNbtDocument doc) {
+            var states = new HashMap<Integer, Object>();
+            for (var section : doc.sections()) {
+                var blocks = section.tag().children().get("block_states");
+                if (blocks != null) states.put(section.y(), blocks);
+            }
+            return states;
         }
     }
     private static final class Immediate extends AbstractExecutorService {

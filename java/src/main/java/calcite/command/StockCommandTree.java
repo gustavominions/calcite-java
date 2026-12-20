@@ -127,9 +127,32 @@ public final class StockCommandTree {
             }
         }
         addExecute(nodes,children);
+        addSelected(nodes,children,1405,id->true);
+        var recipe=java.util.Set.of(2026,2027,2028,2029,2030,2031,2032,2033);
+        addSelected(nodes,children,2025,recipe::contains);
+        var loot=java.util.Set.of(1852,1853,1864,1865,1866,1867,1868);
+        addSelected(nodes,children,1765,loot::contains);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
+    }
+
+    private static void addSelected(ArrayList<CommandTreePacket.Node> nodes,ArrayList<Integer> rootChildren,
+                                    int original,java.util.function.IntPredicate allowed) {
+        rootChildren.add(appendSelected(nodes,original,allowed,true));
+    }
+
+    private static int appendSelected(ArrayList<CommandTreePacket.Node> nodes,int original,
+                                      java.util.function.IntPredicate allowed,boolean root) {
+        var spec=Pinned.GRAMMAR.nodes.get(original);
+        int index=nodes.size();
+        nodes.add(null);
+        var children=new ArrayList<Integer>();
+        for(int child:spec.children())if(allowed.test(child))
+            children.add(appendSelected(nodes,child,allowed,false));
+        nodes.set(index,new CommandTreePacket.Node(projectedKind(spec),spec.executable(),root,
+                children,OptionalInt.empty()));
+        return index;
     }
 
     /** Project the supported execute modifiers, preserving Brigadier redirects. */
@@ -150,7 +173,7 @@ public final class StockCommandTree {
         }
         OptionalInt redirect=spec.redirect()==0?OptionalInt.of(0):
                 spec.redirect()==50?OptionalInt.of(execute):OptionalInt.empty();
-        nodes.set(index,new CommandTreePacket.Node(executeKind(spec),spec.executable(),
+        nodes.set(index,new CommandTreePacket.Node(projectedKind(spec),spec.executable(),
                 original==50,children,redirect));
         return index;
     }
@@ -159,18 +182,22 @@ public final class StockCommandTree {
             51,52,53,54,55,89,90,124,125,126,127,161,162,
             196,197,198,199,307,308,309,310,313,314,315,316,322,323,324,325,326,327);
 
-    private static CommandTreePacket.Kind executeKind(CommandGrammar.Node spec) {
+    private static CommandTreePacket.Kind projectedKind(CommandGrammar.Node spec) {
         if(spec.kind()==1)return new CommandTreePacket.Literal(spec.name());
         int parser=switch(spec.parser()) {
             case "block_pos" -> 1;
             case "block_predicate" -> 2;
+            case "bool" -> 4;
             case "dimension" -> 10;
             case "entity" -> 12;
             case "entity_anchor" -> 13;
+            case "integer" -> 24;
+            case "item_stack" -> 28;
+            case "resource" -> 43;
             case "rotation" -> 47;
             case "swizzle" -> 53;
             case "vec3" -> 61;
-            default -> throw new IllegalStateException("unsupported execute argument");
+            default -> throw new IllegalStateException("unsupported projected argument");
         };
         return new CommandTreePacket.Argument(spec.name(),parser,spec.properties(),Optional.empty());
     }

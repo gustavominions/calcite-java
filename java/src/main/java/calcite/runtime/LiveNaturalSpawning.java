@@ -18,14 +18,20 @@ final class LiveNaturalSpawning {
     private final StockSpawnSettings settings;
     private Predicate<LiveItemEntities.NaturalSpawn> gate=ignored->true;
     private IntSupplier skyDarkening;
+    private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
     private int currentDarkening;
     private Predicate<BlockPos> border=ignored->true;
     private BlockPos respawn;
+    private record Charge(BlockPos position,double amount) {}
+    private final List<Charge> charges=new ArrayList<>();
 
     LiveNaturalSpawning(LiveItemEntities.World world,LiveResidentMobs mobs,StockSpawnSettings settings){
         this.world=world;this.mobs=mobs;this.settings=settings;
     }
     void gate(Predicate<LiveItemEntities.NaturalSpawn> gate){this.gate=Objects.requireNonNull(gate);}
+    void rules(java.util.function.BooleanSupplier mobs,java.util.function.BooleanSupplier monsters){
+        spawnMobs=Objects.requireNonNull(mobs);spawnMonsters=Objects.requireNonNull(monsters);
+    }
     void skyDarkening(IntSupplier source){skyDarkening=Objects.requireNonNull(source);}
     void spawnArea(Predicate<BlockPos> border,BlockPos respawn){
         this.border=Objects.requireNonNull(border);this.respawn=respawn;
@@ -34,7 +40,7 @@ final class LiveNaturalSpawning {
     void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
               ToLongFunction<String> untouched)throws IOException{
         var players=mobs.playerPositions();
-        if(players.isEmpty()||ticking.isEmpty())return;
+        if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
         currentDarkening=skyDarkening==null?skyDarken(time):skyDarkening.getAsInt();
         // The natural-spawn ticket tracker covers eight chunks around each player.
         var tracked=new HashSet<ChunkPos>();
@@ -53,10 +59,18 @@ final class LiveNaturalSpawning {
                 chunks.add(chunk);
         }
         if(chunks.isEmpty())return;
+        charges.clear();
+        for(var resident:mobs.spawnDensity()){
+            var position=resident.position();
+            var pos=new BlockPos((int)Math.floor(position.x()),(int)Math.floor(position.y()),(int)Math.floor(position.z()));
+            var cost=world.biome(pos).map(biome->settings.cost(biome,resident.type())).orElse(null);
+            if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
+        }
         var random=ThreadLocalRandom.current();
         Collections.shuffle(chunks,random);
         for(var category:List.of("monster","creature")){
-            if(category.equals("monster")&&difficulty==0||category.equals("creature")&&time%400!=0)continue;
+            if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
+                    ||category.equals("creature")&&time%400!=0)continue;
             int cap=category.equals("monster")?70:10;
             long count=mobs.count(category,settings)+untouched.applyAsLong(category);
             int limit=cap*tracked.size()/289;
@@ -120,6 +134,8 @@ final class LiveNaturalSpawning {
                 if(!world.canStand(pos,type.width(),type.height()))continue;
                 if(mobs.overlapsSpawn(at,type.width(),type.height()))continue;
                 if(!spawnLightAndGround(selected.type(),category,pos,time,difficulty,random))continue;
+                var cost=settings.cost(biome,selected.type());
+                if(!canCharge(pos,cost))continue;
                 boolean baby=category.equals("creature")&&made>0&&random.nextInt(20)==0;
                 int color=selected.type().equals("minecraft:sheep")?sheepColor(random):0;
                 var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,color,baby);
@@ -128,12 +144,26 @@ final class LiveNaturalSpawning {
                         type.health(),reserved.baby())))continue;
                 activate.at(column);
                 if(mobs.spawn(reserved)){
+                    if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
                     chargeLocal(local,players,column);
                     made++;if(made>=4)return made;
                 }
             }
         }
         return made;
+    }
+
+    private boolean canCharge(BlockPos pos,StockSpawnSettings.SpawnCost cost){
+        if(cost==null||cost.charge()==0)return true;
+        double potential=0;
+        for(var charge:charges){
+            var at=charge.position();
+            double dx=(double)pos.x()-at.x(),dy=(double)pos.y()-at.y(),dz=(double)pos.z()-at.z();
+            double distance=Math.sqrt(dx*dx+dy*dy+dz*dz);
+            if(distance==0)return false;
+            potential+=charge.amount()/distance;
+        }
+        return potential*cost.charge()<=cost.budget();
     }
 
     private List<StockSpawnSettings.Entry> spawnEntries(String biome,String category,BlockPos pos){

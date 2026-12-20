@@ -46,11 +46,7 @@ public final class StockItemLock implements ScalarItemStacks.Value {
             if(!found)return false;
         }
         Tag count=f.get("count");
-        if(count instanceof IntTag n && held.count()!=n.value())return false;
-        if(count instanceof CompoundTag range) {
-            if(range.children().get("min") instanceof IntTag min && held.count()<min.value())return false;
-            if(range.children().get("max") instanceof IntTag max && held.count()>max.value())return false;
-        }
+        if(count!=null && !inRange(held.count(),count))return false;
         if(f.get("components") instanceof CompoundTag components) {
             for(var entry:components.children().entrySet()) {
                 ScalarItemStacks.Component component=null;
@@ -60,13 +56,44 @@ public final class StockItemLock implements ScalarItemStacks.Value {
                 var value=ScalarItemStacks.builtin().item(held.item()).defaults().get(component);
                 for(var change:held.patch()) if(change.component()==component)value=change.value();
                 if(value==null)return false;
-                if(value instanceof ScalarItemStacks.ItemLiteral literal && literal.siblings().isEmpty()
-                        && entry.getValue() instanceof StringTag text) {
-                    if(!literal.text().equals(text.value()))return false;
-                } else if(!same(StockItemData.savedComponent(value),entry.getValue()))return false;
+                Tag actual=StockItemData.savedComponent(value);
+                Tag expected=entry.getValue();
+                if(component==ScalarItemStacks.Component.CUSTOM_NAME) {
+                    actual=plainText(actual);
+                    expected=plainText(expected);
+                } else if(value instanceof ScalarItemStacks.NumberValue) {
+                    Integer number=integer(expected);
+                    if(number!=null)expected=new IntTag(number);
+                }
+                if(!same(actual,expected))return false;
             }
         }
         return true;
+    }
+    private static Tag plainText(Tag value) {
+        if(value instanceof CompoundTag c && c.children().size()==1 && c.children().get("text") instanceof StringTag s)
+            return s;
+        return value;
+    }
+    private static Integer integer(Tag tag) {
+        return switch(tag) {
+            case ByteTag n -> (int)n.value();
+            case ShortTag n -> (int)n.value();
+            case IntTag n -> n.value();
+            case LongTag n -> (int)n.value();
+            case FloatTag n -> (int)n.value();
+            case DoubleTag n -> (int)n.value();
+            case null, default -> null;
+        };
+    }
+    private static boolean inRange(int value,Tag range) {
+        Integer exact=integer(range);
+        if(exact!=null)return value==exact;
+        if(!(range instanceof CompoundTag fields))return false;
+        var map=fields.children();
+        Integer min=integer(map.get("min")),max=integer(map.get("max"));
+        if(map.containsKey("min")&&min==null || map.containsKey("max")&&max==null)return false;
+        return (min==null || value>=min) && (max==null || value<=max);
     }
     private static boolean same(Tag a,Tag b) {
         if(a instanceof IntArrayTag x && b instanceof IntArrayTag y)return java.util.Arrays.equals(x.value(),y.value());
@@ -84,20 +111,66 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         return java.util.Objects.equals(a,b);
     }
     public static StockItemLock fromFields(Map<?,?> fields) {
-        if(!Set.of("items","count","components","predicates").containsAll(fields.keySet()))return null;
         try {
             Tag tag=tag(fields);
             if(!(tag instanceof CompoundTag c))return null;
             var f=c.children();
+            var out=new LinkedHashMap<String,Tag>();
+            for(String key:List.of("items","count","components","predicates"))
+                if(f.containsKey(key))out.put(key,f.get(key));
             if(f.containsKey("components") && !(f.get("components") instanceof CompoundTag)
                     || f.containsKey("predicates") && !(f.get("predicates") instanceof CompoundTag)
                     || f.containsKey("items") && !(f.get("items") instanceof StringTag || f.get("items") instanceof ListTag)
-                    || f.containsKey("count") && !(f.get("count") instanceof IntTag || f.get("count") instanceof CompoundTag))return null;
-            var out=new LinkedHashMap<>(f);
+                    || f.containsKey("count") && !(integer(f.get("count"))!=null || f.get("count") instanceof CompoundTag))return null;
+            if(out.containsKey("items"))out.put("items",itemReferences(out.get("items")));
+            if(out.containsKey("count")) {
+                Tag count=out.get("count");
+                Integer exact=integer(count);
+                if(exact!=null)out.put("count",new IntTag(exact));
+                else if(count instanceof CompoundTag bounds) {
+                    var range=new LinkedHashMap<String,Tag>();
+                    for(String key:List.of("min","max"))if(bounds.children().containsKey(key)) {
+                        Integer n=integer(bounds.children().get(key));
+                        if(n==null)throw new IllegalArgumentException();
+                        range.put(key,new IntTag(n));
+                    }
+                    Integer min=integer(range.get("min")),max=integer(range.get("max"));
+                    if(min!=null&&max!=null) {
+                        if(min>max)throw new IllegalArgumentException();
+                        if(min.equals(max))out.put("count",new IntTag(min));
+                        else out.put("count",new CompoundTag(range));
+                    } else out.put("count",new CompoundTag(range));
+                }
+            }
+            for(String key:List.of("components","predicates"))if(out.get(key) instanceof CompoundTag map) {
+                var normalized=new LinkedHashMap<String,Tag>();
+                for(var entry:map.children().entrySet())normalized.put(identifier(entry.getKey()),entry.getValue());
+                out.put(key,new CompoundTag(normalized));
+            }
             for(String key:List.of("components","predicates","count"))
                 if(out.get(key) instanceof CompoundTag empty && empty.children().isEmpty())out.remove(key);
             return new StockItemLock(new CompoundTag(out),true);
         } catch(IllegalArgumentException invalid){return null;}
+    }
+    private static String identifier(String value) {
+        var parsed=ScalarItemStacks.PresentationId.parse(value);
+        if(parsed==null)throw new IllegalArgumentException();
+        return parsed.id();
+    }
+    private static Tag itemReferences(Tag raw) {
+        if(raw instanceof StringTag text) {
+            String value=text.value();
+            return new StringTag(value.startsWith("#")?"#"+identifier(value.substring(1)):identifier(value));
+        }
+        if(raw instanceof ListTag list) {
+            var names=new ArrayList<Tag>();
+            for(Tag entry:list.elements()) {
+                if(!(entry instanceof StringTag text) || text.value().startsWith("#"))throw new IllegalArgumentException();
+                names.add(new StringTag(identifier(text.value())));
+            }
+            return names.size()==1?names.getFirst():new ListTag(names.isEmpty()?0:8,names);
+        }
+        throw new IllegalArgumentException();
     }
     private static Tag tag(Object raw) {
         if(raw instanceof Tag t)return t;

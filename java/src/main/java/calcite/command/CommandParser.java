@@ -55,12 +55,49 @@ public final class CommandParser {
     private final String text;
     private final int level;
     private final Function<String,Set<String>> snapshotNames;
+    private final boolean literalMessages;
     private int budget=STEPS;
 
     private CommandParser(String text,int level,Function<String,Set<String>> snapshotNames) {
+        this(text,level,snapshotNames,false);
+    }
+    private CommandParser(String text,int level,Function<String,Set<String>> snapshotNames,boolean literalMessages) {
         this.text=text;
         this.level=level;
         this.snapshotNames=snapshotNames;
+        this.literalMessages=literalMessages;
+    }
+
+    /** The name and exact source text of a message argument in the parsed command. */
+    public record SignableSpan(String name,String text) {}
+
+    /**
+     * Project signable message arguments from the same permission-aware grammar used for parsing.
+     * A signed packet may have been created before a permission change. In that case the
+     * unrestricted literal parse recovers source spans only, and grants no execution permission.
+     */
+    public static List<SignableSpan> signableSpans(String text,int level,
+            Function<String,Set<String>> snapshotNames,boolean signedPacket) {
+        var parser=checked(text,level,snapshotNames);
+        var spans=parser.signable();
+        if(signedPacket && spans.isEmpty()) {
+            spans=new CommandParser(text,4,snapshotNames,true).signable();
+        }
+        return spans;
+    }
+    private List<SignableSpan> signable() {
+        var parsed=nodes(0,0,ROOT,0);
+        var result=new ArrayList<SignableSpan>();
+        for(var context:parsed.contexts) {
+            for(var span:context.nodes) if(grammar.nodes.get(span.node()).parser().equals("message"))
+                result.add(new SignableSpan(span.name(),text.substring(span.from(),span.to())));
+            // A redirect to the root starts a new command, such as execute ... run.
+            if(!context.nodes.isEmpty()) {
+                int redirect=grammar.nodes.get(context.nodes.getLast().node()).redirect();
+                if(redirect==0) break;
+            }
+        }
+        return List.copyOf(result);
     }
 
     public static Result parse(String text,int level) throws IOException {
@@ -180,7 +217,7 @@ public final class CommandParser {
                 int length=text.length()-r.at;
                 if (length>256) throw new CommandReader.Syntax(-1,"argument.message.too_long",
                         List.of(new NbtCodec.IntTag(length),new NbtCodec.IntTag(256)));
-                if (level>=2) CommandSelectors.message(r,grammar.entities);
+                if (level>=2 && !literalMessages) CommandSelectors.message(r,grammar.entities);
                 else r.at=text.length();
             }
             case "bool" -> CommandSelectors.bool(r);

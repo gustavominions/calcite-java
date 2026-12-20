@@ -1,0 +1,111 @@
+package calcite.plugin;
+
+import calcite.runtime.PreparedCohortService;
+import calcite.wire.PlayJoinPackets;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/** Player control proposals are applied by the live player owner after a successful callback. */
+public final class CalciteV1PlayerControls implements CalciteV1HostServices.Factory {
+    private final Supplier<PreparedCohortService.PluginPlayers> owners;
+    public CalciteV1PlayerControls(Supplier<PreparedCohortService.PluginPlayers> owners) {
+        this.owners = Objects.requireNonNull(owners);
+    }
+
+    @Override public CalciteV1HostServices.Loan begin(String plugin, CalciteV1.Invocation invocation,
+            CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
+        return new Loan(invocation, players, admission);
+    }
+
+    private record Change(UUID player, PlayJoinPackets.GameMode mode, PlayJoinPackets.Abilities abilities) {}
+    private final class Loan implements CalciteV1HostServices.Loan {
+        private final Thread thread = Thread.currentThread();
+        private final CalciteV1.Invocation invocation;
+        private final CalciteV1PlayerView players;
+        private final CalciteV1AdmissionView admission;
+        private final Map<UUID, PlayJoinPackets.Abilities> projected = new HashMap<>();
+        private final Map<UUID, Integer> modes = new HashMap<>();
+        private final List<Change> changes = new ArrayList<>();
+        private boolean done;
+        Loan(CalciteV1.Invocation invocation, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
+            this.invocation = invocation; this.players = players; this.admission = admission;
+        }
+        private void check() {
+            if (done || Thread.currentThread() != thread) throw new IllegalStateException("player control loan expired");
+        }
+
+        @Override public Reply invoke(int id, List<Argument> args) {
+            check();
+            if (id != 34 && id != 145 && id != 146) return Reply.status(CalciteV1.UNSUPPORTED);
+            int scope = invocation.token().scope();
+            if (scope != CalciteV1.Scope.REGION.code() || players == null || admission == null)
+                return Reply.status(CalciteV1.WRONG_PHASE);
+            var player = players.session(scope, args.getFirst().bits());
+            if (player == null || player.departing()) return Reply.status(-3);
+            if (!admission.owns(player)) return Reply.status(-11);
+            var sink = owners.get();
+            if (sink == null) return Reply.status(CalciteV1.UNSUPPORTED);
+            UUID uuid = player.identity().uuid();
+            var state = projected.get(uuid);
+            if (state == null) state = sink.abilities(uuid).orElse(null);
+            if (state == null) return Reply.status(-3);
+            if (id == 145) {
+                int flags = (state.invulnerable() ? 1 : 0) | (state.flying() ? 2 : 0)
+                        | (state.mayFly() ? 4 : 0) | (state.instantBuild() ? 8 : 0);
+                return Reply.value(ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(flags)
+                        .putFloat(state.flyingSpeed()).putFloat(state.walkingSpeed()).array());
+            }
+            if (changes.size() >= 1024) return Reply.status(-15);
+            if (id == 34) {
+                int mode = (int) args.get(1).bits();
+                if (mode < 0 || mode > 3) return Reply.status(-1);
+                if (modes.getOrDefault(uuid, player.gameMode()) == mode) return Reply.status(0);
+                var next = PlayJoinPackets.GameMode.values()[mode];
+                var standard = PlayJoinPackets.Abilities.of(next);
+                boolean flying = standard.flying() || next == PlayJoinPackets.GameMode.CREATIVE && state.flying();
+                projected.put(uuid, new PlayJoinPackets.Abilities(standard.invulnerable(), flying, standard.mayFly(),
+                        standard.instantBuild(), state.flyingSpeed(), state.walkingSpeed()));
+                modes.put(uuid, mode);
+                changes.add(new Change(uuid, next, null));
+            } else {
+                var data = args.get(1).layout();
+                int flags = data.getInt(); float fly = data.getFloat(), walk = data.getFloat();
+                if ((flags & ~15) != 0 || (flags & 6) == 2 || !(fly >= 0 && fly <= 1) || !(walk >= 0 && walk <= 1))
+                    return Reply.status(-1);
+                var next = new PlayJoinPackets.Abilities((flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0,
+                        (flags & 8) != 0, fly, walk);
+                // The stock owner currently supports flight changes without changing build or damage rules.
+                if (next.invulnerable() != state.invulnerable() || next.instantBuild() != state.instantBuild()
+                        || Float.compare(next.walkingSpeed(), state.walkingSpeed()) != 0)
+                    return Reply.status(CalciteV1.UNSUPPORTED);
+                projected.put(uuid, next);
+                changes.add(new Change(uuid, null, next));
+            }
+            return Reply.status(0);
+        }
+
+        @Override public void finish(boolean success) {
+            check(); done = true;
+            if (!success) return;
+            var sink = owners.get();
+            if (sink == null && !changes.isEmpty()) throw new IllegalStateException("player owner retired");
+            try {
+                for (var change : changes) {
+                    if (change.mode() != null) sink.mode(change.player(), change.mode());
+                    else if (!sink.abilities(change.player(), change.abilities()))
+                        throw new IllegalStateException("staged player abilities rejected");
+                }
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+        }
+        @Override public void close() { done = true; changes.clear(); projected.clear(); modes.clear(); }
+    }
+}

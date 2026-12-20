@@ -111,6 +111,56 @@ public final class PinnedVanillaRegistrySnapshot {
         return types.isEmpty() ? this : withRegistryEntries(Map.of("minecraft:dimension_type", types));
     }
 
+    /** Load-time registry ordering by resource path then namespace, as the pack listing does. */
+    public PinnedVanillaRegistrySnapshot withSortedRegistryEntries(
+            Map<String, Map<String, NbtCodec.CompoundTag>> registries) throws IOException {
+        var merged = withRegistryEntries(registries);
+        if (merged == this) return this;
+        var small = new ArrayList<>(merged.compact);
+        var large = new ArrayList<>(merged.complete);
+        var indexes = new LinkedHashMap<>(merged.index);
+        var remaps = new LinkedHashMap<String, int[]>();
+        for (String registry : registries.keySet()) {
+            int slot = REGISTRY_ORDER.indexOf(registry);
+            var full = ConfigurationPackets.readRegistry(large.get(slot));
+            var compactPacket = ConfigurationPackets.readRegistry(small.get(slot));
+            var order = java.util.stream.IntStream.range(0, full.entries().size()).boxed().sorted((a,b) ->
+                    resourceId(full.entries().get(a).id()).compareTo(resourceId(full.entries().get(b).id()))).toList();
+            var all = new ArrayList<ConfigurationPackets.RegistryEntry>();
+            var shortEntries = new ArrayList<ConfigurationPackets.RegistryEntry>();
+            var ids = new LinkedHashMap<String,Integer>();
+            int[] remap = new int[order.size()];
+            for (int old : order) {
+                int next = all.size();
+                remap[old] = next;
+                var entry = full.entries().get(old);
+                ids.put(entry.id(), next);
+                all.add(entry);
+                shortEntries.add(compactPacket.entries().get(old));
+            }
+            indexes.put(registry, Map.copyOf(ids));
+            remaps.put(registry, remap);
+            large.set(slot, ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(registry, all)));
+            small.set(slot, ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(registry, shortEntries)));
+        }
+        var rebound = new ArrayList<ConfigurationPackets.RegistryTags>();
+        for (var group : ConfigurationPackets.readTags(tags)) {
+            int[] remap = remaps.get(group.registry());
+            if (remap == null) { rebound.add(group); continue; }
+            var values = new ArrayList<ConfigurationPackets.TagIds>();
+            for (var tag : group.tags()) {
+                var members = new ArrayList<Integer>();
+                for (int id : tag.ids()) {
+                    if (id < 0 || id >= remap.length) throw new ProtocolException("invalid tag ID in " + group.registry());
+                    members.add(remap[id]);
+                }
+                values.add(new ConfigurationPackets.TagIds(tag.name(), members));
+            }
+            rebound.add(new ConfigurationPackets.RegistryTags(group.registry(), values));
+        }
+        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(rebound), small, large, indexes, verified);
+    }
+
     /** Overlay decoded server entries while retaining the IDs of existing entries. */
     public PinnedVanillaRegistrySnapshot withRegistryEntries(Map<String, Map<String, NbtCodec.CompoundTag>> registries)
             throws IOException {

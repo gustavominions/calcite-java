@@ -96,7 +96,7 @@ public final class StockStationMenu {
     private final StockStationRecipes recipes;
     private final Stack[] slots;
     private final LinkedHashMap<String,Integer> used=new LinkedHashMap<>();
-    private int selected=-1, burn, burnTotal, progress, total=200, brewFuel, totalBrew=400, totalFuel=20;
+    private int selected, burn, burnTotal, progress, total=200, brewFuel, totalBrew=400, totalFuel=20;
     private float speed=1;
     private String brewingItem;
     private String resultRecipe;
@@ -184,10 +184,16 @@ public final class StockStationMenu {
             resultRecipe=slots[3]==null?null:r.id();
         }
     }
-    /** The index is relative to the cuts for the current input, as the button packet specifies. */
+    /** The index is relative to the current input's cuts. An invalid pick is accepted without
+     * changing the result, while an unchanged pick is ignored.
+     */
     public boolean select(int index) {
-        if(kind!=Kind.STONECUTTER||index<0||index>=recipes.cutsFor(slots[0]).size())return false;
-        selected=index;refresh();return true;
+        if(kind!=Kind.STONECUTTER||index==selected)return false;
+        if(index>=0&&index<recipes.cutsFor(slots[0]).size()) {
+            selected=index;
+            refresh();
+        }
+        return true;
     }
     public int selected() { return selected; }
     /** Call after a successful result transfer and after removing the transferred output. */

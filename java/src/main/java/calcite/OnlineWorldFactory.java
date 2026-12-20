@@ -151,6 +151,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
         world.bindRules(rules);
+        world.bindRandomTicks(levelRandoms);
         try{world.restoreSavedTickets(save);}
         catch(IOException|RuntimeException failure){
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}

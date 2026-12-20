@@ -16,7 +16,7 @@ import java.util.Set;
 
 /** Detached old-chunk edge samples used by the terrain and biome blender. */
 public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
-    private static final double NONE=Double.MAX_VALUE;
+    private static final float NONE=Float.MAX_VALUE;
     private static final int COUNT=16;
     private static final Set<String> SURFACE=Set.of("podzol","gravel","grass_block","stone","coarse_dirt",
             "sand","red_sand","mycelium","snow_block","terracotta","dirt");
@@ -27,11 +27,16 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     /** Read-only neighborhood. Reduced edge data is shared across target chunks. */
     public static final class Region {
         private final Map<ChunkPos,ChunkNbtDocument> old=new HashMap<>();
+        private final Set<ChunkPos> areas=new java.util.HashSet<>();
         private final Map<ChunkPos,Data> initialized=new HashMap<>();
         public Region(Collection<ChunkNbtDocument> documents) {
-            for(var doc:documents) if(doc.tag().children().get("blending_data") instanceof CompoundTag
-                    && atLeastBiomes(doc.status().orElse(""))) {
-                if(old.putIfAbsent(doc.position(),doc)!=null) throw new IllegalArgumentException("duplicate blending chunk");
+            for(var doc:documents) if(doc.tag().children().get("blending_data") instanceof CompoundTag) {
+                if(!areas.add(doc.position())) throw new IllegalArgumentException("duplicate blending chunk");
+                String status=doc.status().orElse("");
+                if(doc.tag().children().get("retrogen") instanceof CompoundTag r
+                        && r.children().get("target_status") instanceof StringTag target && atLeastBiomes(target.value()))
+                    status=target.value();
+                if(atLeastBiomes(status)) old.put(doc.position(),doc);
             }
         }
         public LegacyTerrainBlender at(ChunkPos target) {
@@ -55,18 +60,18 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
                 if(heights.elements().size()!=COUNT) throw new IllegalArgumentException("invalid blending heights");
                 for(int i=0;i<COUNT;i++) {
                     var value=heights.elements().get(i);
-                    if(value instanceof FloatTag f) data.heights[i]=f.value()==Float.MAX_VALUE?NONE:f.value();
-                    else if(value instanceof DoubleTag d) data.heights[i]=d.value();
+                    if(value instanceof FloatTag f) data.heights[i]=f.value();
+                    else if(value instanceof DoubleTag d) data.heights[i]=d.value()==Double.MAX_VALUE?NONE:(float)d.value();
                     else throw new IllegalArgumentException("invalid blending height");
                 }
             }
-            boolean n=old.containsKey(new ChunkPos(pos.x(),pos.z()-1));
-            boolean w=old.containsKey(new ChunkPos(pos.x()-1,pos.z()));
-            boolean nw=old.containsKey(new ChunkPos(pos.x()-1,pos.z()-1));
-            boolean e=old.containsKey(new ChunkPos(pos.x()+1,pos.z()));
-            boolean s=old.containsKey(new ChunkPos(pos.x(),pos.z()+1));
-            boolean ne=old.containsKey(new ChunkPos(pos.x()+1,pos.z()-1));
-            boolean se=old.containsKey(new ChunkPos(pos.x()+1,pos.z()+1));
+            boolean n=areas.contains(new ChunkPos(pos.x(),pos.z()-1));
+            boolean w=areas.contains(new ChunkPos(pos.x()-1,pos.z()));
+            boolean nw=areas.contains(new ChunkPos(pos.x()-1,pos.z()-1));
+            boolean e=areas.contains(new ChunkPos(pos.x()+1,pos.z()));
+            boolean s=areas.contains(new ChunkPos(pos.x(),pos.z()+1));
+            boolean ne=areas.contains(new ChunkPos(pos.x()+1,pos.z()-1));
+            boolean se=areas.contains(new ChunkPos(pos.x()+1,pos.z()+1));
             if(!n||!w||!nw) column(data,0,0,0,blocks,quarts,level);
             if(!n) for(int i=1;i<4;i++) column(data,3-i,i*4,0,blocks,quarts,level);
             if(!w) for(int i=1;i<4;i++) column(data,3+i,0,i*4,blocks,quarts,level);
@@ -86,8 +91,8 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     private static final class Data {
         final ChunkPos pos;
         final int bottom,top;
-        final double[] heights=new double[COUNT];
-        final double[][] densities=new double[COUNT][];
+        final float[] heights=new float[COUNT];
+        final float[][] densities=new float[COUNT][];
         final String[][] biomes=new String[COUNT][];
         Data(ChunkPos pos,int bottom,int top) {
             this.pos=pos; this.bottom=bottom; this.top=top;
@@ -102,10 +107,10 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         }
         int x(int i) { return (pos.x()<<2)+(i<7?Math.max(0,3-i):4-Math.max(0,4-(i-7))); }
         int z(int i) { return (pos.z()<<2)+(i<7?Math.max(0,i-3):4-Math.max(0,i-11)); }
-        double density(int i,int y) {
-            if(y==bottom) return .1;
+        float density(int i,int y) {
+            if(y==bottom) return .1f;
             if(i<0||densities[i]==null||y<bottom+1||y>=top+1) return NONE;
-            return densities[i][y-bottom-1]*.1;
+            return densities[i][y-bottom-1]*.1f;
         }
     }
 
@@ -115,7 +120,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     }
     private static void column(Data d,int index,int x,int z,int[] blocks,List<RuntimePalette> quarts,NoiseTerrain.Level level) {
         int bottom=level.minY(),top=level.topExclusive();
-        double h=d.heights[index];
+        float h=d.heights[index];
         if(h==NONE) {
             h=bottom;
             for(int y=top-1;y>bottom;y--) {
@@ -124,21 +129,21 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             }
             d.heights[index]=h;
         }
-        double[] density=new double[d.top-d.bottom];
+        float[] density=new float[d.top-d.bottom];
         Arrays.fill(density,-1);
         int y=top;
-        double previous=0;
+        float previous=0;
         for(int j=0;j<7;j++) previous+=collidable(blocks,level,x,--y,z);
         for(int i=density.length-2;i>=0;i--) {
-            double center=collidable(blocks,level,x,--y,z),next=0;
+            float center=collidable(blocks,level,x,--y,z),next=0;
             for(int j=0;j<7;j++) next+=collidable(blocks,level,x,--y,z);
-            density[i]=(previous+center+next)/15.0;
+            density[i]=(previous+center+next)/15.0f;
             previous=next;
         }
         int i=Math.floorDiv((int)Math.floor(h),8)-(d.bottom+1);
         if(i>=0&&i<density.length-1) {
-            double e=(((int)Math.floor(h))+.5)%8.0/8.0;
-            double f=(1-e)/e,g=Math.max(f,1)*.25;
+            float e=((float)Math.floor(h)+.5f)%8.0f/8.0f;
+            float f=(1-e)/e,g=Math.max(f,1)*.25f;
             density[i+1]=-f/g; density[i]=1/g;
         }
         d.densities[index]=density;
@@ -150,13 +155,15 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         }
         d.biomes[index]=biome;
     }
-    private static double collidable(int[] blocks,NoiseTerrain.Level level,int x,int y,int z) {
+    private static float collidable(int[] blocks,NoiseTerrain.Level level,int x,int y,int z) {
         if(y<level.minY()||y>=level.topExclusive()) return -1;
         int state=blocks[((y-level.minY())<<8)|(z<<4)|x];
-        if(!BLOCKS.height(state,WorldChunk.Heightmap.OCEAN_FLOOR.mask())) return -1;
+        if(BLOCKS.air(state)||SpawnTerrain.collisionEmpty(state)) return -1;
         String name=blockName(state);
-        return name.endsWith("_leaves")||name.endsWith("_log")||name.endsWith("_wood")
-                ||name.endsWith("_stem")||name.equals("brown_mushroom_block")||name.equals("red_mushroom_block") ? -1 : 1;
+        return name.endsWith("_leaves")||name.endsWith("_log")||name.endsWith("_wood")||name.endsWith("_hyphae")
+                ||name.equals("crimson_stem")||name.equals("warped_stem")||name.equals("stripped_crimson_stem")
+                ||name.equals("stripped_warped_stem")||name.equals("bamboo_block")||name.equals("stripped_bamboo_block")
+                ||name.equals("brown_mushroom_block")||name.equals("red_mushroom_block") ? -1 : 1;
     }
 
     private final List<Data> data,close;
@@ -164,12 +171,51 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     private final Map<Long,String[]> biomeColumns=new HashMap<>();
     private final int biomeBottom,biomeTop;
     private LegacyTerrainBlender(ChunkPos target,List<Data> data) {
-        this.data=List.copyOf(data);
-        close=data.stream().filter(d->Math.abs(d.pos.x()-target.x())<=1&&Math.abs(d.pos.z()-target.z())<=1).toList();
+        this.data=iterationOrder(data);
+        close=iterationOrder(data.stream().filter(d->Math.abs(d.pos.x()-target.x())<=1&&Math.abs(d.pos.z()-target.z())<=1).toList());
         biomeBottom=data.stream().mapToInt(d->d.bottom*2).min().orElse(0);
         biomeTop=data.stream().mapToInt(d->d.top*2).max().orElse(0);
     }
     public boolean empty() { return data.isEmpty(); }
+    // Long2ObjectOpenHashMap traverses the null key first, then its table backwards.
+    // Rehashing also walks the old table backwards, which matters for equal-distance biomes.
+    private static List<Data> iterationOrder(List<Data> insertion) {
+        Data[] table=new Data[32];
+        Data zero=null;
+        int size=0;
+        for(Data d:insertion) {
+            if(packed(d)==0) zero=d;
+            else put(table,d);
+            if(size++ >= maxFill(table.length)) {
+                int n=32;
+                while(n*.75<size+1) n<<=1;
+                Data[] next=new Data[n];
+                for(int i=table.length-1;i>=0;i--) if(table[i]!=null) put(next,table[i]);
+                table=next;
+            }
+        }
+        var ordered=new ArrayList<Data>();
+        if(zero!=null) ordered.add(zero);
+        for(int i=table.length-1;i>=0;i--) if(table[i]!=null) ordered.add(table[i]);
+        return List.copyOf(ordered);
+    }
+    private static int maxFill(int n) { return Math.min(n-1,(int)Math.ceil(n*.75)); }
+    private static long packed(Data d) { return (d.pos.x()&0xffffffffL)|((long)d.pos.z()<<32); }
+    private static void put(Data[] table,Data d) {
+        long h=packed(d)*0x9E3779B97F4A7C15L;
+        h^=h>>>32; h^=h>>>16;
+        int at=(int)h&(table.length-1);
+        while(table[at]!=null) at=(at+1)&(table.length-1);
+        table[at]=d;
+    }
+    private static float length2(int x,int z) {
+        float a=x,b=z;
+        return (float)Math.sqrt(a*a+b*b);
+    }
+    private static float length3(int x,int y,int z) {
+        float a=x,b=y,c=z;
+        return (float)Math.sqrt(a*a+b*b+c*c);
+    }
     private Data find(int x,int z) {
         int cx=x>>2,cz=z>>2;
         for(Data d:data) if(d.pos.x()==cx&&d.pos.z()==cz) return d;
@@ -190,7 +236,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     }
     private record Result(float alpha,float offset) {}
     private static float offset(double height) {
-        double e=height+.5,f=e-Math.floor(e/8)*8;
+        double e=height+.5,f=(e%8+8)%8;
         return (float)((32*(e-128)-3*(e-120)*f+3*f*f)/(128*(32-3*f)));
     }
     private Result result(int bx,int bz) {
@@ -203,7 +249,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         if(exact!=NONE) return new Result(0,offset(exact));
         double min=Double.POSITIVE_INFINITY,sum=0,weight=0;
         for(Data d:data) for(int i=0;i<COUNT;i++) if(d.heights[i]!=NONE) {
-            double dist=Math.hypot(x-d.x(i),z-d.z(i));
+            double dist=length2(x-d.x(i),z-d.z(i));
             if(dist>27) continue;
             min=Math.min(min,dist);
             double w=1/(dist*dist*dist*dist); sum+=d.heights[i]*w; weight+=w;
@@ -221,7 +267,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         double min=Double.POSITIVE_INFINITY,sum=0,weight=0;
         for(Data d:close) for(int i=0;i<COUNT;i++) if(d.densities[i]!=null) {
             for(int yy=Math.max(d.bottom+1,y-1);yy<Math.min(d.top+1,y+1);yy++) {
-                double dist=Math.sqrt(Math.pow(x-d.x(i),2)+Math.pow((y-yy)*2,2)+Math.pow(z-d.z(i),2));
+                double dist=length3(x-d.x(i),(y-yy)*2,z-d.z(i));
                 if(dist>2) continue;
                 min=Math.min(min,dist);
                 double w=1/(dist*dist*dist*dist); sum+=d.density(i,yy)*w; weight+=w;
@@ -239,17 +285,21 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     }
     private String[] biomeColumn(int x,int z) {
         int n=biomeTop-biomeBottom;
-        String[] out=new String[n]; double[] distances=new double[n];
-        Arrays.fill(distances,Double.POSITIVE_INFINITY);
-        double limit=Math.min(27,14-OFFSET.sample(x,0,z)*12.0);
+        String[] out=new String[n]; float[] distances=new float[n];
+        Arrays.fill(distances,Float.POSITIVE_INFINITY);
         for(Data d:data) for(int i=0;i<COUNT;i++) {
             if(d.biomes[i]==null) continue;
-            double dist=Math.hypot(x-d.x(i),z-d.z(i));
-            if(dist>limit) continue;
+            float dist=length2(x-d.x(i),z-d.z(i));
+            if(dist>27) continue;
             for(int y=0;y<d.biomes[i].length;y++) {
                 int at=d.bottom*2-biomeBottom+y;
                 if(dist<distances[at]) { distances[at]=dist; out[at]=d.biomes[i][y]; }
             }
+        }
+        float shift=OFFSET.sample(x,0,z)*12.0f;
+        for(int i=0;i<n;i++) {
+            float alpha=Math.clamp((distances[i]+shift)/28.0f,0.0f,1.0f);
+            if(alpha>0.5f) out[i]=null;
         }
         return out;
     }

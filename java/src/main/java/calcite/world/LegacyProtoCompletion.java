@@ -48,12 +48,11 @@ final class LegacyProtoCompletion {
         return seen.contains("terrain")&&seen.contains("features");
     }
 
-    /** A lit, spawned protochunk with no pending postprocessing can be promoted as saved. */
+    /** A spawned protochunk with no pending postprocessing can be promoted in memory. */
     static Optional<ChunkNbtDocument> spawned(ChunkNbtDocument doc) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||!path(fields.get("status")).equals("spawn")||fields.containsKey("retrogen")
-                ||!(fields.get("isLightOn") instanceof ByteTag light)||light.value()==0
                 ||!emptyList(fields.get("entities")))return Optional.empty();
         Tag post=fields.get("PostProcessing");
         if(post!=null) {

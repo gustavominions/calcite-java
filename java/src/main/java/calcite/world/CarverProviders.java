@@ -192,8 +192,11 @@ final class CarverProviders {
     }
 
     private static Anchor anchorPart(Map<?,?> row,String key) {
-        if(row.get(key) instanceof Number n && n.longValue()>=-2032 && n.longValue()<=2031)
-            return new Anchor(key,n.intValue());
+        Object value=row.get(key);
+        if(value instanceof Number||value instanceof Boolean) {
+            int offset=i(value);
+            if(offset>=-2032&&offset<=2031) return new Anchor(key,offset);
+        }
         return null;
     }
 
@@ -260,7 +263,9 @@ final class CarverProviders {
 
     static int i(Object v) {
         if(v instanceof Boolean b) return b?1:0;
-        if(v instanceof Number n && n.doubleValue()>=Integer.MIN_VALUE&&n.doubleValue()<=Integer.MAX_VALUE) return n.intValue();
+        // JsonOps' integer codec uses Number.intValue(), including its low-bit
+        // conversion for values outside the signed int range.
+        if(v instanceof Number n) return n.intValue();
         throw invalid("provider requires an int");
     }
     static float f(Object v) {

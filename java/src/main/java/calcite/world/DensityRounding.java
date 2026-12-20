@@ -27,6 +27,11 @@ enum DensityRounding {
                 return unit ? integer(v) : nearest(v, multiple.sampler().sample(x, y, z));
             }
 
+            @Override public void beginVolume(TerrainNoise.Volume volume) {
+                value.sampler().beginVolume(volume);
+                if (!unit && multiple.sampler() != value.sampler()) multiple.sampler().beginVolume(volume);
+            }
+
             @Override public float inVolume(int x, int y, int z) {
                 float v = value.sampler().inVolume(x, y, z);
                 return unit ? integer(v) : nearest(v, multiple.sampler().inVolume(x, y, z));

@@ -76,11 +76,18 @@ public final class ChunkRetrogen {
         int low=Math.max(generated.level().minY(),level.minY()),high=Math.min(generated.level().topExclusive(),level.topExclusive());
         for(int y=low;y<high;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
             int column=(z<<4)|x;
-            blocks[((y-level.minY())<<8)|column]=holes.get(column)?AIR:generated.state(x,y,z);
+            blocks[((y-level.minY())<<8)|column]=generated.state(x,y,z);
         }
         for(int y=Math.max(0,level.minY());y<Math.min(5,level.topExclusive());y++) {
             int start=(y-level.minY())*256;
             for(int j=start;j<start+256;j++) if(blocks[j]==BEDROCK) blocks[j]=DEEPSLATE;
+        }
+        // The saved mask applies to the fixed upgrade accessor, even if the generated
+        // noise shape covered a smaller range.
+        for(int y=Math.max(-64,level.minY());y<Math.min(0,level.topExclusive());y++) {
+            int start=(y-level.minY())*256;
+            for(int column=holes.nextSetBit(0);column>=0;column=holes.nextSetBit(column+1))
+                blocks[start+column]=AIR;
         }
         var marks=new ArrayList<List<Integer>>();
         for(int section=0;section<level.height()/16;section++) {

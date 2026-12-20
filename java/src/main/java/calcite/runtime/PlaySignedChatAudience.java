@@ -25,6 +25,7 @@ import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import java.util.function.Function;
 
 /** Explicit moderated, signed-only ordinary chat for a bounded verified Play audience. */
 public final class PlaySignedChatAudience {
@@ -50,7 +51,10 @@ public final class PlaySignedChatAudience {
     private final Policy policy;
     private final BiPredicate<UUID,UUID> knowsTab;
     private final int chatId;
+    private final PinnedVanillaRegistrySnapshot registry;
     private final LinkedHashMap<UUID,Member> members=new LinkedHashMap<>();
+    private final java.util.IdentityHashMap<AuthenticatedPlayChat.MessageAccepted,Optional<Moderation>> commandRules=
+            new java.util.IdentityHashMap<>();
     private final AtomicReference<Thread> owner=new AtomicReference<>();
 
     /**
@@ -72,7 +76,8 @@ public final class PlaySignedChatAudience {
 
     private PlaySignedChatAudience(PinnedVanillaRegistrySnapshot registry,Set<UUID> permitted,int capacity,LongSupplier wallTime,
             BiPredicate<UUID,UUID> knowsTab,Policy policy,int chatSeconds,int commandSeconds,Predicate<UUID> operator){
-        chatId=Objects.requireNonNull(registry).networkId("minecraft:chat_type","minecraft:chat").orElseThrow();
+        this.registry=Objects.requireNonNull(registry);
+        chatId=registry.networkId("minecraft:chat_type","minecraft:chat").orElseThrow();
         this.permitted=permitted;
         if(capacity<1||capacity>128)throw new IllegalArgumentException("invalid bounded signed chat membership");
         this.capacity=capacity;this.chatSeconds=chatSeconds;this.commandSeconds=commandSeconds;
@@ -124,6 +129,21 @@ public final class PlaySignedChatAudience {
         /** Called after the command's response has been queued. */
         boolean commandProcessed(){
             checkOwner();return commandSpam.recordMessage()||operator.test(id);
+        }
+        /**
+         * Validate a command on this verified lease. The owner executes CommandAccepted
+         * with its live permissions, then calls commandProcessed after queuing the response.
+         */
+        AuthenticatedPlayChat.Decision routeCommand(byte[] body,int permission,
+                Function<String,Set<String>> snapshotNames)throws IOException {
+            checkOwner();
+            if(members.get(id)!=this || !current.getAsBoolean())throw new ProtocolException("retired signed chat lease");
+            commandRules.clear();
+            long now=wallTime.getAsLong();
+            var decision=chat.receive(body,now);
+            if(decision instanceof AuthenticatedPlayChat.RequestRouting request)
+                return chat.validateCommand(request,permission,snapshotNames,now);
+            return decision;
         }
         Step receive(byte[] body)throws IOException{
             checkOwner();
@@ -190,7 +210,39 @@ public final class PlaySignedChatAudience {
         }
     }
 
-    private static byte[] notice(String key)throws IOException{
+    /** Deliver one validated command message to an admitted recipient on the world owner. */
+    void deliverCommand(UUID sender,AuthenticatedPlayChat.MessageAccepted message,UUID recipient,String chatType,
+            Tag senderName,Optional<Tag> targetName,Optional<Tag> shown)throws IOException {
+        checkOwner();
+        var source=members.get(sender);
+        var target=members.get(recipient);
+        if(source==null||target==null||!source.current.getAsBoolean()||!target.current.getAsBoolean()
+                ||!message.profile().id().equals(sender)||!message.trustedAt(wallTime.getAsLong()))return;
+        if(source!=target&&!knowsTab.test(sender,recipient))return;
+        var rule=commandRules.get(message);
+        if(rule==null){
+            rule=Objects.requireNonNull(policy.decide(message));
+            commandRules.put(message,rule);
+        }
+        if(rule.isEmpty())return;
+        var moderation=rule.orElseThrow();
+        if(moderation.excluded().contains(recipient))return;
+        var display=PlayChatPresentation.broadcast(source.preference(false),
+                source==target?List.of():List.of(target.preference(false)),moderation.filter(),moderation.forceFilter());
+        Optional<Mask> mask=source==target?display.echoMask():display.peers().stream().findFirst().map(PlayChatPresentation.Delivery::mask);
+        if(mask.isPresent()){
+            var type=new ChatType(registry.networkId("minecraft:chat_type",chatType).orElseThrow(
+                    ()->new IllegalArgumentException("unknown chat type")),senderName,targetName);
+            var packet=target.chat.deliver(message,type,shown,mask.orElseThrow());
+            if(packet.isPresent()){
+                var out=packet.orElseThrow();
+                target.remote.publish(out.packet(),out.closeKey());
+            }
+        }
+        if(display.notice().isPresent())source.remote.publish(display.notice().orElseThrow().encode(),Optional.empty());
+    }
+
+    static byte[] notice(String key)throws IOException{
         // Original JavaHashMap iteration emits these two stock component keys in this order.
         var component=new LinkedHashMap<String,Tag>(2);
         component.put("color",new StringTag("red"));

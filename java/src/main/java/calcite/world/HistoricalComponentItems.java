@@ -37,6 +37,7 @@ public final class HistoricalComponentItems {
             "slot_2_occupied","slot_3_occupied","slot_4_occupied","slot_5_occupied","cracked","crafting");
     private static String string(Tag raw) { return raw instanceof StringTag s ? s.value() : ""; }
     private static String qualified(String s) {
+        if (s.equals("DUMMY")) return s;
         return s.startsWith(":") ? "minecraft" + s : s.indexOf(':') < 0 ? "minecraft:" + s : s;
     }
     private static int integer(Tag raw,int fallback) {
@@ -110,7 +111,7 @@ public final class HistoricalComponentItems {
         c.children().forEach((key,value) -> {
             Number n = ChunkSidecarNbt.number(value);
             if (n == null) m.put(key,value);
-            else if (BOOLEAN_PROPERTIES.contains(key) && !(value instanceof FloatTag) && !(value instanceof DoubleTag))
+            else if (BOOLEAN_PROPERTIES.contains(key))
                 m.put(key,new StringTag(n.intValue() == 0 ? "false" : "true"));
             else m.put(key,new StringTag(n.toString()));
         });

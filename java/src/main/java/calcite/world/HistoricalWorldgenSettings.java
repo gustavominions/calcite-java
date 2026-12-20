@@ -102,7 +102,7 @@ public final class HistoricalWorldgenSettings {
             s = put(s, "default_fluid", typedString(s.children().get("default_fluid"), key, false));
             generator = put(generator, "settings", s);
         }
-        if (!(generator.children().get("biome_source") instanceof CompoundTag b)) return generator;
+        if (!(generator.children().get("biome_source") instanceof CompoundTag b) || !sourceReads(b, schema)) return generator;
         String type = string(b.children().get("type"));
         if (type.equals("minecraft:fixed") && b.children().get("biome") instanceof StringTag)
             b = put(b, "biome", typedString(b.children().get("biome"), key, true));
@@ -110,7 +110,7 @@ public final class HistoricalWorldgenSettings {
                 && ChunkSidecarNbt.elements(list).stream().allMatch(v -> v instanceof StringTag)) {
             var names = ChunkSidecarNbt.elements(list).stream().map(v -> typedString(v, key, true)).toList();
             b = put(b, "biomes", ChunkSidecarNbt.mixedList(names));
-        } else if (schema >= 2832 && type.equals("minecraft:multi_noise") && b.children().get("preset") instanceof StringTag p) {
+        } else if (type.equals("minecraft:multi_noise") && b.children().get("preset") instanceof StringTag p) {
             String preset = key == 0 ? qualified(p.value()) : p.value();
             if (key == 34400 && preset.equals("minecraft:overworld_update_1_20")) preset = OVERWORLD;
             b = put(b, "preset", new StringTag(preset));

@@ -53,6 +53,8 @@ public final class LiveBlockUseIngress {
     private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
     private Predicate<PlayerBlockUse.Interaction<Stack>> anchorUse;
     private Consumer<byte[]> output;
+    private Consumer<String> placedState=state->{};
+    void onPlaced(Consumer<String> listener){placedState=Objects.requireNonNull(listener);}
     private Predicate<calcite.world.ChunkPos> sent;
     private int pending = -1;
 
@@ -301,6 +303,7 @@ public final class LiveBlockUseIngress {
             if (player().mode() != calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))
                 throw new IllegalStateException("held stock changed during placement");
             inventory.countUsed(click.held().item());
+            placedState.accept(VanillaWorldRegistries.v26_4_1().commandText(placed));
             return true;
         }
         @Override public boolean hidden(int dimension, BlockPos pos) { return !visible(pos); }

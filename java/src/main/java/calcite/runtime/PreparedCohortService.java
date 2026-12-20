@@ -71,12 +71,22 @@ public final class PreparedCohortService {
     /** Short-lived owner-thread access for authorized stock command handlers. */
     @FunctionalInterface public interface CommandAccess {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
+        default void deliverSigned(calcite.wire.AuthenticatedPlayChat.MessageAccepted message,UUID recipient,
+                String chatType,calcite.wire.NbtCodec.Tag senderName,Optional<calcite.wire.NbtCodec.Tag> targetName,
+                Optional<calcite.wire.NbtCodec.Tag> shown)throws IOException {
+            throw new IllegalStateException("no signed chat owner");
+        }
         default int editRecipes(List<UUID> players,boolean give,String key)throws IOException {return -1;}
         default Optional<calcite.wire.ScalarItemStacks.Stack> commandHand(UUID player,boolean offhand)throws IOException {
             return Optional.empty();
         }
+        default int insertLoot(List<UUID> players,calcite.wire.ScalarItemStacks.Stack stack)throws IOException {return 0;}
+        default int replaceLoot(List<UUID> players,int slot,int count,List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {return 0;}
         default void broadcast(List<byte[]> packets)throws IOException {throw new IllegalStateException("no packet owner");}
         default void sendTo(List<UUID> players,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
+        default List<UUID> changeModes(List<UUID> players,calcite.wire.PlayJoinPackets.GameMode mode)throws IOException {
+            throw new IllegalStateException("no player mode owner");
+        }
         default PinnedVanillaRegistrySnapshot registries(){throw new IllegalStateException("no registry owner");}
         default void notifyAdmins(UUID source,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
         default void publishClockChanges()throws IOException {throw new IllegalStateException("no clock owner");}
@@ -100,6 +110,12 @@ public final class PreparedCohortService {
     @FunctionalInterface public interface PluginMessages {
         boolean send(UUID player, byte[] packet);
     }
+    /** Owner-thread access to the live player controls during plugin callbacks. */
+    public interface PluginPlayers {
+        Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
+        boolean mode(UUID player, calcite.wire.PlayJoinPackets.GameMode mode) throws IOException;
+        boolean abilities(UUID player, calcite.wire.PlayJoinPackets.Abilities abilities) throws IOException;
+    }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** Runs on the world owner after signature validation. Signed text remains immutable. */
@@ -116,6 +132,7 @@ public final class PreparedCohortService {
         default Optional<ReplayInputTape> inputTape(){return Optional.empty();}
         /** Called once on the tick owner after opening the shared world, before the first tick. */
         default void bindPluginMessages(PluginMessages messages) {}
+        default void bindPluginPlayers(PluginPlayers players) {}
         default void worldOpened(TicketedWorld world)throws IOException {}
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
@@ -168,6 +185,16 @@ public final class PreparedCohortService {
         default Optional<List<byte[]>> command(Player player,String command,List<Player> players,
                 CommandAccess access)throws IOException {
             return command(player,command,players);
+        }
+        /**
+         * Execute a validated command with its signed message arguments. Implementations must
+         * preserve the validated messages for signed delivery and recheck live permissions.
+         * The default permits ordinary commands and declines message arguments.
+         */
+        default Optional<List<byte[]>> signedCommand(Player player,
+                calcite.wire.AuthenticatedPlayChat.CommandAccepted command,List<Player> players,
+                CommandAccess access)throws IOException {
+            return command.arguments().isEmpty()?command(player,command.command(),players,access):Optional.empty();
         }
         /** Project the commands visible to a newly admitted player. Runs on the world owner. */
         default calcite.wire.CommandTreePacket.Tree commandTree(Player player,calcite.wire.CommandTreePacket.Tree stock) {
@@ -570,7 +597,20 @@ public final class PreparedCohortService {
                                         return;
                                     }
                                 });
-                                owner.withCohortCommand(command->{
+                                owner.withCohortCommand(new PreparedWorldPlay.PeerCommand(){
+                                  @Override public int permission(){
+                                    var source=owner.peerState().orElse(null);
+                                    return source==null?0:afterTick.operatorLevel(player(source).id());
+                                  }
+                                  @Override public Optional<List<byte[]>> execute(String command)throws IOException {
+                                    return dispatch(command,null);
+                                  }
+                                  @Override public Optional<List<byte[]>> executeValidated(
+                                          calcite.wire.AuthenticatedPlayChat.CommandAccepted command)throws IOException {
+                                    return dispatch(command.command(),command);
+                                  }
+                                  private Optional<List<byte[]>> dispatch(String command,
+                                          calcite.wire.AuthenticatedPlayChat.CommandAccepted validated)throws IOException {
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return Optional.empty();
                                     var present=new ArrayList<Player>();
@@ -596,6 +636,25 @@ public final class PreparedCohortService {
                                                 var target=owners.get(id);
                                                 if(target!=null)target.sendPeer(List.of(packet));
                                             }
+                                        }
+                                        @Override public void deliverSigned(
+                                                calcite.wire.AuthenticatedPlayChat.MessageAccepted message,UUID recipient,
+                                                String chatType,calcite.wire.NbtCodec.Tag senderName,
+                                                Optional<calcite.wire.NbtCodec.Tag> targetName,
+                                                Optional<calcite.wire.NbtCodec.Tag> shown)throws IOException {
+                                            check();
+                                            owner.deliverSignedCommand(player(source).id(),message,recipient,chatType,
+                                                    senderName,targetName,shown);
+                                        }
+                                        @Override public List<UUID> changeModes(List<UUID> players,
+                                                calcite.wire.PlayJoinPackets.GameMode mode)throws IOException {
+                                            check();Objects.requireNonNull(mode);
+                                            var changed=new ArrayList<UUID>();
+                                            for(var id:new java.util.LinkedHashSet<>(players)){
+                                                var target=owners.get(id);
+                                                if(target!=null&&target.changeGameMode(mode))changed.add(id);
+                                            }
+                                            return List.copyOf(changed);
                                         }
                                         @Override public PinnedVanillaRegistrySnapshot registries(){check();return registries;}
                                         @Override public void notifyAdmins(UUID source,byte[] packet) {
@@ -636,6 +695,25 @@ public final class PreparedCohortService {
                                             var target=owners.get(id);
                                             return target==null?Optional.empty():target.commandHand(offhand);
                                         }
+                                        @Override public int insertLoot(List<UUID> targets,calcite.wire.ScalarItemStacks.Stack stack)throws IOException {
+                                            check();
+                                            int count=0;
+                                            for(var id:new java.util.LinkedHashSet<>(targets)) {
+                                                var target=owners.get(id);
+                                                if(target!=null&&target.insertCommandLoot(stack))count++;
+                                            }
+                                            return count;
+                                        }
+                                        @Override public int replaceLoot(List<UUID> targets,int slot,int count,
+                                                List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {
+                                            check();
+                                            int changed=0;
+                                            for(var id:new java.util.LinkedHashSet<>(targets)) {
+                                                var target=owners.get(id);
+                                                if(target!=null)changed+=target.replaceCommandLoot(slot,count,drops);
+                                            }
+                                            return changed;
+                                        }
                                         @Override public void publishClockChanges()throws IOException {
                                             check();
                                             var worldOwner=Objects.requireNonNull(ticketed.getNow(null),"world not opened");
@@ -663,8 +741,10 @@ public final class PreparedCohortService {
                                             for(var target:owners.values())target.sendPeer(packet);
                                         }
                                     };
-                                    try{return afterTick.command(player(source),command,List.copyOf(present),access);}
+                                    try{return validated==null?afterTick.command(player(source),command,List.copyOf(present),access)
+                                            :afterTick.signedCommand(player(source),validated,List.copyOf(present),access);}
                                     finally{active[0]=false;}
+                                  }
                                 });
                                 owner.withCohortCommandTree(afterTick::commandTree);
                                 return owner;
@@ -714,6 +794,23 @@ public final class PreparedCohortService {
                                     return true;
                                 }
                                 return false;
+                            });
+                            afterTick.bindPluginPlayers(new PluginPlayers() {
+                                private PreparedWorldPlay find(UUID id) {
+                                    if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign player owner");
+                                    for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                            &&slot.owner.peerId().equals(id))return slot.owner;
+                                    return null;
+                                }
+                                @Override public Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID id) {
+                                    var player=find(id);return player==null?Optional.empty():player.pluginAbilities();
+                                }
+                                @Override public boolean mode(UUID id,calcite.wire.PlayJoinPackets.GameMode mode)throws IOException {
+                                    var player=find(id);return player!=null&&player.changeGameMode(mode);
+                                }
+                                @Override public boolean abilities(UUID id,calcite.wire.PlayJoinPackets.Abilities abilities)throws IOException {
+                                    var player=find(id);return player!=null&&player.setPluginAbilities(abilities);
+                                }
                             });
                             afterTick.worldOpened(ticketed.getNow(null));
                         }

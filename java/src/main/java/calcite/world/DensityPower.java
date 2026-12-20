@@ -13,6 +13,11 @@ final class DensityPower {
                         return constant != null ? constantExponent(b, constant) : pow(b, exponent.sampler().sample(x, y, z));
                     }
 
+                    @Override public void beginVolume(TerrainNoise.Volume volume) {
+                        base.sampler().beginVolume(volume);
+                        if (constant == null && exponent.sampler() != base.sampler()) exponent.sampler().beginVolume(volume);
+                    }
+
                     @Override public float inVolume(int x, int y, int z) {
                         float b = base.sampler().inVolume(x, y, z);
                         return constant != null ? constantExponent(b, constant) : pow(b, exponent.sampler().inVolume(x, y, z));

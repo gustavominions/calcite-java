@@ -58,6 +58,7 @@ final class FeatureRegion {
     private final Map<StructureMobKey,Integer> structureMobCounts=new HashMap<>();
     private final NoiseTerrain.Level level;
     private boolean skyLight=true;
+    private boolean belowZeroWrites;
     private final int cx,cz;
     private final BiomeZoom zoom;
     @FunctionalInterface
@@ -229,6 +230,14 @@ final class FeatureRegion {
         return this;
     }
 
+    /** Restrict feature placement when an already decorated chunk is made again below zero. */
+    FeatureRegion withBelowZeroWrites() {
+        belowZeroWrites=true;
+        return this;
+    }
+
+    private boolean writableY(int y) { return !belowZeroWrites||(y>=-64&&y<0); }
+
     private FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,QuartBiomes biomes,
                           SurfaceAssets surface,int sea,int genDepth,boolean legacyRegionRandom) {
         if(chunks.size()!=9) throw new IllegalArgumentException("a feature region needs nine freshly generated chunks");
@@ -305,9 +314,10 @@ final class FeatureRegion {
         return c==null?AIR:c.blocks[((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15)];
     }
 
-    boolean canWrite(Pos p) { return !outside(p.y)&&chunk(p.x,p.z)!=null; }
+    boolean canWrite(Pos p) { return writableY(p.y)&&!outside(p.y)&&chunk(p.x,p.z)!=null; }
 
     void direct(Pos p,int state) {
+        if(!writableY(p.y))return;
         var c=chunk(p.x,p.z);
         if(c!=null&&!outside(p.y)) c.store(p,state);
     }
@@ -322,6 +332,7 @@ final class FeatureRegion {
     }
 
     boolean set(Pos at,int state,int flags) {
+        if(!writableY(at.y))return false;
         var c=chunk(at.x,at.z);
         if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;
         // ProtoChunk returns void air outside its height; the region still handles write side effects.
@@ -379,6 +390,7 @@ final class FeatureRegion {
     }
 
     private void setBlockEntity(Pos p,String kind,HashMap<String,Tag> fields) {
+        if(!writableY(p.y))return;
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
         fields.putIfAbsent("components",new CompoundTag(Map.of()));
@@ -552,6 +564,7 @@ final class FeatureRegion {
     }
 
     void mark(Pos at) {
+        if(!writableY(at.y))return;
         var c=chunk(at.x,at.z);
         if(c!=null&&!outside(at.y))
             c.post.get((at.y-level.minY())>>4).add((at.x&15)|((at.y&15)<<4)|((at.z&15)<<8));

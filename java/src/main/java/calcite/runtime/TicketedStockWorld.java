@@ -302,8 +302,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         int min=bounds.minY(),max=bounds.maxY();
         var grazingEdits=hooks instanceof LiveSimulationHooks live?live.world():null;
         items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
-                grazingEdits,save.mobGriefing(),save.mobDrops()),
+                grazingEdits,()->timeline.rules==null||timeline.rules.flag("mob_griefing"),
+                ()->timeline.rules==null||timeline.rules.flag("mob_drops")),
                 storage,ids,java.util.UUID::randomUUID);
+        items.spawnRules(()->timeline.rules==null||timeline.rules.flag("spawn_mobs"),
+                ()->timeline.rules==null||timeline.rules.flag("spawn_monsters"));
         if(hooks instanceof LiveSimulationHooks live)live.stations().drops((pos,stacks)->{
             var reserved=items.prepareBlockDrops(pos,stacks,java.util.concurrent.ThreadLocalRandom.current());
             return reserved.isEmpty()?null:reserved.orElseThrow()::commit;
@@ -384,6 +387,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
         public void bindRules(calcite.world.StockGameRules rules){check();timeline.rules=java.util.Objects.requireNonNull(rules);}
+        public void bindRandomTicks(Map<String,java.util.random.RandomGenerator> randoms) {
+            check();
+            for(var entry:dimensions.entrySet())entry.getValue().simulation.bindRandomTicks(
+                    ()->timeline.rules==null?3:timeline.rules.value("random_tick_speed"),
+                    Objects.requireNonNull(randoms.get(entry.getKey())));
+        }
         @Override public calcite.world.StockGameRules stockGameRules(){check();return java.util.Objects.requireNonNull(timeline.rules);}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
         @Override public calcite.world.PreparedWorldBorder border(String dimension){return world(dimension).border;}

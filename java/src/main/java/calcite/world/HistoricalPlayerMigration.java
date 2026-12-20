@@ -19,6 +19,22 @@ import java.util.function.UnaryOperator;
 public final class HistoricalPlayerMigration {
     private static final List<String> SLOTS = List.of("mainhand","offhand","feet","legs","chest","head","body","saddle");
     private static final int EARLY_END = 1343;
+    // The player recipe book is read by each write after the 1022 schema.
+    // Keys include subversions, matching the pinned datafix run.
+    private static final int[] PLAYER_WRITE_KEYS = {
+            11250,14512,14513,14514,14515,14516,14517,14560,14580,14600,14740,14750,
+            14800,14830,14840,14860,14870,14880,14900,14940,15000,15020,15100,15150,
+            18000,18020,18030,19040,19140,19170,19180,19280,19480,19530,19550,19630,
+            21000,22090,25010,25050,25080,25090,25110,25111,25140,25160,25180,25230,
+            25280,25290,25330,25350,25370,26800,26900,26910,26960,27000,27020,27170,
+            28310,30860,30870,30900,30930,30940,30970,32090,33220,34380,34390,34391,
+            34470,34480,35640,35641,35680,36830,36850,36920,38000,38030,38080,38081,
+            38082,38090,38120,38130,38140,38180,38181,38182,38184,38185,38186,38200,
+            38250,38280,38330,39380,39450,40540,40550,40590,40610,40640,40670,40680,
+            40810,41730,41750,41760,41810,41870,42900,42910,42920,42930,42960,42990,
+            43000,43010,43030,43060,43070,43120,43140,44200,44240,45350,45410,45480,
+            46490,47630,48850,48880,49960,49961,50020,50070,50080,50120,50140,50160,51250
+    };
 
     private HistoricalPlayerMigration() {}
 
@@ -49,7 +65,7 @@ public final class HistoricalPlayerMigration {
             for (String side : List.of("ShoulderEntityLeft","ShoulderEntityRight"))
                 field(fields,side,e -> playerEntity(e,from,target,1022));
         }
-        if (target > 1022) field(fields,"recipeBook",r -> recipes(r,from,target));
+        if (hasPlayerWrite(from,target)) field(fields,"recipeBook",r -> recipes(r,from,target));
         fields = new LinkedHashMap<>(inventory(new CompoundTag(fields),from,target).children());
         if (crosses(from,target,4303) && fields.containsKey("FallDistance"))
             fields.put("fall_distance",new DoubleTag(number(fields.remove("FallDistance")).floatValue()));
@@ -229,6 +245,10 @@ public final class HistoricalPlayerMigration {
         return n == null ? 0 : n;
     }
     private static boolean crosses(int from,int to,int mark) { return from < mark && to >= mark; }
+    private static boolean hasPlayerWrite(int from,int to) {
+        for (int key : PLAYER_WRITE_KEYS) if (from * 10 < key && key <= to * 10) return true;
+        return false;
+    }
     private static void field(Map<String,Tag> fields,String key,UnaryOperator<Tag> fixer) {
         if (fields.containsKey(key)) fields.put(key,fixer.apply(fields.get(key)));
     }

@@ -91,6 +91,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final Map<String,ItemEntityAnvil> stockEntityStores=new HashMap<>();
     private final Map<String,LinkedHashMap<ChunkPos,StockPoiUpdates.Plan>> pendingStockPois=new LinkedHashMap<>();
     private StockClockSave stockClockSave;
+    private calcite.runtime.StockMapScaling stockMapScaling;
     private StockWorldRescue rescue;
     private record RescueSetup(Path directory,String level,long maxBytes) {}
 
@@ -308,6 +309,64 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public LevelData metadata(){return level;}
+
+    /** One world-wide map store shared by all crafting owners. */
+    public synchronized calcite.runtime.StockMapScaling stockMapScaling() {
+        active();
+        if(lock.isShared())throw new IllegalStateException("map storage requires an exclusive world lease");
+        if(stockMapScaling==null)stockMapScaling=new calcite.runtime.StockMapScaling(new calcite.runtime.StockMapScaling.Store() {
+            private final Map<Integer,Optional<calcite.runtime.StockMapScaling.MapData>> maps=new HashMap<>();
+            private int last=-1;
+            private boolean indexed;
+            @Override public calcite.runtime.StockMapScaling.MapData read(int id) {
+                synchronized(SavedWorldStart.this) {
+                    active();
+                    if(id<0)return null;
+                    var cached=maps.get(id);
+                    if(cached!=null)return cached.orElse(null);
+                    try {
+                        Path path=directory("data/minecraft/maps",false).resolve(id+".dat");
+                        var data=readData(path,false,"map_data");
+                        var decoded=calcite.runtime.StockMapScaling.MapData.read(data);
+                        maps.put(id,Optional.ofNullable(decoded));
+                        return decoded;
+                    } catch(IOException failure) {throw new java.io.UncheckedIOException(failure);}
+                }
+            }
+            @Override public int create(calcite.runtime.StockMapScaling.MapData data) {
+                synchronized(SavedWorldStart.this) {
+                    active();
+                    try {
+                        Path folder=ensureStockDirectory("data/minecraft/maps");
+                        Path index=folder.resolve("last_id.dat");
+                        var image=WorldTimeFiles.Image.capture(index);
+                        if(!indexed) {
+                            var saved=readData(index,false,"map_index").children().get("map");
+                            if(saved!=null&&!(saved instanceof IntTag))throw new IOException("invalid map index");
+                            last=saved instanceof IntTag value?value.value():-1;
+                            if(last< -1)throw new IOException("invalid map index");
+                            indexed=true;
+                        }
+                        int id=last;
+                        Path target;
+                        do {
+                            if(id==Integer.MAX_VALUE)throw new IOException("map IDs exhausted");
+                            target=folder.resolve((++id)+".dat");
+                        } while(Files.exists(target,NOFOLLOW_LINKS));
+                        // Reserve the ID first so an interrupted write cannot reuse it.
+                        WorldTimeFiles.writeMapData(image,new CompoundTag(Map.of("map",new IntTag(id))));
+                        last=id;
+                        var targetImage=WorldTimeFiles.Image.capture(target);
+                        if(targetImage.bytes()!=null)throw new IOException("map ID already exists");
+                        WorldTimeFiles.writeMapData(targetImage,data.freshData());
+                        maps.put(id,Optional.of(data));
+                        return id;
+                    } catch(IOException failure) {throw new java.io.UncheckedIOException(failure);}
+                }
+            }
+        });
+        return stockMapScaling;
+    }
     public ServerDataPacks dataPacks(){return dataPacks;}
     /** The same registry view must be used for configuration, join and dimension transfers. */
     public PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
@@ -316,7 +375,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var entries=new LinkedHashMap<>(ServerRegistryEntries.load(dataPacks,base));
         var dimensions=dimensionTypes.networkEntries();
         if(!dimensions.isEmpty())entries.put("minecraft:dimension_type",dimensions);
-        var bound=base.withRegistryEntries(entries).withDataPackTags(dataPacks);
+        var bound=base.withSortedRegistryEntries(entries).withDataPackTags(dataPacks);
         biomeBindings=new ServerBiomeBindings(bound,dataPacks);
         return bound;
     }
@@ -356,6 +415,8 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {
         active();requireKnownSave();
+        if(dataPacks.hasWorldChanges()&&(biomeBindings==null||!biomeBindings.stockMapping()))
+            throw new IOException("stock generation requires the stock biome ID mapping");
         if(realms.stream().noneMatch(r->r.name().equals(dimension)))throw new IOException("unknown generation dimension");
         var settings=directory("data/minecraft",true).resolve("world_gen_settings.dat");
         var realm=realm(dimension).orElseThrow(()->new IOException("unknown generation dimension"));
@@ -374,14 +435,24 @@ public final class SavedWorldStart implements AutoCloseable {
         initializingStockSpawn=true;
         try {
             var settings=readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true,"world_gen_settings");
-            if(flag(settings.children().get("bonus_chest"),false))
-                throw new IOException("initial bonus chest is unsupported");
+            boolean bonusChest=flag(settings.children().get("bonus_chest"),false);
+            if(settings.children().get("dimensions") instanceof CompoundTag dimensions
+                    &&dimensions.children().get(OVERWORLD) instanceof CompoundTag stem
+                    &&stem.children().get("generator") instanceof CompoundTag gen
+                    &&gen.children().get("type") instanceof StringTag type
+                    &&type.value().equals("minecraft:debug")) {
+                // The debug generator has a distinct startup path and never places a bonus chest.
+                var spawn=new LevelData.Spawn(OVERWORLD,new BlockPos(0,80,0),0,0);
+                publishInitialSpawn(spawn,false);
+                return;
+            }
+            var bonusFacts=bonusChest?FeatureFacts.open(facts):null;
             var realm=realm(OVERWORLD).orElseThrow(()->new IOException("initial spawn requires the Overworld"));
             var generator=stockGeneration(OVERWORLD,surfaces,carvers,facts,structures);
             var storage=openStockChunkStorage(OVERWORLD,generator.settings(),ticks,FreshStockLighting::project);
             var permit=new java.util.concurrent.atomic.AtomicBoolean(true);
             var origin=realm.flat()?new ChunkPos(0,0):StockWorldSpawn.origin(OVERWORLD,commandSeed());
-            var spawn=StockWorldSpawn.select(origin,at->{
+            StockInitialBonusChest.Load load=at->{
                 var full=storage.load(at,permit,generator);
                 if(full.isEmpty()) {
                     var cohort=generator.begin(at,storage.neighbors(at));
@@ -391,23 +462,44 @@ public final class SavedWorldStart implements AutoCloseable {
                     full=storage.publishIfAbsent(at,generated,permit);
                 }
                 var document=full.orElseThrow(()->new IOException("initial spawn column unavailable")).document();
-                return SavedChunkFeed.decodeStock(document,realm.bounds()).world();
-            });
-            var initialized=new LevelData.Spawn(OVERWORLD,spawn,0,0);
-            var publication=new SavePublication();
-            try {
-                WorldTimeFiles.initializeSpawn(root,level,initialized,
-                        ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,this::rescueStages);
-                level=level.initializedAt(initialized);
-            }catch(IOException|RuntimeException failure) {
-                if(publication.part==null)throw failure;
-                var uncertain=new SaveWriteUncertain(publication.part,failure);
-                uncertainSave=uncertain;
-                throw uncertain;
+                return SavedChunkFeed.decodeStock(document,realm.bounds());
+            };
+            var spawn=StockWorldSpawn.select(origin,at->load.at(at).world());
+            boolean[] chestWriting={false};
+            if(bonusChest) {
+                try {
+                    StockInitialBonusChest.place(spawn,bonusFacts,load,(at,before,after)->{
+                        chestWriting[0]=true;
+                        storage.save(at,before,after,permit);
+                    },new java.util.Random());
+                }catch(IOException|RuntimeException failure) {
+                    if(chestWriting[0]) {
+                        var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure);
+                        uncertainSave=uncertain;
+                        throw uncertain;
+                    }
+                    throw failure;
+                }
             }
+            publishInitialSpawn(new LevelData.Spawn(OVERWORLD,spawn,0,0),chestWriting[0]);
         }finally {
             stockStorageOpened.remove(OVERWORLD);
             initializingStockSpawn=false;
+        }
+    }
+
+    private void publishInitialSpawn(LevelData.Spawn spawn,boolean chestWritten)throws IOException {
+        var publication=new SavePublication();
+        try {
+            WorldTimeFiles.initializeSpawn(root,level,spawn,
+                    ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,this::rescueStages);
+            level=level.initializedAt(spawn);
+        }catch(IOException|RuntimeException failure) {
+            if(publication.part==null&&!chestWritten)throw failure;
+            if(publication.part==null)publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+            var uncertain=new SaveWriteUncertain(publication.part,failure);
+            uncertainSave=uncertain;
+            throw uncertain;
         }
     }
 
@@ -647,6 +739,7 @@ public final class SavedWorldStart implements AutoCloseable {
             // Dropped tickets must not retain their documents while waiting for a POI edit.
             private final Map<ChunkNbtDocument,List<ChunkSectionNbt>> readForPoi=new WeakHashMap<>();
             private final Map<ChunkNbtDocument,ChunkNbtDocument> normalizedForPoi=new WeakHashMap<>();
+            private final Map<ChunkNbtDocument,ChunkNbtDocument> sourceForPromotion=new WeakHashMap<>();
             private void check()throws IOException {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
@@ -656,7 +749,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(raw.isEmpty())return Optional.empty();
                 var document=ChunkNbtDocument.read(raw.orElseThrow());
                 if(!document.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document);
+                // A full column may still need lighting. The ticket owner admits it to the
+                // light engine before making its packet sendable.
+                var full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);
                 if(!pendingPois.containsKey(at)){
                     var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections());
                     repair.ifPresent(plan->pendingPois.put(at,plan));
@@ -703,9 +798,20 @@ public final class SavedWorldStart implements AutoCloseable {
                     normalized=generationInput(bytes.orElseThrow(),at);
                     var spawned=LegacyProtoCompletion.spawned(normalized);
                     if(spawned.isPresent()) {
+                        var promoted=spawned.orElseThrow();
+                        if(!(promoted.tag().children().get("isLightOn") instanceof ByteTag light)||light.value()==0) {
+                            var packet=feed.fromDocumentForLighting(promoted);
+                            var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,
+                                    realm.bounds().sections(),normalized.sections());
+                            repair.ifPresent(plan->pendingPois.put(at,plan));
+                            readForPoi.put(promoted,normalized.sections());
+                            normalizedForPoi.put(promoted,normalized);
+                            sourceForPromotion.put(promoted,original);
+                            return Optional.of(new FreshStockLighting.Full(packet,ticks.read(at,promoted.tag()),promoted));
+                        }
                         readForPoi.put(original,normalized.sections());
                         normalizedForPoi.put(original,normalized);
-                        save(at,original,spawned.orElseThrow(),permitted);
+                        save(at,original,promoted,permitted);
                         return permitted.get()?loaded(at):Optional.empty();
                     }
                     if(!LegacyProtoCompletion.supported(normalized))return load(at,permitted);
@@ -791,7 +897,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var verified=ChunkNbtDocument.read(bytes);
                     feed.fromDocument(verified);
                     ticks.read(at,verified.tag());
-                    byte[] before=expected.bytes();
+                    byte[] before=sourceForPromotion.getOrDefault(expected,expected).bytes();
                     byte[] compressed=AnvilCompression.DEFLATE.compress(bytes);
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
@@ -821,6 +927,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                         var listed=readForPoi.remove(expected);
                         normalizedForPoi.remove(expected);
+                        sourceForPromotion.remove(expected);
                         if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
                     }catch(IOException|RuntimeException failure){
                         if(writingPoi){

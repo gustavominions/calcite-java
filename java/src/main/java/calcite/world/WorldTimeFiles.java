@@ -355,6 +355,25 @@ final class WorldTimeFiles {
         return writeTicketData(source,data,begins,ignored->{});
     }
 
+    /** Publish a current-version map or map-index saved-data envelope. */
+    static Image writeMapData(Image source, CompoundTag data) throws IOException {
+        source.verify();
+        String name = "";
+        CompoundTag root = new CompoundTag(Map.of());
+        if (source.bytes() != null) {
+            var document = document(source);
+            name = document.name();
+            root = (CompoundTag) document.tag();
+        }
+        root = replace(replace(root, "data", data), "DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
+        try (var stage = Stage.gzip(source.path(), encode(name, root))) {
+            var expected = stage.image();
+            source.verify();
+            stage.publish(ignored -> {});
+            return expected;
+        }
+    }
+
     static Image writeTicketData(Image source,CompoundTag data,Runnable begins,StagedWitness observer)throws IOException {
         source.verify();
         var doc=document(source);

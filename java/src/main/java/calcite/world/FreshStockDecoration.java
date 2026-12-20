@@ -193,6 +193,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
                         surfaces,settings.sea(),settings.height(),settings.legacy()).withSkyLight(!settings.name().equals("minecraft:nether")
                                 &&!settings.name().equals("minecraft:end"));
+                // A saved full-target retrogen has already passed features. Vanilla's
+                // WorldGenRegion permits this decoration to write only from -64 to -1.
+                if(retrogen(prior))region.withBelowZeroWrites();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region):null;
                 decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
                         step->{ if(placement!=null) placement.step(step); });

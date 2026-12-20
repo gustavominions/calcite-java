@@ -55,6 +55,8 @@ public final class PlayerCrafting<S> {
         default Consumer<List<S>> specialReceipt(String recipe) { return null; }
         /** A special recipe may return its source item to the grid. */
         default S specialRemainder(S stack, List<S> grid) { return remainder(stack); }
+        /** Resolve world-owned post-processing once a result has passed the take checks. */
+        default S craftedResult(S result) { return result; }
         /** Optional owner receipt for a registered recipe, invoked only after a successful take. */
         default Consumer<List<S>> recipeReceipt(Recipe<S> recipe) { return null; }
     }
@@ -221,6 +223,19 @@ public final class PlayerCrafting<S> {
                         if (remaining > 0) overflow.add(size(remainder, remaining));
                     }
                 }
+            }
+            S processed = stacks.craftedResult(result);
+            if (processed != result) {
+                for (int n = 1; n < next.size(); n++) {
+                    S value = next.get(n);
+                    if (value != null && world.sameComponents(value, result)) next.set(n, size(processed, count(value)));
+                }
+                if (cursor != null && world.sameComponents(cursor, result)) cursor = size(processed, count(cursor));
+                for (int n = 0; n < overflow.size(); n++) {
+                    S value = overflow.get(n);
+                    if (world.sameComponents(value, result)) overflow.set(n, size(processed, count(value)));
+                }
+                result = processed;
             }
             if (throwing && !overflow.isEmpty()) overflow.add(result);
             if (!overflow.isEmpty()) {

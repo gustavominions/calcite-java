@@ -44,6 +44,7 @@ public final class StockPlayInventoryOwner {
     private final CreativeInventory<Stack> creative;
     private final List<PlayerCrafting.Recipe<Stack>> recipes;
     private final StockCraftingRecipes catalog;
+    private final StockMapScaling mapScaling;
     private Table table;
     private Storage storage;
     private Station station;
@@ -149,6 +150,10 @@ public final class StockPlayInventoryOwner {
     }
     public StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
             BooleanSupplier ready, StockCraftingRecipes catalog) throws ProtocolException {
+        this(saved, selected, ready, catalog, null);
+    }
+    public StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
+            BooleanSupplier ready, StockCraftingRecipes catalog, StockMapScaling mapScaling) throws ProtocolException {
         if (selected < 0 || selected >= PlayerInventory.HOTBAR_SLOTS)
             throw new ProtocolException("invalid saved hotbar selection");
         this.inventory = StockPlayerSlots.restore(saved == null ? new calcite.wire.NbtCodec.CompoundTag(Map.of()) : saved);
@@ -156,6 +161,7 @@ public final class StockPlayInventoryOwner {
         inventory.watchHand(selected);
         this.ready = Objects.requireNonNull(ready);
         this.catalog = catalog;
+        this.mapScaling = mapScaling;
         this.recipes = catalog == null ? StockPlayerRecipes.recipes() : catalog.recipes();
         // Reject a stack that cannot be sent by the admitted stock codec before joining Play.
         for (var slot : inventory.snapshot(selected).items()) StockItemData.toSavedPlay(slot.stack());
@@ -164,7 +170,8 @@ public final class StockPlayInventoryOwner {
             var world = new MenuWorld(sink);
             var built = new InventoryMenu<>(world, 1);
             built.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
-                    StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt), recipes);
+                    StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt,
+                    mapScaling == null ? ignored -> null : mapScaling), recipes);
             built.seedInitialContent();
             menus.add(built);
             return built;
@@ -387,11 +394,13 @@ public final class StockPlayInventoryOwner {
         return prepareFilledContainer(hand,observed,creative,"minecraft:bucket","minecraft:milk_bucket");
     }
     MilkPlan prepareFilledContainer(int hand,Stack observed,boolean creative,String input,String output){
+        return prepareFilledContainer(hand,observed,creative,input,new Stack(StockItemData.id(output),1,List.of()));
+    }
+    MilkPlan prepareFilledContainer(int hand,Stack observed,boolean creative,String input,Stack milk){
         check();
         int selectedBefore=selected,slot=hand==1?45:36+selectedBefore;
         if(observed==null||!Objects.equals(inventory.menuSlot(slot),observed)
                 ||observed.item()!=StockItemData.id(input))return null;
-        var milk=new Stack(StockItemData.id(output),1,List.of());
         if(creative)for(int n=5;n<PlayerInventory.MENU_SLOTS;n++){
             if(sameItemAndComponents(inventory.menuSlot(n),milk))return new MilkPlan(milk,false,false,()->{});
         }
@@ -494,6 +503,7 @@ public final class StockPlayInventoryOwner {
             if(cursor!=null)transientStock.add(cursor);
             if(table==null){for(int i=1;i<=4;i++)if(inventory.menuSlot(i)!=null)transientStock.add(inventory.menuSlot(i));}
             else {for(int i=1;i<=9;i++)if(table.grid[i]!=null)transientStock.add(table.grid[i]);}
+            if(station!=null)station.addVirtualInputs(transientStock);
             cursorAndGrid=List.copyOf(transientStock);
             var out=new ArrayList<Stack>();
             var copy=PlayerInventory.restore(keep?before.items():List.<PlayerInventory.Slotted<Stack>>of(),
@@ -659,6 +669,7 @@ public final class StockPlayInventoryOwner {
         } else {
             for(int n=1;n<=9;n++)if(table.grid[n]!=null)stacks.add(table.grid[n]);
         }
+        if(station!=null)station.addVirtualInputs(stacks);
         for(var stack:stacks) {
             var plan=StockCursorReturn.planMenuClose(copy,selected,stack);
             if(plan.isEmpty()||!plan.orElseThrow().apply(copy,selected,stack))return java.util.Optional.empty();
@@ -753,7 +764,10 @@ public final class StockPlayInventoryOwner {
         }
     }
     private boolean closeStation()throws ProtocolException {
-        if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
+        var returning=new ArrayList<Stack>();
+        if(cursor!=null)returning.add(cursor);
+        station.addVirtualInputs(returning);
+        if(!returning.isEmpty()&&!returnStacks(returning))return false;
         cursor=null;
         menu.takeSharedInventoryView(station.menu,station.start());
         station=null;
@@ -809,6 +823,10 @@ public final class StockPlayInventoryOwner {
             } catch(IOException failure){throw new UncheckedIOException(failure);}
         }
         int start(){return contents.size();}
+        void addVirtualInputs(List<Stack> returning) {
+            if(!contents.kind().virtual())return;
+            for(int n=0;n<start();n++)if(n!=contents.resultSlot()&&contents.slot(n)!=null)returning.add(contents.slot(n));
+        }
         void resetData(){sentData=null;}
         void sendData() {
             int[] data=contents.kind()==StockStationMenu.Kind.STONECUTTER?new int[]{contents.selected()}:contents.data();
@@ -883,6 +901,17 @@ public final class StockPlayInventoryOwner {
                 }
             }
         }
+        @Override public InventoryMenu.ActionOutcome pickupOverride(int n,boolean primary) {
+            if(!contents.kind().virtual()||n!=contents.resultSlot())return null;
+            Stack result=slot(n),carried=cursor;
+            if(result==null)return InventoryMenu.ActionOutcome.DONE;
+            if(carried!=null&&(!sameComponents(carried,result)||
+                    carried.count()+result.count()>itemMaximum(carried)))return InventoryMenu.ActionOutcome.DONE;
+            setSlot(n,null);
+            cursor=carried==null?result:withCount(carried,carried.count()+result.count());
+            taken(n,result);
+            return InventoryMenu.ActionOutcome.DONE;
+        }
         private int move(Stack stack,int left,List<Integer> targets) {
             if(menuStackable(stack))for(int n:targets) {
                 if(left<=0)break;
@@ -906,6 +935,19 @@ public final class StockPlayInventoryOwner {
                 if(source<0||source>=menuSize()||(h.button()!=0&&h.button()!=1))return InventoryMenu.ActionOutcome.DONE;
                 Stack stack=slot(source);
                 if(stack==null||!mayPickup(source))return InventoryMenu.ActionOutcome.DONE;
+                if(contents.kind().virtual()&&source==contents.resultSlot()) {
+                    int item=stack.item();
+                    var targets=new ArrayList<Integer>();
+                    for(int n=menuSize()-1;n>=start();n--)targets.add(n);
+                    while(stack!=null&&stack.item()==item) {
+                        int left=move(stack,stack.count(),targets);
+                        if(left==stack.count())break;
+                        setSlot(source,left==0?null:withCount(stack,left));
+                        taken(source,withCount(stack,stack.count()-left));
+                        stack=slot(source);
+                    }
+                    return InventoryMenu.ActionOutcome.DONE;
+                }
                 var targets=new ArrayList<Integer>();
                 if(source<start()) {
                     if(source==contents.resultSlot())for(int n=menuSize()-1;n>=start();n--)targets.add(n);
@@ -1123,7 +1165,8 @@ public final class StockPlayInventoryOwner {
             this.id = id; this.valid = Objects.requireNonNull(valid);
             menu = new InventoryMenu<>(this, 0, id);
             menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
-                    StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt), recipes, PlayerCrafting.Layout.TABLE);
+                    StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt,
+                    mapScaling == null ? ignored -> null : mapScaling), recipes, PlayerCrafting.Layout.TABLE);
             binding = new PlayInventoryBinding<>(menu, new PlayContainerPackets.Bounds(items.itemCount(), items.componentCount()));
         }
         @FunctionalInterface interface Operation { void run() throws ProtocolException; }

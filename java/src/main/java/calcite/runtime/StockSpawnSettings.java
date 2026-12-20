@@ -15,13 +15,15 @@ public final class StockSpawnSettings {
     private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     public record Entry(String type,int weight,int min,int max) {}
     record SpawnOverride(boolean piece,List<Entry> entries) {}
+    record SpawnCost(double charge,double budget) {}
     private record Climate(boolean precipitation,float temperature,boolean frozen) {}
     private final Map<String,Map<String,List<Entry>>> biomes;
     private final Map<String,String> categories;
     private final Map<String,Climate> climates;
+    private final Map<String,Map<String,SpawnCost>> costs;
     private final Map<String,Map<String,SpawnOverride>> structures;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures){
-        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs){
+        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         byte[] outer=Files.readAllBytes(bundle);
@@ -36,6 +38,7 @@ public final class StockSpawnSettings {
         var biomes=new HashMap<String,Map<String,List<Entry>>>();var categories=new HashMap<String,String>();
         var climates=new HashMap<String,Climate>();
         var structures=new HashMap<String,Map<String,SpawnOverride>>();
+        var costs=new HashMap<String,Map<String,SpawnCost>>();
         String prefix="data/minecraft/worldgen/biome/";
         try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
@@ -72,10 +75,23 @@ public final class StockSpawnSettings {
                     if(!(root instanceof Map<?,?> map))
                         throw new IOException("invalid biome "+name);
                     Object raw=map.containsKey("spawns_by_category")?map.get("spawns_by_category"):map.get("spawners");
-                    if(raw==null && map.get("attributes") instanceof Map<?,?> attributes
+                    if(map.get("attributes") instanceof Map<?,?> attributes
                             && attributes.get("minecraft:gameplay/natural_mob_spawns") instanceof Map<?,?> attribute
-                            && attribute.get("argument") instanceof Map<?,?> argument)
-                        raw=argument.get("spawns_by_category");
+                            && attribute.get("argument") instanceof Map<?,?> argument) {
+                        if(raw==null)raw=argument.get("spawns_by_category");
+                        if(argument.get("spawn_costs") instanceof Map<?,?> rawCosts){
+                            var biomeCosts=new HashMap<String,SpawnCost>();
+                            for(var entry:rawCosts.entrySet()){
+                                if(!(entry.getKey() instanceof String type)||!(entry.getValue() instanceof Map<?,?> cost))
+                                    throw new IOException("invalid biome spawn cost "+name);
+                                double charge=decimal(cost.get("charge")),budget=decimal(cost.get("energy_budget"));
+                                if(!Double.isFinite(charge)||!Double.isFinite(budget)||charge<0||budget<0)
+                                    throw new IOException("invalid biome spawn cost "+name);
+                                biomeCosts.put(type,new SpawnCost(charge,budget));
+                            }
+                            costs.put("minecraft:"+name.substring(prefix.length(),name.length()-5),Map.copyOf(biomeCosts));
+                        }
+                    }
                     if(!(raw instanceof Map<?,?> spawners))
                         throw new IOException("missing biome spawners "+name);
                     var groups=new HashMap<String,List<Entry>>();
@@ -113,10 +129,12 @@ public final class StockSpawnSettings {
         structures.values().forEach(groups->groups.forEach((category,rule)->
                 rule.entries().forEach(entry->categories.putIfAbsent(entry.type(),category))));
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories,climates,structures);
+        return new StockSpawnSettings(biomes,categories,climates,structures,costs);
     }
     List<Entry> entries(String biome,String category){return biomes.getOrDefault(biome,Map.of()).getOrDefault(category,List.of());}
     Map<String,Map<String,SpawnOverride>> structures(){return structures;}
+    SpawnCost cost(String biome,String type){return costs.getOrDefault(biome,Map.of()).get(type);}
+    private static double decimal(Object n){if(n instanceof JsonReader.NumberToken t)return Double.parseDouble(t.text());throw new IllegalArgumentException("number");}
     String category(String type){return categories.get(type);}
     /** Whether precipitation falls as rain at the supplied position. */
     boolean rains(String biome,int x,int y,int z,int seaLevel){

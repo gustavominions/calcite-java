@@ -27,8 +27,11 @@ the authenticated player's permissions and pass the resulting signable
 arguments to `validateCommand` once. Execute only a `CommandAccepted`
 result, using its validated messages for signed arguments. A notice or close
 result must be handled before execution. Argument signatures advance the same
-chain used by ordinary chat. This API does not supply a command parser or
-automatically enable command routing in the bounded chat audience.
+chain used by ordinary chat. The overload taking a permission level and
+snapshot-name provider obtains spans from the pinned command grammar.
+Unrestricted literal parsing can recover spans for a signed packet after a
+permission change. Execution still requires a fresh permission-aware parse.
+This API does not automatically enable command routing in the bounded chat audience.
 
 An owner can explicitly deliver an accepted message to an authorized recipient.
 The code carries the original signed text and signature, maintains recipient

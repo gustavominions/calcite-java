@@ -1,5 +1,6 @@
 package calcite.wire;
 
+import calcite.command.CommandParser;
 import java.io.IOException;
 import java.security.PublicKey;
 import java.util.ArrayDeque;
@@ -9,8 +10,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import static calcite.wire.PlayChatPackets.*;
 
@@ -207,6 +210,26 @@ public final class AuthenticatedPlayChat {
         for(var arg:expected) if(messages.stream().noneMatch(m->m.name().equals(arg.name())))
             return new Notice("chat.disabled.invalid_command_signature");
         return new CommandAccepted(request.command,messages);
+    }
+
+    /**
+     * Parse with the live server permission level and validate against the resulting spans.
+     * The executor must independently parse with current permissions before running the command.
+     */
+    public Decision validateCommand(RequestRouting request,int permission,
+            Function<String,Set<String>> snapshotNames,long nowMs) {
+        check();
+        if(request.origin!=this || request.consumed) throw new IllegalStateException("invalid command routing request");
+        List<CommandParser.SignableSpan> spans;
+        try {
+            spans=CommandParser.signableSpans(request.command,permission,snapshotNames,
+                    request.signed!=null && !request.signed.arguments().isEmpty());
+        } catch(CommandParser.UnsupportedArgument unavailable) {
+            request.consumed=true;
+            return new Notice("chat.disabled.invalid_command_signature");
+        }
+        return validateCommand(request,spans.stream()
+                .map(s->new SignableArgument(s.name(),s.text())).toList(),nowMs);
     }
 
     private static Notice failureNotice(SignedChatValidation.Failure failure) {

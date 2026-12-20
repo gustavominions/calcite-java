@@ -21,6 +21,7 @@ public final class ReplayDriver {
                 PreparedCohortService.TicketedWorld world)throws IOException;
         /** Install the same gameplay callbacks used by the recording owner. */
         default void configure(PreparedWorldPlay peer)throws IOException {}
+        default int operatorLevel(java.util.UUID player){return 0;}
         default void beforeWorld(long tick,List<PreparedWorldPlay> peers)throws IOException {}
         default void afterPeers(long tick,List<PreparedWorldPlay> peers)throws IOException {}
         default void afterTracking(long tick,List<PreparedWorldPlay> peers)throws IOException {}
@@ -32,6 +33,9 @@ public final class ReplayDriver {
         Environment open(Path privateWorld,ReplayInputTape tape)throws IOException;
     }
     public record Report(long ticks,long compared,long differences,java.util.Optional<ReplayInputTape.Difference> first) {}
+    public static int activePlayers(List<PreparedWorldPlay> peers){
+        int count=0;for(var peer:peers)if(peer.peerState().isPresent())count++;return count;
+    }
 
     /** The destination must be new. The original snapshot is never opened for writes. */
     public static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)
@@ -48,6 +52,7 @@ public final class ReplayDriver {
                 var ids=new AtomicInteger();
                 var peers=new TreeMap<Long,PreparedWorldPlay>();
                 var tracking=new PreparedPeerTracking();
+                var plates=new LivePressurePlates();
                 long[] ticks={0};
                 long[] freeze={env.rate().map(TickRate::freezeRevision).orElse(0L)};
                 try {
@@ -88,6 +93,11 @@ public final class ReplayDriver {
                                                     &&state.motion().box().intersects(box))return false;
                                         }
                                         return true;
+                                    });
+                                    peer.withCohortCommandTree((player,stock)->{
+                                        int permission=env.operatorLevel(player.id());
+                                        return calcite.command.StockCommandTree.withTickControls(
+                                                calcite.command.StockCommandTree.withDialogs(stock,permission),permission);
                                     });
                                     env.configure(peer);
                                     peer.startRecordedReplay(input,key);
@@ -136,6 +146,11 @@ public final class ReplayDriver {
                         }
                         env.afterPeers(tick,List.copyOf(live));
                         tracking.update(live);
+                        var players=new ArrayList<PreparedCohortService.Player>();
+                        for(var peer:live)peer.peerState().ifPresent(p->players.add(new PreparedCohortService.Player(
+                                p.tab().id(),p.tab().name(),p.entity(),p.dimension(),p.motion(),p.level(),
+                                p.food(),p.saturation(),p.selectedSlot(),p.health())));
+                        plates.update(world,players);
                         env.afterTracking(tick,List.copyOf(live));
                         PreparedCohortService.finishChunkBarrier(()->tracking.tickPlayerList(live),live,
                                 peer->true,PreparedWorldPlay::sendChunksAtBarrier);

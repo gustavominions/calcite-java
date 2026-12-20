@@ -137,7 +137,9 @@ final class PointedCaveDecoration {
         }
         private int spikeHeight(WorldgenRandom r,int dx,int dz,float den,int max) {
             if(r.nextFloat()>den)return 0;
-            float mean=Math.max(0,1f-(float)(Math.abs(dx)+Math.abs(dz))/centerDistance)*max/2f;
+            double fraction=Math.min(1d,(double)(Math.abs(dx)+Math.abs(dz))/centerDistance);
+            double half=max/2d;
+            float mean=(float)(half+fraction*(0d-half));
             return (int)Math.clamp(mean+(float)r.nextGaussian()*deviation,0f,(float)Math.max(0,max));
         }
         private void column(FeatureRegion w,WorldgenRandom r,Pos p,int dx,int dz,int h,float wet,float den,double chance) {

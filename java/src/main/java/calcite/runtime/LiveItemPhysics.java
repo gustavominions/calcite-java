@@ -19,17 +19,23 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private final MovementShapeCatalog shapes;
     private final int minY,maxY;
     private final LivePlayWorld grazingEdits;
-    private final boolean mobGriefing,mobDrops;
+    private final java.util.function.BooleanSupplier mobGriefing,mobDrops;
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
     public LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY){
         this(level,shapes,minY,maxY,null,false,true);
     }
     LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY,
                     LivePlayWorld grazingEdits,boolean mobGriefing,boolean mobDrops){
+        this(level,shapes,minY,maxY,grazingEdits,()->mobGriefing,()->mobDrops);
+    }
+    LiveItemPhysics(TicketedStockLevel level,MovementShapeCatalog shapes,int minY,int maxY,
+                    LivePlayWorld grazingEdits,java.util.function.BooleanSupplier mobGriefing,
+                    java.util.function.BooleanSupplier mobDrops){
         this.level=Objects.requireNonNull(level);this.shapes=Objects.requireNonNull(shapes);
         if(minY>=maxY)throw new IllegalArgumentException("invalid dimension bounds");
         this.minY=minY;this.maxY=maxY;
-        this.grazingEdits=grazingEdits;this.mobGriefing=mobGriefing;this.mobDrops=mobDrops;
+        this.grazingEdits=grazingEdits;this.mobGriefing=Objects.requireNonNull(mobGriefing);
+        this.mobDrops=Objects.requireNonNull(mobDrops);
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
@@ -122,16 +128,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             default -> false;
         };
     }
-    @Override public boolean mobGriefing(){return mobGriefing;}
-    @Override public boolean mobDrops(){return mobDrops;}
+    @Override public boolean mobGriefing(){return mobGriefing.getAsBoolean();}
+    @Override public boolean mobDrops(){return mobDrops.getAsBoolean();}
     @Override public void ignite(BlockPos hit,calcite.game.FlowingFluid.Direction face)throws IOException{
-        if(!mobGriefing||grazingEdits==null||face==null)return;
+        if(!mobGriefing()||grazingEdits==null||face==null)return;
         var at=face.move(hit);
         var state=LiveFirePlacement.state(at,level::block,shapes);
         if(state.isPresent())grazingEdits.replace(at,state.getAsInt());
     }
     @Override public void graze(SheepGrazing.Change change,BlockPos at)throws IOException{
-        if(!mobGriefing||grazingEdits==null)return;
+        if(!mobGriefing()||grazingEdits==null)return;
         switch(change){
             case NONE -> {}
             case BREAK_WITHOUT_DROPS -> {

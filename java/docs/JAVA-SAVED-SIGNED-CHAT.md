@@ -9,7 +9,7 @@ This route is not enabled by the default listener. Its owner must provide:
   entries (this route does not create tab admissions or infer them);
 - a wall clock for signature/certificate timestamps and an explicit local
   moderation decision. No certificates or moderation are fetched from any
-  service.
+service.
 
 The route consumes only ordinary `chat`, `chat_ack` and
 `chat_session_update`. It does not execute chat commands, introduce an unsigned

@@ -1084,13 +1084,28 @@ public final class ScalarItemStacks {
         var properties=new ArrayList<ProfileProperty>(count);
         for(int i=0;i<count;i++) properties.add(new ProfileProperty(reader.string(64),reader.string(32767),
                 reader.bool()?reader.string(1024):null));
-        String texture=reader.bool()?reader.string(32767):null;
-        String cape=reader.bool()?reader.string(32767):null;
-        String elytra=reader.bool()?reader.string(32767):null;
+        String texture=reader.bool()?readProfileId(reader):null;
+        String cape=reader.bool()?readProfileId(reader):null;
+        String elytra=reader.bool()?readProfileId(reader):null;
         String model=reader.bool()?(reader.bool()?"slim":"wide"):null;
         var result=new DisplayProfile(name,id,full,properties,texture,cape,elytra,model);
         if(!displayProfileAllowed(result)) throw new ProtocolException("invalid stock display profile");
         return result;
+    }
+
+    private static String readProfileId(PacketReader reader) throws ProtocolException {
+        String id=profileId(reader.string(32767));
+        if(id==null) throw new ProtocolException("invalid stock profile skin identifier");
+        return id;
+    }
+
+    private static String profileId(String text) {
+        if(text==null || text.length()>32767)return null;
+        int split=text.indexOf(':');
+        String namespace=split<=0?"minecraft":text.substring(0,split);
+        String path=text.substring(split+1);
+        if(namespace.equals("..") || !namespace.matches("[a-z0-9_.-]+") || !path.matches("[a-z0-9/._-]*"))return null;
+        return namespace+":"+path;
     }
 
     private static void writeDisplayProfile(PacketWriter writer, DisplayProfile profile) {
@@ -1392,7 +1407,8 @@ public final class ScalarItemStacks {
         if (p.fullWireForm() && (p.name() == null || p.id() == null)) return false;
         if(p.properties().size()>16 || p.properties().stream().anyMatch(v -> v.name()==null || v.name().length()>64
                 || v.value()==null || v.value().length()>32767 || v.signature()!=null && v.signature().length()>1024)) return false;
-        for(String id:new String[]{p.texture(),p.cape(),p.elytra()}) if(id!=null && !stockModelId(id)) return false;
+        for(String id:new String[]{p.texture(),p.cape(),p.elytra()})
+            if(id!=null && !id.equals(profileId(id))) return false;
         if(p.model()!=null && !Set.of("wide","slim").contains(p.model())) return false;
         return p.name() == null || p.name().length() <= 16 && p.name().chars().allMatch(c -> c >= 33 && c <= 126);
     }

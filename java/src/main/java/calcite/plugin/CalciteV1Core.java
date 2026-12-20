@@ -159,6 +159,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private CalciteV1Providers.Stage providerStage;
     private ClockRandom clockRandom;
     private CalciteV1HostServices hostServices;
+    private final Map<Long, Integer> projectedModes = new HashMap<>();
 
     /** Bind owner-thread services for routes outside the locally installed loans. */
     public void bindHostServices(CalciteV1HostServices services) {
@@ -463,6 +464,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 29 -> playerOnline(args[0]);
             case 31 -> playerLocation(memory, args[0], args[1], args[2]);
             case 33 -> playerMode(memory, args[0], args[1]);
+            case 34 -> playerSetMode(memory, args);
             case 36 -> playerLocale(memory, args[0], args[1], args[2]);
             case 38 -> playerConnection(memory, args[0], args[1]);
             case 40 -> entitySnapshot(memory,args[0],args[1],args[2]);
@@ -985,8 +987,15 @@ public final class CalciteV1Core implements AutoCloseable {
             if (admission == null || !admission.owns(player)) return CalciteV1AdmissionView.OUT_OF_REGION;
             mode = player.gameMode();
         }
+        mode = projectedModes.getOrDefault(raw, mode);
         for (int i = 0; i < Integer.BYTES; i++) memory[(int)outputPtr + i] = (byte)(mode >>> (i * Byte.SIZE));
         return CalciteV1.OK;
+    }
+
+    private int playerSetMode(byte[] memory, long[] args) {
+        int result = CalciteV1HostServices.Wire.dispatch(this, hostServices, 34, memory, args);
+        if (result == CalciteV1.OK) projectedModes.put(args[0], (int) args[1]);
+        return result;
     }
 
     private int playerFood(byte[] memory,long raw,long ptr,long capacity) {

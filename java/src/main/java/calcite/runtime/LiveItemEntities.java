@@ -4,6 +4,7 @@ import calcite.game.Aabb;
 import calcite.game.AnimalGrowth;
 import calcite.game.DroppedItem;
 import calcite.game.EntityNumbers;
+import calcite.game.EntityNumbers;
 import calcite.game.PlayerInventory;
 import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
@@ -139,6 +140,11 @@ public final class LiveItemEntities {
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
     private LiveNaturalSpawning spawning;
+    private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
+    public void spawnRules(java.util.function.BooleanSupplier mobs,java.util.function.BooleanSupplier monsters){
+        check();spawnMobs=Objects.requireNonNull(mobs);spawnMonsters=Objects.requireNonNull(monsters);
+        if(spawning!=null)spawning.rules(spawnMobs,spawnMonsters);
+    }
     private java.util.function.Predicate<NaturalSpawn> naturalSpawnGate=ignored->true;
     private boolean failed, pendingTransfers;
     private long soundSeeds;
@@ -250,6 +256,26 @@ public final class LiveItemEntities {
             var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
             var item=createItem(null,saved,position,velocity,10);
             if(!reserved.add(item.uuid))throw new IOException("duplicate reserved item UUID");
+            staged.add(item);
+        }
+        return Optional.of(new BlockDrops(column,staged));
+    }
+
+    /** Stage command-spawned items at the requested position. */
+    Optional<BlockDrops> prepareCommandDrops(Vec3 position,List<Stack> stacks,java.util.random.RandomGenerator random)
+            throws IOException {
+        check();
+        if(!finite(position))return Optional.empty();
+        var column=columnOf(position);
+        if(!world.available(column))return Optional.empty();
+        activate(column);
+        var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
+        for(var stack:stacks) {
+            var saved=StockItemData.toSavedPlay(stack);
+            if(saved==null)return Optional.empty();
+            var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
+            var item=createItem(null,saved,position,velocity,10);
+            if(!reserved.add(item.uuid))throw new IOException("duplicate reserved command drop UUID");
             staged.add(item);
         }
         return Optional.of(new BlockDrops(column,staged));
@@ -408,9 +434,43 @@ public final class LiveItemEntities {
     ResidentSound milkSound(Vec3 player)throws IOException{
         check();return residentSoundAt(player,"minecraft:entity.cow.milk");
     }
-    ResidentSound mushroomStewSound(LiveResidentMobs.Target target)throws IOException{
+    record MushroomStew(Stack stack,Tag effects,ResidentSound sound) {}
+    MushroomStew mushroomStew(LiveResidentMobs.Target target)throws IOException{
         check();
-        return mobs.ordinaryMushroomStew(target)?residentSound(target,"minecraft:entity.mooshroom.milk"):null;
+        var effects=mobs.mooshroomStewEffects(target);
+        if(effects==null){
+            if(!mobs.ordinaryMushroomStew(target))return null;
+            return new MushroomStew(new Stack(StockItemData.id("minecraft:mushroom_stew"),1,List.of()),null,
+                    residentSound(target,"minecraft:entity.mooshroom.milk"));
+        }
+        if(!(effects instanceof ListTag list)||list.elements().size()!=1
+                ||!(list.elements().getFirst() instanceof CompoundTag entry)
+                ||!(entry.children().get("id") instanceof StringTag id)
+                ||!id.value().startsWith("minecraft:"))return null;
+        try{
+            var kind=calcite.game.MobEffects.Kind.valueOf(id.value().substring(10).toUpperCase(java.util.Locale.ROOT));
+            int duration=EntityNumbers.intOr(entry.children().get("duration"),160);
+            var stew=new ScalarItemStacks.StewEffects(List.of(new ScalarItemStacks.StewEffect(kind,duration)));
+            if(!stew.pinnedRecipe())return null;
+            var stack=new Stack(StockItemData.id("minecraft:suspicious_stew"),1,
+                    List.of(new ScalarItemStacks.Change(Component.SUSPICIOUS_STEW_EFFECTS,stew)));
+            return new MushroomStew(stack,effects,residentSound(target,"minecraft:entity.mooshroom.suspicious_milk"));
+        }catch(IllegalArgumentException invalid){return null;}
+    }
+    void finishMushroomStew(LiveResidentMobs.Target target,MushroomStew result){
+        check();
+        if(result.effects()!=null){
+            if(!mobs.clearMooshroomStewEffects(target,result.effects()))throw new IllegalStateException("mooshroom stew changed");
+            pendingTransfers=true;
+        }
+    }
+    record FlowerInteraction(LiveResidentMobs.FlowerFeed result,ResidentSound sound) {}
+    FlowerInteraction feedMooshroomFlower(LiveResidentMobs.Target target,Stack stack)throws IOException{
+        check();
+        var result=mobs.feedMooshroomFlower(target,stack.item());
+        if(result!=LiveResidentMobs.FlowerFeed.FED)return new FlowerInteraction(result,null);
+        pendingTransfers=true;
+        return new FlowerInteraction(result,residentSound(target,"minecraft:entity.mooshroom.eat"));
     }
     ResidentSound eggSound(Vec3 at,float pitch)throws IOException{
         check();return residentSoundAt(at,"minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,pitch);
@@ -511,6 +571,7 @@ public final class LiveItemEntities {
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
+        spawning.rules(spawnMobs,spawnMonsters);
         spawning.gate(naturalSpawnGate);
     }
     public void skyDarkening(java.util.function.IntSupplier source){

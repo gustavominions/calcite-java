@@ -13,6 +13,62 @@ import java.util.Optional;
 /** Unsigned stock commands available to ordinary cohort players. */
 public final class StockPlayerCommands {
     private StockPlayerCommands() {}
+    @FunctionalInterface public interface ModeAccess {
+        /** Return the IDs whose mode actually changed, in target order. */
+        List<java.util.UUID> changeModes(List<java.util.UUID> targets,
+                calcite.wire.PlayJoinPackets.GameMode mode)throws IOException;
+    }
+
+    /** Execute /gamemode with the same player selector context as other stock commands. */
+    public static Optional<List<byte[]>> gameMode(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            ModeAccess access)throws IOException {
+        return gameMode(command,permission,feedback,source,source,players,access);
+    }
+    public static Optional<List<byte[]>> gameMode(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,PreparedCohortService.Player executor,
+            List<PreparedCohortService.Player> players,ModeAccess access)throws IOException {
+        if(permission<2||permission>4||!(command.equals("gamemode")||command.startsWith("gamemode ")))
+            return Optional.empty();
+        var in=new StockCommandInput(command);
+        in.take();
+        if(!in.more())return commandReply(true,true,"command.unknown.argument");
+        var mode=switch(in.take()) {
+            case "survival" -> calcite.wire.PlayJoinPackets.GameMode.SURVIVAL;
+            case "creative" -> calcite.wire.PlayJoinPackets.GameMode.CREATIVE;
+            case "adventure" -> calcite.wire.PlayJoinPackets.GameMode.ADVENTURE;
+            case "spectator" -> calcite.wire.PlayJoinPackets.GameMode.SPECTATOR;
+            default -> null;
+        };
+        if(mode==null)return commandReply(true,true,"command.unknown.argument");
+        List<PreparedCohortService.Player> targets;
+        if(in.more()) {
+            String selector=in.take();
+            if(in.more()||!calcite.command.StockRecipeArguments.validSelector(selector))
+                return commandReply(true,true,"command.unknown.argument");
+            try{targets=calcite.command.StockPlayerSelectors.select(selector,source,players,executor);}
+            catch(calcite.command.StockPlayerSelectors.UnsupportedOption unsupported) {
+                var text=new CompoundTag(Map.of("text",new StringTag(unsupported.getMessage()),"color",new StringTag("red")));
+                return Optional.of(List.of(new PlayChatPresentation.SystemMessage(text,false).encode()));
+            }
+        }else targets=executor==null?List.of():List.of(executor);
+        if(targets.isEmpty())return commandReply(true,true,"argument.entity.notfound.player");
+        var changed=access.changeModes(targets.stream().map(PreparedCohortService.Player::id).toList(),mode);
+        var changedSet=java.util.Set.copyOf(changed);
+        if(changedSet.isEmpty())return commandReply(true,true,"commands.gamemode.failure");
+        if(!feedback)return Optional.of(List.of());
+        var modeText=new TranslatableText("gameMode."+mode.name().toLowerCase(java.util.Locale.ROOT)).toNbt();
+        var packets=new ArrayList<byte[]>();
+        for(var target:targets)if(changedSet.contains(target.id())) {
+            boolean self=executor!=null&&target.id().equals(executor.id());
+            var args=self?List.<TranslatableText.Argument>of(new TranslatableText.Text(modeText)):
+                    List.<TranslatableText.Argument>of(new TranslatableText.Text(new StringTag(target.name())),
+                            new TranslatableText.Text(modeText));
+            packets.add(systemText(new TranslatableText(self?"commands.gamemode.success.self":"commands.gamemode.success.other",
+                    Optional.empty(),args)));
+        }
+        return Optional.of(List.copyOf(packets));
+    }
     public record World(long seed,String difficulty) {
         public World {
             if(!List.of("peaceful","easy","normal","hard").contains(difficulty))
@@ -317,7 +373,7 @@ public final class StockPlayerCommands {
                 if(permission>=2&&command.equals("help")) {
                     var all=new ArrayList<>(StockCommandTree.ordinaryHelp(1));
                     all.addAll(List.of("/seed","/difficulty [peaceful|easy|normal|hard]","/time (set|add|query)",
-                            "/give <targets> <item> [<count>]"));
+                            "/give <targets> <item> [<count>]","/gamemode <mode> [<targets>]"));
                     lines=Optional.of(List.copyOf(all));
                 } else if(permission>=2&&command.startsWith("help ")) {
                     lines=switch(command.substring(5)) {
@@ -327,6 +383,7 @@ public final class StockPlayerCommands {
                         case "time set","time add" -> Optional.of(List.of("/"+command.substring(5)+" <time>"));
                         case "time query" -> Optional.of(List.of("/time query time","/time query gametime"));
                         case "give" -> Optional.of(List.of("/give <targets> <item> [<count>]"));
+                        case "gamemode" -> Optional.of(List.of("/gamemode (survival|creative|adventure|spectator) [<targets>]"));
                         default -> StockCommandTree.ordinaryHelp(1,command.substring(5));
                     };
                 } else lines=command.equals("help")?Optional.of(StockCommandTree.ordinaryHelp(Math.min(permission,1)))

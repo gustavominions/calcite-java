@@ -28,6 +28,9 @@ final class StockStorageMenu {
     private final Stack[] slots;
 
     StockStorageMenu(LivePlayWorld world,List<BlockPos> parts,Kind kind,Stack key) throws ProtocolException {
+        this(world,parts,kind,key,false);
+    }
+    StockStorageMenu(LivePlayWorld world,List<BlockPos> parts,Kind kind,Stack key,boolean command) throws ProtocolException {
         this.world=Objects.requireNonNull(world);this.parts=List.copyOf(parts);this.kind=Objects.requireNonNull(kind);
         if(parts.size()!=(kind==Kind.DOUBLE_CHEST?2:1))throw new IllegalArgumentException("invalid storage parts");
         slots=new Stack[kind.size];
@@ -35,7 +38,7 @@ final class StockStorageMenu {
             var entity=world.blockEntity(pos).orElseThrow(()->new ProtocolException("missing storage block entity"));
             if(entity.children().containsKey("LootTable"))throw new ProtocolException("unresolved storage loot");
             var lock=entity.children().get("lock");
-            if(lock!=null) {
+            if(lock!=null&&!command) {
                 var parsed=lock instanceof CompoundTag c?StockItemLock.fromFields(c.children()):null;
                 if(parsed==null||!parsed.matches(key))throw new ProtocolException("storage is locked");
             }

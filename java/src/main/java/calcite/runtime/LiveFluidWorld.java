@@ -104,32 +104,60 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         return property(id(fluid == water ? "water" : "lava"), "level", Integer.toString(level));
     }
     @Override public boolean passesWall(FlowingFluid.Direction direction, BlockPos from, int here, int there) {
-        // A full face formed by either adjacent collision shape prevents flow.
+        // Fluid faces are slices of the collision shapes at the block boundary. Offset
+        // collision shapes must be evaluated at each block's own position.
         int axis = switch (direction) { case DOWN, UP -> 1; case NORTH, SOUTH -> 2; default -> 0; };
         boolean positive = direction == FlowingFluid.Direction.UP || direction == FlowingFluid.Direction.SOUTH
                 || direction == FlowingFluid.Direction.EAST;
-        var faces = new java.util.ArrayList<calcite.game.Aabb>();
-        for (var b : shapes.byState(here).boxes())
-            if (positive ? b.hi(axis) >= 1 : b.lo(axis) <= 0) faces.add(b);
-        for (var b : shapes.byState(there).boxes())
-            if (positive ? b.lo(axis) <= 0 : b.hi(axis) >= 1) faces.add(b);
-        int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        int u = axis == 0 ? 1 : 0, v = axis == 2 ? 1 : 2;
+        var faces = new java.util.ArrayList<FluidFaceRect>();
+        fluidFace(faces, here, from, axis, positive, u, v);
+        fluidFace(faces, there, direction.move(from), axis, !positive, u, v);
         var us = new java.util.TreeSet<Double>(); var vs = new java.util.TreeSet<Double>();
         us.add(0.0); us.add(1.0); vs.add(0.0); vs.add(1.0);
         for (var b : faces) {
-            us.add(Math.clamp(b.lo(u), 0.0, 1.0)); us.add(Math.clamp(b.hi(u), 0.0, 1.0));
-            vs.add(Math.clamp(b.lo(v), 0.0, 1.0)); vs.add(Math.clamp(b.hi(v), 0.0, 1.0));
+            us.add(Math.clamp(b.u0(), 0.0, 1.0)); us.add(Math.clamp(b.u1(), 0.0, 1.0));
+            vs.add(Math.clamp(b.v0(), 0.0, 1.0)); vs.add(Math.clamp(b.v1(), 0.0, 1.0));
         }
         var xs = us.toArray(Double[]::new); var ys = vs.toArray(Double[]::new);
         for (int i = 1; i < xs.length; i++) for (int j = 1; j < ys.length; j++) {
             double x = (xs[i-1] + xs[i]) / 2, y = (ys[j-1] + ys[j]) / 2;
             boolean covered = false;
-            for (var b : faces) if (b.lo(u) <= x && b.hi(u) >= x && b.lo(v) <= y && b.hi(v) >= y) {
+            for (var b : faces) if (b.u0() < x && b.u1() > x && b.v0() < y && b.v1() > y) {
                 covered = true; break;
             }
             if (!covered) return true;
         }
         return false;
+    }
+    private record FluidFaceRect(double u0, double v0, double u1, double v1) {}
+
+    private void fluidFace(java.util.List<FluidFaceRect> faces, int state, BlockPos pos,
+                           int axis, boolean positive, int u, int v) {
+        var boxes = shapes.byState(state).boxes();
+        if (boxes.isEmpty()) return;
+        // These are the three stock blocks with position-dependent collision offsets
+        // (world.fluid_faces.moving_states). Their offset type is XZ, capped at 1/4.
+        boolean moves = named(state, "bamboo") || named(state, "pointed_dripstone") || named(state, "sulfur_spike");
+        double[] offset = moves ? fluidOffset(pos.x(), pos.z()) : new double[3];
+        double edge = positive ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+        for (var box : boxes) edge = positive ? Math.max(edge, box.hi(axis)) : Math.min(edge, box.lo(axis));
+        if (Math.abs(edge + offset[axis] - (positive ? 1 : 0)) > 1.0e-7) return;
+        for (var box : boxes) {
+            double side = positive ? box.hi(axis) : box.lo(axis);
+            if (side == edge) faces.add(new FluidFaceRect(box.lo(u) + offset[u], box.lo(v) + offset[v],
+                    box.hi(u) + offset[u], box.hi(v) + offset[v]));
+        }
+    }
+
+    private static double[] fluidOffset(int x, int z) {
+        // Mth.getSeed uses int multiplication for x and long arithmetic thereafter.
+        long seed = (long)(x * 3129871) ^ (long)z * 116129781L;
+        seed = seed * seed * 42317861L + seed * 11L;
+        seed >>= 16;
+        double dx = ((float)(seed & 15) / 15.0F - 0.5) * 0.5;
+        double dz = ((float)((seed >> 8) & 15) / 15.0F - 0.5) * 0.5;
+        return new double[]{Math.clamp(dx, -0.25, 0.25), 0, Math.clamp(dz, -0.25, 0.25)};
     }
     @Override public boolean holdsFluid(int state) {
         if(facts!=null)return facts.holds(state);

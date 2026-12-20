@@ -19,7 +19,7 @@ final class TreeDecoration {
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private final FeatureProviders.Provider trunk,soil,leaf;
     private final PlacedBlockFeature.Builder mossPatch;
-    private final Set<String> replaces,logs;
+    private final Set<String> replaces,logs,leavesTag;
     private final Set<String> trunkThrough;
     private final int base,randA,randB,height,spreadAttempts,limit,upperLimit,lower,upper,middle,clipped;
     private final boolean fancyTrunk,forking,spruce,pine,ignoreVines,three;
@@ -87,6 +87,7 @@ final class TreeDecoration {
         trunkThrough=trunkType.equals("minecraft:upwards_branching_trunk_placer")
                 ?Set.copyOf(facts.resolve("block",tr.get("can_grow_through"))):Set.of();
         logs=Set.copyOf(facts.resolve("block","#minecraft:logs"));
+        leavesTag=Set.copyOf(facts.resolve("block","#minecraft:leaves"));
         var parsed=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw.get("decorators"))) {
             var dec=SurfaceAssets.map(item);
@@ -386,7 +387,7 @@ final class TreeDecoration {
             for(int y=0;y<h;y++) {
                 if(y>=leanHeight&&steps>0){column=step(column,d,1);steps--;}
                 Pos q=column.move(0,y,0);int s=w.state(q);
-                if(PROPERTIES.air(s)||leavesBlock(w,s))for(int[] off:new int[][]{{0,0},{1,0},{0,1},{1,1}})
+                if(PROPERTIES.air(s)||leavesTag.contains(FeatureFacts.block(s)))for(int[] off:new int[][]{{0,0},{1,0},{0,1},{1,1}})
                     log(w,r,q.move(off[0],0,off[1]),trunks,null);
             }
             int top=p.y()+h-1;
@@ -476,8 +477,6 @@ final class TreeDecoration {
         }
         return new Crown(target.move(0,1,0),0);
     }
-    private static boolean leavesBlock(FeatureRegion w,int s){return w.facts().shape(s).equals("LeavesBlock");}
-
     private List<Crown> fork(FeatureRegion world,WorldgenRandom random,Pos origin,int height,Set<Pos> trunks) {
         var crowns=new ArrayList<Crown>();
         int lean=HORIZONTAL[random.nextInt(4)],leanHeight=height-random.nextInt(4)-1,bends=3-random.nextInt(3);

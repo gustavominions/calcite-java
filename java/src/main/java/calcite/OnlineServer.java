@@ -236,7 +236,7 @@ final class OnlineServer {
         return 10;
     }
 
-    private static WireServer.Status status(int capacity,int count,boolean secure) {
+    static WireServer.Status status(int capacity,int count,boolean secure) {
         return new WireServer.Status(capacity,count,"Calcite Java",List.of(),Optional.empty(),secure,"");
     }
 
@@ -276,6 +276,8 @@ final class OnlineServer {
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {
+            if(tape!=null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty())
+                tape.startupPlugins(List.of());
             plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
             var candidates = new ArrayList<Path>();
             for (var entry : opts.plugins.entrySet()) {
@@ -345,6 +347,14 @@ final class OnlineServer {
                                         "from",from.getBytes(StandardCharsets.UTF_8),
                                         "to",player.dimension().getBytes(StandardCharsets.UTF_8)),Set.of()));
                     }
+                    @Override public Optional<List<byte[]>> signedCommand(PreparedCohortService.Player player,
+                            calcite.wire.AuthenticatedPlayChat.CommandAccepted command,
+                            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
+                        if(command.arguments().isEmpty())return command(player,command.command(),players,access);
+                        return calcite.runtime.StockSignedMessageCommands.execute(command,operatorLevel(player.id()),
+                                player,players,access::deliverSigned,id->Optional.empty(),
+                                calcite.runtime.StockSignedMessageCommands.PLAIN);
+                    }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         return dispatch(player,command,players,access,operatorLevel(player.id()));
@@ -356,6 +366,9 @@ final class OnlineServer {
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,world,(nested,source,online)->dispatch(source,nested,online,access,permission));
                         if(execute.isPresent())return execute;
+                        var mode=StockPlayerCommands.gameMode(command,permission,commandFeedback.get(),
+                                player,players,access::changeModes);
+                        if(mode.isPresent())return mode;
                         var loot=calcite.runtime.StockLootRecipeCommands.execute(command,permission,commandFeedback.get(),
                                 player,players,world,access);
                         if(loot.isPresent())return loot;
@@ -449,7 +462,7 @@ final class OnlineServer {
         }
     }
 
-    private static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
+    static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
             PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission,
             List<byte[]> initialState,boolean secureChat) throws IOException {
         CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();

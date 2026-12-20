@@ -7,14 +7,74 @@ final class DensityExtended {
     private DensityExtended() {}
 
     static DirectDensitySlice.Root warp(DirectDensitySlice.Root value, DirectDensitySlice.Root dx,
-                                        DirectDensitySlice.Root dy, DirectDensitySlice.Root dz, boolean hasY) {
-        boolean flat = !hasY && (value.axes() & 2) == 0;
+                                        DirectDensitySlice.Root dy, DirectDensitySlice.Root dz, Float cx, Float cy, Float cz) {
+        boolean flat = (value.axes() & 2) == 0;
         int axes = value.axes() | dx.axes() | dy.axes() | dz.axes();
-        return new DirectDensitySlice.Root(axes, value.range(), (x, y, z) -> {
-            int a = (int) dx.sampler().sample(x, y, z);
-            int b = (int) dy.sampler().sample(x, y, z);
-            int c = (int) dz.sampler().sample(x, y, z);
-            return value.sampler().sample(x + a, flat ? 0 : y + b, z + c);
+        boolean constant=cx!=null && cy!=null && cz!=null;
+        var src=value.sampler();
+        return new DirectDensitySlice.Root(axes, value.range(), new DirectDensitySlice.Sampler() {
+            private TerrainNoise.Volume output;
+            private int[] xs,ys,zs;
+            private boolean filled;
+
+            @Override public float sample(int x,int y,int z) {
+                int a=constant?(int)(float)cx:(int)dx.sampler().sample(x,y,z);
+                int b=constant?(int)(float)cy:flat?0:(int)dy.sampler().sample(x,y,z);
+                int c=constant?(int)(float)cz:(int)dz.sampler().sample(x,y,z);
+                return src.sample(x+a,flat&&!constant?0:y+b,z+c);
+            }
+
+            @Override public void beginVolume(TerrainNoise.Volume v) {
+                output=v;
+                filled=false;
+                if(constant) {
+                    src.beginVolume(new TerrainNoise.Volume(v.width(),v.height(),v.depth(),v.x()+(int)(float)cx,
+                            v.y()+(int)(float)cy,v.z()+(int)(float)cz,v.stepX(),v.stepY(),v.stepZ()));
+                    filled=true;
+                    return;
+                }
+                int n=v.size();
+                xs=new int[n];ys=new int[n];zs=new int[n];
+                dx.sampler().beginVolume(v);
+                for(int z=0;z<v.depth();z++) for(int x=0;x<v.width();x++) for(int y=0;y<v.height();y++) {
+                    int i=(z*v.width()+x)*v.height()+y;
+                    int bx=v.x()+x*v.stepX(), by=v.y()+y*v.stepY(), bz=v.z()+z*v.stepZ();
+                    xs[i]=bx+(int)dx.sampler().inVolume(bx,by,bz);
+                }
+                if(!flat) dy.sampler().beginVolume(v);
+                for(int z=0;z<v.depth();z++) for(int x=0;x<v.width();x++) for(int y=0;y<v.height();y++) {
+                    int i=(z*v.width()+x)*v.height()+y;
+                    int bx=v.x()+x*v.stepX(), by=v.y()+y*v.stepY(), bz=v.z()+z*v.stepZ();
+                    ys[i]=flat?0:by+(int)dy.sampler().inVolume(bx,by,bz);
+                }
+                dz.sampler().beginVolume(v);
+                int minX=Integer.MAX_VALUE,minY=Integer.MAX_VALUE,minZ=Integer.MAX_VALUE;
+                int maxX=Integer.MIN_VALUE,maxY=Integer.MIN_VALUE,maxZ=Integer.MIN_VALUE;
+                for(int z=0;z<v.depth();z++) for(int x=0;x<v.width();x++) for(int y=0;y<v.height();y++) {
+                    int i=(z*v.width()+x)*v.height()+y;
+                    int bx=v.x()+x*v.stepX(), by=v.y()+y*v.stepY(), bz=v.z()+z*v.stepZ();
+                    zs[i]=bz+(int)dz.sampler().inVolume(bx,by,bz);
+                    minX=Math.min(minX,xs[i]);maxX=Math.max(maxX,xs[i]);
+                    minY=Math.min(minY,ys[i]);maxY=Math.max(maxY,ys[i]);
+                    minZ=Math.min(minZ,zs[i]);maxZ=Math.max(maxZ,zs[i]);
+                }
+                long w=(long)maxX-minX+1,h=(long)maxY-minY+1,d=(long)maxZ-minZ+1;
+                if(w<=65536 && h<=65536 && d<=65536 && w*h*d<=Math.min(65536L,16L*n)) {
+                    src.beginVolume(new TerrainNoise.Volume((int)w,(int)h,(int)d,minX,minY,minZ,1,1,1));
+                    filled=true;
+                }
+            }
+
+            @Override public float inVolume(int x,int y,int z) {
+                if(output==null) return sample(x,y,z);
+                long ix=(long)x-output.x(),iy=(long)y-output.y(),iz=(long)z-output.z();
+                if(ix<0||iy<0||iz<0||ix%output.stepX()!=0||iy%output.stepY()!=0||iz%output.stepZ()!=0
+                        ||ix/output.stepX()>=output.width()||iy/output.stepY()>=output.height()||iz/output.stepZ()>=output.depth())
+                    return sample(x,y,z);
+                if(constant) return src.inVolume(x+(int)(float)cx,y+(int)(float)cy,z+(int)(float)cz);
+                int i=(int)((iz/output.stepZ()*output.width()+ix/output.stepX())*output.height()+iy/output.stepY());
+                return filled?src.inVolume(xs[i],ys[i],zs[i]):src.sample(xs[i],ys[i],zs[i]);
+            }
         });
     }
 

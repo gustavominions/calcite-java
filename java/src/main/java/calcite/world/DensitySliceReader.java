@@ -172,10 +172,15 @@ final class DensitySliceReader {
                 case "range_choice", "interval_select": return selector(node);
                 case "ceil", "floor", "round", "truncate": return rounding(node);
                 case "cache": return cache(node.get("input"),depth+1);
-                case "domain_warp": return DensityExtended.warp(input(node.get("input"), depth + 1),
-                        input(node.containsKey("offset_x") ? node.get("offset_x") : 0L, depth + 1),
-                        input(node.containsKey("offset_y") ? node.get("offset_y") : 0L, depth + 1),
-                        input(node.containsKey("offset_z") ? node.get("offset_z") : 0L, depth + 1), node.containsKey("offset_y"));
+                case "domain_warp": {
+                    Object dx=node.getOrDefault("offset_x",null), dy=node.getOrDefault("offset_y",null), dz=node.getOrDefault("offset_z",null);
+                    if(dx==null) dx=0L;
+                    if(dy==null) dy=0L;
+                    if(dz==null) dz=0L;
+                    Float cx=constantValue(dx), cy=constantValue(dy), cz=constantValue(dz);
+                    return DensityExtended.warp(input(node.get("input"), depth + 1), input(dx, depth + 1),
+                            input(dy, depth + 1), input(dz, depth + 1), cx,cy,cz);
+                }
                 case "find_top_surface": return DensityExtended.findTop(input(node.get("density"), depth + 1),
                         input(node.get("upper_bound"), depth + 1), DirectDensitySlice.integer(node.get("lower_bound")),
                         DirectDensitySlice.integer(node.get("cell_height")));

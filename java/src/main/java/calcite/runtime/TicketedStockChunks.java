@@ -164,14 +164,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 }else {
                     current.full=full;
                     if(full.document()!=null) {
-                        var decoded=SavedChunkFeed.decodeStock(full.document(),dimension);
+                        boolean lit=full.document().tag().children().get("isLightOn") instanceof calcite.wire.NbtCodec.ByteTag b
+                                &&b.value()!=0;
+                        var decoded=lit?SavedChunkFeed.decodeStock(full.document(),dimension)
+                                :SavedChunkFeed.decodeStockForLighting(full.document(),dimension);
                         current.editable=decoded;
-                        lighting.arrive(decoded);
+                        if(lit)lighting.arrive(decoded);
+                        else lighting.arriveUnlit(java.util.List.of(decoded));
                         collectLighting();
-                        flushLighting();
                     }
-                    current.readyOrder=++lastReadyOrder;
-                    becameFull.accept(position);
+                    flushLighting();
                 }
             }catch(InterruptedException interrupted){
                 Thread.currentThread().interrupt();throw new IOException("chunk completion interrupted",interrupted);
@@ -230,7 +232,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         var demand=tickets.fullDemand(position.pack()).orElse(null);
         if(demand==null)return true;
         var current=work.get(position);
-        return current!=null&&current.demand.equals(demand)&&(current.full!=null||current.failure!=null);
+        return current!=null&&current.demand.equals(demand)&&(current.readyOrder!=0||current.failure!=null);
     }
 
     long lastReadyOrder(){check();return lastReadyOrder;}
@@ -246,13 +248,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     private Work sendable(ChunkPos position){
         var current=work.get(position);
-        return current!=null&&current.full!=null&&
+        return current!=null&&current.full!=null&&current.readyOrder!=0&&
                 tickets.fullDemand(position.pack()).filter(current.demand::equals).isPresent()?current:null;
     }
 
     public Optional<FreshStockLighting.Full> full(ChunkPos position){
         check();var current=work.get(position);
-        return current==null||current.full==null||(!current.pinned&&ready(position).isEmpty())
+        return current==null||current.full==null||current.readyOrder==0||(!current.pinned&&ready(position).isEmpty())
                 ?Optional.empty():Optional.of(current.full);
     }
 
@@ -260,7 +262,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos position)throws IOException {
         check();
         var current=work.get(position);
-        if(current==null||current.full==null||(!current.pinned&&
+        if(current==null||current.full==null||current.readyOrder==0||(!current.pinned&&
                 tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty()))return Optional.empty();
         if(current.full.document()==null)throw new IOException("stock chunk has no source document");
         return lighting.column(position);
@@ -273,9 +275,20 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         for(var change:step.changes()){
             var current=work.get(change.position());
             if(current==null||current.full==null)throw new IOException("light changed an unowned column");
+            if(lighting.isAwaitingLight(change.position()))continue;
             lightWrites.put(change.position(),new FreshStockLighting.Full(change.packet(),current.full.ticks(),change.document()));
         }
-        if(!step.lights().isEmpty())lightPublications.addLast(new LiveChunkEditor.Edit(null,step.changes(),step.lights()));
+        var notifications=step.lights().stream().filter(l->{
+            var current=work.get(l.position());
+            return current!=null&&current.readyOrder!=0;
+        }).toList();
+        if(!notifications.isEmpty()) {
+            var published=step.changes().stream().filter(c->{
+                var current=work.get(c.position());
+                return current!=null&&current.readyOrder!=0;
+            }).toList();
+            lightPublications.addLast(new LiveChunkEditor.Edit(null,published,notifications));
+        }
     }
 
     private void flushLighting() throws IOException {
@@ -284,12 +297,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             lightWrites.remove(entry.getKey());
         }
         while(!lightPublications.isEmpty())lightPublished.accept(lightPublications.removeFirst());
+        // A saved full column can wait for its 3×3 neighborhood to initialize. Publish only
+        // after the light engine has finished and all resulting document writes have succeeded.
+        for(var entry:java.util.List.copyOf(work.entrySet())) {
+            var current=entry.getValue();
+            if(current.full!=null&&current.readyOrder==0&&!lighting.isAwaitingLight(entry.getKey())) {
+                current.readyOrder=++lastReadyOrder;
+                becameFull.accept(entry.getKey());
+            }
+        }
     }
 
     /** Publish an edited document and packet after the storage comparison succeeds. */
     void save(ChunkPos position,FreshStockLighting.Full updated)throws IOException {
         check();var current=work.get(position);
-        if(current==null||current.full==null||(!current.pinned&&
+        if(current==null||current.full==null||current.readyOrder==0||(!current.pinned&&
                 !current.demand.equals(tickets.fullDemand(position.pack()).orElse(null))))
             throw new IOException("stock chunk is no longer held by its ticket");
         saveOwned(position,updated);
@@ -315,7 +337,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     void pin(ChunkPos position){
         check();var current=work.get(position);
-        if(current==null||current.full==null||current.pinned)throw new IllegalStateException("stock chunk cannot be pinned");
+        if(current==null||current.full==null||current.readyOrder==0||current.pinned)throw new IllegalStateException("stock chunk cannot be pinned");
         current.pinned=true;
     }
     void unpin(ChunkPos position){

@@ -33,7 +33,7 @@ final class LiveDiggingIngress {
     private final StockBlockLoot loot;
     private final LiveItemEntities items;
     private final StockPlayVitals vitals;
-    private final boolean blockDrops;
+    private final java.util.function.BooleanSupplier blockDrops;
     private PreparedWorldPlay.BlockBreakHandler blockBreak;
     private final java.util.random.RandomGenerator random=java.util.random.RandomGenerator.getDefault();
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
@@ -49,10 +49,16 @@ final class LiveDiggingIngress {
             Supplier<AuthoritativeMovement.Snapshot> motion,Predicate<BlockPos> border,int entity,int maxY,
             StockMiningTools tools,StockBlockLoot loot,LiveItemEntities items,StockPlayVitals vitals,
             boolean blockDrops)throws IOException {
+        this(world,inventory,use,motion,border,entity,maxY,tools,loot,items,vitals,()->blockDrops);
+    }
+    LiveDiggingIngress(LivePlayWorld world,StockPlayInventoryOwner inventory,LiveBlockUseIngress use,
+            Supplier<AuthoritativeMovement.Snapshot> motion,Predicate<BlockPos> border,int entity,int maxY,
+            StockMiningTools tools,StockBlockLoot loot,LiveItemEntities items,StockPlayVitals vitals,
+            java.util.function.BooleanSupplier blockDrops)throws IOException {
         this.world=Objects.requireNonNull(world);this.inventory=Objects.requireNonNull(inventory);this.use=Objects.requireNonNull(use);
         this.motion=Objects.requireNonNull(motion);this.border=Objects.requireNonNull(border);this.entity=entity;this.maxY=maxY;
         this.tools=Objects.requireNonNull(tools);this.loot=Objects.requireNonNull(loot);this.items=items;this.vitals=vitals;
-        this.blockDrops=blockDrops;
+        this.blockDrops=Objects.requireNonNull(blockDrops);
         blocks=Mining.Blocks.builtin();digging=new PlayerDigging(new World(),blocks);binding=new PlayDiggingBinding(digging);
     }
     static boolean supports(int id){return PlayDiggingBinding.supports(id);}
@@ -133,7 +139,7 @@ final class LiveDiggingIngress {
                 List<calcite.wire.ScalarItemStacks.Stack> drops;
                 try { drops=harvest?loot.drops(cell.state(),held,random):List.of(); }
                 catch(UnsupportedOperationException unsupported){return PlayerDigging.BreakOutcome.NOT_BROKEN;}
-                if(!blockDrops) {
+                if(!blockDrops.getAsBoolean()) {
                     // popResource chooses a position even when block_drops suppresses the entity.
                     for(var stack:drops) { random.nextDouble();random.nextDouble();random.nextDouble(); }
                     drops=List.of();
