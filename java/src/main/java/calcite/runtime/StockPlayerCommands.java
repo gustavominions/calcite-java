@@ -19,21 +19,42 @@ public final class StockPlayerCommands {
                 throw new IllegalArgumentException("invalid difficulty");
         }
     }
-    /** Narrow CAL-360 operator control; all other tick commands keep their existing behavior. */
-    public static Optional<List<byte[]>> tickFreeze(String command,int permission,boolean feedback,TickRate rate)throws IOException {
+    /** CAL-360 controls with the cohort's existing operator policy. */
+    public static Optional<List<byte[]>> tickControl(String command,int permission,boolean feedback,TickRate rate,
+            java.util.function.IntConsumer publishStep)throws IOException {
         if(permission<3||permission>4)return Optional.empty();
-        boolean freeze;
-        if(command.equals("tick freeze"))freeze=true;
-        else if(command.equals("tick unfreeze"))freeze=false;
-        else return Optional.empty();
-        var reply=feedback?List.of(new PlayChatPresentation.SystemMessage(new TranslatableText(
-                freeze?"commands.tick.status.frozen":"commands.tick.status.running").toNbt(),false).encode()):List.<byte[]>of();
-        if(freeze){
-            if(rate.sprinting())rate.finishSprint();
-            rate.stopStepping();
+        if(command.equals("tick freeze")||command.equals("tick unfreeze")){
+            boolean freeze=command.equals("tick freeze");
+            if(freeze){
+                if(rate.sprinting())rate.finishSprint();
+                if(rate.stopStepping())publishStep.accept(0);
+            }
+            rate.setFrozen(freeze);
+            return tickReply(feedback,false,freeze?"commands.tick.status.frozen":"commands.tick.status.running");
         }
-        rate.setFrozen(freeze);
-        return Optional.of(reply);
+        if(command.equals("tick step stop")){
+            if(!rate.stopStepping())return tickReply(true,true,"commands.tick.step.stop.fail");
+            publishStep.accept(0);
+            return tickReply(feedback,false,"commands.tick.step.stop.success");
+        }
+        int ticks;
+        if(command.equals("tick step"))ticks=1;
+        else if(command.startsWith("tick step ")){
+            var parsed=calcite.command.CommandParser.timeTicks(command.substring(10),1);
+            if(parsed.isEmpty())return Optional.empty();
+            ticks=parsed.getAsInt();
+        }else return Optional.empty();
+        if(!rate.step(ticks))return tickReply(true,true,"commands.tick.step.fail");
+        publishStep.accept(ticks);
+        return tickReply(feedback,false,"commands.tick.step.success",new TranslatableText.Number(new IntTag(ticks)));
+    }
+    private static Optional<List<byte[]>> tickReply(boolean feedback,boolean failed,String key,
+            TranslatableText.Argument... args)throws IOException {
+        if(!feedback)return Optional.of(List.of());
+        Tag message=new TranslatableText(key,Optional.empty(),List.of(args)).toNbt();
+        if(failed)message=new CompoundTag(Map.of("text",new StringTag(""),"color",new StringTag("red"),
+                "extra",new ListTag(10,List.of(message))));
+        return Optional.of(List.of(new PlayChatPresentation.SystemMessage(message,false).encode()));
     }
     public record TimeEdit(boolean add,int amount) {}
     public static Optional<calcite.wire.PlayJoinPackets.Difficulty> difficultyEdit(String command,int permission) {

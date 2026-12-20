@@ -222,7 +222,7 @@ final class OnlineServer {
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
                     public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
                             calcite.wire.CommandTreePacket.Tree stock){
-                        return calcite.command.StockCommandTree.withTickFreeze(stock,operatorLevel(player.id()));
+                        return calcite.command.StockCommandTree.withTickControls(stock,operatorLevel(player.id()));
                     }
                     public void beforeTick(long tick) {
                         plugins.startTick(tick);
@@ -242,8 +242,9 @@ final class OnlineServer {
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
                         int permission=operatorLevel(player.id());
-                        var freeze=StockPlayerCommands.tickFreeze(command,permission,commandFeedback.get(),rate);
-                        if(freeze.isPresent())return freeze;
+                        var tick=StockPlayerCommands.tickControl(command,permission,commandFeedback.get(),rate,
+                                access::tickingStep);
+                        if(tick.isPresent())return tick;
                         var give=StockGiveCommand.execute(command,permission,commandFeedback.get(),player,players,access);
                         if(give.isPresent())return give;
                         var difficulty=world.difficulty().orElseThrow(()->new IOException("difficulty unavailable"));

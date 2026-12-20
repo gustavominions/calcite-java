@@ -117,15 +117,21 @@ public final class StockCommandTree {
         return new CommandTreePacket.Tree(nodes,base.root());
     }
 
-    /** Expose only the two tick mode handlers installed by the online world owner. */
-    public static CommandTreePacket.Tree withTickFreeze(CommandTreePacket.Tree stock,int permissionLevel){
+    /** Expose only the tick mode handlers installed by the online world owner. */
+    public static CommandTreePacket.Tree withTickControls(CommandTreePacket.Tree stock,int permissionLevel){
         if(permissionLevel<3||permissionLevel>4)return stock;
         var nodes=new ArrayList<>(stock.nodes());
         var root=nodes.get(stock.root());
         var children=new ArrayList<>(root.children());
         int tick=nodes.size();children.add(tick);
         nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("tick"),false,true,
-                List.of(tick+1,tick+2),OptionalInt.empty()));
+                List.of(tick+1,tick+4,tick+5),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("step"),true,false,
+                List.of(tick+2,tick+3),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("stop"),true,false,
+                List.of(),OptionalInt.empty()));
+        nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,
+                new byte[]{1,0,0,0,1},Optional.empty()),true,false,List.of(),OptionalInt.empty()));
         for(String child:List.of("unfreeze","freeze"))
             nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal(child),true,false,List.of(),OptionalInt.empty()));
         nodes.set(stock.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),

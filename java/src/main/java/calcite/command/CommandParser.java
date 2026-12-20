@@ -344,7 +344,25 @@ public final class CommandParser {
         throw r.error(key,value);
     }
 
+    /** Read the complete time argument for a live command using the pinned parser's units. */
+    public static OptionalInt timeTicks(String text,int min) {
+        if(text.length()>MAX_INPUT)return OptionalInt.empty();
+        var reader=new CommandReader(text,0);
+        try {
+            int value=time(reader,min,Integer.MAX_VALUE);
+            return reader.more()?OptionalInt.empty():OptionalInt.of(value);
+        } catch(CommandReader.Syntax invalid) { return OptionalInt.empty(); }
+    }
+
     private static void time(CommandReader r,byte[] props) {
+        var metadata=ByteBuffer.wrap(props);
+        int flags=metadata.hasRemaining() ? metadata.get()&255 : 0;
+        int least=(flags&1)==0 ? Integer.MIN_VALUE : metadata.getInt();
+        int most=(flags&2)==0 ? Integer.MAX_VALUE : metadata.getInt();
+        time(r,least,most);
+    }
+
+    private static int time(CommandReader r,int least,int most) {
         double value=r.number("double").doubleValue();
         int factor=switch (r.word()) {
             case "", "t" -> 1;
@@ -352,16 +370,13 @@ public final class CommandParser {
             case "d" -> 24000;
             default -> throw r.error("argument.time.invalid_unit");
         };
-        var metadata=ByteBuffer.wrap(props);
-        int flags=metadata.hasRemaining() ? metadata.get()&255 : 0;
-        int least=(flags&1)==0 ? Integer.MIN_VALUE : metadata.getInt();
-        int most=(flags&2)==0 ? Integer.MAX_VALUE : metadata.getInt();
         long ticks=Math.round(value*factor);
         if (ticks<least || ticks>most) {
             boolean low=ticks<least;
             throw new CommandReader.Syntax(r.at,"argument.time.tick_count_too_"+(low?"low":"high"),
                     List.of(new NbtCodec.IntTag(low?least:most),new NbtCodec.LongTag(ticks)));
         }
+        return (int)ticks;
     }
 
     private static void number(CommandReader r,CommandGrammar.Node n) {

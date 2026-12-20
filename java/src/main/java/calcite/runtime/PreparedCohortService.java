@@ -63,6 +63,7 @@ public final class PreparedCohortService {
     /** Short-lived owner-thread access for authorized stock command handlers. */
     @FunctionalInterface public interface CommandAccess {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
+        default void tickingStep(int steps){throw new IllegalStateException("no tick owner");}
     }
     /** A trusted host request, prepared off the tick owner before changing the live player. */
     public record Transfer(UUID player,String dimension,BlockPos feet,AuthoritativeMovement.Angles facing,
@@ -371,18 +372,30 @@ public final class PreparedCohortService {
                                         });
                                     boolean[] active={true};
                                     Thread caller=Thread.currentThread();
-                                    CommandAccess access=(targets,item,count)->{
-                                        if(!active[0]||Thread.currentThread()!=caller)throw new IllegalStateException("command access expired");
-                                        var work=new ArrayList<PreparedWorldPlay.GiveWork>();
-                                        for(var id:new java.util.LinkedHashSet<>(targets)){
-                                            var target=owners.get(id);
-                                            if(target==null)return false;
-                                            var plan=target.prepareCommandGive(item,count);
-                                            if(plan.isEmpty())return false;
-                                            work.add(plan.orElseThrow());
+                                    CommandAccess access=new CommandAccess(){
+                                        private void check() {
+                                            if(!active[0]||Thread.currentThread()!=caller)
+                                                throw new IllegalStateException("command access expired");
                                         }
-                                        for(var plan:work)plan.commit();
-                                        return true;
+                                        @Override public boolean give(List<UUID> targets,calcite.wire.ScalarItemStacks.Stack item,
+                                                int count)throws IOException {
+                                            check();
+                                            var work=new ArrayList<PreparedWorldPlay.GiveWork>();
+                                            for(var id:new java.util.LinkedHashSet<>(targets)){
+                                                var target=owners.get(id);
+                                                if(target==null)return false;
+                                                var plan=target.prepareCommandGive(item,count);
+                                                if(plan.isEmpty())return false;
+                                                work.add(plan.orElseThrow());
+                                            }
+                                            for(var plan:work)plan.commit();
+                                            return true;
+                                        }
+                                        @Override public void tickingStep(int steps) {
+                                            check();
+                                            var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingStep(steps));
+                                            for(var target:owners.values())target.sendPeer(packet);
+                                        }
                                     };
                                     try{return afterTick.command(player(source),command,List.copyOf(present),access);}
                                     finally{active[0]=false;}
