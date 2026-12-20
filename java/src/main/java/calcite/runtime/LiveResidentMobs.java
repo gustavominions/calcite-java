@@ -61,6 +61,7 @@ final class LiveResidentMobs {
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage) {}
+    record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant) {}
     private record Player(int entity,Vec3 position,Aabb box) {}
     private static final class Mob {
@@ -137,7 +138,7 @@ final class LiveResidentMobs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
     private final ResidentTurns<Mob> turns=new ResidentTurns<>();
-    private final ArrayDeque<Integer> deaths=new ArrayDeque<>();
+    private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
@@ -191,7 +192,8 @@ final class LiveResidentMobs {
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         float health=f.get("Health") instanceof FloatTag n?n.value():type.health();
-        if(!Float.isFinite(health)||health<=0)return false;
+        if(!Float.isFinite(health)||health<=0&&!plainDeath(f))return false;
+        if(health<0)health=0;
         var rotation=ResidentRotation.load(f.get("Rotation"));
         if(rotation==null)return false;
         int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid))throw new IOException("duplicate resident mob");
@@ -200,7 +202,14 @@ final class LiveResidentMobs {
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
         mob.yaw=rotation.yaw();mob.pitch=rotation.pitch();
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
+        mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
         mobs.put(uuid,mob);return true;
+    }
+    private static boolean plainDeath(Map<String,Tag> fields){
+        if(fields.containsKey("Passengers")||fields.containsKey("Vehicle")||fields.containsKey("Leash")
+                ||fields.containsKey("leash")||fields.containsKey("sleeping_pos"))return false;
+        return !fields.containsKey("active_effects")
+                ||fields.get("active_effects") instanceof ListTag effects&&effects.elements().isEmpty();
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
         var mode=player.profile().mode();
@@ -217,6 +226,7 @@ final class LiveResidentMobs {
         nearbyPlayers.values().removeIf(player->player.entity()==entity);
     }
     List<Attack> attacks(){return List.copyOf(attacks);}
+    List<Death> deaths(){return List.copyOf(deaths);}
     void breedingSpawn(java.util.function.Predicate<LiveItemEntities.NaturalSpawn> gate){
         breedingGate=Objects.requireNonNull(gate);
     }
@@ -277,7 +287,10 @@ final class LiveResidentMobs {
             var from=m.column();if(!ticking.contains(from))continue;
             if(m.health<=0){
                 dirty.add(from);
-                if(++m.death>=20){mobs.remove(m.uuid);deaths.addLast(m.id);while(deaths.size()>4096)deaths.removeFirst();}
+                if(++m.death>=20){
+                    mobs.remove(m.uuid);deaths.addLast(new Death(m.id,m.uuid));
+                    if(deaths.size()>4096)deaths.removeFirst();
+                }
                 continue;
             }
             if(despawn(m,difficulty)){
@@ -308,7 +321,7 @@ final class LiveResidentMobs {
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             tickAnimal(m,owner);
             m.age++;dirty.add(from);dirty.add(to);
-            if(m.pos.y()<world.minY()-64){mobs.remove(m.uuid);deaths.addLast(m.id);}
+            if(m.pos.y()<world.minY()-64)mobs.remove(m.uuid);
         }
         players.clear();nearbyPlayers.clear();
     }

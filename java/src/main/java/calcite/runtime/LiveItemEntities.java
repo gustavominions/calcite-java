@@ -330,6 +330,7 @@ public final class LiveItemEntities {
     List<LiveFireworks.Event> fireworkEvents(){check();return fireworks.events();}
     List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
+    List<LiveResidentMobs.Death> mobDeaths(){check();return mobs.deaths();}
     Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
     boolean feedMob(LiveResidentMobs.Target target,Stack stack,UUID player){
         check();if(stack==null)return false;

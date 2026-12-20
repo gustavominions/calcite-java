@@ -19,7 +19,8 @@ final class LiveResidentMobTracker {
     LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
     void reset(){known.clear();}
     boolean knows(int entity){return known.values().stream().anyMatch(v->v.entity()==entity);}
-    List<byte[]> refresh(List<LiveResidentMobs.View> mobs,Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
+    List<byte[]> refresh(List<LiveResidentMobs.View> mobs,List<LiveResidentMobs.Death> deaths,
+            Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
         var out=new ArrayList<byte[]>();var visible=new HashMap<UUID,LiveResidentMobs.View>();
         for(var mob:mobs){
             var p=mob.position();double dx=p.x()-viewer.x(),dz=p.z()-viewer.z();
@@ -69,7 +70,14 @@ final class LiveResidentMobTracker {
         }
         var removed=new ArrayList<Integer>();
         for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());
-        if(!removed.isEmpty())out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
+        if(!removed.isEmpty()){
+            for(var death:deaths){
+                var old=known.get(death.uuid());
+                if(old!=null&&old.entity()==death.entity()&&!visible.containsKey(death.uuid()))
+                    out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(death.entity(),(byte)60)));
+            }
+            out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
+        }
         known.clear();known.putAll(visible);return List.copyOf(out);
     }
     private byte[] metadata(LiveResidentMobs.View mob)throws IOException{

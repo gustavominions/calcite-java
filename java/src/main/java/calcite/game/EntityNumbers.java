@@ -18,7 +18,7 @@ public final class EntityNumbers {
         };
     }
 
-    static short shortOr(Tag tag, int fallback) {
+    public static short shortOr(Tag tag, int fallback) {
         return (short) narrow(tag, fallback, Short.MIN_VALUE, Short.MAX_VALUE);
     }
 

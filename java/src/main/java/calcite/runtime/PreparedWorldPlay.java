@@ -685,7 +685,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(residentMobTracker!=null){
-                        var packets=residentMobTracker.refresh(items.mobViews(),motion.position(),play::preparedViewContains);
+                        var packets=residentMobTracker.refresh(items.mobViews(),items.mobDeaths(),motion.position(),play::preparedViewContains);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                 }else ticketWorld.flushItemTransfers(dimension);
