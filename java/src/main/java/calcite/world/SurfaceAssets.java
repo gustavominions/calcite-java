@@ -44,10 +44,11 @@ public final class SurfaceAssets {
         String name=text(raw.get("id"));
         var state=new HashMap<String,Tag>();
         state.put("id",new StringTag(name));
-        var requested=raw.containsKey("properties")?map(raw.get("properties")):Map.of();
-        if(!requested.isEmpty()) {
+        if(raw.get("properties") instanceof Map<?,?> requested&&!requested.isEmpty()) {
             var properties=new HashMap<String,Tag>();
-            requested.forEach((k,v)->properties.put(text(k),new StringTag(text(v))));
+            requested.forEach((k,v)->{
+                if(k instanceof String key&&v instanceof String option)properties.put(key,new StringTag(option));
+            });
             state.put("properties",new CompoundTag(properties));
         }
         // The vanilla state codec ignores invalid property options and uses the block default.
