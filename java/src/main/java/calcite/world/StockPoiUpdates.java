@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -30,7 +31,7 @@ final class StockPoiUpdates {
     }
 
     static Optional<Plan> prepare(Path directory,ChunkNbtDocument before,ChunkNbtDocument after,
-                                  int minSection,int sectionCount)throws IOException {
+                                  int minSection,int sectionCount,List<ChunkSectionNbt> diskSections)throws IOException {
         var pos=before.position();
         var changes=new ArrayList<Change>();
         var oldSections=sections(before);
@@ -52,20 +53,21 @@ final class StockPoiUpdates {
         if(changes.isEmpty())return Optional.empty();
         byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
         CompoundTag root=original==null?null:ChunkSidecarNbt.read(original);
+        if(root!=null&&!(root.children().get("Sections") instanceof CompoundTag))
+            throw new IOException("invalid saved POI section map");
         var records=PoiChunkData.editableCurrent(minSection,sectionCount,root);
-        if(root==null) {
-            // A missing sidecar is legal. Reconstruct untouched POIs from the old terrain.
-            for(var entry:oldSections.entrySet()) {
-                int y=entry.getKey();
-                if(y<minSection||y>=minSection+sectionCount)continue;
-                var palette=palette(entry.getValue());
-                if(palette==null)continue;
-                for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++) {
-                    int type=StockPoiStates.type(palette.get(x,localY,z));
-                    if(type<0)continue;
-                    var record=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
-                    records.computeIfAbsent(y,k->new PoiChunkData.Slots()).putNew(record);
-                }
+        // Generated columns never enter the native disk consistency scan.
+        for(var section:diskSections) {
+            int y=section.y();
+            if(y<minSection||y>=minSection+sectionCount||records.containsKey(y))continue;
+            var palette=palette(section);
+            if(palette==null)continue;
+            if(palette.bits()>8)records.put(y,new PoiChunkData.Slots());
+            for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++) {
+                int type=StockPoiStates.type(palette.get(x,localY,z));
+                if(type<0)continue;
+                var record=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
+                records.computeIfAbsent(y,k->new PoiChunkData.Slots()).putNew(record);
             }
         }
         for(var change:changes) {

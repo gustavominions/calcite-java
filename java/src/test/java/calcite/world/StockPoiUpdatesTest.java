@@ -1,5 +1,9 @@
 package calcite.world;
 
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.LongTag;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,6 +12,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.GZIPInputStream;
 
 public final class StockPoiUpdatesTest {
     public static void main(String[] args) throws Exception {
@@ -37,7 +46,7 @@ public final class StockPoiUpdatesTest {
         try {
             if (!new GeneratedPoiAnvil(directory).initializeIfAbsent(chunk, 0, 1, points, 1, () -> {}))
                 throw new AssertionError("initial POI save missing");
-            var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1).orElseThrow();
+            var plan = StockPoiUpdates.prepare(directory, before, after, 0, 1, before.sections()).orElseThrow();
             // Actual pinned Calx faf2c24c PoiChunk.read, PoiSection.remove/add and PoiChunk.write.
             exact(plan.before(), "6b3748d54fa07591894d261864369b8febc6b42b1aca706d31c5ffb653ae9c24");
             exact(plan.after(), "9afd4a6ea210f07547e9e58c9c714d73cc05c6ceba415f68df4fe4a1c9ee6fe9");
@@ -52,10 +61,108 @@ public final class StockPoiUpdatesTest {
                 if (file.timestamp(chunk) != 3 || !Arrays.equals(file.read(chunk).orElseThrow(), plan.after()))
                     throw new AssertionError("committed POI slot changed");
             }
+            listedSections(directory.resolve("partial"), chunk);
             System.out.println("Stock POI edits: native section table reload/removal/replacement, exact NBT and stale save refusal");
         } finally {
             try (var paths = Files.walk(directory)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    private static void listedSections(Path directory, ChunkPos chunk) throws Exception {
+        Files.createDirectory(directory);
+        var registry = VanillaWorldRegistries.v26_4_1().blockStates();
+        int home = state(13, registry.size()), bell = state(14, registry.size()), stone = state(18, registry.size());
+        var first = new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES, registry.size(), 0);
+        first.set(1, 3, 7, home);
+        first.set(2, 5, 1, bell); // valid sidecar sections aren't rescanned
+        var second = new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES, registry.size(), 0);
+        second.set(7, 1, 0, home);
+        second.set(14, 8, 1, bell);
+        second.set(3, 3, 13, stone);
+        var wide = new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES, registry.size(), 0);
+        for (int i = 0, state = 1; i < 257; state++)
+            if (StockPoiStates.type(state) < 0) wide.set(i++, state);
+        var before = ChunkNbtDocument.createFull(chunk, 0)
+                .withSection(ChunkSectionNbt.create(0).withPalette(RuntimePalette.Kind.BLOCK_STATES, registry, first))
+                .withSection(ChunkSectionNbt.create(1).withPalette(RuntimePalette.Kind.BLOCK_STATES, registry, second))
+                .withSection(ChunkSectionNbt.create(3).withPalette(RuntimePalette.Kind.BLOCK_STATES, registry, wide));
+        second.set(7, 1, 0, 0);
+        var after = before.withSection(ChunkSectionNbt.create(1).withPalette(RuntimePalette.Kind.BLOCK_STATES, registry, second));
+        var occupied = new PoiChunkData.Record(-495, 3, 1031, StockPoiStates.name(13), 0);
+        new GeneratedPoiAnvil(directory).initializeIfAbsent(chunk, 0, 4, Map.of(0,
+                new PoiChunkData.Section(true, List.of(occupied))), 2, () -> {});
+        try {
+            StockPoiUpdates.prepare(directory, before, after, 0, 4, List.of());
+            throw new AssertionError("freshly generated column used a disk consistency scan");
+        } catch (IOException expected) {
+            if (!expected.getMessage().startsWith("saved POI does not match terrain")) throw expected;
+        }
+        var edit = StockPoiUpdates.prepare(directory, before, after, 0, 4, before.sections()).orElseThrow();
+        // faf2c24c Pois.load/check/remove/chunk; section 2 wasn't listed, section 3 had a global palette.
+        exact(edit.before(), "5f48a075bcb4c344b875db3dac047382bb31d181ab49d0c63646f97124f9e77e");
+        exact(edit.after(), "b5f39c80c5949f973a25f9b060b6ece6e194f8c9e271eb44e84b3924cf616c8c");
+        try (var file = AnvilRegionFile.openReadOnly(directory, -1, 2)) {
+            if (file.timestamp(chunk) != 2 || !Arrays.equals(file.read(chunk).orElseThrow(), edit.before()))
+                throw new AssertionError("preparing the disk scan changed the slot");
+        }
+        checkStorage(directory.resolve("world"), before, after, edit);
+        edit.write(6);
+        try (var file = AnvilRegionFile.open(directory, -1, 2, true)) {
+            if (file.timestamp(chunk) != 6 || !Arrays.equals(file.read(chunk).orElseThrow(), edit.after()))
+                throw new AssertionError("partial POI repair wasn't saved");
+            var invalid = PoiChunkData.writeCurrent(new PoiChunkData.Chunk(0, 4, Map.of(
+                    0, new PoiChunkData.Section(false, List.of(occupied)))));
+            file.write(chunk, ChunkSidecarNbt.write(invalid), AnvilCompression.DEFLATE, 7);
+        }
+        try {
+            StockPoiUpdates.prepare(directory, before, after, 0, 4, before.sections());
+            throw new AssertionError("silently treated an invalid section as absent");
+        } catch (IOException expected) {
+            if (!expected.getMessage().equals("unverified saved POI section")) throw expected;
+        }
+    }
+
+    private static void checkStorage(Path world, ChunkNbtDocument before, ChunkNbtDocument after,
+                                     StockPoiUpdates.Plan edit) throws Exception {
+        Files.createDirectory(world);
+        SavedWorldStartTest.setUp(world);
+        var chunk = before.position();
+        var dim = world.resolve("dimensions/fixture/deep");
+        var fields = new LinkedHashMap<>(before.tag().children());
+        fields.put("isLightOn", new ByteTag((byte)1));
+        try (var terrain = AnvilRegionFile.open(dim.resolve("region"), chunk.regionX(), chunk.regionZ(), false);
+             var poi = AnvilRegionFile.open(dim.resolve("poi"), chunk.regionX(), chunk.regionZ(), false)) {
+            before.withTag(new CompoundTag(fields)).writeTo(terrain, AnvilCompression.DEFLATE, 1);
+            poi.write(chunk, edit.before(), AnvilCompression.DEFLATE, 2);
+        }
+        CompoundTag settings;
+        try (var stream = new GZIPInputStream(Files.newInputStream(world.resolve("data/minecraft/world_gen_settings.dat")))) {
+            var root = (CompoundTag)NbtCodec.readNamed(stream.readAllBytes(), NbtCodec.DEFAULT_LIMITS).tag();
+            settings = (CompoundTag)root.children().get("data");
+        }
+        var names = new SavedChunkTicks.Names() {
+            public String name(int kind) { throw new AssertionError("unexpected tick"); }
+            public int id(String name) { throw new AssertionError("unexpected tick"); }
+        };
+        try (var owner = SavedWorldStart.open(world)) {
+            var storage = owner.openStockChunkStorage("fixture:deep", settings, new SavedChunkTicks(names, names),
+                    FreshStockLighting::project);
+            var loaded = storage.load(chunk).orElseThrow().document();
+            fields.put("LastUpdate", new LongTag(13));
+            var tick = loaded.withTag(new CompoundTag(fields));
+            var permitted = new AtomicBoolean(true);
+            storage.save(chunk, loaded, tick, permitted);
+            try (var poi = AnvilRegionFile.openReadOnly(dim.resolve("poi"), chunk.regionX(), chunk.regionZ())) {
+                if (poi.timestamp(chunk) != 2 || !Arrays.equals(poi.read(chunk).orElseThrow(), edit.before()))
+                    throw new AssertionError("load or unrelated tick wrote the POI sidecar");
+            }
+            var updated = tick.withSection(after.sections().stream().filter(s -> s.y()==1).findFirst().orElseThrow());
+            storage.save(chunk, tick, updated, permitted);
+            try (var poi = AnvilRegionFile.openReadOnly(dim.resolve("poi"), chunk.regionX(), chunk.regionZ())) {
+                if (!Arrays.equals(poi.read(chunk).orElseThrow(), edit.after()))
+                    throw new AssertionError("stock save lost the original disk sections");
             }
         }
     }

@@ -297,6 +297,8 @@ public final class SavedWorldStart implements AutoCloseable {
         java.util.Objects.requireNonNull(ticks);
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
+            // Dropped tickets must not retain their documents while waiting for a POI edit.
+            private final Map<ChunkNbtDocument,List<ChunkSectionNbt>> readForPoi=new WeakHashMap<>();
             private void check()throws IOException {
                 active();requireKnownSave();
                 if(!readData(settings,true).equals(expectedSettings))throw new IOException("stock generation settings changed");
@@ -306,7 +308,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(raw.isEmpty())return Optional.empty();
                 var document=ChunkNbtDocument.read(raw.orElseThrow());
                 if(!document.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                return Optional.of(new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document));
+                var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document);
+                readForPoi.put(document,document.sections());
+                return Optional.of(full);
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException {
                 synchronized(SavedWorldStart.this){check();return loaded(at);}
@@ -378,7 +382,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
                         throw new IOException("stock save region is not a regular file");
                     var poiUpdate=StockPoiUpdates.prepare(poi,expected,updated,realm.bounds().minY()>>4,
-                            realm.bounds().sections());
+                            realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()));
                     boolean writing=false;
                     boolean writingPoi=false;
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
@@ -396,6 +400,8 @@ public final class SavedWorldStart implements AutoCloseable {
                             writingPoi=true;
                             poiUpdate.orElseThrow().write((int)timestamp);
                         }
+                        var listed=readForPoi.remove(expected);
+                        if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
                     }catch(IOException|RuntimeException failure){
                         if(writingPoi){
                             var fenced=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
