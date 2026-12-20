@@ -4,6 +4,26 @@ The default original Calcite reference is `2246d8100a78d9ab7784a3907e5d95fb0e051
 The separately pinned synced reference is `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`.
 Functional equivalence comes first. Performance is a later, separately measured target.
 
+### Datapack function checkpoint, `2cf517a49`
+
+The server now loads world-pack functions and tags, expands compound macros,
+and connects function schedules to the world tick and checkpoint writer.
+The game-loop command source currently handles functions, schedules, game
+rules, basic time edits and weather. Other console commands, block-backed
+macro arguments, full command result propagation and reload parity remain open.
+
+On Windows, all main and test Java sources compiled with `--release 21`.
+The focused function and scheduled-tick tests passed. A standalone sweep
+without optional fixture arguments ran 538 test classes, with 399 passing,
+73 returning the optional-skip code and 66 failing. The same 66 also failed
+with the pre-checkpoint versions of the changed classes overlaid. Some require
+external arguments or platform privileges, while others assert older supported
+scopes or report actual mismatches. These failures still need triage.
+
+No full native parity replay or authenticated two-client acceptance run was
+completed at this revision. The previous five-probe result is not a whole-port
+percentage. The full 100% gate remains open.
+
 ## What the percentage means
 
 Use the percentage of the published, sealed cases that match the **original Calcite
