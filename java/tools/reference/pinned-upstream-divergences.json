@@ -30,5 +30,21 @@
     "vanilla_sha256": "9656da825eae987eb9408bfb5b121c721f6e60f59f5b5a0774dd3b9973d3e921",
     "source": "rig/differences/snbt-depth.md",
     "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state."
+  },
+  {
+    "probe": "text",
+    "case_id": "json-lone-high-surrogate",
+    "native_sha256": "761b00b2bf9e9a6fb95596f1f1c501f43b0b6ee1a3fc7b180c434dde0eb4f983",
+    "vanilla_sha256": "a5a64638dd7b481ef6a0e7cf0c25ae0d1494a3c555d624cd8eacb95b9ba593be",
+    "source": "rig/differences/lone-surrogate.md",
+    "reason": "Original Calcite decodes an unpaired JSON surrogate to U+FFFD; Vanilla retains the surrogate code unit in modified UTF-8 NBT."
+  },
+  {
+    "probe": "text",
+    "case_id": "json-lone-low-surrogate",
+    "native_sha256": "761b00b2bf9e9a6fb95596f1f1c501f43b0b6ee1a3fc7b180c434dde0eb4f983",
+    "vanilla_sha256": "91dca6823ace577a0f395c27d9c3afd83a58c42e3aca27c502fd7ceab60505e6",
+    "source": "rig/differences/lone-surrogate.md",
+    "reason": "Original Calcite decodes an unpaired JSON surrogate to U+FFFD; Vanilla retains the surrogate code unit in modified UTF-8 NBT."
   }
 ]

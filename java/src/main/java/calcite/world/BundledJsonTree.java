@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.ZipInputStream;
 
+import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 
 /** Passive Gson tree parsing using only the library in the verified local vanilla bundle. */
@@ -87,6 +88,6 @@ public final class BundledJsonTree {
         }
         if((boolean)isBoolean.invoke(element)) return flag.invoke(element);
         String text=(String)string.invoke(element);
-        return (boolean)isNumber.invoke(element)?new NumberToken(text):text;
+        return (boolean)isNumber.invoke(element)?new NumberToken(text):JsonReader.componentString(text);
     }
 }

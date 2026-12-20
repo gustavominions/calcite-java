@@ -23,8 +23,17 @@ public final class JsonReader {
     /** Framed rig JSON rejects duplicate keys, mixed documents and overflow of signed longs. */
     public static Object parseFrame(String text) { return new JsonReader(text, Profile.FRAME).parse(); }
 
-    /** Strict component input keeps both number lexemes and the original UTF-16 code units. */
+    /** Narrow component input preserves number lexemes and projects decoded text to Unicode scalars. */
     public static Object parseComponent(String text) { return new JsonReader(text, Profile.COMPONENT).parse(); }
+
+    /** Match the detached component reader's UTF-16 to UTF-8 conversion. */
+    public static String componentString(String text) {
+        int bad = unpairedSurrogate(text, 0);
+        if (bad < 0) return text;
+        var repaired = new StringBuilder(text);
+        repairUnpairedSurrogates(repaired, bad);
+        return repaired.toString();
+    }
 
     /**
      * Player progress document JSON, with Gson's last-key-wins policy and exact number text.
@@ -166,7 +175,8 @@ public final class JsonReader {
             char c = text.charAt(cursor++);
             if (c == '"') {
                 if (profile == Profile.DOCUMENT) verifySurrogates(s);
-                if (profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT) replaceUnpairedSurrogates(s);
+                if (profile == Profile.COMPONENT || profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT)
+                    repairUnpairedSurrogates(s, 0);
                 return s.toString();
             }
             if (c < 0x20) throw error("unescaped control character");
@@ -201,13 +211,19 @@ public final class JsonReader {
         throw error("unterminated string");
     }
 
-    private static void replaceUnpairedSurrogates(StringBuilder text) {
-        for (int i = 0; i < text.length(); i++) {
+    private static void repairUnpairedSurrogates(StringBuilder text, int from) {
+        for (int bad = unpairedSurrogate(text, from); bad >= 0; bad = unpairedSurrogate(text, bad + 1))
+            text.setCharAt(bad, '\ufffd');
+    }
+
+    private static int unpairedSurrogate(CharSequence text, int from) {
+        for (int i = from; i < text.length(); i++) {
             char c = text.charAt(i);
             if (!Character.isSurrogate(c)) continue;
             if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) i++;
-            else text.setCharAt(i, '\ufffd');
+            else return i;
         }
+        return -1;
     }
 
     private void verifySurrogates(CharSequence value) {
