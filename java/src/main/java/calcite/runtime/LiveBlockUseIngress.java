@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.AuthoritativeMovement.Angles;
 import calcite.game.AuthoritativeMovement.Snapshot;
 import calcite.game.BlockPos;
 import calcite.game.Mining;
@@ -11,9 +12,11 @@ import calcite.game.PlayerBlockUse.BlockResult;
 import calcite.game.PlayerBlockUse.Hand;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.StockItemData;
 import calcite.world.VanillaWorldRegistries;
+import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -43,7 +46,7 @@ public final class LiveBlockUseIngress {
     private final calcite.game.MovementShapeCatalog shapes;
     private final java.util.UUID playerId;
     private final Map<Integer,Integer> cubes;
-    private final int craftingTable;
+    private final int craftingTable,observerItem;
     private final PlayBlockUseBinding<Stack,Void> binding;
     private PreparedWorldPlay.BlockPlacementHandler placement;
     private Consumer<byte[]> output;
@@ -68,6 +71,7 @@ public final class LiveBlockUseIngress {
         this.playerId=Objects.requireNonNull(playerId);
         var states = VanillaWorldRegistries.v26_4_1().blockStates();
         craftingTable = states.decode(new StringTag("minecraft:crafting_table"));
+        observerItem = StockItemData.id("minecraft:observer");
         var allowed = new HashMap<Integer,Integer>();
         for (String name : List.of("stone", "cobblestone", "dirt", "coarse_dirt", "granite", "diorite", "andesite",
                 "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "sandstone", "red_sandstone",
@@ -206,7 +210,8 @@ public final class LiveBlockUseIngress {
             return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean blockItem(Stack stack) {
-            return stack != null && (cubes.containsKey(stack.item())||blocks.redstoneItem(StockItemData.name(stack.item())));
+            return stack != null && (cubes.containsKey(stack.item()) || ordinaryObserver(stack)
+                    || blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
             if (click.hit().hand()==Hand.MAIN && click.held()!=null
@@ -232,11 +237,13 @@ public final class LiveBlockUseIngress {
             var state = world.state(at);
             if (state.isEmpty() || !air(state.getAsInt())) return false;
             var cube = new Aabb(at.x(), at.y(), at.z(), at.x()+1, at.y()+1, at.z()+1);
-            if (cube.intersects(motion.get().box()) || !noEntityCollision.test(cube)) return false;
+            var currentMotion=motion.get();
+            if (cube.intersects(currentMotion.box()) || !noEntityCollision.test(cube)) return false;
             Integer placed=cubes.get(click.held().item());
+            if(ordinaryObserver(click.held()))placed=observerState(currentMotion.facing());
             if(placed==null) {
                 var stateForPlacement=blocks.redstonePlacement(StockItemData.name(click.held().item()),at,
-                        hit.face(),motion.get().facing().yaw());
+                        hit.face(),currentMotion.facing().yaw());
                 if(stateForPlacement.isEmpty())return false;
                 placed=stateForPlacement.getAsInt();
             }
@@ -274,6 +281,39 @@ public final class LiveBlockUseIngress {
         }
         @Override public void sendInventory() { output.accept(inventory.contentPacket()); }
         @Override public void swingAndReset(Hand hand, PlayerBlockUse.Swing animation, boolean self) { swing.accept(hand); }
+    }
+    private boolean ordinaryObserver(Stack stack) {
+        return stack.item()==observerItem&&stack.patch().stream().noneMatch(
+                change->change.component()==Component.BLOCK_STATE&&change.value()!=null);
+    }
+    private static int observerState(Angles look) {
+        float radians=(float)(Math.PI/180.0);
+        float pitch=look.pitch()*radians,yaw=-look.yaw()*radians;
+        float pitchSin=placementTrig(pitch,false),pitchCos=placementTrig(pitch,true);
+        float yawSin=placementTrig(yaw,false),yawCos=placementTrig(yaw,true);
+        boolean positiveX=yawSin>0f,positiveY=pitchSin<0f,positiveZ=yawCos>0f;
+        float xYaw=positiveX?yawSin:-yawSin,zYaw=positiveZ?yawCos:-yawCos;
+        float y=positiveY?-pitchSin:pitchSin;
+        boolean alongX=xYaw>zYaw;
+        float horizontal=(alongX?xYaw:zYaw)*pitchCos;
+        String facing;
+        if(y>horizontal)facing=positiveY?"up":"down";
+        else if(alongX)facing=positiveX?"east":"west";
+        else facing=positiveZ?"south":"north";
+        return VanillaWorldRegistries.v26_4_1().blockStates().decode(new CompoundTag(Map.of(
+                "id",new StringTag("minecraft:observer"),
+                "properties",new CompoundTag(Map.of("facing",new StringTag(facing),"powered",new StringTag("false"))))));
+    }
+    private static float placementTrig(double angle,boolean cosine) {
+        double scale=10430.378350470453;
+        int step=(int)((long)(Math.abs(angle)*scale+(cosine?16384.0:0.0)+0.5)&65535);
+        float value=switch(step) {
+            case 0,32768 -> 0f;
+            case 16384 -> 1f;
+            case 49152 -> -1f;
+            default -> (float)StrictMath.sin(step/scale);
+        };
+        return !cosine&&angle<0.0?-value:value;
     }
     private boolean visible(BlockPos at) {
         return sent.test(new calcite.world.ChunkPos(at.x() >> 4, at.z() >> 4));
