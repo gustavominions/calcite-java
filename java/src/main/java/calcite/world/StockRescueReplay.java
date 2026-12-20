@@ -95,7 +95,7 @@ final class StockRescueReplay implements AutoCloseable {
                 if (attributesIfPresent(row.path) != null) requireRegular(row.path);
                 replace(row.path, row.bytes);
                 fileWrites++;
-                witness.applied(world.relativize(row.path).toString());
+                witness.applied(world.relativize(row.path).toString().replace('\\','/'));
             }
         }
         for (var entry : regions.entrySet()) {
@@ -327,8 +327,8 @@ final class StockRescueReplay implements AutoCloseable {
             }
             RescueFilesystem.syncDirectory(key.folder);
             for(var edit:plan.chunks)
-                if(edit.changed())witness.applied(world.relativize(key.path()).toString());
-            if(plan.missing && count==0)witness.applied(world.relativize(key.path()).toString());
+                if(edit.changed())witness.applied(world.relativize(key.path()).toString().replace('\\','/'));
+            if(plan.missing && count==0)witness.applied(world.relativize(key.path()).toString().replace('\\','/'));
             return count;
         } finally {
             try(var files=Files.newDirectoryStream(stage)) {

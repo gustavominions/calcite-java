@@ -26,11 +26,15 @@ public final class StockRescueReplayTest {
     private static final ChunkPos A = new ChunkPos(-3, 40), C = new ChunkPos(33, 7), E = new ChunkPos(1, 1),
             F = new ChunkPos(2, 2), NEIGHBOR = new ChunkPos(34, 7), EMPTY_TERRAIN = new ChunkPos(0, 0);
 
+    private static boolean linkChecksAvailable() throws IOException {
+        return Files.getFileStore(Path.of(System.getProperty("java.io.tmpdir")))
+                .supportsFileAttributeView("unix");
+    }
+
     public static void main(String[] args) throws Exception {
-        if (!Files.getFileStore(Path.of(System.getProperty("java.io.tmpdir"))).supportsFileAttributeView("unix")) {
-            System.out.println("stock rescue replay fixture needs Unix link counts");
-            System.exit(77);
-        }
+        // Hard-link and symbolic-link refusal requires filesystem capabilities that are
+        // unavailable to ordinary Windows users. The recovery checks still run there.
+        boolean linkChecks = linkChecksAvailable();
         boolean regionParentsOnly = args.length == 1 && args[0].equals("--missing-region-parents");
         if (args.length != 0 && !regionParentsOnly) {
             child(args);
@@ -57,13 +61,15 @@ public final class StockRescueReplayTest {
                 sameTree(before, snapshot(world), "later sidecar refused before files or regions change");
             }
             Files.delete(late);
-            var linked = sandbox.resolve("linked-private-test-region.mca");
-            Files.createLink(linked, filename(region, A));
-            try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
-                refuses("shared files", () -> locked.apply("world", journals, 57));
-                sameTree(before, snapshot(world), "hard-linked region refused before writes");
+            if (linkChecks) {
+                var linked = sandbox.resolve("linked-private-test-region.mca");
+                Files.createLink(linked, filename(region, A));
+                try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
+                    refuses("shared files", () -> locked.apply("world", journals, 57));
+                    sameTree(before, snapshot(world), "hard-linked region refused before writes");
+                }
+                Files.delete(linked);
             }
-            Files.delete(linked);
             try (var locked = StockRescueReplay.lockPrivateCopy(world)) {
                 refuses("player UUID", () -> locked.apply("world", Map.of(SAVER, fixture.get("bad-player")), 57));
                 sameTree(before, snapshot(world), "unrelated valid plan records cannot hide bad early player data");
@@ -136,10 +142,12 @@ public final class StockRescueReplayTest {
         require(preview.batches()==2 && preview.files()==0 && preview.records()==1 && preview.newRegions()==2,
                 "record and clear-only region appear in a read-only preview");
         require(Files.notExists(emptyAncestor),"preview created a source directory");
-        var linked = Files.createDirectory(sandbox.resolve("linked-region-ancestor"));
-        Files.createSymbolicLink(emptyAncestor,linked);
-        refuses("real directory",() -> OfflineWorldRecovery.preview(source,folder,"world"));
-        Files.delete(emptyAncestor);
+        if (linkChecksAvailable()) {
+            var linked = Files.createDirectory(sandbox.resolve("linked-region-ancestor"));
+            Files.createSymbolicLink(emptyAncestor,linked);
+            refuses("real directory",() -> OfflineWorldRecovery.preview(source,folder,"world"));
+            Files.delete(emptyAncestor);
+        }
 
         Path copy = sandbox.resolve("copy-with-new-region-parents");
         var applied = OfflineWorldRecovery.recover(source,folder,copy,"world",57);
@@ -187,10 +195,12 @@ public final class StockRescueReplayTest {
 
         // An existing linked ancestor is still refused before any output.
         Path blocked = source.resolve("dimensions");
-        Path linkTarget = Files.createDirectory(sandbox.resolve("unrelated"));
-        Files.createSymbolicLink(blocked, linkTarget);
-        refuses("real directory", () -> OfflineWorldRecovery.preview(source,journalFolder,"world"));
-        Files.delete(blocked);
+        if (linkChecksAvailable()) {
+            Path linkTarget = Files.createDirectory(sandbox.resolve("unrelated"));
+            Files.createSymbolicLink(blocked, linkTarget);
+            refuses("real directory", () -> OfflineWorldRecovery.preview(source,journalFolder,"world"));
+            Files.delete(blocked);
+        }
         var preview = OfflineWorldRecovery.preview(source,journalFolder,"world");
         require(preview.batches()==2 && preview.files()==2 && preview.records()==0 && preview.newRegions()==0, "missing file parents can be previewed");
         var before = snapshot(source);
@@ -393,8 +403,12 @@ public final class StockRescueReplayTest {
     private static Map<String, byte[]> snapshot(Path world) throws IOException {
         var result = new TreeMap<String, byte[]>();
         try (var files = Files.walk(world)) {
-            for (var file : files.filter(Files::isRegularFile).toList())
-                result.put(world.relativize(file).toString(), Files.readAllBytes(file));
+            for (var file : files.filter(Files::isRegularFile).toList()) {
+                String key = world.relativize(file).toString().replace('\\','/');
+                // Windows denies reads of the exclusively locked session file. The
+                // fixture creates it empty and only its presence matters here.
+                result.put(key, key.equals("session.lock") ? new byte[0] : Files.readAllBytes(file));
+            }
         }
         return result;
     }
