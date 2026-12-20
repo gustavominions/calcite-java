@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Straight and branching fancy trunks, blob/bush/fancy canopies, and optional bee-nest slice of detached tree placement. */
+/** Detached tree placement from stock trunk, foliage and root definitions. */
 final class TreeDecoration {
     private static final int FLAGS=19;
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
@@ -17,7 +17,7 @@ final class TreeDecoration {
     private final Set<String> replaces,logs;
     private final Set<String> trunkThrough;
     private final int base,randA,randB,height,limit,upperLimit,lower,upper,middle,clipped;
-    private final boolean bush,fancyCanopy,fancyTrunk,forking,acacia,spruce,pine,ignoreVines,three;
+    private final boolean fancyTrunk,forking,spruce,pine,ignoreVines,three;
     private final String trunkType,leafType;
     private final Map<?,?> trunkConfig,leafConfig;
     private final MangroveRoots roots;
@@ -46,11 +46,8 @@ final class TreeDecoration {
             throw new UnsupportedOperationException("tree foliage placer not yet ported: "+leafType);
         if(!sizeType.equals("minecraft:two_layers_feature_size")&&!sizeType.equals("minecraft:three_layers_feature_size"))
             throw new IllegalArgumentException("tree size codec "+sizeType);
-        bush=leafType.equals("minecraft:bush_foliage_placer");
-        fancyCanopy=leafType.equals("minecraft:fancy_foliage_placer");
         fancyTrunk=trunkType.equals("minecraft:fancy_trunk_placer");
         forking=trunkType.equals("minecraft:forking_trunk_placer");
-        acacia=leafType.equals("minecraft:acacia_foliage_placer");
         spruce=leafType.equals("minecraft:spruce_foliage_placer");
         pine=leafType.equals("minecraft:pine_foliage_placer");
         three=sizeType.equals("minecraft:three_layers_feature_size");
@@ -112,35 +109,8 @@ final class TreeDecoration {
             for(int y=0;y<fit;y++) putLog(world,random,p.move(0,y,0),trunks,null);
             attachments=List.of(new Crown(p.move(0,fit,0),0));
         }
-        for(var attachment:attachments) {
-            var anchor=attachment.anchor;
-            int dy=offset.draw(random),spreadWithAttachment=spread+attachment.extra;
-            if(attachment.doubleTrunk||Set.of("minecraft:jungle_foliage_placer","minecraft:mega_pine_foliage_placer",
-                    "minecraft:random_spread_foliage_placer","minecraft:cherry_foliage_placer","minecraft:poplar_foliage_placer",
-                    "minecraft:dark_oak_foliage_placer").contains(leafType)) {
-                specialCrown(world,random,anchor,leaves,attachment,spread,dy,crown);
-            } else if(acacia) {
-                canopyRow(world,random,anchor.move(0,dy,0),leaves,spreadWithAttachment,-1);
-                canopyRow(world,random,anchor.move(0,dy,0),leaves,spread-1,0);
-                canopyRow(world,random,anchor.move(0,dy,0),leaves,spreadWithAttachment-1,0);
-            } else if(spruce) {
-                int row=random.nextInt(2),lum=1,low=0;
-                for(int y=dy;y>=-crown;y--) {
-                    canopyRow(world,random,anchor,leaves,row,y);
-                    if(row>=lum) { row=low; low=1; lum=Math.min(lum+1,spreadWithAttachment); }
-                    else row++;
-                }
-            } else if(pine) {
-                for(int y=dy,row=0;y>=dy-crown;y--) {
-                    canopyRow(world,random,anchor,leaves,row,y);
-                    if(row>=1&&y==dy-crown+1) row--;
-                    else if(row<spreadWithAttachment) row++;
-                }
-            } else for(int y=dy;y>=dy-crown;y--) {
-                int row=fancyCanopy?spread+(y!=dy&&y!=dy-crown?1:0):bush?spreadWithAttachment-1-y:Math.max(0,spreadWithAttachment-1-y/2);
-                canopyRow(world,random,anchor,leaves,row,y);
-            }
-        }
+        for(var attachment:attachments)
+            crown(world,random,attachment.anchor,leaves,attachment,spread,offset.draw(random),crown);
         if(trunks.isEmpty()&&leaves.isEmpty()) return false;
         if(!decorators.isEmpty()) {
             List<Pos> logs=byHeight(trunks),foliage=byHeight(leaves),roots=byHeight(rootBlocks);
@@ -160,26 +130,6 @@ final class TreeDecoration {
         return sorted;
     }
 
-    private void canopyRow(FeatureRegion world,WorldgenRandom random,Pos anchor,Set<Pos> leaves,int row,int y) {
-        for(int x=-row;x<=row;x++) for(int z=-row;z<=row;z++) {
-            if(fancyCanopy) {
-                float dx=Math.abs(x)+.5f,dz=Math.abs(z)+.5f;
-                if(dx*dx+dz*dz>row*row) continue;
-            } else if(acacia) {
-                int ax=Math.abs(x),az=Math.abs(z);
-                if(y==0?(ax>1||az>1)&&ax!=0&&az!=0:ax==row&&az==row&&row>0) continue;
-            } else if(Math.abs(x)==row&&Math.abs(z)==row) {
-                if(spruce||pine) { if(row>0) continue; }
-                else if(random.nextInt(2)==0||!bush&&y==0) continue;
-            }
-            var at=anchor.move(x,y,z); int state=world.state(at);
-            if(value(state,"persistent","true")||!valid(state)) continue;
-            int leafState=leaf.state(world,random,at);
-            int wet=FeatureFacts.property(leafState,"waterlogged",world.facts().fluid(state)==1&&world.facts().fluidSource(state)?"true":"false");
-            set(world,leaves,at,wet>=0?wet:leafState);
-        }
-    }
-
     private boolean leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves) {
         int old=w.state(p);
         if(value(old,"persistent","true")||!valid(old))return false;
@@ -188,7 +138,7 @@ final class TreeDecoration {
         set(w,leaves,p,wet>=0?wet:result);
         return true;
     }
-    private void specialRow(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
+    private void row(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
         int extra=twice?1:0;
         for(int x=-radius;x<=radius+extra;x++)for(int z=-radius;z<=radius+extra;z++) {
             int dx=twice?Math.min(Math.abs(x),Math.abs(x-1)):Math.abs(x);
@@ -216,27 +166,49 @@ final class TreeDecoration {
             if(!skip)leafAt(w,r,p.move(x,y,z),leaves);
         }
     }
-    private void specialCrown(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,Crown a,int radius,int offset,int height) {
+    private void crown(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,Crown a,int radius,int offset,int height) {
         int rad=radius+a.extra;boolean twice=a.doubleTrunk;
         switch(leafType) {
             case "minecraft:jungle_foliage_placer" -> {
                 int h=(twice?height:1+r.nextInt(2));
-                for(int y=offset;y>=offset-h;y--)specialRow(w,r,p,leaves,rad+1-y,y,twice);
+                for(int y=offset;y>=offset-h;y--)row(w,r,p,leaves,rad+1-y,y,twice);
             }
             case "minecraft:dark_oak_foliage_placer" -> {
-                specialRow(w,r,p,leaves,rad+2,offset-1,twice);
+                var base=p.move(0,offset,0);
+                row(w,r,base,leaves,radius+2,-1,twice);
                 if(twice) {
-                    specialRow(w,r,p,leaves,rad+3,offset,true);
-                    specialRow(w,r,p,leaves,rad+2,offset+1,true);
-                    if(r.nextBoolean())specialRow(w,r,p,leaves,rad,offset+2,true);
-                } else specialRow(w,r,p,leaves,rad+1,offset,false);
+                    row(w,r,base,leaves,radius+3,0,true);
+                    row(w,r,base,leaves,radius+2,1,true);
+                    if(r.nextBoolean())row(w,r,base,leaves,radius,2,true);
+                } else row(w,r,base,leaves,radius+1,0,false);
+            }
+            case "minecraft:acacia_foliage_placer" -> {
+                var base=p.move(0,offset,0);
+                row(w,r,base,leaves,rad,-1-height,twice);
+                row(w,r,base,leaves,radius-1,-height,twice);
+                row(w,r,base,leaves,rad-1,0,twice);
+            }
+            case "minecraft:spruce_foliage_placer" -> {
+                int size=r.nextInt(2),limit=1,reset=0;
+                for(int y=offset;y>=-height;y--) {
+                    row(w,r,p,leaves,size,y,twice);
+                    if(size>=limit) { size=reset;reset=1;limit=Math.min(limit+1,rad); }
+                    else size++;
+                }
+            }
+            case "minecraft:pine_foliage_placer" -> {
+                for(int y=offset,size=0;y>=offset-height;y--) {
+                    row(w,r,p,leaves,size,y,twice);
+                    if(size>=1&&y==offset-height+1)size--;
+                    else if(size<rad)size++;
+                }
             }
             case "minecraft:mega_pine_foliage_placer" -> {
                 int prev=0;
                 for(int y=-height+offset;y<=offset;y++) {
                     int yo=-y,smooth=rad+(int)Math.floor((float)yo/(float)height*3.5f);
                     int jagged=yo>0&&smooth==prev&&((p.y()+y)&1)==0?smooth+1:smooth;
-                    specialRow(w,r,p,leaves,jagged,y,twice);prev=smooth;
+                    row(w,r,p,leaves,jagged,y,twice);prev=smooth;
                 }
             }
             case "minecraft:random_spread_foliage_placer" -> {
@@ -247,12 +219,12 @@ final class TreeDecoration {
                 }
             }
             case "minecraft:cherry_foliage_placer" -> {
-                int n=rad-1;
-                specialRow(w,r,p,leaves,n-2,offset+height-3,twice);
-                specialRow(w,r,p,leaves,n-1,offset+height-4,twice);
-                for(int y=height-5;y>=0;y--)specialRow(w,r,p,leaves,n,offset+y,twice);
-                hangingRow(w,r,p,leaves,n,offset-1,twice);
-                hangingRow(w,r,p,leaves,n-1,offset-2,twice);
+                int n=rad-1;var base=p.move(0,offset,0);
+                row(w,r,base,leaves,n-2,height-3,twice);
+                row(w,r,base,leaves,n-1,height-4,twice);
+                for(int y=height-5;y>=0;y--)row(w,r,base,leaves,n,y,twice);
+                hangingRow(w,r,base,leaves,n,-1,twice);
+                hangingRow(w,r,base,leaves,n-1,-2,twice);
             }
             case "minecraft:poplar_foliage_placer" -> {
                 int n=rad-1;boolean flip=r.nextBoolean();Pos base=p.move(0,offset,0);
@@ -269,17 +241,17 @@ final class TreeDecoration {
                     int n=switch(leafType) {
                         case "minecraft:blob_foliage_placer" -> Math.max(0,rad-1-y/2);
                         case "minecraft:bush_foliage_placer" -> rad-1-y;
-                        case "minecraft:fancy_foliage_placer" -> rad+(y!=offset&&y!=offset-height?1:0);
+                        case "minecraft:fancy_foliage_placer" -> radius+(y!=offset&&y!=offset-height?1:0);
                         default -> rad;
                     };
-                    specialRow(w,r,p,leaves,n,y,twice);
+                    row(w,r,p,leaves,n,y,twice);
                 }
             }
         }
     }
     private static int below(WorldgenRandom r,int n){return n<=0?0:r.nextInt(n);}
     private void hangingRow(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
-        specialRow(w,r,p,leaves,radius,y,twice);
+        row(w,r,p,leaves,radius,y,twice);
         float chance=TreeDecorators.chance(leafConfig,"hanging_leaves_chance"),
                 extension=TreeDecorators.chance(leafConfig,"hanging_leaves_extension_chance");
         int extra=twice?1:0;
