@@ -588,42 +588,21 @@ final class TreeDecoration {
             current=next;
         }
         shape.addAll(leaves);
-        for(int x=minX;x<=maxX;x++) for(int y=minY;y<=maxY;y++) line(world,shape,new Pos(x,y,minZ),3,maxZ-minZ+1);
-        for(int z=minZ;z<=maxZ;z++) for(int x=minX;x<=maxX;x++) line(world,shape,new Pos(x,minY,z),1,maxY-minY+1);
-        for(int y=minY;y<=maxY;y++) for(int z=minZ;z<=maxZ;z++) line(world,shape,new Pos(minX,y,z),5,maxX-minX+1);
+        var edges=StockTemplateJoins.treeEdges(world);
+        for(int x=minX;x<=maxX;x++) for(int y=minY;y<=maxY;y++) line(edges,shape,new Pos(x,y,minZ),3,maxZ-minZ+1);
+        for(int z=minZ;z<=maxZ;z++) for(int x=minX;x<=maxX;x++) line(edges,shape,new Pos(x,minY,z),1,maxY-minY+1);
+        for(int y=minY;y<=maxY;y++) for(int z=minZ;z<=maxZ;z++) line(edges,shape,new Pos(minX,y,z),5,maxX-minX+1);
     }
 
-    private void line(FeatureRegion world,Set<Pos> shape,Pos first,int positive,int length) {
+    private static void line(StockTemplateJoins edges,Set<Pos> shape,Pos first,int positive,int length) {
         boolean previous=false;
         var at=first; int[] step=NetherDecoration.SIDES[positive];
         for(int i=0;i<=length;i++,at=NetherDecoration.moved(at,step)) {
             boolean full=i<length&&shape.contains(at);
-            if(!previous&&full) face(world,at,positive^1);
-            if(previous&&!full) face(world,NetherDecoration.moved(at,NetherDecoration.SIDES[positive^1]),positive);
+            if(!previous&&full) edges.face(at,positive^1);
+            if(previous&&!full) edges.face(NetherDecoration.moved(at,NetherDecoration.SIDES[positive^1]),positive);
             previous=full;
         }
-    }
-
-    private void face(FeatureRegion world,Pos at,int direction) {
-        var neighbor=NetherDecoration.moved(at,NetherDecoration.SIDES[direction]);
-        int before=world.state(at),other=world.state(neighbor);
-        int adjusted=update(world,at,before,direction,other);
-        if(adjusted!=before) world.set(at,adjusted,2);
-        int next=update(world,neighbor,other,direction^1,adjusted);
-        if(next!=other) world.set(neighbor,next,2);
-    }
-
-    private int update(FeatureRegion world,Pos p,int state,int direction,int neighbor) {
-        var facts=world.facts();
-        String shape=facts.shape(state);
-        if(PlantNeighborTopology.handles(shape))return PlantNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
-        if(CaveNeighborTopology.handles(shape))return CaveNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
-        if(CommonNeighborTopology.handles(shape))return CommonNeighborTopology.update(shape,predicates,world,p,state,direction,neighbor);
-        return switch(shape) {
-            case "BlockBehaviour" -> state;
-            case "BaseTorchBlock" -> direction==0&&!predicates.survives(world,p,state)?FeatureRegion.AIR:state;
-            default -> throw new UnsupportedOperationException("tree neighbor shape not yet ported: "+shape);
-        };
     }
 
     private boolean valid(int state) { return PROPERTIES.air(state)||replaces.contains(FeatureFacts.block(state)); }

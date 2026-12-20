@@ -17,17 +17,31 @@ public final class TreeCrownRowsTest {
                 tree("straight","cherry",11,0,Map.of("height",5L,"hanging_leaves_chance",.5,"hanging_leaves_extension_chance",.5,
                         "wide_bottom_layer_hole_chance",.5,"corner_hole_chance",.5)),
                 tree("giant","dark_oak",0,12,Map.of()));
+        var surfaces=SurfaceAssets.open(Path.of(surface));var caves=CarverAssets.open(Path.of(carvers));
+        var facts=FeatureFacts.open(Path.of(features));
+        check(surfaces,caves,facts,trees,68132,"338a963ab33115786bf089d87ed84de54832e52a62ed5451fa29e4dafbb88d99");
+        check(surfaces,caves,facts,List.of(beside("oak_fence",1,0),beside("iron_bars",-1,0),
+                beside("cobblestone_wall",0,-1),tree("straight","spruce",0,0,Map.of("trunk_height",2L))),
+                57292,"db9e979bb7cbd35928338ae0fefc1322d70d4a8de3c68423fe2142aefab6a2dd");
+    }
+
+    private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,List<? extends Map<?,?>> trees,
+                              int length,String expected) throws Exception {
         var input=Map.of("seed","1837523","settings","minecraft:end","level",List.of(320L,16L),
                 "source",Map.of("type","minecraft:fixed","biome","minecraft:the_void"),
                 "feature",Map.of("feature",Map.of("type","minecraft:sequence","features",trees),"placement",List.of()),
                 "ops",List.of(List.of("place",0L,0L,4L,320L,4L,"2")));
-        var result=PlacedFeatureOracle.run(input,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carvers)),
-                FeatureFacts.open(Path.of(features)));
+        var result=PlacedFeatureOracle.run(input,surfaces,caves,facts);
         if(!result.output().isEmpty()||result.blobs().size()!=1)throw new AssertionError("missing tree transcript");
         byte[] bytes=result.blobs().getFirst();
         var digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        if(bytes.length!=68132||!digest.equals("338a963ab33115786bf089d87ed84de54832e52a62ed5451fa29e4dafbb88d99"))
-            throw new AssertionError("offset or double-trunk canopy differs from faf2c24c: "+digest);
+        if(bytes.length!=length||!digest.equals(expected))
+            throw new AssertionError("tree transcript differs from faf2c24c: "+digest);
+    }
+
+    private static Map<?,?> beside(String state,long x,long z) {
+        return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:"+state)),
+                "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",1L,"z",z)));
     }
 
     private static Map<?,?> tree(String trunk,String crown,long x,long z,Map<String,Object> options) {

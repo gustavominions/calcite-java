@@ -20,12 +20,17 @@ final class StockTemplateJoins {
     private final FeatureFacts facts;
     private final FeaturePredicates predicates;
     private final int flags;
+    private final boolean strict;
     private final List<Pos> positions=new ArrayList<>();
     private final Set<Pos> occupied=new HashSet<>();
     private final Set<String> fences,wooden,walls,copper,shulkers,wallPosts;
 
-    StockTemplateJoins(FeatureRegion world,int flags) {
-        this.world=world; this.facts=world.facts(); this.flags=flags&~1;
+    StockTemplateJoins(FeatureRegion world,int flags) { this(world,flags,false); }
+
+    static StockTemplateJoins treeEdges(FeatureRegion world) { return new StockTemplateJoins(world,2,true); }
+
+    private StockTemplateJoins(FeatureRegion world,int flags,boolean strict) {
+        this.strict=strict;this.world=world; this.facts=world.facts(); this.flags=flags&~1;
         var level=world.level();
         predicates=new FeaturePredicates(facts,new CarverProviders.Bounds(level.minY(),level.height(),world.seaLevel()));
         fences=tag("fences");wooden=tag("wooden_fences");walls=tag("walls");
@@ -63,7 +68,7 @@ final class StockTemplateJoins {
         }
     }
 
-    private void face(Pos pos,int direction) {
+    void face(Pos pos,int direction) {
         var other=step(pos,direction);
         int before=world.state(pos),neighbor=world.state(other);
         int placed=update(pos,before,direction,neighbor);
@@ -141,7 +146,11 @@ final class StockTemplateJoins {
                 int support=is(state,"face","ceiling")?1:is(state,"face","floor")?0:facing(state)^1;
                 yield supported(pos,state,direction==support);
             }
-            default -> state;
+            case "BlockBehaviour" -> state;
+            default -> {
+                if(strict) throw new UnsupportedOperationException("tree neighbor shape not yet ported: "+shape);
+                yield state;
+            }
         };
     }
 
