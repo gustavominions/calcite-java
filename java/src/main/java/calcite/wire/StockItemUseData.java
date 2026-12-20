@@ -108,7 +108,7 @@ public final class StockItemUseData {
         }
     }
 
-    public enum Registry { ITEMS, DAMAGE, BLOCKS, ENTITIES }
+    public enum Registry { ITEMS, DAMAGE, BLOCKS, ENTITIES, BANNERS }
     public record References(Registry registry, String tag, List<String> names) {
         public References {
             Objects.requireNonNull(registry);
@@ -163,6 +163,10 @@ public final class StockItemUseData {
                         if (id >= blocks.blockTypeCount()) throw StockItemWireDiagnostic.unknownId(id);
                         yield blocks.blockName(id);
                     }
+                    case BANNERS -> {
+                        try { yield new StockItemOrnaments.Named(StockItemOrnaments.Registry.BANNER, id).name(); }
+                        catch (IllegalArgumentException invalid) { throw StockItemWireDiagnostic.unknownId(id); }
+                    }
                     case ENTITIES -> {
                         if (id >= EntityNames.NAMES.size()) throw StockItemWireDiagnostic.unknownId(id);
                         yield EntityNames.NAMES.get(id);
@@ -192,6 +196,10 @@ public final class StockItemUseData {
             case ITEMS -> items.stockItemId(name);
             case BLOCKS -> VanillaWorldRegistries.v26_4_1().blockTypeId(name);
             case ENTITIES -> EntityNames.NAMES.indexOf(name);
+            case BANNERS -> {
+                var entry = StockItemOrnaments.Named.parse(StockItemOrnaments.Registry.BANNER, name);
+                yield entry == null ? -1 : entry.index();
+            }
         };
     }
     static Descriptor read(ScalarItemStacks items, PacketReader r, ScalarItemStacks.Component key) throws ProtocolException {

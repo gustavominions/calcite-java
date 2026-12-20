@@ -57,6 +57,7 @@ C	65	minecraft:provides_trim_material
 C	64	minecraft:instrument
 C	67	minecraft:jukebox_playable
 C	75	minecraft:banner_patterns
+C	68	minecraft:provides_banner_patterns
 C	50	minecraft:map_decorations
 C	52	minecraft:charged_projectiles
 C	77	minecraft:pot_decorations

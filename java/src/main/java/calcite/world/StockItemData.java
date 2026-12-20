@@ -1378,6 +1378,10 @@ public final class StockItemData {
                     var entry = ornamentEntry(registry, raw, nbt);
                     yield entry == null ? null : new Utility(entry, null);
                 }
+                case PROVIDES_BANNER_PATTERNS -> {
+                    var patterns = useReferences(raw, nbt, StockItemUseData.Registry.BANNERS);
+                    yield patterns == null ? null : new Utility(new StockItemOrnaments.BannerOptions(patterns), null);
+                }
                 case BANNER_PATTERNS -> {
                     List<?> entries = raw instanceof ListTag list ? list.elements() : raw instanceof List<?> list ? list : null;
                     if (entries == null || entries.size() > StockItemOrnaments.LIMIT) yield null;
@@ -1794,6 +1798,7 @@ public final class StockItemData {
             case StockItemOrnaments.Entry entry -> entry.saved();
             case StockItemOrnaments.Trim trim -> trim.saved();
             case StockItemOrnaments.Banner banner -> banner.saved();
+            case StockItemOrnaments.BannerOptions options -> options.saved();
             case StockItemOrnaments.MapMarks marks -> marks.saved();
             case StockItemContents.Template entry -> saved(entry.stack(), true, detached);
             case StockItemContents.Projectiles projectiles -> new ListTag(projectiles.stacks().isEmpty() ? 0 : 10,
@@ -2059,6 +2064,7 @@ public final class StockItemData {
             case DurationScale scale -> { return hashFloat(scale.factor()); }
             case StockItemUtility.DebugProperties properties -> { return hashMetadata(properties.saved()); }
             case StockItemOrnaments.MapMarks marks -> { return hashMetadata(marks.saved()); }
+            case StockItemOrnaments.BannerOptions options -> { return hashMetadata(options.saved()); }
             case StockItemContents.Template item -> { return hashTemplate(item.stack()); }
             case StockItemContents.Projectiles projectiles -> {
                 h.update(4);

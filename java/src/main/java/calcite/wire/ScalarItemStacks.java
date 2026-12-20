@@ -92,7 +92,7 @@ public final class ScalarItemStacks {
         LODESTONE_TRACKER("lodestone_tracker", true), DEBUG_STICK_STATE("debug_stick_state", true),
         TOOLTIP_DISPLAY("tooltip_display", true),
         TRIM("trim", true), PROVIDES_TRIM_MATERIAL("provides_trim_material", true), INSTRUMENT("instrument", true),
-        JUKEBOX_PLAYABLE("jukebox_playable", true), BANNER_PATTERNS("banner_patterns", true), MAP_DECORATIONS("map_decorations", true),
+        JUKEBOX_PLAYABLE("jukebox_playable", true), BANNER_PATTERNS("banner_patterns", true), PROVIDES_BANNER_PATTERNS("provides_banner_patterns", true), MAP_DECORATIONS("map_decorations", true),
         CHARGED_PROJECTILES("charged_projectiles", true), POT_DECORATIONS("pot_decorations", true),
         USE_REMAINDER("use_remainder", true), SULFUR_CUBE_CONTENT("sulfur_cube_content", true), RECIPES("recipes", true),
         CONTAINER_LOOT("container_loot", true),
@@ -133,7 +133,7 @@ public final class ScalarItemStacks {
         }
         public boolean ornament() {
             return this == TRIM || this == PROVIDES_TRIM_MATERIAL || this == INSTRUMENT
-                    || this == JUKEBOX_PLAYABLE || this == BANNER_PATTERNS || this == MAP_DECORATIONS;
+                    || this == JUKEBOX_PLAYABLE || this == BANNER_PATTERNS || this == PROVIDES_BANNER_PATTERNS || this == MAP_DECORATIONS;
         }
         public boolean stockContents() {
             return this == CHARGED_PROJECTILES || this == POT_DECORATIONS || this == USE_REMAINDER
@@ -169,7 +169,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.BannerOptions, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -666,6 +666,8 @@ public final class ScalarItemStacks {
                     layers.add(new StockItemOrnaments.Layer(ornament(r, StockItemOrnaments.Registry.BANNER), DyeColor.fromWire(r.varInt())));
                 yield new StockItemOrnaments.Banner(layers);
             }
+            case PROVIDES_BANNER_PATTERNS -> new StockItemOrnaments.BannerOptions(
+                    StockItemUseData.References.read(this,r,StockItemUseData.Registry.BANNERS));
             case MAP_DECORATIONS -> StockItemOrnaments.MapMarks.read(r);
             case USE_REMAINDER, SULFUR_CUBE_CONTENT -> new StockItemContents.Template(readStack(r, false, view, budget, depth + 1, true));
             case CHARGED_PROJECTILES -> {
@@ -1060,6 +1062,7 @@ public final class ScalarItemStacks {
                     w.varInt(layer.color().ordinal());
                 }
             }
+            case StockItemOrnaments.BannerOptions options -> options.patterns().write(this,w);
             case StockItemOrnaments.MapMarks marks -> marks.write(w);
             case StockItemContents.Template item -> writeStack(w, item.stack(), false, view, budget, depth + 1, true);
             case StockItemContents.Projectiles projectiles -> {
@@ -1180,6 +1183,7 @@ public final class ScalarItemStacks {
             case INSTRUMENT -> v instanceof StockItemOrnaments.Entry e && e.registry() == StockItemOrnaments.Registry.INSTRUMENT;
             case JUKEBOX_PLAYABLE -> v instanceof StockItemOrnaments.Named e && e.registry() == StockItemOrnaments.Registry.SONG;
             case BANNER_PATTERNS -> v instanceof StockItemOrnaments.Banner;
+            case PROVIDES_BANNER_PATTERNS -> v instanceof StockItemOrnaments.BannerOptions;
             case MAP_DECORATIONS -> v instanceof StockItemOrnaments.MapMarks;
             case USE_REMAINDER, SULFUR_CUBE_CONTENT -> v instanceof StockItemContents.Template;
             case CHARGED_PROJECTILES -> v instanceof StockItemContents.Projectiles;
@@ -1519,6 +1523,11 @@ public final class ScalarItemStacks {
         if (item >= 1262 && item <= 1278) defaults.put(Component.MAP_DECORATIONS, StockItemOrnaments.MapMarks.EMPTY);
         if (item >= 1442 && item <= 1457 || key.equals("minecraft:shield"))
             defaults.put(Component.BANNER_PATTERNS, StockItemOrnaments.Banner.EMPTY);
+        if (item >= 1520 && item <= 1529) {
+            String tag = "minecraft:pattern_item/" + key.substring(10, key.length() - "_banner_pattern".length());
+            defaults.put(Component.PROVIDES_BANNER_PATTERNS, new StockItemOrnaments.BannerOptions(
+                    new StockItemUseData.References(StockItemUseData.Registry.BANNERS,tag,List.of())));
+        }
         if (key.startsWith("minecraft:music_disc_"))
             defaults.put(Component.JUKEBOX_PLAYABLE, StockItemOrnaments.Named.parse(StockItemOrnaments.Registry.SONG, key.substring(21)));
         if (key.equals("minecraft:goat_horn"))

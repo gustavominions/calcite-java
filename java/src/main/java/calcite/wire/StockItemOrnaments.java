@@ -106,6 +106,14 @@ public final class StockItemOrnaments {
         public Layer { require(pattern, Registry.BANNER); Objects.requireNonNull(color); }
         public CompoundTag saved() { return compound("pattern", pattern.saved(), "color", new StringTag(color.saved())); }
     }
+    public record BannerOptions(StockItemUseData.References patterns) implements ScalarItemStacks.Value {
+        public BannerOptions {
+            if (patterns.registry() != StockItemUseData.Registry.BANNERS)
+                throw new IllegalArgumentException("stock banner options require a pattern holder set");
+        }
+        public Tag saved() { return patterns.saved(); }
+    }
+
     public record Banner(List<Layer> layers) implements ScalarItemStacks.Value {
         public static final Banner EMPTY = new Banner(List.of());
         public Banner {

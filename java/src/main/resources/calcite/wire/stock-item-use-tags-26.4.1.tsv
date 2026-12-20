@@ -648,3 +648,14 @@ ENTITIES	minecraft:skeletons
 ENTITIES	minecraft:undead
 ENTITIES	minecraft:wither_friends
 ENTITIES	minecraft:zombies
+BANNERS	minecraft:no_item_required
+BANNERS	minecraft:pattern_item/bordure_indented
+BANNERS	minecraft:pattern_item/creeper
+BANNERS	minecraft:pattern_item/field_masoned
+BANNERS	minecraft:pattern_item/flow
+BANNERS	minecraft:pattern_item/flower
+BANNERS	minecraft:pattern_item/globe
+BANNERS	minecraft:pattern_item/guster
+BANNERS	minecraft:pattern_item/mojang
+BANNERS	minecraft:pattern_item/piglin
+BANNERS	minecraft:pattern_item/skull
