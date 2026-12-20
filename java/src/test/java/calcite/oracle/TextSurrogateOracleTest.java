@@ -1,7 +1,9 @@
 package calcite.oracle;
 
 import calcite.data.JsonReader;
+import calcite.world.EnvironmentOracle;
 
+import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +21,23 @@ public final class TextSurrogateOracleTest {
         } catch(IllegalArgumentException invalid) {
             if(!invalid.getMessage().contains("surrogate"))throw invalid;
         }
-        System.out.println("detached text replaces lone surrogates and preserves valid pairs");
+        if(args.length > 0) {
+            var assets=EnvironmentOracle.open(Path.of(args[0]),true);
+            bundled(assets,"\\uD83D","?","080003eda0bd");
+            bundled(assets,"\\uDE00","?","080003edb880");
+            bundled(assets,"\\uD83D\\uDE00","😀","080006eda0bdedb880");
+            bundled(assets,"\\uD83Da\\uDE00","?a?","080007eda0bd61edb880");
+            bundled(assets,"\\\\uD83D","\\uD83D","0800065c7544383344");
+        }
+        System.out.println("detached text preserves NBT units and projects UTF-8 output");
+    }
+
+    private static void bundled(EnvironmentOracle assets,String escaped,String plain,String wire)throws Exception {
+        var result=TextLiteralOracle.run(Map.of("json","{\"text\":\""+escaped+"\"}"),List.of(),
+                assets.language(),assets.componentJson());
+        if(!result.output().equals(Map.of("plain",plain,"json",Json.stringifyStableComponent(plain)))
+                ||result.blobs().size()!=1||!HexFormat.of().formatHex(result.blobs().getFirst()).equals(wire))
+            throw new AssertionError("unexpected bundled Unicode text projection: "+escaped);
     }
 
     private static void literal(String escaped,String plain,String wire)throws Exception{
