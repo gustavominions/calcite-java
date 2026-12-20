@@ -93,6 +93,17 @@ public final class TreeCrownRowsTest {
         var rejected=PlacedFeatureSlice.open(surfaces,caves,Path.of(features)).run(unread,List.of());
         if(!rejected.output().equals(Map.of("invalid","feature"))||!rejected.blobs().isEmpty())
             throw new AssertionError("missing attempts confused with a runtime failure");
+        var notes=new ArrayList<Map<?,?>>();
+        var note=Map.of("id","minecraft:note_block","properties",Map.of("instrument","harp","note","23","powered","true"));
+        for(long x:List.of(0L,8L)) {
+            notes.add(at(Map.of("id",x==0?"minecraft:stone":"minecraft:gold_block"),x,0,0));
+            notes.add(beside(note,x,0));
+            var trunk=tree("straight","spruce",x,0,Map.of("trunk_height",2L),
+                    Map.of("below_trunk_provider",Map.of("id",x==0?"minecraft:dirt":"minecraft:zombie_head")));
+            notes.add(Map.of("feature",trunk.get("feature"),
+                    "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",3L,"z",0L))));
+        }
+        check(surfaces,caves,facts,notes,60246,"1d5b66131625a4838077c2767cc15b86c84b21780526fe3639854c71105c9ac4");
         portals(surfaces,caves,facts);
         roots(surfaces,caves,facts);
     }

@@ -1,0 +1,53 @@
+package calcite.world;
+
+import calcite.world.FeatureRegion.Pos;
+import java.io.DataInputStream;
+import java.io.IOException;
+
+/** The stock instrument selected by note-block neighbor updates. */
+final class StockNoteInstruments {
+    private StockNoteInstruments() {}
+
+    static int update(FeatureRegion world,Pos pos,int state,int direction) {
+        if(direction>=2)return state;
+        var data=Table.DATA;
+        int above=data.instrument(world.state(pos.move(0,1,0)));
+        int instrument=above;
+        if(!data.playsAbove(above)) {
+            int below=data.instrument(world.state(pos.move(0,-1,0)));
+            instrument=data.playsAbove(below)?0:below;
+        }
+        return FeatureFacts.property(state,"instrument",data.names[instrument]);
+    }
+
+    private record Instruments(String[] names,byte[] blocks,long above) {
+        int instrument(int state) { return Byte.toUnsignedInt(blocks[FeatureFacts.blockId(state)]); }
+        boolean playsAbove(int instrument) { return (above&(1L<<instrument))!=0; }
+    }
+    private static final class Table {
+        static final Instruments DATA=load();
+
+        private static Instruments load() {
+            int blockCount=VanillaWorldRegistries.v26_4_1().blockTypeCount();
+            try(var file=StockNoteInstruments.class.getResourceAsStream("note-instruments-26.4.1.bin")) {
+                if(file==null)throw new IOException("missing stock note instruments");
+                var in=new DataInputStream(file);
+                if(in.readInt()!=0x4e494631||in.readInt()!=blockCount)throw new IOException("invalid note instrument table");
+                long above=in.readLong();
+                int count=in.readUnsignedShort();
+                if(count<=0||count>64||(count<64&&above>>>count!=0))throw new IOException("invalid stock instrument count");
+                var names=new String[count];
+                int note=SurfaceAssets.state("minecraft:note_block");
+                for(int i=0;i<count;i++) {
+                    names[i]=in.readUTF();
+                    if(FeatureFacts.property(note,"instrument",names[i])<0)throw new IOException("unknown stock instrument");
+                }
+                if(!names[0].equals("harp"))throw new IOException("missing default note instrument");
+                byte[] blocks=in.readNBytes(blockCount);
+                if(blocks.length!=blockCount||in.read()!=-1)throw new IOException("wrong stock instrument table length");
+                for(byte id:blocks)if(Byte.toUnsignedInt(id)>=count)throw new IOException("invalid stock instrument id");
+                return new Instruments(names,blocks,above);
+            } catch(IOException error) { throw new ExceptionInInitializerError(error); }
+        }
+    }
+}
