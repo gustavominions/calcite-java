@@ -38,7 +38,7 @@ final class MossCarpetPlacement {
         for(String side:SIDES) if(has(state,side)) return true;
         return false;
     }
-    static void place(FeatureRegion w,WorldgenRandom random,Pos pos) {
+    static void place(FeatureRegion w,Pos pos) {
         int base=update(w,pos,CARPET,true);
         w.set(pos,base,2);
         Pos top=pos.move(0,1,0);
@@ -47,7 +47,8 @@ final class MossCarpetPlacement {
         if((carpet&&FeatureFacts.property(previous,"bottom","true")==previous)
                 ||(!carpet&&!w.facts().replaceable(previous)))return;
         int state=update(w,top,FeatureFacts.property(CARPET,"bottom","false"),true);
-        for(String side:SIDES)if(has(state,side)&&!random.nextBoolean())
+        // worldgen toppers use the region's random, not the feature's random
+        for(String side:SIDES)if(has(state,side)&&!w.regionRandom().nextBoolean())
             state=FeatureFacts.property(state,side,"none");
         if(hasFaces(state)&&state!=previous) {
             w.set(top,state,2);

@@ -86,7 +86,7 @@ final class PlacedBlockFeature {
                     if(state<0||!predicates.survives(w,p,state)) return false;
                     String block=FeatureFacts.block(state);
                     if(block.equals("minecraft:pale_moss_carpet")) {
-                        MossCarpetPlacement.place(w,r,p);
+                        MossCarpetPlacement.place(w,p);
                         if(scheduled)w.schedule(false,FeatureFacts.blockId(w.state(p)),p,0);
                         return true;
                     }

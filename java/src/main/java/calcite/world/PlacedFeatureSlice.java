@@ -9,6 +9,11 @@ import java.util.Set;
 
 /** Bounded, explicit stock placement subset of the detached features probe. */
 public final class PlacedFeatureSlice {
+    private static final Set<String> AQUATIC_PLACED=Set.of(
+            "minecraft:kelp_cold","minecraft:kelp_warm","minecraft:sea_pickle",
+            "minecraft:seagrass_cold","minecraft:seagrass_deep","minecraft:seagrass_deep_cold",
+            "minecraft:seagrass_deep_warm","minecraft:seagrass_normal","minecraft:seagrass_river",
+            "minecraft:seagrass_swamp","minecraft:seagrass_warm","minecraft:warm_ocean_vegetation");
     private static final Set<String> NAMES = Set.of(
             "minecraft:forest_rock", "minecraft:huge_brown_mushroom",
             "minecraft:huge_red_mushroom", "minecraft:mushroom_island_vegetation",
@@ -24,6 +29,8 @@ public final class PlacedFeatureSlice {
             "minecraft:trees_flower_forest","minecraft:trees_grove","minecraft:trees_jungle","minecraft:trees_plains",
             "minecraft:trees_savanna","minecraft:trees_snowy","minecraft:trees_sparse_jungle","minecraft:trees_taiga",
             "minecraft:trees_windswept_hills");
+    private static final Set<String> NO_LEAVES_FLOOR=Set.of(
+            "minecraft:pale_forest_flower","minecraft:pale_moss_patch","minecraft:firefly_bush");
     private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
@@ -89,6 +96,8 @@ public final class PlacedFeatureSlice {
         if (!input.keySet().equals(FIELDS) || !"minecraft:overworld".equals(input.get("settings"))
                 || !List.of(-64L,384L).equals(input.get("level"))) return false;
         if (!fixedSource(input.get("source"))) return false;
+        if (input.get("feature") instanceof String name)
+            return AQUATIC_PLACED.contains(name)&&placeOps(input.get("ops"),-64,320);
         if (!(input.get("feature") instanceof Map<?,?> feature) || feature.size()!=2
                 || !(feature.get("placement") instanceof List<?> placement)) return false;
         var configured=feature.get("feature");
@@ -184,7 +193,7 @@ public final class PlacedFeatureSlice {
         boolean overworld=settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
         String extraHeight=!overworld?null:FINAL_FLOOR.contains(name)?"OCEAN_FLOOR":
-                (name.equals("minecraft:pale_moss_patch")||name.equals("minecraft:firefly_bush"))?"MOTION_BLOCKING_NO_LEAVES":null;
+                NO_LEAVES_FLOOR.contains(name)?"MOTION_BLOCKING_NO_LEAVES":null;
         if(!stockDirectSteps(steps,extraHeight))return false;
         int minY=overworld?-64:0, height=overworld?384:256;
         if(!List.of((long)minY,(long)height).equals(input.get("level"))
