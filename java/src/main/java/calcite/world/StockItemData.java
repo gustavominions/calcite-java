@@ -220,8 +220,13 @@ public final class StockItemData {
                 typed = new ItemLore(lines);
             } else if (type == Component.PROFILE) {
                 var profile = parseDisplayProfile(value, nbt);
-                if (profile == null) return Read.unsupported("only stock item display name and UUID are supported");
-                typed = profile;
+                if (profile != null) typed = profile;
+                else if (tree.extended) {
+                    var parsed = StockDisplayFields.read(value, nbt);
+                    if (parsed == null) return Read.unsupported("outside the detached display fields");
+                    typed = parsed.value();
+                    why = parsed.error();
+                } else return Read.unsupported("only stock item display name and UUID are supported");
             } else if (type == Component.CONTAINER) {
                 List<?> entries = value instanceof ListTag tag ? tag.elements() : value instanceof List<?> list ? list : null;
                 if (entries == null || entries.size() > ScalarItemStacks.CONTAINER_WIDTH) {
@@ -2635,7 +2640,7 @@ public final class StockItemData {
         };
     }
 
-    private static UUID uuid(Object item, boolean nbt) {
+    static UUID uuid(Object item, boolean nbt) {
         if (item == null) return null;
         int[] ints;
         if (item instanceof IntArrayTag tag) {
@@ -2785,7 +2790,7 @@ public final class StockItemData {
         return Objects.toString(o, "null");
     }
 
-    private static String displayMap(Map<?, ?> input, boolean nbt) {
+    static String displayMap(Map<?, ?> input, boolean nbt) {
         if (nbt) {
             var tags = new LinkedHashMap<String, Tag>();
             for (var e : input.entrySet()) tags.put((String) e.getKey(), (Tag) e.getValue());
