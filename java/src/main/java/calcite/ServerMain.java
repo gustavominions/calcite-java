@@ -109,13 +109,12 @@ public final class ServerMain {
         private boolean tick(long now){
             if(wire.listenerFailure()!=null)throw new UncheckedIOException(wire.listenerFailure());
             long n=++tick;
+            plugins.startTick(n);
             if(!options.trusted.isEmpty()){
                 // Java SPI tick fields are detached signed little-endian i64 payloads.
                 var fields=Map.of("tick",ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(n).array());
-                plugins.dispatch(event("tick_start",fields));
-                plugins.advanceTick(n);
                 plugins.dispatch(event("tick_end",fields));
-            }else plugins.advanceTick(n);
+            }
             if(n>=options.ticks)loop.requestStop();
             return true;
         }

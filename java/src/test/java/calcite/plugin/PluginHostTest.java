@@ -46,6 +46,16 @@ public final class PluginHostTest {
                     if (cx.pluginId().equals("noevents")) {
                         cx.subscribe("touch", PluginContext.Priority.NORMAL, c -> c.log("illegal"));
                     }
+                    if (cx.pluginId().equals("tick-order")) {
+                        cx.schedule(0, 0, c -> c.log("loaded-task " + c.tick()));
+                        cx.subscribe("tick_start", PluginContext.Priority.NORMAL, c -> {
+                            long announced = java.nio.ByteBuffer.wrap(c.currentEvent().fields().get("tick"))
+                                    .order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong();
+                            c.log("started " + announced + " " + c.tick());
+                            if (announced == 1) c.schedule(0, 0, task -> task.log("deferred-task " + task.tick()));
+                        });
+                        return;
+                    }
                     if (cx.pluginId().equals("presence")) {
                         cx.write(WORLD, data("world"));
                         for (String name : new String[]{"player_joined", "player_left"})
@@ -124,6 +134,7 @@ public final class PluginHostTest {
             Path classes = compileFixture(testRoot);
             runTrustedLifecycle(testRoot, classes);
             playerPresence(testRoot, classes);
+            tickOrder(testRoot, classes);
             testLoadAndDependencyOrdering(testRoot, classes);
             verifyAbi();
             System.out.println("PluginHostTest passed: lifecycle, isolation, transactional events/tasks/data, dependency order, ABI gates");
@@ -131,6 +142,26 @@ public final class PluginHostTest {
             try (var contents = Files.walk(testRoot)) {
                 for (Path p : contents.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
             }
+        }
+    }
+
+    private static void tickOrder(Path root, Path classes) throws Exception {
+        var plugin=jar(root,classes,"tick-order","events","",false);
+        var log=new ArrayList<String>();
+        try(var host=host(root.resolve("tick-order-store"),Set.of("tick-order"),log)){
+            host.loadTrusted(plugin);
+            host.startTick(1);
+            try {
+                host.startTick(1);
+                throw new AssertionError("duplicate tick was accepted");
+            } catch(IllegalArgumentException expected) {
+                check(expected.getMessage().contains("tick must increase"),"duplicate tick diagnostic");
+            }
+            host.startTick(2);
+            check(log.stream().filter(line->line.contains(" started ")||line.contains("-task "))
+                    .map(line->line.substring("plugin tick-order: ".length())).toList()
+                    .equals(List.of("started 1 1","loaded-task 1","started 2 2","deferred-task 2")),
+                    "tick_start must see the current tick and delay newly scheduled work: "+log);
         }
     }
 

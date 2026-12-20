@@ -225,8 +225,7 @@ final class OnlineServer {
                         return calcite.command.StockCommandTree.withTickFreeze(stock,operatorLevel(player.id()));
                     }
                     public void beforeTick(long tick) {
-                        plugins.dispatch(event("tick_start", Map.of("tick", number(tick))));
-                        plugins.advanceTick(tick);
+                        plugins.startTick(tick);
                     }
                     public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
                         presence.update(players);

@@ -3,6 +3,8 @@ package calcite.plugin;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -215,10 +217,28 @@ public final class PluginHost implements AutoCloseable {
 
     /** Advances once. A skipped tick does not replay a backlog of recurring callbacks. */
     public synchronized void advanceTick(long tickNumber) {
+        beginTick(tickNumber);
+        runTasks(tickNumber);
+    }
+
+    /** Publish the active tick before notifying plugins, then run already-due global work. */
+    public synchronized void startTick(long tickNumber) {
+        beginTick(tickNumber);
+        if (listeners.containsKey("tick_start")) {
+            byte[] number = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(tickNumber).array();
+            dispatch(new PluginEvent("tick_start", PluginEvent.Scope.GLOBAL, false, Map.of("tick", number), Set.of()));
+        }
+        runTasks(tickNumber);
+    }
+
+    private void beginTick(long tickNumber) {
         requireOpen();
         if (tickNumber < 0 || tickNumber <= lastTick)
             throw new IllegalArgumentException("tick must increase monotonically");
         tick = lastTick = tickNumber;
+    }
+
+    private void runTasks(long tickNumber) {
         while (!queue.isEmpty() && queue.peek().due <= tickNumber) {
             Task t = queue.remove();
             if (tasks.get(t.id) != t || !t.owner.enabled) continue;
