@@ -485,8 +485,20 @@ final class FeatureRegion {
         var entries=chunk.blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(
                 Comparator.comparingInt(Pos::y).thenComparingInt(Pos::z).thenComparingInt(Pos::x))).toList();
         for(var entry:entries) {
-            if(!entry.getValue().real) throw new UnsupportedOperationException("unresolved generated block entity at "+entry.getKey());
-            result.add((CompoundTag)entry.getValue().data);
+            var at=entry.getKey();
+            var blockEntity=entry.getValue();
+            if(!blockEntity.real)throw new UnsupportedOperationException("unresolved generated block entity at "+at);
+            if(at.y<chunk.level.minY()||at.y>=chunk.level.topExclusive())continue;
+            var data=(CompoundTag)blockEntity.data;
+            if(!(data.children().get("id") instanceof StringTag id))continue;
+            // Bulk section writes can replace the block without updating the proto entity.
+            String kind;
+            try { kind=StockTemplateBlockEntities.kind(chunk.state(at),data); }
+            catch(UnsupportedOperationException noBlockEntity) { continue; }
+            if(!kind.equals(id.value()))continue;
+            var saved=new LinkedHashMap<>(data.children());
+            saved.put("keepPacked",new ByteTag((byte)0));
+            result.add(new CompoundTag(saved));
         }
         return List.copyOf(result);
     }
