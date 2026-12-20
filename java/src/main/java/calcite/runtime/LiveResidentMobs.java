@@ -437,8 +437,8 @@ final class LiveResidentMobs {
         if(!mob.canBreed()){if(mob.mate!=null)clearMate(mob);return false;}
         if(!runsOrdinaryGoals(mob))return mob.mate!=null;
         Mob other=mobs.get(mob.mate);
-        if(other==null||!other.canBreed()
-                ||!ticking.contains(other.column())||mob.mateTicks>=60){
+        if(other==null||!other.canBreed()||!ticking.contains(other.column())
+                ||!mob.box().inflate(16,16,16).intersects(other.box())||mob.mateTicks>=60){
             if(mob.mate!=null)clearMate(mob);
             other=null;double best=Double.POSITIVE_INFINITY;
             var search=mob.box().inflate(8,8,8);
@@ -446,13 +446,13 @@ final class LiveResidentMobs {
                 if(candidate==mob||!candidate.canBreed()
                         ||!candidate.name.equals(mob.name)||!ticking.contains(candidate.column())
                         ||!search.intersects(candidate.box()))continue;
-                double d=distance(mob.pos,candidate.pos);
-                if(d<=8&&d<best){best=d;other=candidate;}
+                double d=distanceSquared(mob.pos,candidate.pos);
+                if(d<=64&&d<best){best=d;other=candidate;}
             }
             if(other==null)return false;
             mob.mate=other.uuid;
         }
-        if(++mob.mateTicks>=30&&distance(mob.pos,other.pos)<3){
+        if(++mob.mateTicks>=30&&distanceSquared(mob.pos,other.pos)<9){
             // Pick the parent's coat before the experience roll; the child keeps its default voice.
             String variant=mob.appearance==null?null:
                     (mob.growthRandom.nextBoolean()?mob.appearance:other.appearance).variant();
@@ -570,8 +570,10 @@ final class LiveResidentMobs {
         var hit=world.traceProjectile(from,to);
         return hit==null||hit.missed();
     }
-    private static double distance(Vec3 a,Vec3 b){
-        return Math.sqrt((a.x()-b.x())*(a.x()-b.x())+(a.y()-b.y())*(a.y()-b.y())+(a.z()-b.z())*(a.z()-b.z()));
+    private static double distance(Vec3 a,Vec3 b){return Math.sqrt(distanceSquared(a,b));}
+    private static double distanceSquared(Vec3 a,Vec3 b){
+        double x=a.x()-b.x(),y=a.y()-b.y(),z=a.z()-b.z();
+        return x*x+y*y+z*z;
     }
     Hit trace(Vec3 a,Vec3 b){
         Hit nearest=null;

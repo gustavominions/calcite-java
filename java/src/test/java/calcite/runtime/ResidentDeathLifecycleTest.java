@@ -91,6 +91,7 @@ public final class ResidentDeathLifecycleTest {
             checkBodyDimensions(Files.createDirectory(directory.resolve("body-dimensions")),registry);
             checkVisualFire(Files.createDirectory(directory.resolve("visual-fire")),registry);
             checkJockeyDespawn(Files.createDirectory(directory.resolve("jockey-despawn")));
+            checkBreedingPartner(Files.createDirectory(directory.resolve("breeding-partner")));
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -175,6 +176,55 @@ public final class ResidentDeathLifecycleTest {
     private static CompoundTag namedRow(UUID id,double x,Tag name)throws Exception {
         var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
         fields.put("CustomName",name);
+        return new CompoundTag(fields);
+    }
+
+    private static void checkBreedingPartner(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var parent=new UUID(19,1);var original=new UUID(19,2);var replacement=new UUID(19,3);
+        store.initializeIfAbsent(COLUMN,List.of(breedingCow(parent,4.5,false),breedingCow(original,5.5,false),
+                breedingCow(replacement,1.5,true)),1,()->{});
+        class Pasture extends Air {
+            double partnerY=64;
+            boolean approach;
+            @Override public boolean mobDrops(){return false;}
+            @Override public LiveItemEntities.Move move(Vec3 at,Vec3 motion){
+                var placed=at;
+                if(at.x()==5.5)placed=new Vec3(at.x(),partnerY,at.z());
+                if(at.x()==4.5&&approach)placed=new Vec3(4.25,at.y(),at.z());
+                return new LiveItemEntities.Move(placed,new Vec3(0,0,0),true);
+            }
+        }
+        var world=new Pasture();var ids=new AtomicInteger();
+        var residents=new LiveItemEntities(world,store,ids::incrementAndGet,()->new UUID(20,ids.get()));
+        residents.activate(COLUMN);
+        residents.tick(List.of(COLUMN),1,2);
+        equal(residents.mobViews().getFirst().yaw(),-90F);
+        world.partnerY=70;
+        for(int tick=2;tick<=7;tick++)residents.tick(List.of(COLUMN),tick,2);
+        equal(residents.mobViews().getFirst().yaw(),-90F); // the nearer cow does not replace a held mate
+        world.partnerY=82;
+        for(int tick=8;tick<=70;tick++)residents.tick(List.of(COLUMN),tick,2);
+        equal(residents.mobViews().getFirst().yaw(),90F);
+        equal(residents.mobViews().size(),3); // exactly 3 blocks away is not close enough
+        world.approach=true;
+        for(int tick=71;tick<=76;tick++)residents.tick(List.of(COLUMN),tick,2);
+        equal(residents.mobViews().size(),4);
+        var calf=residents.mobViews().getLast();
+        equal(calf.baby(),true);
+        equal(calf.position(),new Vec3(4.25,64,.5));
+        equal(residents.orbViews(),List.of());
+        residents.flush(76,()->{});
+        equal(field(store,parent,"InLove"),new IntTag(0));
+        equal(field(store,replacement,"InLove"),new IntTag(0));
+        equal(field(store,original,"Age"),new IntTag(0));
+        equal(((IntTag)field(store,original,"InLove")).value()>0,true);
+    }
+
+    private static CompoundTag breedingCow(UUID id,double x,boolean noAi)throws Exception {
+        var fields=new LinkedHashMap<String,Tag>(protectedMob(id,"minecraft:cow",x,false,0).children());
+        if(!noAi)fields.remove("NoAI");
+        fields.put("InLove",new IntTag(600));
         return new CompoundTag(fields);
     }
 
