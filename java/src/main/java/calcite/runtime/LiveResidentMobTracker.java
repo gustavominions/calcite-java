@@ -82,8 +82,16 @@ final class LiveResidentMobTracker {
     }
     private byte[] metadata(LiveResidentMobs.View mob,boolean pairing)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();
-        if(pairing&&mob.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,
-                new PlayEntityMetadata.Flag(true)));
+        if(pairing){
+            var presentation=mob.presentation();
+            if(presentation.glowing())fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)64)));
+            if(presentation.name()!=null)fields.add(new PlayEntityMetadata.Field(2,
+                    new PlayEntityMetadata.OptionalComponent(Optional.of(presentation.name()))));
+            if(presentation.visible())fields.add(new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)));
+            if(presentation.silent())fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));
+            if(mob.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,
+                    new PlayEntityMetadata.Flag(true)));
+        }
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
         if(mob.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
         if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){

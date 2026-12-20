@@ -26,7 +26,26 @@ final class LiveResidentMobs {
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,
                 float health,boolean noGravity,byte flags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
-                long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance) {}
+                long eggSequence,LiveItemEntities.ResidentSound eggSound,Appearance appearance,Presentation presentation) {}
+    record Presentation(StringTag name,boolean visible,boolean silent,boolean glowing) {
+        static Presentation load(Map<String,Tag> fields) {
+            var name=fields.get("CustomName");
+            if(name instanceof CompoundTag compound&&compound.children().size()==1)
+                name=compound.children().get("text");
+            var literal=name instanceof StringTag text&&text.value().length()<=16384?text:null;
+            return new Presentation(literal,EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
+                    EntityNumbers.byteOr(fields.get("Silent"),0)!=0,EntityNumbers.byteOr(fields.get("Glowing"),0)!=0);
+        }
+        void save(Map<String,Tag> fields) {
+            if(name!=null)fields.put("CustomName",name);
+            flag(fields,"CustomNameVisible",visible);
+            flag(fields,"Silent",silent);
+            flag(fields,"Glowing",glowing);
+        }
+        private static void flag(Map<String,Tag> fields,String key,boolean enabled) {
+            if(enabled)fields.put(key,new ByteTag((byte)1));else fields.remove(key);
+        }
+    }
     record Appearance(String family,String variant,String sound) {
         static Appearance load(String species,Map<String,Tag> fields){
             String extraSound=switch(species){
@@ -71,8 +90,9 @@ final class LiveResidentMobs {
         final Random growthRandom;
         final SheepGrazing grazing;
         final Appearance appearance;
+        final Presentation presentation;
         final String chickenEgg;
-        final boolean jockey,silent,noGravity,invulnerable;
+        final boolean jockey,noGravity,invulnerable;
         final byte flags;
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
@@ -101,7 +121,7 @@ final class LiveResidentMobs {
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
-            silent=EntityNumbers.byteOr(fields.get("Silent"),0)!=0;
+            presentation=Presentation.load(fields);
             if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),6000+growthRandom.nextInt(6000));
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
@@ -119,7 +139,7 @@ final class LiveResidentMobs {
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,color,sheared,
-                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,appearance);}
+                growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,appearance,presentation);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -134,6 +154,7 @@ final class LiveResidentMobs {
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
             if(growth!=null)growth.saveFields(f);
+            presentation.save(f);
             if(appearance!=null){
                 f.put("variant",new StringTag(appearance.variant()));
                 f.put("sound_variant",new StringTag(appearance.sound()));
@@ -361,7 +382,7 @@ final class LiveResidentMobs {
         if(mob.eggTime>0&&--mob.eggTime>0)return;
         if(!owner.layEgg(mob.pos,mob.chickenEgg))return;
         float pitch=(mob.growthRandom.nextFloat()-mob.growthRandom.nextFloat())*.2f+1;
-        if(!mob.silent){mob.eggSound=owner.eggSound(mob.pos,pitch);mob.eggSequence++;}
+        if(!mob.presentation.silent()){mob.eggSound=owner.eggSound(mob.pos,pitch);mob.eggSequence++;}
         mob.eggTime=6000+mob.growthRandom.nextInt(6000);
     }
     private boolean grazing(Mob mob,boolean breeding)throws IOException{

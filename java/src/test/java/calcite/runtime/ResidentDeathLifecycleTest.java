@@ -86,6 +86,7 @@ public final class ResidentDeathLifecycleTest {
     private static void checkNoAi(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
         var store=new ItemEntityAnvil(directory);
         var chicken=new UUID(4,3);
+        var cow=new UUID(4,4);
         var fields=new LinkedHashMap<String,Tag>(row(chicken,false).children());
         fields.put("id",new StringTag("minecraft:chicken"));
         fields.put("Health",new FloatTag(4));
@@ -93,15 +94,29 @@ public final class ResidentDeathLifecycleTest {
         fields.put("Motion",new ListTag(6,List.of(new DoubleTag(.125),new DoubleTag(-.25),new DoubleTag(.002))));
         fields.put("NoAI",new IntTag(1));
         fields.put("LeftHanded",new ByteTag((byte)1));
+        var name=new StringTag("Shy λ");
+        fields.put("CustomName",new CompoundTag(java.util.Map.of("text",name)));
+        fields.put("CustomNameVisible",new IntTag(1));
+        fields.put("Silent",new ShortTag((short)1));
+        fields.put("Glowing",new LongTag(1));
         fields.put("HurtTime",new IntTag(2));
         fields.put("EggLayTime",new IntTag(1));
-        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields)),1,()->{});
+        var styled=new CompoundTag(java.util.Map.of("text",new StringTag("Daisy"),"color",new StringTag("gold")));
+        var second=new LinkedHashMap<String,Tag>(protectedMob(cow,"minecraft:cow",4.5,false,0).children());
+        second.put("CustomName",styled);
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields),new CompoundTag(second)),1,()->{});
         var owner=owner(store);
         owner.activate(COLUMN);
         var tracker=new LiveResidentMobTracker(registry);
         var seen=tracker.refresh(owner.mobViews(),owner.mobDeaths(),POSITION,c->true);
-        var metadata=PlayEntityMetadata.read(seen.getLast());
+        var metadata=PlayEntityMetadata.read(seen.get(1));
         equal(metadata.fields().contains(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny((byte)3))),true);
+        equal(metadata.fields().subList(0,4),List.of(
+                new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)64)),
+                new PlayEntityMetadata.Field(2,new PlayEntityMetadata.OptionalComponent(java.util.Optional.of(name))),
+                new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)),
+                new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true))));
+        equal(PlayEntityMetadata.read(seen.getLast()).fields().stream().anyMatch(f->f.slot()==2),false);
         owner.tick(List.of(),1,2);
         owner.flush(2,()->{});
         equal(field(store,chicken,"HurtTime"),new IntTag(2));
@@ -113,6 +128,10 @@ public final class ResidentDeathLifecycleTest {
         equal(body.velocity(),new Vec3(.125,-.15,0));
         equal(field(store,chicken,"NoAI"),new ByteTag((byte)1));
         equal(field(store,chicken,"HurtTime"),new ShortTag((short)1));
+        equal(field(store,chicken,"CustomName"),name);
+        for(var flag:List.of("CustomNameVisible","Silent","Glowing"))equal(field(store,chicken,flag),new ByteTag((byte)1));
+        equal(field(store,cow,"CustomName"),styled);
+        equal(body.eggSound(),null);
         equal(owner.views().getFirst().stack().item(),StockItemData.id("minecraft:egg"));
         equal(owner.views().size(),1);
         var reopened=owner(store);
