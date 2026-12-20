@@ -556,7 +556,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(lock.isShared()||editableContinuity||voidFrontier!=null)
             throw new IOException("stock weather requires an exclusive stock world owner");
         var path=directory("data/minecraft",false).resolve("weather.dat");
-        var shared=readWeather(weatherSource(path,"weather").orElse(null));
+        var shared=SavedWorldWeather.load(weatherSource(path,"weather").orElse(null));
         var overrides=new HashMap<String,PreparedOverworldEnvironment.Weather>();
         var weathered=new HashSet<String>();
         for(var realm:realms) {
@@ -565,7 +565,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var border=weatherSource(borderPath,"world_border");
             if(border.isPresent()&&border.orElseThrow().children().get("calcite:world_settings") instanceof CompoundTag settings
                     &&settings.children().containsKey("weather"))
-                overrides.put(realm.name(),readWeather(settings.children().get("weather")));
+                overrides.put(realm.name(),SavedWorldWeather.load(settings.children().get("weather")));
         }
         return new StockWeatherStart(shared,overrides,weathered,flag(rule(rules,"advance_weather"),true));
     }
@@ -576,21 +576,6 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new IOException("expected regular saved weather source: "+path.getFileName());
         }catch(NoSuchFileException missing){return Optional.empty();}
         return Optional.of(readData(path,true,migration));
-    }
-
-    private static PreparedOverworldEnvironment.Weather readWeather(Tag raw) {
-        if(raw instanceof CompoundTag tags) {
-            var fields=tags.children();
-            Number clear=ChunkSidecarNbt.number(fields.get("clear_weather_time"));
-            Number rain=ChunkSidecarNbt.number(fields.get("rain_time"));
-            Number thunder=ChunkSidecarNbt.number(fields.get("thunder_time"));
-            Number raining=ChunkSidecarNbt.number(fields.get("raining"));
-            Number thundering=ChunkSidecarNbt.number(fields.get("thundering"));
-            if(clear!=null&&rain!=null&&thunder!=null&&raining!=null&&thundering!=null)
-                return new PreparedOverworldEnvironment.Weather(clear.intValue(),rain.intValue(),thunder.intValue(),
-                        raining.doubleValue()!=0D,thundering.doubleValue()!=0D,false);
-        }
-        return new PreparedOverworldEnvironment.Weather(0,0,0,false,false,true);
     }
 
     public record StockClockStart(LevelData metadata,WorldClockBanks clocks,boolean advanceTime) {}
