@@ -537,6 +537,62 @@ public final class SavedWorldStart implements AutoCloseable {
         active();return flag(rule(rules,"mob_drops"),true);
     }
 
+    public record StockWeatherStart(PreparedOverworldEnvironment.Weather shared,
+            Map<String,PreparedOverworldEnvironment.Weather> overrides,Set<String> weathered,boolean advanceWeather) {
+        public StockWeatherStart {
+            overrides=Map.copyOf(overrides);
+            weathered=Set.copyOf(weathered);
+        }
+        public PreparedOverworldEnvironment.Levels initialLevels(String dimension) {
+            var weather=overrides.getOrDefault(dimension,shared);
+            float rain=weathered.contains(dimension)&&weather.raining()?1F:0F;
+            return new PreparedOverworldEnvironment.Levels(rain,0F,rain>0F&&weather.thundering()?1F:0F,0F);
+        }
+    }
+
+    /** Read the weather bank before the ticketed owner admits players. No file is written. */
+    public synchronized StockWeatherStart stockWeatherStart()throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||voidFrontier!=null)
+            throw new IOException("stock weather requires an exclusive stock world owner");
+        var path=directory("data/minecraft",false).resolve("weather.dat");
+        var shared=readWeather(weatherSource(path,"weather").orElse(null));
+        var overrides=new HashMap<String,PreparedOverworldEnvironment.Weather>();
+        var weathered=new HashSet<String>();
+        for(var realm:realms) {
+            if(realm.bounds().hasSky()&&!realm.ceiling()&&!realm.name().equals(END))weathered.add(realm.name());
+            var borderPath=directory(dimensionPath(realm.name())+"/data/minecraft",false).resolve("world_border.dat");
+            var border=weatherSource(borderPath,"world_border");
+            if(border.isPresent()&&border.orElseThrow().children().get("calcite:world_settings") instanceof CompoundTag settings
+                    &&settings.children().containsKey("weather"))
+                overrides.put(realm.name(),readWeather(settings.children().get("weather")));
+        }
+        return new StockWeatherStart(shared,overrides,weathered,flag(rule(rules,"advance_weather"),true));
+    }
+
+    private static Optional<CompoundTag> weatherSource(Path path,String migration)throws IOException {
+        try {
+            if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+                throw new IOException("expected regular saved weather source: "+path.getFileName());
+        }catch(NoSuchFileException missing){return Optional.empty();}
+        return Optional.of(readData(path,true,migration));
+    }
+
+    private static PreparedOverworldEnvironment.Weather readWeather(Tag raw) {
+        if(raw instanceof CompoundTag tags) {
+            var fields=tags.children();
+            Number clear=ChunkSidecarNbt.number(fields.get("clear_weather_time"));
+            Number rain=ChunkSidecarNbt.number(fields.get("rain_time"));
+            Number thunder=ChunkSidecarNbt.number(fields.get("thunder_time"));
+            Number raining=ChunkSidecarNbt.number(fields.get("raining"));
+            Number thundering=ChunkSidecarNbt.number(fields.get("thundering"));
+            if(clear!=null&&rain!=null&&thunder!=null&&raining!=null&&thundering!=null)
+                return new PreparedOverworldEnvironment.Weather(clear.intValue(),rain.intValue(),thunder.intValue(),
+                        raining.doubleValue()!=0D,thundering.doubleValue()!=0D,false);
+        }
+        return new PreparedOverworldEnvironment.Weather(0,0,0,false,false,true);
+    }
+
     public record StockClockStart(LevelData metadata,WorldClockBanks clocks,boolean advanceTime) {}
 
     /** Capture the shared and per-dimension clock banks under the exclusive world lease. */
