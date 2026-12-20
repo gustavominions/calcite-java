@@ -14,6 +14,12 @@ final class TemplateDecoration {
     private static final String[] ROTATIONS={"none","clockwise_90","180","counterclockwise_90"};
     private static final int[] WEST_X={-1,0,1,0},WEST_Z={0,-1,0,1};
     private static final int[] NORTH_X={0,1,0,-1},NORTH_Z={-1,0,1,0};
+    private static final int BARRIER=SurfaceAssets.state("minecraft:barrier");
+    private record Bounds(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
+        boolean contains(Pos p) {
+            return p.x()>=minX&&p.x()<=maxX&&p.y()>=minY&&p.y()<=maxY&&p.z()>=minZ&&p.z()<=maxZ;
+        }
+    }
     private final Supplier<StockStructureTemplates> templates;
     private final FeatureFacts facts;
 
@@ -92,23 +98,23 @@ final class TemplateDecoration {
         int minX=x+Math.min(a[0],b[0]),maxX=x+Math.max(a[0],b[0]);
         int minZ=z+Math.min(a[1],b[1]),maxZ=z+Math.max(a[1],b[1]);
         int empty=0;
-        for(int py:new int[]{y+base.sizeY()-1,y})for(int px:new int[]{maxX,minX})for(int pz:new int[]{maxZ,minZ}) {
+        for(int py:new int[]{y+base.sizeY()-1,y})for(int pz:new int[]{maxZ,minZ})for(int px:new int[]{maxX,minX}) {
             int state=w.state(new Pos(px,py,pz));
             String block=FeatureFacts.block(state);
             if(ChunkProperties.vanilla26_4_1().air(state)||block.equals("minecraft:lava")||block.equals("minecraft:water"))empty++;
         }
         if(empty>SurfaceAssets.i(config.get("max_empty_corners_allowed")))return false;
         int cx=(p.x()>>4)<<4,cz=(p.z()>>4)<<4;
-        int[] bounds={cx-16,cz-16,cx+31,cz+31};
+        var bounds=new Bounds(cx-16,w.level().minY(),cz-16,cx+31,w.level().topExclusive()-1,cz+31);
         place(base,w,random,x,y,z,turn,processors(config.get("fossil_processors")),260,bounds);
         place(overlay,w,random,x,y,z,turn,processors(config.get("overlay_processors")),260,bounds);
         return true;
     }
-    private static boolean inside(Pos p,int[] bounds) {
-        return bounds==null||p.x()>=bounds[0]&&p.z()>=bounds[1]&&p.x()<=bounds[2]&&p.z()<=bounds[3];
+    private static boolean inside(Pos p,Bounds bounds) {
+        return bounds==null||bounds.contains(p);
     }
     private boolean place(Template t,FeatureRegion w,WorldgenRandom random,int x,int y,int z,int turn,
-                          List<Map<?,?>> processors,int flags,int[] bounds) {
+                          List<Map<?,?>> processors,int flags,Bounds bounds) {
         if(t.palettes().isEmpty()||t.sizeX()<1||t.sizeY()<1||t.sizeZ()<1)return false;
         var palette=t.palettes().get(random.nextInt(t.palettes().size()));
         if(palette.isEmpty()&&!t.entities())return false;
@@ -136,6 +142,8 @@ final class TemplateDecoration {
             int state=StockBlockTransforms.rotate(b.state(),turn);
             if(facts.blockEntity(state))StockTemplateBlockEntities.kind(state,b.data());
             int previous=w.state(pos);
+            // clear the old block entity before loading the palette's data
+            if(b.data()!=null)w.set(pos,BARRIER,820);
             if(!w.set(pos,state,flags))continue;
             if(facts.blockEntity(state)) {
                 w.templateEntity(pos,state,b.data(),random);
