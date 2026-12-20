@@ -59,7 +59,7 @@ final class ShipwreckPlacement {
             var markers=new ArrayList<Marker>();
             var liquids=new StockTemplateFluids(region);
             var joins=new StockTemplateJoins(region,2);
-            for(var block:template.palettes().get(palette)) {
+            for(var block:template.placementPalette(palette,facts)) {
                 int[] at=StructureStarts.transform(block.x(),block.z(),turn,4,15);
                 var p=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
                 if(!inside(p)) continue;
