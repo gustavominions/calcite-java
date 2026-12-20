@@ -24,24 +24,30 @@ final class CrevasseDecoration {
     private final FeaturePredicates.Test carvable,barrier;
 
     CrevasseDecoration(Map<?,?> m,FeatureProviders providers,FeaturePredicates predicates) {
-        width=i(m,"max_width");length=i(m,"max_length");minimum=i(m,"min_footprint");
-        cursorSearch=i(m,"cursor_surface_search_range");columnSearch=i(m,"column_surface_search_range");
-        twist=f(m,"twistiness");taper=f(m,"tapering");turn=f(m,"turn_factor");
+        width=CarverProviders.intField(m,"max_width",2,8);
+        length=CarverProviders.intField(m,"max_length",4,16);
+        minimum=CarverProviders.intField(m,"min_footprint",1,32);
+        cursorSearch=CarverProviders.intField(m,"cursor_surface_search_range",1,Integer.MAX_VALUE);
+        columnSearch=CarverProviders.intField(m,"column_surface_search_range",1,Integer.MAX_VALUE);
+        twist=CarverProviders.floatField(m,"twistiness",0,16);
+        taper=CarverProviders.floatField(m,"tapering",0,1);
+        turn=CarverProviders.floatField(m,"turn_factor",0,1);
         carveDepth=CarverProviders.integer(m.get("carve_depth"),1,Integer.MAX_VALUE).sample();
         fillDepth=CarverProviders.integer(m.get("fill_depth"),1,Integer.MAX_VALUE).sample();
         surface=providers.read(m.get("surface_block"));fill=providers.read(m.get("fill_block"));
         carvable=predicates.read(m.get("carvable_blocks"));barrier=predicates.read(m.get("acceptable_barrier"));
     }
-    private static int i(Map<?,?> m,String k) { return SurfaceAssets.i(m.get(k)); }
-    private static float f(Map<?,?> m,String k) { return (float)SurfaceAssets.number(m.get(k)); }
-    private static boolean air(FeatureRegion w,Pos p) { return ChunkProperties.vanilla26_4_1().air(w.state(p)); }
+    private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private Surface find(FeatureRegion w,int x,int y,int z,int range) {
-        int start=y+range/2,min=Math.max(w.level().minY(),start-range);
-        boolean above=air(w,new Pos(x,start+1,z));
-        for(int py=start;py>=min;py--) {
-            Pos p=new Pos(x,py,z);
-            if(above&&carvable.at(w,p))return new Surface(py,w.state(p));
-            above=air(w,p);
+        long start=(long)y+range/2,min=Math.max(w.level().minY(),start-range);
+        if(start>=Integer.MAX_VALUE)throw new IllegalArgumentException("crevasse surface search overflows");
+        boolean above=PROPERTIES.air(w.state(new Pos(x,(int)start+1,z)));
+        for(long py=start;py>=min;py--) {
+            w.placementStep();
+            Pos p=new Pos(x,(int)py,z);
+            int state=w.state(p);
+            if(carvable.at(w,p)&&above)return new Surface((int)py,state);
+            above=PROPERTIES.air(state);
         }
         return null;
     }
@@ -65,7 +71,10 @@ final class CrevasseDecoration {
                 var at=find(w,px,s.y,pz,columnSearch);
                 if(at==null)continue;
                 int d=1;
-                while(d<maxDepth&&carvable.at(w,new Pos(px,at.y-d,pz)))d++;
+                while(d<maxDepth&&carvable.at(w,new Pos(px,at.y-d,pz))) {
+                    w.placementStep();
+                    d++;
+                }
                 cols.put(key,new Column(px,at.y,pz,at.state,d-1));
             }
             y=s.y;
@@ -98,7 +107,7 @@ final class CrevasseDecoration {
     }
     boolean place(FeatureRegion w,WorldgenRandom r,Pos origin) {
         int depth=carveDepth.draw(r);
-        if(origin.y()<=w.level().minY()+depth)return false;
+        if(origin.y()<=(long)w.level().minY()+depth)return false;
         float yaw=r.nextFloat()*6.2831855f;int fillDepthValue=fillDepth.draw(r);
         var cols=new HashMap<XZ,Column>();
         branch(w,r,cols,origin,length/2,depth,yaw);
@@ -112,6 +121,7 @@ final class CrevasseDecoration {
         for(var col:sorted) {
             boolean carved=false;
             for(int y=col.y;y>=col.y-col.depth;y--) {
+                w.placementStep();
                 Pos p=new Pos(col.x,y,col.z);
                 int fs=fill.get(w,r,p);
                 boolean filling=fs>=0&&y<=fillLevel;

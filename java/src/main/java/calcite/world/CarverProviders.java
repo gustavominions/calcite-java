@@ -244,6 +244,12 @@ final class CarverProviders {
         return value;
     }
 
+    static float floatField(Map<?,?> fields,String key,float min,float max) {
+        float value=f(fields.get(key));
+        if(Float.compare(value,min)<0||Float.compare(value,max)>0)throw invalid(key+" outside ["+min+", "+max+"]");
+        return value;
+    }
+
     static float probability(Map<?,?> fields,String key) {
         float value=f(fields.get(key));
         if(value<0||value>1)throw invalid(key+" outside [0, 1]");
