@@ -147,8 +147,8 @@ final class FeatureProviders {
         }
         int[] states=states(m.get("states"));
         if(type.equals("minecraft:noise")) return noiseGround((w,r,p)->states[pick(states.length,sample(noise,scale,p))],states);
-        var variety=ClimateRouter.list(m.get("variety"));
-        int low=SurfaceAssets.i(variety.get(0)),high=SurfaceAssets.i(variety.get(1));
+        var variety=Variety.read(m.get("variety"));
+        int low=variety.min,high=variety.max;
         float slowScale=(float)SurfaceAssets.number(m.get("slow_scale"));
         TerrainNoise slow=normal(m.get("slow_noise"),seed);
         Provider sample=(w,r,p)->{
@@ -159,7 +159,23 @@ final class FeatureProviders {
             float n=sampleSlow(slow,slowScale,p.move(idx*54545,0,idx*34234));
             return states[pick(states.length,n)];
         };
-        return low<1?sample:noiseGround(sample,states);
+        return noiseGround(sample,states);
+    }
+
+    private record Variety(int min,int max) {
+        static Variety read(Object value) {
+            int min,max;
+            if(value instanceof Map<?,?> map) {
+                min=CarverProviders.i(map.get("min_inclusive"));
+                max=CarverProviders.i(map.get("max_inclusive"));
+            } else if(value instanceof List<?> range) {
+                if(range.size()!=2)throw new IllegalArgumentException("noise variety needs two endpoints");
+                min=CarverProviders.i(range.getFirst());
+                max=CarverProviders.i(range.getLast());
+            } else min=max=CarverProviders.i(value);
+            if(min<1||max>64||min>max)throw new IllegalArgumentException("noise variety outside [1, 64] or reversed");
+            return new Variety(min,max);
+        }
     }
 
     private static TerrainNoise normal(Object spec,long seed) {
@@ -175,7 +191,11 @@ final class FeatureProviders {
     private static float sample(TerrainNoise noise,float scale,Pos p) { return noise.sample(p.x()*(double)scale,p.y()*(double)scale,p.z()*(double)scale); }
     private static float sampleSlow(TerrainNoise noise,float scale,Pos p) { return noise.sample(p.x()*scale,p.y()*scale,p.z()*scale); }
     private static int pick(int count,float noise) { return (int)(Math.clamp((1f+noise)/2f,0f,.9999f)*count); }
-    private static int[] states(Object raw) { return ClimateRouter.list(raw).stream().mapToInt(SurfaceAssets::state).toArray(); }
+    private static int[] states(Object raw) {
+        var list=ClimateRouter.list(raw);
+        if(list.isEmpty())throw new IllegalArgumentException("empty noise state palette");
+        return list.stream().mapToInt(SurfaceAssets::state).toArray();
+    }
     private static int copySharedProperties(int target,int source) {
         var to=REGISTRY.blockAt(target);
         var from=REGISTRY.blockAt(source);

@@ -65,6 +65,25 @@ public final class FeatureProviderFallbackTest {
         } catch(IllegalArgumentException ex) {
             if(!ex.getMessage().contains("root_column_max_height"))throw ex;
         }
+        var meadow=new HashMap<String,Object>(Map.of("type","minecraft:dual_noise","seed",9L,
+                "noise",Map.of("base_octave",-3L,"octave_count",2L),"scale",.03,
+                "states",List.of("minecraft:dandelion","minecraft:poppy","minecraft:azure_bluet","minecraft:cornflower"),
+                "slow_noise",Map.of("base_octave",-3L,"octave_count",2L),"slow_scale",.7));
+        var scalar=new HashMap<String,Object>(meadow);
+        scalar.put("variety",2L);
+        meadow.put("variety",Map.of("min_inclusive",2L,"max_inclusive",4L));
+        var turf=Map.of("feature",Map.of("type","minecraft:fill_layer","height",0L,"state","minecraft:grass_block"),"placement",List.of());
+        check(List.of(turf,at(scalar,0,1,0),at(meadow,2,1,2)),surfaces,caves,facts,56124,
+                "a1597dff09b57e19a4f9138ab2ba882cd9f165f34d40d7aa6f6717042ffc42b9");
+        var providers=new FeatureProviders(facts,new FeaturePredicates(facts,bounds));
+        meadow.put("variety",List.of(1L,65L));
+        try {
+            providers.read(meadow);
+            throw new AssertionError("accepted a noise variety beyond the native limit");
+        } catch(IllegalArgumentException ex) {
+            if(!ex.getMessage().contains("noise variety"))throw ex;
+        }
+
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {
@@ -80,8 +99,10 @@ public final class FeatureProviderFallbackTest {
             throw new AssertionError("fallback transcript differs from faf2c24c: "+digest);
     }
     private static Map<?,?> state(String name) { return Map.of("id","minecraft:"+name); }
-    private static Map<?,?> at(Map<?,?> provider,int x) {
+    private static Map<?,?> at(Map<?,?> provider,int x) { return at(provider,x,0,0); }
+
+    private static Map<?,?> at(Map<?,?> provider,int x,int y,int z) {
         return Map.of("feature",Map.of("type","minecraft:simple_block","to_place",provider),
-                "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",0,"z",0)));
+                "placement",List.of(Map.of("type","minecraft:offset","x",x,"y",y,"z",z)));
     }
 }
