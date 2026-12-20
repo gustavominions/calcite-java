@@ -11,7 +11,7 @@ public final class AquaticFloorPlacementTest {
         if(features==null)StandaloneSkip.missing("feature facts");
         var slice=PlacedFeatureSlice.open(null,null,Path.of(features));
         for(String name:List.of("kelp","sea_pickle","seagrass_mid","seagrass_short","seagrass_slightly_less_short","seagrass_tall",
-                "birch_tall","swamp_oak","pale_garden_vegetation"))
+                "birch_tall","swamp_oak","pale_garden_vegetation","mangrove_vegetation","trees_water"))
             if(!slice.supportsStockDirect(input(name,"OCEAN_FLOOR",4)))throw new AssertionError("stock final floor rejected: "+name);
         if(slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",17))
                 ||slice.supportsStockDirect(input("sea_pickle","BAD_HEIGHT",4))
