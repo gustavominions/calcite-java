@@ -8,7 +8,8 @@ import java.util.Set;
 /** Ruined portal templates, weathering, surface spread and vegetation. */
 final class RuinedPortalPlacement {
     private static final String[] ROT={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
-    private static final double[] CHANCE={1,1,1,1,1,1,1,.9,.9,.8,.7,.6,.4,.2};
+    private static final float[] CHANCE={1,1,1,1,1,1,1,.9f,.9f,.8f,.7f,.6f,.4f,.2f};
+    private static final int[] HORIZONTAL={2,5,3,4};
     private final StockStructureTemplates templates;
     private final FeatureFacts facts;
     private final FeatureRegion region;
@@ -27,7 +28,6 @@ final class RuinedPortalPlacement {
     private static String text(Map<String,Tag> d,String key){return StockStructureTemplates.string(d.get(key));}
     private static int integer(Map<String,Tag> d,String key){return StockStructureTemplates.integer(d.get(key));}
     private boolean writable(FeatureRegion.Pos p){return region.canWrite(p);}
-    private void set(FeatureRegion.Pos p,int state,int flags){if(writable(p))region.set(p,state,flags);}
     private boolean air(int state){return ChunkProperties.vanilla26_4_1().air(state);}
 
     void place(StructureStarts.Piece piece,WorldgenRandom random) {
@@ -35,7 +35,7 @@ final class RuinedPortalPlacement {
         int x=integer(data,"TPX"),y=integer(data,"TPY"),z=integer(data,"TPZ");
         int mx=box.minX()+(box.maxX()-box.minX()+1)/2,my=box.minY()+(box.maxY()-box.minY()+1)/2,
                 mz=box.minZ()+(box.maxZ()-box.minZ()+1)/2;
-        if(mx>>4!=cx||mz>>4!=cz)return;
+        if((mx>>4)!=cx||(mz>>4)!=cz||my<=region.level().minY()||my>=region.level().topExclusive())return;
         int turn=-1;
         for(int i=0;i<ROT.length;i++)if(ROT[i].equals(text(data,"Rotation")))turn=i;
         if(turn<0)throw new IllegalArgumentException("invalid portal rotation");
@@ -72,13 +72,20 @@ final class RuinedPortalPlacement {
                 s=StockBlockTransforms.rotate(StockBlockTransforms.mirror(value.state(),mirror),turn);
                 placed.add(new StockStructureProcessors.Block(wx,wy,wz,s,value.data()));
             }
+            int barrier=state("barrier");
+            var liquids=new StockTemplateFluids(region);
+            var joins=new StockTemplateJoins(region,2);
             for(var b:placed) {
                 var p=new FeatureRegion.Pos(b.x(),b.y(),b.z());
-                set(p,b.state(),2);
-                if(facts.blockEntity(b.state())) {
-                    region.templateEntity(p,b.state(),b.data(),random);
-                }
+                int previous=region.state(p);
+                if(b.data()!=null)region.set(p,barrier,820);
+                if(!region.set(p,b.state(),2))continue;
+                if(facts.blockEntity(b.state()))region.templateEntity(p,b.state(),b.data(),random);
+                liquids.placed(p,b.state(),previous);
+                joins.placed(p);
             }
+            liquids.refill();
+            joins.finish();
             if(!template.entityAnchors().isEmpty())throw new UnsupportedOperationException("ruined portal template entities");
         }
         spread(box,placement,cold,overgrown,random);
@@ -100,7 +107,7 @@ final class RuinedPortalPlacement {
                 &&(placement.equals("in_nether")||!name.equals("minecraft:lava"));
     }
     private void rack(FeatureRegion.Pos p,String placement,boolean cold,WorldgenRandom random) {
-        if(writable(p)&&replaces(region.state(p),placement))set(p,!cold&&random.nextFloat()<.07f?magma:netherrack,3);
+        if(replaces(region.state(p),placement))region.set(p,!cold&&random.nextFloat()<.07f?magma:netherrack,3);
     }
     private void drip(FeatureRegion.Pos p,String placement,boolean cold,WorldgenRandom random) {
         rack(p,placement,cold,random);
@@ -110,18 +117,16 @@ final class RuinedPortalPlacement {
         if(random.nextFloat()<.5f&&FeatureFacts.block(region.state(p)).equals("minecraft:netherrack")
                 &&air(region.state(p.move(0,1,0)))) {
             int leaves=FeatureFacts.property(state("jungle_leaves"),"persistent","true");
-            set(p.move(0,1,0),leaves,3);
+            region.set(p.move(0,1,0),leaves,3);
         }
     }
     private void vines(FeatureRegion.Pos p,WorldgenRandom random) {
         int s=region.state(p);
         if(air(s)||FeatureFacts.block(s).equals("minecraft:vine"))return;
-        int d=random.nextInt(4);
-        int[] dx={0,1,0,-1},dz={1,0,-1,0};
-        String[] opposite={"north","west","south","east"};
-        var target=p.move(dx[d],0,dz[d]);
-        if(air(region.state(target))&&facts.collisionFace(s,switch(d){case 0->3;case 1->5;case 2->2;default->4;}))
-            set(target,FeatureFacts.property(state("vine"),opposite[d],"true"),3);
+        int d=HORIZONTAL[random.nextInt(HORIZONTAL.length)];
+        var target=NetherDecoration.moved(p,NetherDecoration.SIDES[d]);
+        if(air(region.state(target))&&facts.collisionFace(s,d))
+            region.set(target,FeatureFacts.property(state("vine"),FeaturePredicates.direction(d^1),"true"),3);
     }
     private void spread(StructureStarts.Box box,String placement,boolean cold,boolean overgrown,WorldgenRandom random) {
         boolean ocean=placement.equals("on_ocean_floor"),follow=ocean||placement.equals("on_land_surface");
@@ -134,7 +139,7 @@ final class RuinedPortalPlacement {
             int surface=region.height(ocean?WorldChunk.Heightmap.OCEAN_FLOOR_WG:WorldChunk.Heightmap.WORLD_SURFACE_WG,bx,bz)-1;
             int by=follow?surface:Math.min(box.minY(),surface);
             var p=new FeatureRegion.Pos(bx,by,bz);
-            if(Math.abs(by-box.minY())<=3&&writable(p)&&replaces(region.state(p),placement)) {
+            if(Math.abs(by-box.minY())<=3&&replaces(region.state(p),placement)) {
                 rack(p,placement,cold,random);
                 if(overgrown)leaves(p,random);
                 drip(p.move(0,-1,0),placement,cold,random);
