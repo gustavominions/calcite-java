@@ -495,7 +495,7 @@ public final class StockPlayInventoryOwner {
         Consumer<byte[]> output;
         Table(int id, BooleanSupplier valid) {
             this.id = id; this.valid = Objects.requireNonNull(valid);
-            menu = new InventoryMenu<>(this, 1, id);
+            menu = new InventoryMenu<>(this, 0, id);
             menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog), recipes, PlayerCrafting.Layout.TABLE);
             binding = new PlayInventoryBinding<>(menu, new PlayContainerPackets.Bounds(items.itemCount(), items.componentCount()));
         }

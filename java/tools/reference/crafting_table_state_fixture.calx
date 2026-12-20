@@ -1,0 +1,33 @@
+module crafting_table_state_fixture
+
+import chat.component.{Component}
+import protocol.play.{ClientboundContainerSetContent, ClientboundContainerSetSlot, ClientboundOpenScreen}
+import protocol.state.{State}
+import protocol.wire.{Packet, Wire, Writer, write_packet}
+import registry.registries.{Registries, builtin_registries}
+import registry.streams.{Streams}
+import std.bytes.{hex}
+import world.item.{ItemStack, SentStack}
+
+fn emit<T: Wire + Packet>(packet: T) {
+    var out = Writer.new()
+    write_packet(packet, State.Play, mut out)
+    if let why = out.problem() { panic(why) }
+    println(hex(out.into_bytes()))
+}
+
+pub fn main() {
+    let registries = Registries { synced: [], builtin: builtin_registries() }
+    let stock = ItemStack.of(String("minecraft:cobblestone"), 3).sent(Streams.new(), registries)
+    for container in [1, 2] {
+        emit(ClientboundOpenScreen { container_id: container, menu_type: 13, title: Component.translatable("container.crafting", []) })
+        var slots = List<SentStack>()
+        for index in 0..46 {
+            slots.push(if container == 2 and index == 37 { stock.copy() } else { SentStack.empty() })
+        }
+        emit(ClientboundContainerSetContent { container_id: container, state_id: 1, items: slots, carried: SentStack.empty() })
+        if container == 1 {
+            emit(ClientboundContainerSetSlot { container_id: 1, state_id: 2, slot: 37i16, stack: stock.copy() })
+        }
+    }
+}
