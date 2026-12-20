@@ -74,11 +74,20 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         if(!id.equals("minecraft:potion"))return;
         var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
         if(!(contents instanceof ScalarItemStacks.PotionValue potion))throw new IllegalStateException("missing potion contents");
-        for(var entry:calcite.wire.StockPotionContents.effects(potion)){
-            var effect=new MobEffects.Active(entry.kind(),entry.current(),java.util.List.of());
-            if(entry.kind().instantaneous())instantEffect(effect,stack);
-            else effects().add(effect,stack,effectState());
+        var scale = ScalarItemStacks.builtin().effective(stack, ScalarItemStacks.Component.POTION_DURATION_SCALE);
+        float factor = scale instanceof ScalarItemStacks.DurationScale durationScale ? durationScale.factor() : 1.0F;
+        for (var entry : calcite.wire.StockPotionContents.effects(potion)) {
+            var details = scaledPotionDuration(entry.current(), factor);
+            var effect = new MobEffects.Active(entry.kind(), details, java.util.List.of());
+            if (entry.kind().instantaneous()) instantEffect(effect, stack);
+            else effects().add(effect, null, effectState());
         }
+    }
+
+    private static MobEffects.Details scaledPotionDuration(MobEffects.Details details, float factor) {
+        if (details.infinite() || details.duration() == 0) return details;
+        int ticks = Math.max(1, (int) Math.floor((float) details.duration() * factor));
+        return new MobEffects.Details(ticks, details.amplifier(), details.ambient(), details.visible(), details.showIcon());
     }
     public PlayerStatus status() { return vitals.status(); }
     public PlayerEffects<Stack> effects() { return vitals.effects().chain(); }
