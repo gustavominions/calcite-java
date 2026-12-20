@@ -160,9 +160,11 @@ final class EnvironmentAssets {
 
     private void addCommandName(String entry) {
         int at=entry.indexOf('/');
-        if(entry.startsWith("tags/item/")) {
-            commandNames.computeIfAbsent("minecraft:item_tag",key -> new HashSet<>())
-                    .add("minecraft:"+entry.substring("tags/item/".length()));
+        if(entry.startsWith("tags/item/")||entry.startsWith("tags/block/")) {
+            int end=entry.indexOf('/',at+1);
+            String registry=entry.substring(at+1,end);
+            commandNames.computeIfAbsent("minecraft:"+registry+"_tag",key -> new HashSet<>())
+                    .add("minecraft:"+entry.substring(end+1));
             return;
         }
         if (entry.startsWith("worldgen/")) at=entry.indexOf('/',at+1);

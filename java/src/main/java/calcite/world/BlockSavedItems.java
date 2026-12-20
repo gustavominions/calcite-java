@@ -45,7 +45,11 @@ final class BlockSavedItems {
     static Decoded slotted(Tag value,Function<String,Set<String>> names) { return stack(value,Kind.SLOTTED,0,names); }
     static Decoded template(Tag value,Function<String,Set<String>> names) { return stack(value,Kind.TEMPLATE,0,names); }
     static Decoded template(Tag value,int depth,Function<String,Set<String>> names) { return stack(value,Kind.TEMPLATE,depth,names); }
-    static Decoded components(Tag value,Function<String,Set<String>> names) { return keyed(value,false,null,0,names); }
+    static Decoded components(Tag value,Function<String,Set<String>> names) { return components(value,0,names); }
+    static Decoded components(Tag value,int depth,Function<String,Set<String>> names) {
+        if(depth>16) throw new UnsupportedOperationException("saved item component recursion bound");
+        return keyed(value,false,null,depth,names);
+    }
 
     private static Decoded stack(Tag raw,Kind kind,int depth,Function<String,Set<String>> names) {
         if(depth>16) throw new UnsupportedOperationException("saved item template recursion bound");
@@ -232,6 +236,10 @@ final class BlockSavedItems {
     }
 
     static Decoded lock(Tag value,Function<String,Set<String>> authenticatedNames) {
+        return lock(value,0,authenticatedNames);
+    }
+
+    static Decoded lock(Tag value,int depth,Function<String,Set<String>> authenticatedNames) {
         if(!(value instanceof CompoundTag map)) return bad(notMap(value));
         var out=new LinkedHashMap<String,Tag>();
         var errors=new ArrayList<String>();
@@ -239,14 +247,23 @@ final class BlockSavedItems {
         if(f.containsKey("items")) put(out,errors,"items",holders(f.get("items"),authenticatedNames));
         if(f.containsKey("count")) put(out,errors,"count",interval(f.get("count")));
         if(f.containsKey("components")) {
-            var exact=components(f.get("components"),authenticatedNames);
+            var exact=components(f.get("components"),depth+1,authenticatedNames);
             if(exact.error!=null) errors.add(exact.error);
             if(exact.value instanceof CompoundTag compound && !compound.children().isEmpty())
                 out.put("components",compound);
         }
-        if(f.containsKey("predicates"))
-            throw new UnsupportedOperationException("saved item lock predicate extensions");
+        if(f.containsKey("predicates")) {
+            var partial=emptyPartialPredicate(f.get("predicates"));
+            if(partial.error!=null)errors.add(partial.error);
+        }
         return new Decoded(new CompoundTag(out),join(errors));
+    }
+
+    static Decoded emptyPartialPredicate(Tag value) {
+        if(!(value instanceof CompoundTag map))return bad(notMap(value));
+        if(!map.children().isEmpty())
+            throw new UnsupportedOperationException("saved partial item predicates");
+        return ok(EMPTY);
     }
 
     private static Decoded holders(Tag raw,Function<String,Set<String>> authenticatedNames) {

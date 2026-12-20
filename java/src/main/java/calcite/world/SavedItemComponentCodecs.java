@@ -115,6 +115,100 @@ final class SavedItemComponentCodecs {
             return one.read(t);
         };
     }
+    private static Decoded alternative(Decoded first,Decoded second) {
+        if(second.error()==null)return second;
+        if(first.value()!=null)return first;
+        if(second.value()!=null)return second;
+        return bad(either(first.error(),second.error()));
+    }
+    private static Decoded compact(List<Tag> values,String error,int elementType) {
+        return new Decoded(values.size()==1?values.getFirst():new ListTag(values.isEmpty()?0:elementType,values),error);
+    }
+    private Codec adventureBlocks() {
+        Codec block=registry("block");
+        return raw->{
+            var values=elements(raw);
+            if(values!=null) {
+                var items=new ArrayList<Tag>();
+                var errors=new ArrayList<String>();
+                for(Tag value:values) {
+                    var read=block.read(BlockSavedText.unwrap(value));
+                    if(read.value()!=null)items.add(read.value());
+                    if(read.error()!=null)errors.add(read.error());
+                }
+                return compact(items,join(errors),8);
+            }
+            Decoded tag=bad("Not a string");
+            if(raw instanceof StringTag text) {
+                if(text.value().startsWith("#")) {
+                    var bare=text.value().substring(1);
+                    var id=parseId(bare);
+                    if(id.error()!=null)tag=bad(identifierError(bare,id));
+                    else {
+                        var known=authenticatedNames.apply("minecraft:block_tag");
+                        if(known==null)throw new UnsupportedOperationException("saved block selector requires block tags");
+                        if(known.contains(id.id()))return ok(new StringTag("#"+id.id()));
+                        tag=bad("Missing tag: '"+id.id()+"' in 'minecraft:block'");
+                    }
+                }else tag=bad("Not a tag id");
+            }
+            return alternative(tag,alternative(bad("Not a list: "+print(raw)),block.read(raw)));
+        };
+    }
+    private static Decoded adventureNbt(Tag raw) {
+        Tag value=raw;
+        if(raw instanceof StringTag text) {
+            try { value=SnbtInspection.parse(text.value(),false); }
+            catch(NbtInspection.Error badSnbt) {
+                return bad(either(badSnbt.getMessage(),"Not a compound tag: "+print(raw)));
+            }
+            if(!(value instanceof CompoundTag))
+                return bad(either("Expected compound tag, got "+print(value),"Not a compound tag: "+print(raw)));
+        }else if(!(value instanceof CompoundTag)) {
+            return bad(either("Not a string","Not a compound tag: "+print(raw)));
+        }
+        return ok(new StringTag(print(value)));
+    }
+    private Codec adventurePredicate(int depth) {
+        Codec bounds=record(opt("min",STRING),opt("max",STRING));
+        Codec matcher=t->t instanceof StringTag?ok(t):alternative(STRING.read(t),bounds.read(t));
+        Codec state=t->{
+            if(!(t instanceof CompoundTag properties))return bad(notMap(t));
+            var out=new LinkedHashMap<String,Tag>();
+            var missed=new LinkedHashMap<String,Tag>();
+            var errors=new ArrayList<String>();
+            for(var entry:properties.children().entrySet()) {
+                var read=matcher.read(entry.getValue());
+                if(read.value()!=null)out.put(entry.getKey(),read.value());
+                if(read.error()!=null) {
+                    errors.add(read.error());
+                    missed.put(entry.getKey(),entry.getValue());
+                }
+            }
+            return new Decoded(new CompoundTag(out),mapError(errors,missed));
+        };
+        Codec selector=record(opt("blocks",adventureBlocks()),opt("state",state),
+                opt("nbt",SavedItemComponentCodecs::adventureNbt),
+                def("components",t->components(t,depth+1,authenticatedNames),EMPTY),
+                def("predicates",BlockSavedItems::emptyPartialPredicate,EMPTY));
+        return raw->{
+            var values=elements(raw);
+            if(values==null)return alternative(bad("Not a list: "+print(raw)),selector.read(raw));
+            var items=new ArrayList<Tag>();
+            var errors=new ArrayList<String>();
+            for(Tag value:values) {
+                var read=selector.read(BlockSavedText.unwrap(value));
+                if(read.value()!=null)items.add(read.value());
+                if(read.error()!=null)errors.add(read.error());
+            }
+            if(items.isEmpty()) {
+                var error=join(errors);
+                return bad(either(error==null?"List must have contents":error+"; List must have contents",notMap(raw)));
+            }
+            return compact(items,join(errors),10);
+        };
+    }
+
     private Codec effect(boolean withId,boolean stripHidden) {
         return t->{
             Codec unsigned=t0->{Number n=number(t0);return n==null?bad("Not a number"):ok(new ByteTag((byte)n.intValue()));};
@@ -301,6 +395,8 @@ final class SavedItemComponentCodecs {
                 return record(opt("potion",registry("potion")),opt("custom_color",INT),
                         def("custom_effects",list(effect(true,true)),NO_LIST),opt("custom_name",STRING)).read(t);
             };
+            case "can_break","can_place_on" -> adventurePredicate(depth);
+            case "lock" -> tag->BlockSavedItems.lock(tag,depth,authenticatedNames);
             case "attribute_modifiers" -> attribute();
             case "profile" -> profile();
             case "bees" -> list(record(req("entity_data",typed("entity_type")),req("ticks_in_hive",INT),req("min_ticks_in_hive",INT)));
