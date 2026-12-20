@@ -404,7 +404,7 @@ public final class StockPlayInventoryOwner {
         private final List<PlayerInventory.Slotted<Stack>> retained;
         private final boolean keep;
         private final Table oldTable;
-        private boolean committed;
+        private boolean committed,progressCompleted;
         DeathPlan(boolean keep)throws ProtocolException {
             this.keep=keep;before=inventory.snapshot(selected);oldTable=table;
             var transientStock=new ArrayList<Stack>();
@@ -437,6 +437,17 @@ public final class StockPlayInventoryOwner {
             for(int n=0;n<=4;n++)inventory.setMenuSlot(n,null);
             if(table!=null){send.accept(PlayContainerPackets.writeClientboundClose(table.id));table=null;}
             cursor=null;send.accept(contentPacket());
+        }
+        void completeProgress(){
+            check();
+            if(!committed)throw new IllegalStateException("death inventory not committed");
+            if(progressCompleted)return;
+            progressCompleted=true;
+            if(statistics!=null){
+                statistics.awardCustom("deaths",1);
+                statistics.resetCustom("time_since_death");
+                statistics.resetCustom("time_since_rest");
+            }
         }
     }
     DeathPlan prepareDeath(boolean keep)throws ProtocolException {check();return new DeathPlan(keep);}

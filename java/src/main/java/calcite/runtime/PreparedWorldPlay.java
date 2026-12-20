@@ -898,6 +898,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
             if(prepareSpawn)publishDeathEvent((byte)3);
+            plan.completeProgress();
         }finally{if(hold!=null)hold.close();}
     }
     private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}
