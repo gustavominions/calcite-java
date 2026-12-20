@@ -14,6 +14,7 @@ import java.util.random.RandomGenerator;
 
 /** Ordinary food use on the admitted player's inventory and vitals. */
 final class LiveStockItemUseWorld extends StockItemUseWorld {
+    private static final String STEW = "minecraft:suspicious_stew";
     private final StockPlayInventoryOwner inventory;
     private final StockPlayVitals vitals;
     private final RandomGenerator random = RandomGenerator.getDefault();
@@ -39,8 +40,8 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         String id=itemId(stack);
         boolean potion=id.equals("minecraft:potion");
         if (use == null || use.food() == null && !id.equals("minecraft:milk_bucket") && !potion
-                || !LiveConsumableEffects.supports(use.effects())
-                || id.equals("minecraft:suspicious_stew")) return null;
+                || !LiveConsumableEffects.supports(use.effects())) return null;
+        if (id.equals(STEW) && stewEffects(stack) == null) return null;
         if(potion){
             var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
             if(!(contents instanceof ScalarItemStacks.PotionValue value)
@@ -51,8 +52,26 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     }
     @Override public void used(Stack stack) { inventory.countUsed(stack.item()); }
 
+    private static ScalarItemStacks.StewEffects stewEffects(Stack stack) {
+        var component = ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.SUSPICIOUS_STEW_EFFECTS);
+        if (component == null) return ScalarItemStacks.StewEffects.EMPTY;
+        if (!(component instanceof ScalarItemStacks.StewEffects stew)) return null;
+        if (stew.effects().isEmpty()) return stew;
+        if (!stew.pinnedRecipe() || stew.effects().stream().anyMatch(e -> !LiveConsumableEffects.supported(e.kind())))
+            return null;
+        return stew;
+    }
+
     @Override public void otherConsumeListeners(Stack stack) {
-        if(!itemId(stack).equals("minecraft:potion"))return;
+        String id = itemId(stack);
+        if (id.equals(STEW)) {
+            var stew = stewEffects(stack);
+            if (stew == null) throw new IllegalStateException("unsupported stew consumed");
+            for (var entry : stew.effects())
+                effects().add(new MobEffects.Active(entry.kind(),entry.duration(),0),null,effectState());
+            return;
+        }
+        if(!id.equals("minecraft:potion"))return;
         var contents=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.POTION_CONTENTS);
         if(!(contents instanceof ScalarItemStacks.PotionValue potion))throw new IllegalStateException("missing potion contents");
         for(var entry:calcite.wire.StockPotionContents.effects(potion)){
