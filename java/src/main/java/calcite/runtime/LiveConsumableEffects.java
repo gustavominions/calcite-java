@@ -77,6 +77,12 @@ final class LiveConsumableEffects implements PlayerEffects.State {
                 e.kind().id(), e.now().amplifier(), e.now().duration(), e.now().ambient(),
                 e.now().visible(), e.now().showIcon())).toList();
     }
+    List<PlayDimensionTransition.ActiveEffect> transferEffects() {
+        return effects.effects().stream().map(e -> new PlayDimensionTransition.ActiveEffect(
+                e.kind().id(),e.now().amplifier(),e.now().duration(),e.now().ambient(),
+                e.now().visible(),e.now().showIcon())).toList();
+    }
+
     void instant(MobEffects.Active effect) {
         int amp = effect.amplifier();
         if (effect.kind() == MobEffects.Kind.INSTANT_HEALTH) vitals.status().heal(Math.max(0, 4 << amp), 20);

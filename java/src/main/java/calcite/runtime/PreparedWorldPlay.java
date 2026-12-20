@@ -1043,7 +1043,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var time=ticketWorld.time(ticketRegistries,request.dimension(),world.time(ticketRegistries));
         var ticking=entry.tail().ticking();
         var level=new PlayDimensionTransition.Level(world.border(request.dimension()),time,world.worldSpawn(),request.rain(),ticking,entry.tail().steps());
-        var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),List.of(),List.of());
+        var active=vitals==null?List.<PlayDimensionTransition.ActiveEffect>of():vitals.effects().transferEffects();
+        var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),active,List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source,
                 null,ticketWorld.difficulty().orElse(null));
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
