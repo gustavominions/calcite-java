@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.test.StandaloneSkip;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,26 @@ public final class FeatureProviderFallbackTest {
                 Map.entry("xz_radius",1L),Map.entry("extra_edge_column_chance",1L));
         var placed=Map.of("feature",patch,"placement",List.of(Map.of("type","minecraft:offset","x",0L,"y",1L,"z",0L)));
         check(List.of(floor,placed),surfaces,caves,facts,56212,"739533bba10b8c8d291bd7184043af91426b13c8a85f93dd043c4d0ea24077e1");
+        var dry=new HashMap<String,Object>(patch);
+        dry.put("xz_radius",-2L);
+        check(List.of(floor,Map.of("feature",dry,"placement",placed.get("placement"))),surfaces,caves,facts,56092,
+                "03d1a64f1e899c33a2cb1899d80cdf98194b64b98bd917d8531352986841d121");
+        var roots=new HashMap<String,Object>(Map.ofEntries(Map.entry("type","minecraft:root_system"),Map.entry("feature",plants),
+                Map.entry("required_vertical_space_for_tree",1),Map.entry("level_test_distance",0),
+                Map.entry("max_level_deviation",0),Map.entry("root_radius",1),Map.entry("root_replaceable",List.of("minecraft:dirt")),
+                Map.entry("root_state_provider",state("rooted_dirt")),Map.entry("root_placement_attempts",1),
+                Map.entry("root_column_max_height",4096),Map.entry("hanging_root_radius",1),Map.entry("hanging_roots_vertical_span",1),
+                Map.entry("hanging_root_state_provider",state("hanging_roots")),Map.entry("hanging_root_placement_attempts",1),
+                Map.entry("allowed_vertical_water_for_tree",1),Map.entry("allowed_tree_position",Map.of("type","minecraft:true"))));
+        var bounds=new CarverProviders.Bounds(-64,384,63);
+        new PlacedBlockFeature(Map.of("feature",roots,"placement",List.of()),facts,bounds);
+        roots.put("root_column_max_height",4097);
+        try {
+            new PlacedBlockFeature(Map.of("feature",roots,"placement",List.of()),facts,bounds);
+            throw new AssertionError("accepted oversized root column");
+        } catch(IllegalArgumentException ex) {
+            if(!ex.getMessage().contains("root_column_max_height"))throw ex;
+        }
     }
     private static void check(List<Map<?,?>> layers,SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,
                               int length,String expected) throws Exception {

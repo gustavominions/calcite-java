@@ -251,6 +251,10 @@ final class FeatureRegion {
         return placementSchedule.enabled(biome(where),placementName);
     }
 
+    void checkPlacementArea(long width,long depth) {
+        if(width<=0||depth<=0||width>placementBudget/depth)throw new IllegalArgumentException("feature region expansion budget exhausted");
+    }
+
     void placementStep() {
         if(--placementBudget<0) throw new IllegalArgumentException("feature region expansion budget exhausted");
     }

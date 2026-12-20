@@ -19,13 +19,12 @@ final class RootSystemDecoration {
         hanging=providers.read(m.get("hanging_root_state_provider"));
         allowed=predicates.read(m.get("allowed_tree_position"));
         replaceable=Set.copyOf(facts.resolve("block",m.get("root_replaceable")));
-        space=field(m,"required_vertical_space_for_tree");levelDistance=field(m,"level_test_distance");
-        deviation=field(m,"max_level_deviation");radius=field(m,"root_radius");
-        attempts=field(m,"root_placement_attempts");column=field(m,"root_column_max_height");
-        hangingRadius=field(m,"hanging_root_radius");hangingSpan=field(m,"hanging_roots_vertical_span");
-        hangingAttempts=field(m,"hanging_root_placement_attempts");water=field(m,"allowed_vertical_water_for_tree");
+        space=CarverProviders.intField(m,"required_vertical_space_for_tree",1,64);levelDistance=CarverProviders.intField(m,"level_test_distance",0,16);
+        deviation=CarverProviders.intField(m,"max_level_deviation",0,64);radius=CarverProviders.intField(m,"root_radius",1,64);
+        attempts=CarverProviders.intField(m,"root_placement_attempts",1,256);column=CarverProviders.intField(m,"root_column_max_height",1,4096);
+        hangingRadius=CarverProviders.intField(m,"hanging_root_radius",1,64);hangingSpan=CarverProviders.intField(m,"hanging_roots_vertical_span",1,16);
+        hangingAttempts=CarverProviders.intField(m,"hanging_root_placement_attempts",1,256);water=CarverProviders.intField(m,"allowed_vertical_water_for_tree",1,64);
     }
-    private static int field(Map<?,?> m,String key) { return SurfaceAssets.i(m.get(key)); }
     private static int spread(WorldgenRandom r,int n) { return r.nextInt(n)-r.nextInt(n); }
     private static boolean air(FeatureRegion w,Pos p) { return ChunkProperties.vanilla26_4_1().air(w.state(p)); }
 

@@ -21,16 +21,22 @@ final class VegetationPatch {
         ground=providers.read(config.get("ground_state"));
         this.vegetation=vegetation;this.waterlogged=waterlogged;
         depth=CarverProviders.integer(config.get("depth"),1,128).sample();
-        radius=CarverProviders.integer(config.get("xz_radius"),0,Integer.MAX_VALUE).sample();
-        inward=SurfaceAssets.text(config.get("surface")).equals("ceiling")?1:-1;
-        vertical=SurfaceAssets.i(config.get("vertical_range"));
-        extraBottom=(float)SurfaceAssets.number(config.get("extra_bottom_block_chance"));
-        chance=(float)SurfaceAssets.number(config.get("vegetation_chance"));
-        extraEdge=(float)SurfaceAssets.number(config.get("extra_edge_column_chance"));
+        radius=CarverProviders.integer(config.get("xz_radius"),Integer.MIN_VALUE,Integer.MAX_VALUE).sample();
+        inward=switch(SurfaceAssets.text(config.get("surface"))) {
+            case "floor" -> -1;case "ceiling" -> 1;
+            default -> throw new IllegalArgumentException("unknown patch surface");
+        };
+        vertical=CarverProviders.intField(config,"vertical_range",1,256);
+        extraBottom=CarverProviders.probability(config,"extra_bottom_block_chance");
+        chance=CarverProviders.probability(config,"vegetation_chance");
+        extraEdge=CarverProviders.probability(config,"extra_edge_column_chance");
     }
 
     boolean place(FeatureRegion world,WorldgenRandom random,Pos origin) {
-        int xr=radius.draw(random)+1,zr=radius.draw(random)+1;
+        long rangeX=(long)radius.draw(random)+1,rangeZ=(long)radius.draw(random)+1;
+        if(rangeX<0||rangeZ<0)return false;
+        world.checkPlacementArea(2*rangeX+1,2*rangeZ+1);
+        int xr=(int)rangeX,zr=(int)rangeZ;
         var surface=new HashSet<BlockPos>();
         for(int dx=-xr;dx<=xr;dx++) for(int dz=-zr;dz<=zr;dz++) {
             world.placementStep();

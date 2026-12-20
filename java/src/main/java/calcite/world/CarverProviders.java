@@ -238,6 +238,18 @@ final class CarverProviders {
     private static void ordered(float lo,float hi) { if(hi<lo) throw invalid("provider bounds are reversed"); }
     private static void ordered(int lo,int hi) { if(hi<lo) throw invalid("provider bounds are reversed"); }
     private static IllegalArgumentException invalid(String reason) { return new IllegalArgumentException(reason); }
+    static int intField(Map<?,?> fields,String key,int min,int max) {
+        int value=i(fields.get(key));
+        if(value<min||value>max)throw invalid(key+" outside ["+min+", "+max+"]");
+        return value;
+    }
+
+    static float probability(Map<?,?> fields,String key) {
+        float value=f(fields.get(key));
+        if(value<0||value>1)throw invalid(key+" outside [0, 1]");
+        return value;
+    }
+
     static int i(Object v) {
         if(v instanceof Boolean b) return b?1:0;
         if(v instanceof Number n && n.doubleValue()>=Integer.MIN_VALUE&&n.doubleValue()<=Integer.MAX_VALUE) return n.intValue();
