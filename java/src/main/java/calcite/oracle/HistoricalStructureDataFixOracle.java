@@ -27,19 +27,21 @@ final class HistoricalStructureDataFixOracle {
             int to = MinecraftProtocol.DATA_VERSION;
             if (from >= to
                     || !triple(fields.get("size"),true) || !(fields.get("blocks") instanceof ListTag blocks)
-                    || HistoricalTerrainDataFixOracle.interactive(root)) throw outside();
+                    || interactiveWithout(fields,"blocks")) throw outside();
 
             int last = -1;
             boolean nbt = false;
             boolean unsupportedChoice = false;
             for (Tag value : blocks.elements()) {
                 if (!(value instanceof CompoundTag row) || !triple(row.children().get("pos"),false)
-                        || !(row.children().get("state") instanceof IntTag state) || state.value() < 0)
+                        || !(row.children().get("state") instanceof IntTag state) || state.value() < 0
+                        || interactiveWithout(row.children(),"nbt"))
                     throw outside();
                 last = Math.max(last,state.value());
                 if (row.children().containsKey("nbt")) {
                     if (!(row.children().get("nbt") instanceof CompoundTag typed)
-                            || !supportedBlock(typed,from)) throw outside();
+                            || !supportedBlock(typed,from)
+                            || HistoricalTerrainDataFixOracle.interactive(typed) && !passiveSignHovers(typed,from)) throw outside();
                     nbt = true;
                 }
             }
@@ -95,7 +97,7 @@ final class HistoricalStructureDataFixOracle {
         if (kind.indexOf(':') >= 0) return false;
         if (kind.equals("beehive") && !ordinaryBees(block,from)) return false;
         if ((kind.equals("chest") || kind.equals("trapped_chest")) && !ordinaryItems(block,from)) return false;
-        if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from);
+        if (kind.equals("sign") || kind.equals("hanging_sign")) return simpleSign(block,from) || passiveSignHovers(block,from);
         if (kind.equals("banner") && block.children().get("CustomName") instanceof StringTag name && from < 4290)
             return HistoricalItemText.passiveFlattened(name.value());
         return true;
@@ -133,6 +135,35 @@ final class HistoricalStructureDataFixOracle {
         var fields = entity.children();
         return Set.of("id","Health","Invisible").containsAll(fields.keySet())
                 && (!fields.containsKey("id") || fields.get("id") instanceof StringTag);
+    }
+
+    private static boolean interactiveWithout(Map<String,Tag> fields,String... ignored) {
+        var remainder = new LinkedHashMap<>(fields);
+        for (String key : ignored) remainder.remove(key);
+        return HistoricalTerrainDataFixOracle.interactive(new CompoundTag(remainder));
+    }
+
+    private static boolean passiveSignHovers(CompoundTag block,int from) {
+        String kind=id(block);
+        if (from < 3439 || !(kind.equals("sign") || kind.equals("hanging_sign"))
+                || interactiveWithout(block.children(),"front_text","back_text")) return false;
+        boolean hovered=false;
+        for (String key : List.of("front_text","back_text")) {
+            if (!block.children().containsKey(key)) continue;
+            if (!(block.children().get(key) instanceof CompoundTag side)
+                    || interactiveWithout(side.children(),"messages","filtered_messages")) return false;
+            for (String lines : List.of("messages","filtered_messages")) {
+                if (!side.children().containsKey(lines)) continue;
+                if (!(side.children().get(lines) instanceof ListTag list)) return false;
+                for (Tag line : list.elements()) {
+                    if (line instanceof CompoundTag wrapped && wrapped.children().size()==1 && wrapped.children().containsKey(""))
+                        line = wrapped.children().get("");
+                    if (HistoricalItemText.passiveDetachedHover(line,from)) hovered=true;
+                    else if (!simpleLine(line,from) || HistoricalTerrainDataFixOracle.interactive(line)) return false;
+                }
+            }
+        }
+        return hovered;
     }
 
     private static boolean simpleSign(CompoundTag sign,int from) {

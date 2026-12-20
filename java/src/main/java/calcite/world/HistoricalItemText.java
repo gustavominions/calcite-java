@@ -65,6 +65,92 @@ public final class HistoricalItemText {
         }
     }
 
+    private static final Set<String> DISPLAY_TEXT = Set.of("text","translate","fallback","keybind","color","font");
+    private static final Set<String> DISPLAY_FLAGS = Set.of("bold","italic","underlined","strikethrough","obfuscated");
+    private static final Set<String> STACK_KEYS = Set.of("id","count","components");
+
+    /** Narrow display-only hover inputs for detached sign template migration. */
+    public static boolean passiveDetachedHover(Tag raw,int from) {
+        if (from < 3439) return false;
+        if (raw instanceof CompoundTag wrapped && wrapped.children().size()==1 && wrapped.children().containsKey(""))
+            raw = wrapped.children().get("");
+        if (raw instanceof StringTag s) {
+            if (from >= 4290 || s.value().length() > 4096) return false;
+            try {
+                Tag exact = json(parsed(s.value(),true));
+                // The legacy path can use either parser; admit only their shared display shape.
+                if (exact == null || !exact.equals(json(parsed(s.value(),false)))) return false;
+                raw = exact;
+            } catch (IllegalArgumentException | UnsupportedOperationException malformed) { return false; }
+        }
+        boolean[] found = {false};
+        return displayOnly(raw,true,found,0,new int[]{256}) && found[0];
+    }
+
+    private static boolean displayOnly(Tag raw,boolean hovers,boolean[] found,int depth,int[] remaining) {
+        if (raw == null || depth > 16 || --remaining[0] < 0) return false;
+        if (raw instanceof StringTag s) return s.value().length() <= 4096;
+        if (ChunkSidecarNbt.number(raw) != null) return true;
+        if (raw instanceof ListTag list)
+            return ChunkSidecarNbt.elements(list).stream().allMatch(v -> displayOnly(v,hovers,found,depth+1,remaining));
+        if (!(raw instanceof CompoundTag map)) return false;
+        var fields = map.children();
+        if (fields.containsKey("hoverEvent") && fields.containsKey("hover_event")) return false;
+        for (var e : fields.entrySet()) {
+            String key = e.getKey();
+            Tag value = e.getValue();
+            if (DISPLAY_TEXT.contains(key)) {
+                if (!(value instanceof StringTag s) || s.value().length() > 4096) return false;
+            } else if (DISPLAY_FLAGS.contains(key)) {
+                if (!(value instanceof StringTag) && ChunkSidecarNbt.number(value) == null) return false;
+            } else if (key.equals("extra") || key.equals("with") || key.equals("separator")) {
+                if (!displayOnly(value,hovers,found,depth+1,remaining)) return false;
+            } else if (hovers && (key.equals("hoverEvent") || key.equals("hover_event"))) {
+                if (!(value instanceof CompoundTag hover) || !displayHover(hover,key.equals("hoverEvent"),found,depth+1,remaining))
+                    return false;
+                found[0] = true;
+            } else return false;
+        }
+        return true;
+    }
+
+    private static boolean displayHover(CompoundTag hover,boolean legacy,boolean[] found,int depth,int[] remaining) {
+        var fields = hover.children();
+        if (new StringTag("show_text").equals(fields.get("action"))) {
+            String payload = legacy && fields.containsKey("contents") ? "contents" : "value";
+            return fields.keySet().equals(Set.of("action",payload))
+                    && displayOnly(fields.get(payload),true,found,depth+1,remaining);
+        }
+        if (!new StringTag("show_item").equals(fields.get("action"))) return false;
+        if (legacy) {
+            Tag contents = fields.get("contents");
+            if (!fields.keySet().equals(Set.of("action","contents"))) return false;
+            if (contents instanceof StringTag id) return stockDisplayId(id);
+            if (ChunkSidecarNbt.number(contents) != null) return true; // unread payload
+            if (!(contents instanceof CompoundTag stack)) return false;
+            fields = stack.children();
+        } else {
+            var stack = new LinkedHashMap<>(fields);
+            stack.remove("action");
+            fields = stack;
+        }
+        if (!STACK_KEYS.containsAll(fields.keySet())) return false;
+        if (!stockDisplayId(fields.get("id"))) return false;
+        if (fields.containsKey("count") && ChunkSidecarNbt.number(fields.get("count")) == null) return false;
+        if (!fields.containsKey("components")) return true;
+        if (!(fields.get("components") instanceof CompoundTag patch)) return false;
+        for (var e : patch.children().entrySet()) {
+            if (!Set.of("minecraft:custom_name","minecraft:item_name","minecraft:lore").contains(e.getKey())) return false;
+            if (!displayOnly(e.getValue(),false,found,depth+1,remaining)) return false;
+        }
+        return true;
+    }
+
+    private static boolean stockDisplayId(Tag raw) {
+        return raw instanceof StringTag id && id.value().length() <= 128
+                && id.value().matches("(?:minecraft:|:)?[a-z0-9_]+");
+    }
+
     private static boolean passiveJson(Object node) {
         if (node instanceof List<?> list) return list.stream().allMatch(HistoricalItemText::passiveJson);
         if (!(node instanceof Map<?,?> map)) return true;
