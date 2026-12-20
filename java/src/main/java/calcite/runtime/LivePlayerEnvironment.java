@@ -76,19 +76,68 @@ final class LivePlayerEnvironment {
                 int state=roof.getAsInt();
                 String block=VanillaWorldRegistries.v26_4_1().commandText(state);
                 if(!block.startsWith("minecraft:moving_piston")&&!block.contains("shulker_box"))
-                    for(var shape:RoofShapes.CATALOG.byState(state).boxes())
+                    for(var shape:StockShapes.CATALOG.byState(state).boxes())
                         if(shape.minY()<=0&&shape.minX()<=0&&shape.maxX()>=1&&shape.minZ()<=0&&shape.maxZ()>=1)
                             return y+1;
             }
         }
         return top(level,x,y,z,cell,true);
     }
-    private static final class RoofShapes {
+    private static final class StockShapes {
         static final MovementShapeCatalog CATALOG=load();
         private static MovementShapeCatalog load() {
             try{return MovementShapeCatalog.builtin();}
             catch(IOException missing){throw new java.io.UncheckedIOException(missing);}
         }
+    }
+    /** getOnPosLegacy uses the recorded support column, including fences above the y fallback. */
+    private static BlockPos landingBlock(TicketedStockLevel level,AuthoritativeMovement.Snapshot motion) {
+        var feet=motion.position();
+        int below=floor(feet.y()-(double).2F);
+        var support=motion.physics().supportingBlock();
+        if(support==null)return new BlockPos(floor(feet.x()),below,floor(feet.z()));
+        if(support.y()==below)return support;
+        var state=level.block(support);
+        if(state.isPresent()) {
+            String name=blockName(VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()));
+            if(name.endsWith("_fence")||name.endsWith("_wall")||name.endsWith("_fence_gate"))return support;
+        }
+        return new BlockPos(support.x(),below,support.z());
+    }
+    private static String blockName(String state) {
+        int end=state.indexOf('[');
+        return end<0?state:state.substring(0,end);
+    }
+    private static boolean hasProperty(String state,String key,String value) {
+        String property=key+"="+value;
+        return state.contains("["+property+",")||state.contains(","+property+",")
+                ||state.endsWith("["+property+"]")||state.endsWith(","+property+"]");
+    }
+
+    private static int fallDamage(TicketedStockLevel level,AuthoritativeMovement.Snapshot motion,
+                                  StockPlayInventoryOwner inventory,double distance) {
+        if(motion.profile().abilities().mayFly()||distance<=0)return 0;
+        float modifier=1F;
+        var below=level.block(landingBlock(level,motion));
+        if(below.isPresent()) {
+            var registry=VanillaWorldRegistries.v26_4_1();
+            int state=below.getAsInt();
+            String text=registry.commandText(state),name=blockName(text);
+            switch(name) {
+                case "minecraft:hay_block","minecraft:honey_block" -> modifier=.2F;
+                case "minecraft:slime_block","minecraft:powder_snow" -> {return 0;}
+                case "minecraft:pointed_dripstone","minecraft:icicle" -> {
+                    if(hasProperty(text,"vertical_direction","up")&&hasProperty(text,"thickness","tip")) {
+                        distance+=2.5;modifier=2F;
+                    }
+                }
+                default -> distance*=1F-StockShapes.CATALOG.factors(registry.blockType(state)).fallDistanceReduction();
+            }
+        }
+        var equipment=inventory.equipment();
+        double safe=StockEquipmentSlots.attribute(equipment,"minecraft:safe_fall_distance",3);
+        double multiplier=StockEquipmentSlots.attribute(equipment,"minecraft:fall_damage_multiplier",1);
+        return (int)Math.floor((distance+1e-6-safe)*modifier*multiplier);
     }
     private byte flags(AuthoritativeMovement.Snapshot motion) {
         var pose=motion.profile().body().pose();
@@ -178,21 +227,7 @@ final class LivePlayerEnvironment {
             if(water)fall=0;
             else if(lava)fall*=.5;
             if(motion.physics().onGround()) {
-                double distance=fall, multiplier=1;
-                int bx=floor(feet.x()),by=floor(y-.2),bz=floor(feet.z());
-                var below=level.block(new BlockPos(bx,by,bz));
-                if(below.isPresent()){
-                    String name=VanillaWorldRegistries.v26_4_1().commandText(below.getAsInt());
-                    if(name.startsWith("minecraft:hay_block")||name.startsWith("minecraft:honey_block"))multiplier=.2;
-                    else if(name.contains("_bed[")||name.contains("_shelf["))distance*=.5;
-                    else if(name.startsWith("minecraft:slime_block"))multiplier=0;
-                    else if(name.startsWith("minecraft:powder_snow"))multiplier=0;
-                    else if(name.startsWith("minecraft:pointed_dripstone[")
-                            &&name.contains("vertical_direction=up")&&name.contains("thickness=tip,")) {
-                        distance+=2.5;multiplier=2;
-                    }
-                }
-                int damage=(int)Math.floor((distance+1e-6-3)*multiplier);
+                int damage=fallDamage(level,motion,inventory,fall);
                 if(rules.fall()&&damage>0) {
                     var hit=vitals.environmentHit(damage,inventory,false,false);
                     hurt|=hit.accepted();full|=hit.full();
