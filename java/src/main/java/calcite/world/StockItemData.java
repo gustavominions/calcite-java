@@ -27,6 +27,7 @@ import calcite.wire.StockItemSign;
 import calcite.wire.StockItemEffectsData;
 import calcite.wire.StockItemUseData;
 import calcite.wire.StockItemEquipmentData;
+import calcite.wire.StockItemCombatData;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -370,6 +371,9 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.combatData()) {
+                typed = readCombatData(type, value, nbt);
+                if (typed == null) return Read.unsupported("stored combat data outside the passive stock subset");
             } else if (type.equipmentData()) {
                 var equipment = readEquipment(type, value, nbt);
                 if (equipment == null) return Read.unsupported("equipment data outside the passive stock subset");
@@ -494,7 +498,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -567,6 +571,79 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Value readCombatData(Component type, Object raw, boolean nbt) {
+        var map = record(raw);
+        if (map == null) return null;
+        try {
+            if (type == Component.KINETIC_WEAPON) {
+                if (!map.keySet().stream().allMatch(Set.of("contact_cooldown_ticks","delay_ticks","dismount_conditions",
+                        "knockback_conditions","damage_conditions","forward_movement","damage_multiplier","sound","hit_sound")::contains)) return null;
+                Integer cooldown = combatInt(map,"contact_cooldown_ticks",nbt,10);
+                Integer delay = combatInt(map,"delay_ticks",nbt,0);
+                var dismount = combatCondition(map.get("dismount_conditions"),nbt);
+                var knockback = combatCondition(map.get("knockback_conditions"),nbt);
+                var damage = combatCondition(map.get("damage_conditions"),nbt);
+                Float forward = effectFloat(map,"forward_movement",nbt,0F);
+                Float multiplier = effectFloat(map,"damage_multiplier",nbt,1F);
+                String sound = stockEffectsSound(map.get("sound")), hit = stockEffectsSound(map.get("hit_sound"));
+                if (cooldown == null || delay == null || forward == null || multiplier == null
+                        || map.containsKey("dismount_conditions") && dismount == null
+                        || map.containsKey("knockback_conditions") && knockback == null || map.containsKey("damage_conditions") && damage == null
+                        || map.containsKey("sound") && sound == null || map.containsKey("hit_sound") && hit == null) return null;
+                return new StockItemCombatData.Kinetic(cooldown,delay,dismount,knockback,damage,forward,multiplier,sound,hit);
+            }
+            if (!map.keySet().stream().allMatch(Set.of("block_delay_seconds","disable_cooldown_scale","damage_reductions",
+                    "item_damage","bypassed_by","block_sound","disabled_sound")::contains)) return null;
+            Float delay = effectFloat(map,"block_delay_seconds",nbt,0F);
+            Float cooldown = effectFloat(map,"disable_cooldown_scale",nbt,1F);
+            var bypass = map.containsKey("bypassed_by") ? useReferences(map.get("bypassed_by"),nbt,StockItemUseData.Registry.DAMAGE) : null;
+            String blockSound = stockEffectsSound(map.get("block_sound")), disabled = stockEffectsSound(map.get("disabled_sound"));
+            if (delay == null || cooldown == null || map.containsKey("bypassed_by") && bypass == null
+                    || map.containsKey("block_sound") && blockSound == null || map.containsKey("disabled_sound") && disabled == null) return null;
+            var reductions = new ArrayList<StockItemCombatData.Reduction>();
+            if (map.containsKey("damage_reductions")) {
+                var entries = StockItemText.elements(map.get("damage_reductions"),nbt);
+                if (entries == null || entries.size() > StockItemCombatData.LIMIT) return null;
+                for (Object entry : entries) {
+                    var fields = record(entry);
+                    if (fields == null || !fields.keySet().stream().allMatch(Set.of("horizontal_blocking_angle","type","base","factor")::contains)
+                            || !fields.containsKey("base") || !fields.containsKey("factor")) return null;
+                    Float angle = effectFloat(fields,"horizontal_blocking_angle",nbt,90F);
+                    Float base = effectFloat(fields,"base",nbt,0F), factor = effectFloat(fields,"factor",nbt,1F);
+                    var refs = fields.containsKey("type") ? useReferences(fields.get("type"),nbt,StockItemUseData.Registry.DAMAGE) : null;
+                    if (angle == null || base == null || factor == null || fields.containsKey("type") && refs == null) return null;
+                    reductions.add(new StockItemCombatData.Reduction(angle,refs,base,factor));
+                }
+            } else reductions.add(StockItemCombatData.Reduction.DEFAULT);
+            var damage = StockItemCombatData.ItemDamage.DEFAULT;
+            if (map.containsKey("item_damage")) {
+                var fields = record(map.get("item_damage"));
+                if (fields == null || !fields.keySet().equals(Set.of("threshold","base","factor"))) return null;
+                Float threshold = effectFloat(fields,"threshold",nbt,1F);
+                Float base = effectFloat(fields,"base",nbt,0F), factor = effectFloat(fields,"factor",nbt,1F);
+                if (threshold == null || base == null || factor == null) return null;
+                damage = new StockItemCombatData.ItemDamage(threshold,base,factor);
+            }
+            return new StockItemCombatData.Shield(delay,cooldown,reductions,damage,bypass,blockSound,disabled);
+        } catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static Integer combatInt(Map<?,?> fields,String key,boolean nbt,int fallback) {
+        if (!fields.containsKey(key)) return fallback;
+        Object raw = fields.get(key);
+        return raw == null ? null : intValue(raw,nbt);
+    }
+
+    private static StockItemCombatData.Condition combatCondition(Object raw,boolean nbt) {
+        var fields = record(raw);
+        if (fields == null || !fields.containsKey("max_duration_ticks")
+                || !fields.keySet().stream().allMatch(Set.of("max_duration_ticks","min_speed","min_relative_speed")::contains)) return null;
+        Integer ticks = combatInt(fields,"max_duration_ticks",nbt,0);
+        Float speed = effectFloat(fields,"min_speed",nbt,0F);
+        Float relative = effectFloat(fields,"min_relative_speed",nbt,0F);
+        return ticks == null || speed == null || relative == null ? null : new StockItemCombatData.Condition(ticks,speed,relative);
+    }
 
     private static final Set<String> EQUIPMENT_FLAGS = Set.of("correct_for_drops","can_destroy_blocks_in_creative",
             "dispensable","swappable","damage_on_hurt","equip_on_interact","can_be_sheared");
@@ -1483,6 +1560,8 @@ public final class StockItemData {
             case StockItemEquipmentData.Tool tool -> tool.saved();
             case StockItemEquipmentData.Equippable equipment -> equipment.saved();
             case StockItemEquipmentData.Visibility visibility -> visibility.saved();
+            case StockItemCombatData.Shield shield -> shield.saved();
+            case StockItemCombatData.Kinetic kinetic -> kinetic.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -1742,6 +1821,8 @@ public final class StockItemData {
             case StockItemEquipmentData.Tool tool -> { return hashFlagData(tool.saved(),EQUIPMENT_FLAGS); }
             case StockItemEquipmentData.Equippable equipment -> { return hashFlagData(equipment.saved(),EQUIPMENT_FLAGS); }
             case StockItemEquipmentData.Visibility visibility -> { return hashMetadata(visibility.saved()); }
+            case StockItemCombatData.Shield shield -> { return hashMetadata(shield.saved()); }
+            case StockItemCombatData.Kinetic kinetic -> { return hashMetadata(kinetic.saved()); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));
