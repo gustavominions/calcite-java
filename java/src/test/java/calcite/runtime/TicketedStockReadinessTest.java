@@ -39,6 +39,7 @@ public final class TicketedStockReadinessTest {
         savedDelaysStartAtBlockBodyPreparation();
         tickingWithdrawalKeepsFullBody();
         fluidsRecheckAfterBlockCallbacks();
+        releaseUsesTheCurrentDimensionTime();
         closedQueuesAttemptIndependentColumns();
         System.out.println("Stock readiness: owner promotion, view-only exclusion, dispatcher release and saved delays");
     }
@@ -148,6 +149,31 @@ public final class TicketedStockReadinessTest {
                 simulation.tickAt(true,3,0);
                 assert ran.equals(List.of(other.chunk(),center.chunk())):ran;
             }
+        }
+    }
+
+    private static void releaseUsesTheCurrentDimensionTime()throws Exception {
+        var pos=new BlockPos(0,64,0);
+        var saves=new ArrayList<List<Long>>();
+        try(var level=level();var simulation=new TicketedStockSimulation(level,
+                LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
+                new TicketedStockSimulation.Hooks() {
+                    public void block(ScheduledBlockTicks.Owned tick){throw new AssertionError("block not due");}
+                    public void fluid(ScheduledBlockTicks.Owned tick){throw new AssertionError("fluid not due");}
+                    public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues queues,long time){
+                        assert at.equals(pos.chunk());
+                        saves.add(List.of(time,(long)queues.blocks().getFirst().delay(),
+                                (long)queues.fluids().getFirst().delay()));
+                    }
+                })) {
+            level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.ENDER_PEARL,33))));
+            install(level,CENTER);
+            simulation.tickAt(true,50,0);
+            assert simulation.scheduleBlock(new ScheduledBlockTicks.Tick(1,pos,110,0,0));
+            assert simulation.scheduleFluid(new ScheduledBlockTicks.Tick(2,pos,115,0,1));
+            for(int i=0;i<=Type.ENDER_PEARL.timeout;i++)level.ageTickets(true);
+            simulation.tickAt(true,100,0);
+            assert saves.equals(List.of(List.of(100L,10L,15L))):saves;
         }
     }
 

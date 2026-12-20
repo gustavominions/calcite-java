@@ -79,7 +79,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             }catch(IOException unavailable){hooks.unavailable(at,unavailable);}
         }
         level.promoteWaitingBodies();
-        for(var old:List.copyOf(registered))if(!full.contains(old))release(old);
+        for(var old:List.copyOf(registered))if(!full.contains(old))release(old,gameTime);
         for(var at:full)if(!registered.contains(at))checks.note(at);
         var bodies=level.blockBodies();
         prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
@@ -109,17 +109,18 @@ public final class TicketedStockSimulation implements AutoCloseable {
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         return ticking;
     }
-    private void release(ChunkPos at)throws IOException{
-        var b=blocks.save(at,gameTime()).orElseThrow();
-        var f=fluids.save(at,gameTime()).orElseThrow();
-        hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime());
-        blocks.unload(at,gameTime());fluids.unload(at,gameTime());registered.remove(at);
+    private void release(ChunkPos at,long gameTime)throws IOException{
+        var b=blocks.save(at,gameTime).orElseThrow();
+        var f=fluids.save(at,gameTime).orElseThrow();
+        hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime);
+        blocks.unload(at,gameTime);fluids.unload(at,gameTime);registered.remove(at);
         level.unpin(new calcite.world.ChunkPos(at.x(),at.z()));
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
     @Override public void close()throws IOException{
         check();Exception failure=null;
-        for(var at:List.copyOf(registered))try{release(at);}catch(IOException|RuntimeException error){
+        long time=gameTime();
+        for(var at:List.copyOf(registered))try{release(at,time);}catch(IOException|RuntimeException error){
             if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
         }
         closed=true;
