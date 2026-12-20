@@ -113,6 +113,15 @@ public final class PlacedFeatureSliceTest {
                     "feature-disk_clay","feature-disk_grass","feature-disk_gravel","feature-disk_sand")):selected;
         }
         if(args.length==2) {
+            var slice=PlacedFeatureSlice.open(null,null,Path.of(args[1]));
+            var bambooTrees=input("bamboo_vegetation");
+            var finalFloor=Map.of("type","minecraft:heightmap","heightmap","OCEAN_FLOOR");
+            bambooTrees.put("feature",Map.of("feature","minecraft:bamboo_vegetation",
+                    "placement",List.of(STEPS.get(0),STEPS.get(1),finalFloor)));
+            assert slice.supportsStockDirect(bambooTrees);
+            bambooTrees.put("feature",Map.of("feature","minecraft:bamboo_vegetation",
+                    "placement",List.of(STEPS.get(1),STEPS.get(0),finalFloor)));
+            assert !slice.supportsStockDirect(bambooTrees);
             var facts=FeatureFacts.open(Path.of(args[1]));
             onlyChosenTemplateLoadsAssets(facts);
             plantEdgesRetainNativeStatesAndTicks(facts);

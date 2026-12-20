@@ -18,7 +18,8 @@ public final class PlacedFeatureSlice {
     private static final Set<String> FINAL_FLOOR=Set.of("minecraft:sea_pickle","minecraft:kelp",
             "minecraft:seagrass_mid","minecraft:seagrass_short","minecraft:seagrass_slightly_less_short","minecraft:seagrass_tall",
             "minecraft:birch_tall","minecraft:swamp_oak","minecraft:pale_garden_vegetation","minecraft:mangrove_vegetation","minecraft:trees_water",
-            "minecraft:trees_old_growth_pine_taiga","minecraft:trees_old_growth_spruce_taiga","minecraft:trees_dappled_forest");
+            "minecraft:trees_old_growth_pine_taiga","minecraft:trees_old_growth_spruce_taiga","minecraft:trees_dappled_forest","minecraft:bamboo_vegetation",
+            "minecraft:dark_forest_vegetation");
     private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
             "type","minecraft:uniform","min_inclusive",Map.of("above_bottom",0L),
             "max_inclusive",Map.of("below_top",0L)));
@@ -179,7 +180,7 @@ public final class PlacedFeatureSlice {
         boolean overworld=settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
         String extraHeight=!overworld?null:FINAL_FLOOR.contains(name)?"OCEAN_FLOOR":
-                name.equals("minecraft:pale_moss_patch")?"MOTION_BLOCKING_NO_LEAVES":null;
+                (name.equals("minecraft:pale_moss_patch")||name.equals("minecraft:firefly_bush"))?"MOTION_BLOCKING_NO_LEAVES":null;
         if(!stockDirectSteps(steps,extraHeight))return false;
         int minY=overworld?-64:0, height=overworld?384:256;
         if(!List.of((long)minY,(long)height).equals(input.get("level"))
