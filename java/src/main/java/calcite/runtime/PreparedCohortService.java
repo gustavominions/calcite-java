@@ -64,6 +64,7 @@ public final class PreparedCohortService {
     @FunctionalInterface public interface CommandAccess {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
         default void tickingStep(int steps){throw new IllegalStateException("no tick owner");}
+        default void tickingState(TickRate.Snapshot state){throw new IllegalStateException("no tick owner");}
     }
     /** A trusted host request, prepared off the tick owner before changing the live player. */
     public record Transfer(UUID player,String dimension,BlockPos feet,AuthoritativeMovement.Angles facing,
@@ -160,6 +161,7 @@ public final class PreparedCohortService {
         default Optional<StockMiningTools> miningTools() { return Optional.empty(); }
         /** Advance simulation after the ticket graph settles and before the peer turns. */
         void tick() throws IOException;
+        default void tickRateChanged(float rate) {}
         /** Work due only after a successful, nonterminal server tick. */
         default void completedTick(float rate,boolean sprinting)throws IOException {}
         @Override void close() throws IOException;
@@ -390,6 +392,13 @@ public final class PreparedCohortService {
                                             }
                                             for(var plan:work)plan.commit();
                                             return true;
+                                        }
+                                        @Override public void tickingState(TickRate.Snapshot state) {
+                                            check();
+                                            var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
+                                                    new calcite.wire.PlayLevelInfoPackets.TickingState(state.rate(),state.frozen())));
+                                            for(var target:owners.values())target.sendPeer(packet);
+                                            freezeSent.set(policy.rate().freezeRevision());
                                         }
                                         @Override public void tickingStep(int steps) {
                                             check();

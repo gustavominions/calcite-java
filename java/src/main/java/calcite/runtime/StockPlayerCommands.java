@@ -21,8 +21,17 @@ public final class StockPlayerCommands {
     }
     /** CAL-360 controls with the cohort's existing operator policy. */
     public static Optional<List<byte[]>> tickControl(String command,int permission,boolean feedback,TickRate rate,
-            java.util.function.IntConsumer publishStep)throws IOException {
+            java.util.function.IntConsumer publishStep,java.util.function.Consumer<TickRate.Snapshot> publishState)throws IOException {
         if(permission<3||permission>4)return Optional.empty();
+        if(command.startsWith("tick rate ")){
+            var parsed=calcite.command.CommandParser.floatArgument(command.substring(10),1f,10000f);
+            if(parsed.isEmpty())return Optional.empty();
+            float value=parsed.orElseThrow();
+            rate.setRate(value);
+            publishState.accept(rate.snapshot());
+            String shown=String.format(java.util.Locale.ROOT,"%.1f",(double)value);
+            return tickReply(feedback,false,"commands.tick.rate.success",new TranslatableText.Text(new StringTag(shown)));
+        }
         if(command.equals("tick freeze")||command.equals("tick unfreeze")){
             boolean freeze=command.equals("tick freeze");
             if(freeze){
@@ -30,6 +39,7 @@ public final class StockPlayerCommands {
                 if(rate.stopStepping())publishStep.accept(0);
             }
             rate.setFrozen(freeze);
+            publishState.accept(rate.snapshot());
             return tickReply(feedback,false,freeze?"commands.tick.status.frozen":"commands.tick.status.running");
         }
         if(command.equals("tick step stop")){

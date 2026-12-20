@@ -28,6 +28,13 @@ public final class StockMetadataCheckpointTest {
         check(!interval.due(1,true),"do not publish at a sprint deadline");
         check(interval.due(1,false),"publish once regular pacing returns");
 
+        var sameTick=new StockMetadataCheckpoint();
+        sameTick.rateChanged(1);
+        sameTick.rateChanged(20);
+        for(int i=1;i<300;i++)check(!sameTick.due(20,false),"rate increases do not stretch the current deadline");
+        check(sameTick.due(20,false),"first rate edit shortened this tick's deadline");
+        check(!sameTick.due(20,false),"next checkpoint uses the new rate");
+
         Path world=Files.createTempDirectory("calcite-metadata-checkpoint");
         try {
             LevelDatFile.saveCurrent(world,LevelData.parse(new CompoundTag(Map.of("LevelName",new StringTag("checkpoints"),

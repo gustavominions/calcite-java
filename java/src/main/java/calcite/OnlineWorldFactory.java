@@ -167,6 +167,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void tick() throws IOException { world.tick(); }
+            public void tickRateChanged(float rate) {metadataCheckpoint.rateChanged(rate);}
             public void completedTick(float rate,boolean sprinting)throws IOException {
                 if(metadataCheckpoint.due(rate,sprinting)){
                     world.checkpointEntities();

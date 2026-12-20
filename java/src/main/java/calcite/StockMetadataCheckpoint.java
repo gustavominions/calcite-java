@@ -6,11 +6,14 @@ final class StockMetadataCheckpoint {
     private float rate=20;
     private int remaining=SECONDS*20;
 
+    void rateChanged(float currentRate){
+        if(currentRate==rate)return;
+        rate=currentRate;
+        remaining=Math.min(remaining,interval(rate));
+    }
+
     boolean due(float currentRate,boolean sprinting){
-        if(currentRate!=rate){
-            rate=currentRate;
-            remaining=Math.min(remaining,interval(rate));
-        }
+        rateChanged(currentRate);
         if(remaining>0)remaining--;
         // Sprint cadence needs a measured tick average; defer the metadata write until pacing returns.
         if(remaining!=0 || sprinting)return false;

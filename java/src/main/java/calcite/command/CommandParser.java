@@ -344,6 +344,15 @@ public final class CommandParser {
         throw r.error(key,value);
     }
 
+    public static java.util.Optional<Float> floatArgument(String text,float min,float max) {
+        if(text.length()>MAX_INPUT)return java.util.Optional.empty();
+        var reader=new CommandReader(text,0);
+        try {
+            float value=reader.number("float").floatValue();
+            return !reader.more()&&value>=min&&value<=max?java.util.Optional.of(value):java.util.Optional.empty();
+        } catch(CommandReader.Syntax invalid) { return java.util.Optional.empty(); }
+    }
+
     /** Read the complete time argument for a live command using the pinned parser's units. */
     public static OptionalInt timeTicks(String text,int min) {
         if(text.length()>MAX_INPUT)return OptionalInt.empty();

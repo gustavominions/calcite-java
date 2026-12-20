@@ -18,9 +18,12 @@ public final class LiveTickStepTest {
     private static final class Step {
         final TickRate rate=new TickRate();
         final List<byte[]> packets=new ArrayList<>();
+        final List<byte[]> states=new ArrayList<>();
         List<byte[]> run(String command,int level,boolean feedback)throws Exception {
             return StockPlayerCommands.tickControl(command,level,feedback,rate,steps->
-                    packets.add(PlayLevelInfoPackets.writeTickingStep(steps))).orElse(null);
+                    packets.add(PlayLevelInfoPackets.writeTickingStep(steps)),state->states.add(
+                            PlayLevelInfoPackets.writeTickingState(new PlayLevelInfoPackets.TickingState(state.rate(),state.frozen()))))
+                    .orElse(null);
         }
         void packet(int ticks)throws Exception {
             eq(packets.size(),1);
@@ -53,9 +56,35 @@ public final class LiveTickStepTest {
         eq(child(tree,step,"stop").executable(),true);
         var argument=(CommandTreePacket.Argument)tree.nodes().get(step.children().getLast()).kind();
         eq(argument.name(),"time");eq(argument.parser(),58);eq(Arrays.toString(argument.properties()),"[1, 0, 0, 0, 1]");
+        var rate=child(tree,tick,"rate");
+        var speed=(CommandTreePacket.Argument)tree.nodes().get(rate.children().getFirst()).kind();
+        eq(speed.name(),"rate");eq(speed.parser(),15);
+        eq(java.util.HexFormat.of().formatHex(speed.properties()),"033f800000461c4000");
+    }
+    private static void rate()throws Exception {
+        var owner=new Step();
+        for(var invalid:List.of("0.99","10000.1","1e1","1f","2 3","NaN","Infinity")){
+            eq(owner.run("tick rate "+invalid,3,true),null);
+        }
+        eq(owner.run("tick rate 1",2,true),null);eq(owner.states.size(),0);eq(owner.rate.rate(),20f);
+        var ok=reply(owner.run("tick rate 12.25",3,true));
+        eq(ok.children().get("translate"),new StringTag("commands.tick.rate.success"));
+        eq(((ListTag)ok.children().get("with")).elements(),List.of(new StringTag("12.3")));
+        eq(owner.rate.nanos(),81_632_653L);
+        eq(PlayLevelInfoPackets.readTickingState(owner.states.removeFirst()),
+                new PlayLevelInfoPackets.TickingState(12.25f,false));
+        owner.run("tick freeze",3,false);
+        eq(PlayLevelInfoPackets.readTickingState(owner.states.removeFirst()),
+                new PlayLevelInfoPackets.TickingState(12.25f,true));
+        eq(owner.run("tick rate 10000",4,false),List.of());
+        eq(owner.rate.nanos(),100_000L);
+        eq(PlayLevelInfoPackets.readTickingState(owner.states.removeFirst()),
+                new PlayLevelInfoPackets.TickingState(10000f,true));
+        eq(owner.packets.size(),0);eq(owner.states.size(),0);
     }
     public static void main(String[] args)throws Exception {
         tree();
+        rate();
         var s=new Step();
         eq(s.run("tick step",2,true),null);
         failure(s.run("tick step",3,false),"commands.tick.step.fail");
