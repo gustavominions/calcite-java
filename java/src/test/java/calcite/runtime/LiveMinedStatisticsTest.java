@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -35,7 +36,7 @@ import java.util.function.Predicate;
 
 public final class LiveMinedStatisticsTest {
     private static final BlockPos GOOD=new BlockPos(3,64,3), WRONG=new BlockPos(4,64,3),
-            VETO=new BlockPos(3,64,4), CREATIVE=new BlockPos(4,64,4);
+            VETO=new BlockPos(3,64,4), CREATIVE=new BlockPos(4,64,4), LAST_USE=new BlockPos(5,64,3);
     private static final ChunkPos CENTER=new ChunkPos(0,0), LATE=new ChunkPos(1,1);
     private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
     private static final int STONE=state("minecraft:stone");
@@ -104,9 +105,29 @@ public final class LiveMinedStatisticsTest {
             require(world.state(CREATIVE).orElseThrow()==0,"creative changed the block");
             require(statistics.takeDirty().isEmpty()&&statistics.takeScored().isEmpty()
                     &&statistics.value("minecraft:mined","minecraft:stone")==1,"repeat, wrong tool and creative count zero");
-            require(storage.updates==3,"exactly three actual block writes");
+            require(storage.updates==3,"exactly three actual block writes so far");
+
+            mode[0]=Mode.SURVIVAL;
+            var damage=ScalarItemStacks.Component.DAMAGE;
+            var limit=(ScalarItemStacks.NumberValue)ScalarItemStacks.builtin().effective(pick,ScalarItemStacks.Component.MAX_DAMAGE);
+            var lastPick=new ScalarItemStacks.Stack(pick.item(),1,List.of(
+                    new ScalarItemStacks.Change(damage,new ScalarItemStacks.NumberValue(limit.value()-1))));
+            inventory.inventory().setMenuSlot(36,lastPick);
+            mine(ingress,VETO);
+            require(lastPick.equals(inventory.held())&&statistics.takeDirty().isEmpty()&&statistics.takeScored().isEmpty(),
+                    "veto cannot consume or count a last-use tool");
+            mine(ingress,LAST_USE);
+            require(world.state(LAST_USE).orElseThrow()==0&&inventory.held()==null,"last-use tool actually removed");
+            var broken=new PlayerStatistics.Count("minecraft:broken","minecraft:iron_pickaxe",1);
+            var mined=new PlayerStatistics.Count("minecraft:mined","minecraft:stone",2);
+            require(Set.copyOf(statistics.takeDirty()).equals(Set.of(broken,mined)),"one broken tool and one more mined block");
+            require(statistics.takeScored().equals(List.of(new PlayerStatistics.ScoreChange(broken.name(),Optional.of(1)),
+                    new PlayerStatistics.ScoreChange(mined.name(),Optional.of(1)))),"tool breaks before the mined objective impulse");
+            mine(ingress,LAST_USE);
+            require(statistics.takeDirty().isEmpty()&&statistics.takeScored().isEmpty()&&storage.updates==4,
+                    "repeated air produces neither impulse nor world edit");
         }
-        System.out.println("Live mined statistics: committed right-tool survival only; missing neighborhood, veto, repeat, wrong tool and creative add nothing.");
+        System.out.println("Live mining statistics: committed survival mined and broken ledgers, including exact last-use objective order.");
     }
 
     private static int state(String name){return BLOCKS.blockStates().decode(new StringTag(name));}
@@ -144,7 +165,7 @@ public final class LiveMinedStatisticsTest {
             doc=doc.withTag(new CompoundTag(fields));
             if(CENTER.equals(pos)){
                 var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,BLOCKS.blockStates().size(),0);
-                for(var p:List.of(GOOD,WRONG,VETO,CREATIVE)){
+                for(var p:List.of(GOOD,WRONG,VETO,CREATIVE,LAST_USE)){
                     column.setBlock(p.x(),p.y(),p.z(),STONE);
                     palette.set(p.x(),p.y()&15,p.z(),STONE);
                 }

@@ -352,7 +352,13 @@ public final class StockPlayInventoryOwner {
     void wearHeld(Stack observed,int amount) {
         wearInHand(0,observed,amount);
     }
+    void wearMiningTool(Stack observed,int amount,boolean countBreak) {
+        wearInHand(0,observed,amount,countBreak);
+    }
     boolean wearInHand(int hand,Stack observed,int amount) {
+        return wearInHand(hand,observed,amount,false);
+    }
+    private boolean wearInHand(int hand,Stack observed,int amount,boolean countBreak) {
         check();
         int slot=hand==1?45:36+selected;
         if(observed==null||amount<=0||!Objects.equals(inventory.menuSlot(slot),observed)
@@ -365,9 +371,11 @@ public final class StockPlayInventoryOwner {
         var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
         for(var change:observed.patch())patch.put(change.component(),change);
         patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue((int)Math.min(next,max.value()))));
-        if(next>=max.value())inventory.setMenuSlot(slot,observed.count()==1?null:
-                new Stack(observed.item(),observed.count()-1,List.copyOf(patch.values())));
-        else inventory.changeMenuSlot(slot,new Stack(observed.item(),observed.count(),List.copyOf(patch.values())));
+        if(next>=max.value()){
+            inventory.setMenuSlot(slot,observed.count()==1?null:
+                    new Stack(observed.item(),observed.count()-1,List.copyOf(patch.values())));
+            if(countBreak&&statistics!=null)statistics.award("minecraft:broken",StockItemData.name(observed.item()),1);
+        }else inventory.changeMenuSlot(slot,new Stack(observed.item(),observed.count(),List.copyOf(patch.values())));
         return true;
     }
     /** Detached death plan. Crafting results are derived and never counted as stock. */

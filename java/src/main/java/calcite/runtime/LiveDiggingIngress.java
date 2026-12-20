@@ -140,10 +140,9 @@ final class LiveDiggingIngress {
                 if(world.replace(pos,0).isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
                 if(reserved!=null)reserved.commit();
                 var tool=target.equipment().tool();
-                if(tool!=null&&cell.hardness()!=0)inventory.wearHeld(held,tool.damagePerBlock());
-                if(target.correctTool()&&!target.player().instabuild()
-                        &&target.player().mode()!=AuthoritativeMovement.Mode.CREATIVE)
-                    inventory.countMined(registry.blockName(cell.template()));
+                boolean counts=!target.player().instabuild()&&target.player().mode()!=AuthoritativeMovement.Mode.CREATIVE;
+                if(tool!=null&&cell.hardness()!=0)inventory.wearMiningTool(held,tool.damagePerBlock(),counts);
+                if(target.correctTool()&&counts)inventory.countMined(registry.blockName(cell.template()));
                 return PlayerDigging.BreakOutcome.BROKEN;
             }
             catch(IOException failure){throw new UncheckedIOException(failure);}
