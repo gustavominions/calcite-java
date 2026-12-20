@@ -22,12 +22,18 @@ final class TreeDecorators {
     private static final int FLAGS=19;
     private TreeDecorators() {}
 
-    static void validate(String kind) {
+    static void validate(Map<?,?> definition) {
+        String kind=kind(definition);
         if(!Set.of("minecraft:beehive","minecraft:leave_vine","minecraft:trunk_vine","minecraft:cocoa",
                 "minecraft:alter_ground","minecraft:attached_to_leaves","minecraft:attached_to_logs",
                 "minecraft:creaking_heart","minecraft:pale_moss","minecraft:shelf_mushroom",
                 "minecraft:place_on_ground").contains(kind))
             throw new IllegalArgumentException("unknown tree decorator "+kind);
+        if(kind.equals("minecraft:place_on_ground")) {
+            groundNumber(definition,"tries",1,128);
+            groundNumber(definition,"radius",0,2);
+            groundNumber(definition,"height",0,1);
+        }
     }
     static float chance(Map<?,?> m,String key) {
         float n=(float)SurfaceAssets.number(m.get(key));
@@ -35,7 +41,9 @@ final class TreeDecorators {
         return n;
     }
     private static String kind(Map<?,?> m){return ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));}
-    private static int number(Map<?,?> m,String key,int fallback){return m.containsKey(key)?SurfaceAssets.i(m.get(key)):fallback;}
+    private static int groundNumber(Map<?,?> m,String key,int min,int fallback) {
+        return m.containsKey(key)?CarverProviders.intField(m,key,min,Integer.MAX_VALUE):fallback;
+    }
     private static int state(String name){return SurfaceAssets.state("minecraft:"+name);}
     private static boolean air(FeatureRegion w,Pos p){return ChunkProperties.vanilla26_4_1().air(w.state(p));}
     private static void set(FeatureRegion w,Set<Pos> decorations,Pos p,int s) {
@@ -206,14 +214,27 @@ final class TreeDecorators {
         if(logs.isEmpty())return;
         int y=logs.getFirst().y(),minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
         for(Pos p:logs)if(p.y()==y){minX=Math.min(minX,p.x());maxX=Math.max(maxX,p.x());minZ=Math.min(minZ,p.z());maxZ=Math.max(maxZ,p.z());}
-        int radius=number(m,"radius",2),height=number(m,"height",1);
+        int tries=groundNumber(m,"tries",1,128),radius=groundNumber(m,"radius",0,2),height=groundNumber(m,"height",0,1);
+        w.checkPlacementArea(tries,1);
+        var xRange=groundRange(minX,maxX,radius);var yRange=groundRange(y,y,height);var zRange=groundRange(minZ,maxZ,radius);
         var provider=providers.read(m.get("block_state_provider"));
-        for(int i=0;i<number(m,"tries",128);i++) {
-            int x=r.nextIntBetween(minX-radius,maxX+radius),py=r.nextIntBetween(y-height,y+height),z=r.nextIntBetween(minZ-radius,maxZ+radius);
+        for(int i=0;i<tries;i++) {
+            w.placementStep();
+            int x=xRange.draw(r),py=yRange.draw(r),z=zRange.draw(r);
             Pos p=new Pos(x,py,z),above=p.move(0,1,0);
             if((air(w,above)||FeatureFacts.block(w.state(above)).equals("minecraft:vine"))&&w.facts().solidRender(w.state(p))
                     &&w.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x,z)<=py+1)
                 set(w,dec,above,provider.state(w,r,above));
         }
     }
+    private record Range(int start,int end) {
+        int draw(WorldgenRandom r) { return r.nextIntBetween(start,end); }
+    }
+    private static Range groundRange(int first,int last,int padding) {
+        long min=(long)first-padding,max=(long)last+padding;
+        if(min<Integer.MIN_VALUE||max>=Integer.MAX_VALUE||max-min+1>Integer.MAX_VALUE)
+            throw new IllegalArgumentException("ground decorator range exceeds world bounds");
+        return new Range((int)min,(int)max);
+    }
+
 }

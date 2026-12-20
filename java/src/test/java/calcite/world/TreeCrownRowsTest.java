@@ -58,6 +58,22 @@ public final class TreeCrownRowsTest {
         check(surfaces,caves,facts,besideLogs,57280,"8444e6dec0fd6d22341e90c90b5d6f8265f9a556c172a9bbe4e869ef8a0cab19");
         var ground=Map.of("feature",Map.of("type","minecraft:fill_layer","height",0L,"state","minecraft:grass_block"),
                 "placement",List.of());
+        var poplar=Map.of("feature","minecraft:red_poplar_leaf_litter",
+                "placement",List.of(Map.of("type","minecraft:offset","x",2L,"y",1L,"z",2L)));
+        var scatter=new HashMap<String,Object>(Map.of("type","minecraft:place_on_ground","tries",128L,"radius",4L,"height",true,
+                "block_state_provider",Map.of("id","minecraft:leaf_litter")));
+        var litter=tree("straight","spruce",8,8,Map.of("trunk_height",2L),Map.of("decorators",List.of(scatter),
+                "below_trunk_provider",Map.of("type","minecraft:rule_based","rules",List.of())));
+        var litterFrame=new HashMap<>(input(List.of(ground,poplar,litter)));
+        litterFrame.put("level",List.of(320L,32L));
+        check(surfaces,caves,facts,litterFrame,61508,"f57564c7fa97bb8f3430c9330ca3a1c1ec64a98ec5cd73bca71c1fe1363431ad");
+        scatter.put("tries",0L);
+        try {
+            new PlacedBlockFeature(litter,facts,new CarverProviders.Bounds(320,32,0));
+            throw new AssertionError("accepted zero ground attempts");
+        } catch(IllegalArgumentException ex) {
+            if(!ex.getMessage().contains("tries"))throw ex;
+        }
         var patch=Map.of("type","minecraft:pale_moss","leaves_probability",.5,"trunk_probability",.75,"ground_probability",1L);
         var fallen=Map.of("feature",Map.of("type","minecraft:fallen_tree","trunk_provider",Map.of("id","minecraft:oak_log"),
                 "log_length",7L,"stump_decorators",List.of(patch),"log_decorators",List.of(patch)),

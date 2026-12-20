@@ -83,7 +83,7 @@ final class TreeDecoration {
         var parsed=new ArrayList<Map<?,?>>();
         for(var item:ClimateRouter.list(raw.get("decorators"))) {
             var dec=SurfaceAssets.map(item);
-            TreeDecorators.validate(kind(dec));
+            TreeDecorators.validate(dec);
             parsed.add(dec);
         }
         decorators=List.copyOf(parsed);
