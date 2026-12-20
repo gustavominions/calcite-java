@@ -708,38 +708,5 @@ public final class StockPlayInventoryOwner {
                 if (!returnTransient()) throw new IllegalStateException("inventory has no room for transient stock");
             } catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
         }
-        @Override public InventoryMenu.ActionOutcome specialClick(PlayContainerPackets.Header header) {
-            int n = header.slot();
-            if (header.input() == PlayContainerPackets.Input.QUICK_MOVE && StockEquipmentSlots.armorSlot(n) != null) {
-                if (!mayPickup(n) || (header.button() != 0 && header.button() != 1)) return InventoryMenu.ActionOutcome.DONE;
-                Stack stack = slot(n);
-                if (stack == null) return InventoryMenu.ActionOutcome.DONE;
-                int left = stack.count();
-                for (int pass = 0; pass < 2; pass++) for (int target = 9; target <= 44 && left > 0; target++) {
-                    Stack current = slot(target);
-                    if (pass == 0 && (current == null || !sameComponents(current, stack))) continue;
-                    if (pass == 1 && current != null) continue;
-                    int present = current == null ? 0 : current.count();
-                    int moved = Math.min(left, Math.max(0, itemMaximum(stack) - present));
-                    if (moved > 0) { setSlot(target, withCount(current == null ? stack : current, present + moved)); left -= moved; }
-                }
-                setSlot(n, left == 0 ? null : withCount(stack, left));
-                return InventoryMenu.ActionOutcome.DONE;
-            }
-            if (header.input() != PlayContainerPackets.Input.QUICK_MOVE || n < 1 || n > 4)
-                return InventoryMenu.ActionOutcome.UNSUPPORTED;
-            Stack stack = slot(n);
-            if (stack == null) return InventoryMenu.ActionOutcome.DONE;
-            // Plan against detached ordinary slots so a full inventory cannot lose the grid stack.
-            try {
-                var copy = PlayerInventory.restore(inventory.snapshot(selected).items(), Map.<PlayerInventory.Equipment,Stack>of());
-                var plan = StockCursorReturn.plan(copy, selected, stack);
-                if (plan.isPresent() && plan.orElseThrow().apply(copy, selected, stack)) {
-                    for (int i = 0; i < PlayerInventory.SLOTS; i++) inventory.setSlot(i, selected, copy.slot(i, selected));
-                    setSlot(n, null);
-                }
-            } catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
-            return InventoryMenu.ActionOutcome.DONE;
-        }
     }
 }

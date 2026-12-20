@@ -3,7 +3,7 @@ package calcite.game;
 import calcite.game.InventoryMenu.ActionOutcome;
 import calcite.game.InventoryMenu.World;
 
-/** Stock player inventory QUICK_MOVE for ordinary main, hotbar, and off-hand source slots. */
+/** Stock player inventory QUICK_MOVE for ordinary player inventory sources. */
 final class ShiftTransfer {
     private static final int MAIN = 9, HOTBAR = 36, OFFHAND = 45;
 
@@ -13,12 +13,15 @@ final class ShiftTransfer {
         if ((button != 0 && button != 1) || source < 0) return ActionOutcome.DONE;
         S carried = world.slot(source);
         if (carried == null || !world.mayPickup(source)) return ActionOutcome.DONE;
-        if (source < MAIN || !world.ordinaryPickup(source)) return ActionOutcome.UNSUPPORTED;
+        if (source == 0 || !world.ordinaryPickup(source)) return ActionOutcome.UNSUPPORTED;
         while (carried != null) {
             int amount = world.count(carried);
-            int preferred = preferred(world, carried);
+            int preferred = source >= MAIN ? preferred(world, carried) : -1;
             int from, until;
-            if (preferred >= 0 && world.slot(preferred) == null) {
+            if (source < MAIN) {
+                from = MAIN;
+                until = OFFHAND;
+            } else if (preferred >= 0 && world.slot(preferred) == null) {
                 from = preferred;
                 until = preferred + 1;
             } else if (source < HOTBAR) {
