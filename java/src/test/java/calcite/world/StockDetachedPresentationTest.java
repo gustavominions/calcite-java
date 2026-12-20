@@ -42,7 +42,22 @@ public final class StockDetachedPresentationTest {
         var shape = json("{\"firework_explosion\":{\"shape\":\"unknown\"}}", "nbt");
         check(shape.unsupported() == null && shape.output().get("error").toString().startsWith("Unknown element name: unknown"),
                 "bad firework shape");
+        for (String to : List.of("nbt","hash")) {
+            customDataError("[1]",to,"Not a compound tag: [1]; Second: Not a string");
+            customDataError("\"{a:\"",to,
+                    "Not a compound tag: \"{a:\"; Second: Expected a valid unquoted string at position 3: {a:<--[HERE]");
+        }
+        check(doc("snbt","{id:paper,components:{bucket_entity_data:[1]}}","nbt").unsupported()!=null,
+                "bucket data stays outside this diagnostic");
         System.out.println("detached presentation defaults, wire lore, and typed rgb");
+    }
+
+    private static void customDataError(String value,String to,String message) throws Exception {
+        String patch="{custom_data:"+value+"}";
+        var bad=doc("snbt","{id:paper,components:"+patch+"}",to);
+        check(bad.unsupported()==null && bad.output().get("partial").equals(true)
+                && bad.output().get("error").equals("Failed to parse either. First: "+message+" missed input: "+patch),
+                "bad detached custom_data "+bad);
     }
 
     private static ItemsStockOracle.Result doc(String from, String value, String to) throws Exception {

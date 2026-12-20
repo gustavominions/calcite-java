@@ -315,7 +315,11 @@ public final class StockItemData {
                 if (typed == null) return Read.unsupported("malformed or oversized model data channel");
             } else if (type == Component.CUSTOM_DATA || type == Component.BUCKET_ENTITY_DATA) {
                 typed = readMetadata(value,nbt);
-                if (typed==null) return Read.unsupported("stock item metadata outside the bounded compound subset");
+                if (typed==null) {
+                    if (tree.extended && type==Component.CUSTOM_DATA && nbt && value instanceof Tag tag)
+                        why=customDataDiagnostic(tag);
+                    if (why==null) return Read.unsupported("stock item metadata outside the bounded compound subset");
+                }
             } else if (type == Component.BLOCK_STATE) {
                 var fields=record(value);
                 if (fields==null) return Read.unsupported("stock item block properties require a string map");
@@ -1583,6 +1587,22 @@ public final class StockItemData {
             Tag data=snbt!=null?SnbtInspection.parse(snbt,true):nbt && value instanceof Tag tag?tag:metadataJson(value,0);
             return data instanceof CompoundTag compound?new StockItemMetadata(compound):null;
         } catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static String customDataDiagnostic(Tag tag) {
+        if (tag instanceof CompoundTag) return null;
+        String second="Not a string";
+        if (tag instanceof StringTag text) {
+            if (text.value().length()>StockItemMetadata.UNITS) return null;
+            try {
+                Tag parsed=SnbtInspection.parse(text.value(),false);
+                if (parsed instanceof CompoundTag) return null;
+                second="Expected compound tag, got "+NbtInspection.print(parsed);
+            } catch (NbtInspection.Error invalid) {
+                second=invalid.getMessage();
+            }
+        }
+        return "Failed to parse either. First: Not a compound tag: "+NbtInspection.print(tag)+"; Second: "+second;
     }
 
     private static Tag metadataJson(Object value,int depth) {
