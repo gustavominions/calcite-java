@@ -300,6 +300,8 @@ final class OnlineServer {
                     () -> status(opts.players,count.get(),chat!=null))) {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 var observer = new PreparedCohortService.AfterTick() {
+                    private final calcite.runtime.StockFunctionCommands functionCommands =
+                            new calcite.runtime.StockFunctionCommands();
                     public Optional<ReplayInputTape> inputTape(){return Optional.ofNullable(tape);}
                     public void worldOpened(PreparedCohortService.TicketedWorld world) {
                         liveWorld.set(world);
@@ -373,6 +375,9 @@ final class OnlineServer {
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access,
                             int permission)throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get(),"world not opened");
+                        var function=functionCommands.execute(command,permission,commandFeedback.get(),world.functions(),
+                                (nested,level)->dispatch(player,nested,players,access,level));
+                        if(function.isPresent())return function;
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,world,(nested,source,online)->dispatch(source,nested,online,access,permission));
                         if(execute.isPresent())return execute;

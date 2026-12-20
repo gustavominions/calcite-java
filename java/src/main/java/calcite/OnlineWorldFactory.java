@@ -107,6 +107,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
         var clockSave = save.prepareStockClockSave();
         var rules = save.stockGameRules();
+        var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
         clockSave.bindRules(rules);
         var weatherStart=save.stockWeatherStart();
         var levelRandoms=new java.util.LinkedHashMap<String,RandomGenerator>();
@@ -158,6 +159,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             throw failure;
         }
         return new PreparedCohortService.TicketedWorld() {
+            public java.util.Optional<calcite.pack.ServerFunctions> functions() { return java.util.Optional.of(functions); }
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
             public calcite.world.StockGameRules stockGameRules(){return rules;}

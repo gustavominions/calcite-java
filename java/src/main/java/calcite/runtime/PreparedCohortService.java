@@ -206,6 +206,7 @@ public final class PreparedCohortService {
 
     /** Created, ticked and closed on the shared world owner thread. */
     public interface TicketedWorld extends AutoCloseable, StockGameRuleCommands.RulesAccess {
+        default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
         default calcite.world.StockGameRules stockGameRules() {
             throw new UnsupportedOperationException("game rules are unavailable");
         }
