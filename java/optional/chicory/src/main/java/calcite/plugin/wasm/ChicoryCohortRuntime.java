@@ -255,6 +255,14 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    private static boolean sameSession(PreparedCohortService.Player previous,PreparedCohortService.Player current) {
+        return previous!=null&&current!=null&&previous.id().equals(current.id())&&previous.entity()==current.entity();
+    }
+
+    private boolean ownsSession(PreparedCohortService.Player player) {
+        return sameSession(online.get(player.id()),player);
+    }
+
     private void presence(PreparedCohortService.Player p, boolean quit) {
         var region = CalciteV1AdmissionView.Region.forOwner(0, world(p.dimension()));
         var event = quit ? CalciteV1JoinQuit.Event.QUIT : CalciteV1JoinQuit.Event.JOIN;
@@ -264,13 +272,16 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
         init(tick);
         var current = new LinkedHashMap<UUID, PreparedCohortService.Player>();
-        for (var p : players) current.put(p.id(), p);
+        for (var p : players)
+            if(current.putIfAbsent(p.id(),p)!=null)throw new IllegalArgumentException("repeated player in owner snapshot");
         for (var old : List.copyOf(online.values())) {
-            if (!current.containsKey(old.id())) {
-                presence(old, true);
+            if(sameSession(old,current.get(old.id())))continue;
+            // A reconnect may replace an entity before there is an empty owner tick.
+            try{presence(old,true);}
+            finally{
                 online.remove(old.id());
-                Long h = handles.remove(old.id());
-                if (h != null) identities.remove(h);
+                Long h=handles.remove(old.id());
+                if(h!=null)identities.remove(h);
                 data.forgetPlayer(old.id());
             }
         }
@@ -285,8 +296,9 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         if (host != null && interaction.request().kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT) {
             var source = interaction.source();
             var target = interaction.target();
-            if (online.containsKey(source.id()) && online.containsKey(target.id())
-                    && source.dimension().equals(target.dimension())) {
+            if (ownsSession(source)&&ownsSession(target)&&source.dimension().equals(target.dimension())) {
+                online.put(source.id(),source);
+                online.put(target.id(),target);
                 var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
                 if (host.interactEntity(region, view(Set.of()), handle(source.id()), handle(target.id()),
                         interaction.request().hand(), tick)) return;
@@ -299,7 +311,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         var source = interaction.source();
         var request = interaction.request();
         if (host != null && host.listensForInteraction() && request.kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT
-                && online.containsKey(source.id())) {
+                && ownsSession(source)) {
             online.put(source.id(), source);
             long raw = entityHandle(source.dimension(), request.entity());
             var loan = residentLoan(source.dimension(), request.entity(), raw);
@@ -316,8 +328,9 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         if (host != null && interaction.request().kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT) {
             var source = interaction.source();
             var target = interaction.target();
-            if (online.containsKey(source.id()) && online.containsKey(target.id())
-                    && source.dimension().equals(target.dimension())) {
+            if (ownsSession(source)&&ownsSession(target)&&source.dimension().equals(target.dimension())) {
+                online.put(source.id(),source);
+                online.put(target.id(),target);
                 var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
                 if (host.interactEntity(region, view(Set.of()), handle(source.id()), handle(target.id()),
                         interaction.request().hand(), tick)) return false;
@@ -328,7 +341,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     @Override public PreparedCohortService.PlacementDecision blockPlacement(PreparedCohortService.BlockPlacement event)
             throws IOException {
-        if(host==null||!online.containsKey(event.player().id()))return next.blockPlacement(event);
+        if(host==null||!ownsSession(event.player()))return next.blockPlacement(event);
         var player=event.player();online.put(player.id(),player);
         var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
         var pos=event.pos();var against=event.against();
@@ -340,7 +353,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                 decision.state(),decision.cancelled()));
     }
     @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
-        if(host==null||!online.containsKey(event.player().id()))return next.blockBreak(event);
+        if(host==null||!ownsSession(event.player()))return next.blockBreak(event);
         var player=event.player();online.put(player.id(),player);
         var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
         var pos=event.pos();
@@ -364,8 +377,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     @Override public boolean allowConsumption(PreparedCohortService.Player player,calcite.wire.ScalarItemStacks.Stack item)
             throws IOException {
-        var prior=online.get(player.id());
-        if(host!=null&&host.listensForConsumption()&&prior!=null&&prior.entity()==player.entity()){
+        if(host!=null&&host.listensForConsumption()&&ownsSession(player)){
             var saved=calcite.world.StockItemData.toSavedPlay(item);
             if(saved!=null){
                 online.put(player.id(),player);
@@ -378,8 +390,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int previous,int requested)
             throws IOException {
-        var prior=online.get(player.id());
-        if(host!=null&&host.listensForHeldSelection()&&prior!=null&&prior.entity()==player.entity()){
+        if(host!=null&&host.listensForHeldSelection()&&ownsSession(player)){
             online.put(player.id(),player);
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             if(host.cancelHeldSelection(region,view(Set.of()),handle(player.id()),previous,requested,tick))return false;
@@ -388,8 +399,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     }
 
     @Override public void changedWorld(PreparedCohortService.Player player,String from)throws IOException {
-        var prior=online.get(player.id());
-        if(host!=null&&prior!=null&&prior.entity()==player.entity()&&!from.equals(player.dimension())){
+        if(host!=null&&ownsSession(player)&&!from.equals(player.dimension())){
             online.put(player.id(),player);
             var previous=worlds.get(from);var destination=worlds.get(player.dimension());
             if(previous!=null&&destination!=null&&host.listensForWorldChange()){
@@ -408,10 +418,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
-        if (host != null && online.containsKey(player.id())) {
-            var live = online.get(player.id());
-            long h = handle(live.id());
-            var region = CalciteV1AdmissionView.Region.forOwner(0, world(live.dimension()));
+        if (host != null && ownsSession(player)) {
+            online.put(player.id(),player);
+            long h=handle(player.id());
+            var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             var delivery = host.command(command, CalciteV1Commands.Source.player(h), stockRoots, region, view(Set.of()), tick);
             if (delivery.isPresent()) {
                 var packets = new ArrayList<byte[]>();
