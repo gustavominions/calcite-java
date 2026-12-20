@@ -132,25 +132,39 @@ public final class StockItemUseData {
             }
         }
         static References read(ScalarItemStacks items, PacketReader r, Registry registry) throws ProtocolException {
-            int count = r.count(MAX_REFERENCES + 1);
-            if (count == 0) return new References(registry, r.string(ID_LIMIT), List.of());
+            int count = StockItemWireDiagnostic.varInt(r);
+            if (count < 0) throw StockItemWireDiagnostic.failure(
+                    "java.lang.IllegalArgumentException: Illegal Capacity: " + ((long) count - 1));
+            if (count > MAX_REFERENCES + 1) throw new ProtocolException("stock item descriptor reference count outside bounds");
+            if (count == 0) {
+                String tag = r.string(ID_LIMIT);
+                if (tag.indexOf(':') < 0) tag = "minecraft:" + tag;
+                else if (tag.startsWith(":")) tag = "minecraft" + tag;
+                if (!ScalarItemStacks.stockModelId(tag)) throw new ProtocolException("invalid stock item descriptor tag");
+                if (!StockTags.allowed(registry, tag)) throw StockItemWireDiagnostic.failure(
+                        "java.util.NoSuchElementException: No value present");
+                return new References(registry, tag, List.of());
+            }
             var names = new ArrayList<String>(count - 1);
             for (int i = 1; i < count; i++) {
-                int id = r.varInt();
-                if (id < 0) throw new ProtocolException("invalid stock reference ID");
+                int id = StockItemWireDiagnostic.varInt(r);
+                if (id < 0) throw StockItemWireDiagnostic.unknownId(id);
                 names.add(switch (registry) {
                     case ITEMS -> {
-                        if (id >= items.itemCount()) throw new ProtocolException("unknown stock item reference");
+                        if (id >= items.itemCount()) throw StockItemWireDiagnostic.unknownId(id);
                         yield items.item(id).key();
                     }
-                    case DAMAGE -> new StockItemTuning.DamageType(id).name();
+                    case DAMAGE -> {
+                        try { yield new StockItemTuning.DamageType(id).name(); }
+                        catch (IllegalArgumentException invalid) { throw StockItemWireDiagnostic.unknownId(id); }
+                    }
                     case BLOCKS -> {
                         var blocks = VanillaWorldRegistries.v26_4_1();
-                        if (id >= blocks.blockTypeCount()) throw new ProtocolException("unknown stock block reference");
+                        if (id >= blocks.blockTypeCount()) throw StockItemWireDiagnostic.unknownId(id);
                         yield blocks.blockName(id);
                     }
                     case ENTITIES -> {
-                        if (id >= EntityNames.NAMES.size()) throw new ProtocolException("unknown stock entity reference");
+                        if (id >= EntityNames.NAMES.size()) throw StockItemWireDiagnostic.unknownId(id);
                         yield EntityNames.NAMES.get(id);
                     }
                 });

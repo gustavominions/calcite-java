@@ -1,0 +1,72 @@
+package calcite.world;
+
+import calcite.wire.PacketReader;
+import calcite.wire.PacketWriter;
+import calcite.wire.ProtocolException;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.StockItemWireDiagnostic;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+public final class StockDetachedWireRejectionTest {
+    private static final ScalarItemStacks ITEMS = ScalarItemStacks.builtin();
+    private static final int STONE = StockItemData.id("minecraft:stone");
+
+    public static void main(String[] args) throws Exception {
+        var truncated = new PacketWriter().varInt(1).u8(0x80);
+        rejects(truncated, "java.lang.IndexOutOfBoundsException: readerIndex(2)");
+        rejects(new PacketWriter().varInt(1).varInt(ITEMS.itemCount() + 1),
+                "java.lang.IllegalArgumentException: No value with id ");
+        rejects(header(0, 1).varInt(ITEMS.componentCount() + 1),
+                "java.lang.IllegalArgumentException: No value with id ");
+        var negative = header(-4, 2);
+        rejects(negative, "java.lang.NegativeArraySizeException: -2");
+        try {
+            StockItemData.fromClientboundStack(new PacketReader(negative.toByteArray()));
+            throw new AssertionError("plain stock codec accepted invalid patch");
+        } catch (ProtocolException expected) {
+            check(StockItemWireDiagnostic.message(expected) == null, "detached diagnostic leaked into plain codec");
+        }
+
+        int child = ITEMS.componentId(ScalarItemStacks.Component.CHARGED_PROJECTILES);
+        rejects(header(1, 0).varInt(child).varInt(1).varInt(STONE).varInt(0).varInt(0).varInt(0),
+                "java.lang.IllegalStateException: Item must be non-empty");
+
+        int repair = ITEMS.componentId(ScalarItemStacks.Component.REPAIRABLE);
+        rejects(header(1, 0).varInt(repair).varInt(-3), "java.lang.IllegalArgumentException: Illegal Capacity: -4");
+        rejects(header(1, 0).varInt(repair).varInt(0).string("minecraft:missing_example_tag", 64),
+                "java.util.NoSuchElementException: No value present");
+        var named = header(1, 0).varInt(repair).varInt(0).string("minecraft:repairs_iron_armor", 64);
+        var shorthand = header(1, 0).varInt(repair).varInt(0).string(":repairs_iron_armor", 64);
+        var decoded = probe(shorthand, "wire");
+        check(decoded.unsupported() == null && decoded.data().size() == 1
+                && Arrays.equals(named.toByteArray(), decoded.data().getFirst()), "stock tag alias was not canonicalized");
+
+        var large = new PacketWriter().varInt(100).varInt(STONE).varInt(0).varInt(0);
+        check(probe(large, "wire").unsupported() != null, "detached count limit was relaxed");
+        var mixed = header(-1, 1).varInt(ITEMS.componentId(ScalarItemStacks.Component.LORE));
+        check(probe(mixed, "wire").unsupported() != null, "detached mixed-sign patch counts were admitted");
+        System.out.println("bounded wire headers and stock registry references");
+    }
+
+    private static PacketWriter header(int added, int removed) {
+        return new PacketWriter().varInt(1).varInt(STONE).varInt(added).varInt(removed);
+    }
+
+    private static ItemsStockOracle.Result probe(PacketWriter frame, String to) throws Exception {
+        return ItemsStockOracle.run(Map.of("from", "wire", "to", to), List.of(frame.toByteArray()));
+    }
+
+    private static void rejects(PacketWriter frame, String expected) throws Exception {
+        for (String to : List.of("wire", "nbt", "hash")) {
+            var result = probe(frame, to);
+            check(result.unsupported() == null && result.data().isEmpty()
+                    && result.output().get("error") instanceof String message && message.startsWith(expected), expected);
+        }
+    }
+
+    private static void check(boolean pass, String message) {
+        if (!pass) throw new AssertionError(message);
+    }
+}

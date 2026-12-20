@@ -572,23 +572,39 @@ public final class ScalarItemStacks {
     private Stack readStack(PacketReader r, boolean delimited, View view, StockTree budget, int depth, boolean template)
             throws ProtocolException, UnsupportedStack {
         budget.take(depth);
+        boolean detached = view == View.STOCK_MODELS;
         int count, item;
         if (template) {
-            item = r.varInt();
-            count = r.varInt();
-            if (item == air || count <= 0) throw new ProtocolException("empty stock item template");
+            item = readStackInt(r, detached);
+            if (detached) checkDetachedItemId(item);
+            count = readStackInt(r, detached);
+            if (count < 0 || !detached && (item == air || count == 0))
+                throw new ProtocolException("empty stock item template");
         } else {
-            count = r.varInt();
+            count = readStackInt(r, detached);
             if (count <= 0) return null;
-            item = r.varInt();
+            item = readStackInt(r, detached);
+            if (detached) checkDetachedItemId(item);
         }
         ItemFacts defaults = knownItem(item);
         int patchBound = patchBudget(view);
-        int adding = r.count(patchBound), removing = r.count(patchBound);
-        if (adding + removing > patchBound) throw new ProtocolException("scalar component patch exceeds bound");
+        int adding, removing;
+        if (detached) {
+            adding = StockItemWireDiagnostic.varInt(r);
+            removing = StockItemWireDiagnostic.varInt(r);
+            // The native stream reports a negative signed sum before reading any entries.
+            int total = adding + removing;
+            if (total < 0) throw StockItemWireDiagnostic.failure("java.lang.NegativeArraySizeException: " + total);
+            if (adding < 0 || removing < 0 || (long) adding + removing > patchBound)
+                throw new ProtocolException("scalar component patch exceeds bound");
+        } else {
+            adding = r.count(patchBound);
+            removing = r.count(patchBound);
+            if (adding + removing > patchBound) throw new ProtocolException("scalar component patch exceeds bound");
+        }
         var changes = new LinkedHashMap<Component, Value>();
         for (int n = 0; n < adding; n++) {
-            Component type = knownComponent(r.varInt(), view);
+            Component type = knownComponent(readStackInt(r, detached), view);
             Value value;
             if (delimited) {
                 int maximum = switch (type) {
@@ -604,8 +620,18 @@ public final class ScalarItemStacks {
             if (view != View.BASIC) checkValue(type, value);
             changes.put(type, value);
         }
-        for (int n = 0; n < removing; n++) changes.put(knownComponent(r.varInt(), view), null);
-        return normalize(item, count, defaults, changes, template && view == View.STOCK_MODELS);
+        for (int n = 0; n < removing; n++) changes.put(knownComponent(readStackInt(r, detached), view), null);
+        if (detached && template && (item == air || count == 0))
+            throw StockItemWireDiagnostic.failure("java.lang.IllegalStateException: Item must be non-empty");
+        return normalize(item, count, defaults, changes, template && detached);
+    }
+
+    private static int readStackInt(PacketReader reader, boolean detached) throws ProtocolException {
+        return detached ? StockItemWireDiagnostic.varInt(reader) : reader.varInt();
+    }
+
+    private void checkDetachedItemId(int item) throws ProtocolException {
+        if (item < 0 || item >= items.length) throw StockItemWireDiagnostic.unknownId(item);
     }
 
     private Value readValue(PacketReader r, Component key, View view, StockTree budget, int depth)
@@ -1242,7 +1268,10 @@ public final class ScalarItemStacks {
     }
 
     private Component knownComponent(int id, View view) throws ProtocolException, UnsupportedStack {
-        if (id < 0 || id >= componentsById.length) throw new ProtocolException("unknown item component registry ID");
+        if (id < 0 || id >= componentsById.length) {
+            if (view == View.STOCK_MODELS) throw StockItemWireDiagnostic.unknownId(id);
+            throw new ProtocolException("unknown item component registry ID");
+        }
         var c = componentsById[id];
         if (c == null || !allowed(c, view)) throw new UnsupportedStack("item component outside the selected subset");
         return c;

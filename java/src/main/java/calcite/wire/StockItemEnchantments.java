@@ -59,17 +59,17 @@ public final class StockItemEnchantments {
     static Levels readWire(PacketReader reader, boolean detached) throws ProtocolException {
         int size;
         if (detached) {
-            size = reader.varInt();
+            size = StockItemWireDiagnostic.varInt(reader);
             if (size < 0) throw StockItemWireDiagnostic.failure(
                     "java.lang.IllegalArgumentException: The expected number of elements must be nonnegative");
             if (size > REGISTRY.size()) throw new ProtocolException("stock enchantment map outside bounds");
         } else size = reader.count(REGISTRY.size());
         var entries = new LinkedHashMap<Integer, Integer>();
         for (int i = 0; i < size; i++) {
-            int id = reader.varInt();
+            int id = detached ? StockItemWireDiagnostic.varInt(reader) : reader.varInt();
             if (detached && (id < 0 || id >= REGISTRY.size()))
-                throw StockItemWireDiagnostic.failure("java.lang.IllegalArgumentException: No value with id " + id);
-            int level = reader.varInt();
+                throw StockItemWireDiagnostic.unknownId(id);
+            int level = detached ? StockItemWireDiagnostic.varInt(reader) : reader.varInt();
             if (id < 0 || id >= REGISTRY.size() || level < 1 || level > 255)
                 throw new ProtocolException("invalid stock enchantment entry");
             entries.put(id, level);
