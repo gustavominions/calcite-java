@@ -60,6 +60,7 @@ final class FeatureFacts {
     boolean sturdy(int state,int face) { return ((flags[state]>>>(7+face))&1)!=0; }
     boolean sturdyCenter(int state,int face) { return ((flags[state]>>>(13+face))&1)!=0; }
     boolean sturdyRigid(int state,int face) { return ((flags[state]>>>(19+face))&1)!=0; }
+    boolean collisionTopAny(int state) { return (flags[state]&0x80000000)!=0; }
     boolean collisionFace(int state,int face) { return ((flags[state]>>>(25+face))&1)!=0; }
     boolean canBurn(int state) {
         return flammable.get(blockId(state))&&property(state,"waterlogged","true")!=state;

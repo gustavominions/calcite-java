@@ -145,7 +145,7 @@ final class FeaturePredicates {
             }
             case "PathBlock" -> {
                 int above=w.state(pos.move(0,1,0));
-                yield !facts.solid(above)||facts.survive(above).equals("FenceGateBlock");
+                yield !facts.solid(above)||member(above,"minecraft:fence_gates");
             }
             case "TallSeagrassBlock" -> FeatureFacts.property(state,"half","upper")==state
                     ? lowerHalf(w,pos,state) : plantSoil(w,pos,state)&&facts.fluid(w.state(pos))==1&&facts.fluidAmount(w.state(pos))==8;
@@ -155,14 +155,14 @@ final class FeaturePredicates {
                     ? member(w.state(pos.move(0,1,0)),"minecraft:supports_hanging_mangrove_propagule") : plantSoil(w,pos,state);
             case "SeaPickleBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
-                yield facts.sturdy(below,1)||facts.collisionFace(below,1);
+                yield facts.sturdy(below,1)||facts.collisionTopAny(below);
             }
             case "BubbleColumnBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
                 yield same(below,state)||member(below,"minecraft:enables_bubble_column_push_up")
                         ||member(below,"minecraft:enables_bubble_column_drag_down");
             }
-            case "BaseRailBlock","DiodeBlock" -> facts.sturdy(w.state(pos.move(0,-1,0)),1);
+            case "BaseRailBlock","DiodeBlock" -> facts.sturdyRigid(w.state(pos.move(0,-1,0)),1);
             case "BasePressurePlateBlock" -> {
                 int below=w.state(pos.move(0,-1,0));
                 yield facts.sturdyRigid(below,1)||center(below,1);
