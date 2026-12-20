@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.world.FeatureRegion.Pos;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -260,7 +261,8 @@ final class PlacedBlockFeature {
                 var options=new ArrayList<Selection>();
                 for(var row:ClimateRouter.list(m.get("features"))) {
                     var entry=SurfaceAssets.map(row);
-                    options.add(new Selection(nested(entry.get("feature"),nesting),(float)SurfaceAssets.number(entry.get("chance"))));
+                    var placed=nested(entry.get("feature"),nesting);
+                    options.add(new Selection(placed,CarverProviders.floatField(entry,"chance",0f,1f)));
                 }
                 var fallback=nested(m.get("default"),nesting);
                 yield (w,r,p)->{
@@ -274,8 +276,8 @@ final class PlacedBlockFeature {
                 long sum=0;
                 for(var row:ClimateRouter.list(m.get("features"))) {
                     var entry=SurfaceAssets.map(row);
-                    int weight=SurfaceAssets.i(entry.get("weight"));
-                    if(weight<0) throw new IllegalArgumentException("negative placed feature weight");
+                    int weight=selectorWeight(entry.get("weight"));
+                    if(weight<0) throw new IllegalArgumentException("Value must be non-negative: "+weight);
                     options.add(new Selection(nested(entry.get("data"),nesting),weight));
                     sum+=weight;
                 }
@@ -290,6 +292,17 @@ final class PlacedBlockFeature {
             }
             default -> throw new IllegalArgumentException("unknown configured feature type: "+m.get("type"));
         };
+    }
+
+    private static int selectorWeight(Object value) {
+        if(value instanceof Boolean b) return b?1:0;
+        if(value instanceof BigDecimal n) {
+            if(Math.abs((long)n.scale())>=10_000||n.precision()>10_000)
+                throw new IllegalArgumentException("feature selector weight exceeds decimal bounds");
+            return n.intValue();
+        }
+        if(value instanceof Number n&&Double.isFinite(n.doubleValue())) return n.intValue();
+        throw new IllegalArgumentException("expected numeric feature selector weight");
     }
 
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
