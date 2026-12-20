@@ -18,6 +18,7 @@ import java.util.Optional;
 public final class ServerFunctionsTest {
     public static void main(String[] args) throws Exception {
         directReturns();
+        returningFunctions();
         var tag = new Id("test", "group");
         var tags = RegistryTags.merge(List.of(new RegistryTags.Fragment(tag, new RegistryTags.Declaration(List.of(
                 new RegistryTags.Entry(new Id("test", "first"), false, true),
@@ -116,6 +117,61 @@ public final class ServerFunctionsTest {
         calls.clear();
         assert commands.execute("function #test:returns",2,false,catalog,dispatch).orElseThrow().isEmpty();
         assert calls.equals(List.of("say fall","say nested"));
+    }
+    private static void returningFunctions() throws Exception {
+        var tags=RegistryTags.merge(List.of(
+                tag("returning","fall","value","never"),
+                tag("all_fall","fall","never"),
+                tag("returning_fail","fail","never")));
+        var catalog=Optional.of(ServerFunctions.read(Map.of(
+                "test:start",bytes("return run function #test:returning\nsay never"),
+                "test:start_fall",bytes("return run function #test:all_fall\nsay never"),
+                "test:start_fail",bytes("return run function #test:returning_fail\nsay never"),
+                "test:start_macro",bytes("return run function test:macro with storage test:arguments value\nsay never"),
+                "test:start_missing",bytes("return run function test:missing\nsay never"),
+                "test:fall",bytes("say first"),
+                "test:value",bytes("return 8"),
+                "test:fail",bytes("return fail"),
+                "test:never",bytes("say later"),
+                "test:macro",bytes("$return $(count)")),tags));
+        var calls=new ArrayList<String>();
+        var commands=new StockFunctionCommands();
+        StockFunctionCommands.Dispatcher dispatch=(line,level)->{
+            assert level==2;
+            calls.add(line);
+            return Optional.of(List.of());
+        };
+        for(var row:List.of("start","start_fall","start_fail","start_macro","start_missing")) {
+            calls.clear();
+            var packets=commands.execute("function test:"+row,4,true,catalog,dispatch,(target,path)->{
+                assert target.equals("storage test:arguments")&&path.equals("value");
+                return Optional.of(new CompoundTag(Map.of("count",new IntTag(19))));
+            }).orElseThrow();
+            assert calls.equals(switch(row) {
+                case "start" -> List.of("say first");
+                case "start_fall" -> List.of("say first","say later");
+                default -> List.of();
+            }) : row+": "+calls;
+            message(packets.getFirst(),"commands.function.scheduled.single");
+            if(row.equals("start_missing")) {
+                assert packets.size()==1;
+                continue;
+            }
+            assert packets.size()==2;
+            var result=message(packets.getLast(),"commands.function.result");
+            var args=((ListTag)result.children().get("with")).elements();
+            assert ((CompoundTag)args.getFirst()).children().get("").equals(new StringTag("test:"+row));
+            assert ((CompoundTag)args.getLast()).children().get("").equals(new IntTag(switch(row) {
+                case "start" -> 8;
+                case "start_macro" -> 19;
+                default -> 0;
+            }));
+        }
+    }
+    private static RegistryTags.Fragment tag(String id,String... members) {
+        return new RegistryTags.Fragment(new Id("test",id),new RegistryTags.Declaration(
+                java.util.Arrays.stream(members).map(member->new RegistryTags.Entry(new Id("test",member),false,true))
+                        .toList(),false));
     }
     private static CompoundTag message(byte[] packet,String key)throws Exception {
         var msg=PlayChatPresentation.decodeSystem(packet);

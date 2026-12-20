@@ -76,6 +76,18 @@ public final class StockFunctionCommands {
     }
     public Optional<List<byte[]>> execute(String command, int permission, boolean feedback,
             Optional<ServerFunctions> catalog, Dispatcher dispatcher, Arguments resolver) throws IOException {
+        return execute(command,permission,feedback,catalog,dispatcher,resolver,null);
+    }
+
+    private record Returned(boolean success,int value) {
+        private static final Returned FAILURE=new Returned(false,0);
+    }
+    private static final class FirstReturn {
+        Returned value;
+    }
+
+    private Optional<List<byte[]>> execute(String command, int permission, boolean feedback,
+            Optional<ServerFunctions> catalog, Dispatcher dispatcher, Arguments resolver, FirstReturn returning) throws IOException {
         if (!command.startsWith("function ") || permission < 2 || catalog.isEmpty()) return Optional.empty();
         String rest = command.substring(9).stripLeading();
         int space = rest.indexOf(' ');
@@ -121,15 +133,15 @@ public final class StockFunctionCommands {
                     return Optional.of(List.copyOf(packets));
                 }
                 for (String line : lines) {
-                    if (remaining-- <= 0) break;
+                    if (remaining-- <= 0) return Optional.of(List.copyOf(packets));
                     if (line.equals("return") || line.startsWith("return ")) {
-                        if (line.startsWith("return run ") && line.length() > 11)
-                            dispatcher.run(line.substring(11), Math.min(permission, 2));
-                        else if(feedback) {
-                            var value=directReturn(line);
-                            if(value!=null) packets.addAll(reply(true,false,"commands.function.result",
-                                    text(function.id()),number(value)).orElseThrow());
+                        Returned result=returnFrom(line,Math.min(permission,2),catalog,dispatcher,resolver);
+                        if(returning!=null) {
+                            returning.value=result;
+                            return Optional.of(List.copyOf(packets));
                         }
+                        if(feedback&&result!=null) packets.addAll(reply(true,false,"commands.function.result",
+                                text(function.id()),number(result.value())).orElseThrow());
                         break;
                     }
                     // Function output is silent; mutations still use the normal command owners.
@@ -139,18 +151,36 @@ public final class StockFunctionCommands {
         } finally {
             depth--;
         }
+        // An ordinary function can end without a result; a returning function tag closes
+        // with an explicit failure only after every member falls through.
+        if(returning!=null)returning.value=Returned.FAILURE;
         return Optional.of(List.copyOf(packets));
     }
 
-    // Only an explicit return signals a result. An opaque nested dispatcher has no result channel.
-    private static Integer directReturn(String line) {
+    private Returned returnFrom(String line,int permission,Optional<ServerFunctions> catalog,Dispatcher dispatcher,
+            Arguments resolver)throws IOException {
+        if(line.startsWith("return run ")&&line.length()>11) {
+            String nested=line.substring(11);
+            if(nested.startsWith("function ")) {
+                var result=new FirstReturn();
+                execute(nested,permission,false,catalog,dispatcher,resolver,result);
+                return result.value;
+            }
+            // A generic packet-only dispatcher has no result channel.
+            dispatcher.run(nested,permission);
+            return null;
+        }
+        return directReturn(line);
+    }
+
+    private static Returned directReturn(String line) {
         int start=6;
         while(start<line.length()&&line.charAt(start)==' ')start++;
-        if(line.substring(start).equals("fail"))return 0;
+        if(line.substring(start).equals("fail"))return Returned.FAILURE;
         int digit=start<line.length()&&line.charAt(start)=='-'?start+1:start;
         if(digit==line.length())return null;
         for(int i=digit;i<line.length();i++)if(line.charAt(i)<'0'||line.charAt(i)>'9')return null;
-        try { return Integer.parseInt(line,start,line.length(),10); }
+        try { return new Returned(true,Integer.parseInt(line,start,line.length(),10)); }
         catch(NumberFormatException invalid){return null;}
     }
 

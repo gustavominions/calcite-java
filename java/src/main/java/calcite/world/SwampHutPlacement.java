@@ -1,11 +1,12 @@
 package calcite.world;
 
+import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.Tag;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Places the swamp hut and its supports. Structure mob finalization is required for its occupants. */
+/** Places the swamp hut, its supports, and its persistent occupants. */
 final class SwampHutPlacement {
     private static int state(String name) { return SurfaceAssets.state("minecraft:"+name); }
     private static final int PLANKS=state("spruce_planks"), LOG=state("oak_log"), FENCE=state("oak_fence"),
@@ -52,11 +53,17 @@ final class SwampHutPlacement {
         put(prop(south,"shape","outer_left"),0,4,8); put(prop(south,"shape","outer_right"),6,4,8);
         for(int z:new int[]{2,7}) for(int x:new int[]{1,5}) fillDown(x,-1,z);
         var spawn=pos(2,2,5);
-        if(inside(spawn)) for(String mob:new String[]{"Witch","Cat"}) {
-            if(!(data.get(mob) instanceof calcite.wire.NbtCodec.ByteTag flag)||flag.value()==0)
-                throw new UnsupportedOperationException("swamp hut "+mob+" requires finalized structure mob handoff");
+        if(inside(spawn)) {
+            spawnOnce(data,spawn,"Witch",false);
+            spawnOnce(data,spawn,"Cat",true);
         }
         return new StructureStarts.Piece(piece.id(),box,piece.direction(),piece.depth(),Map.copyOf(data));
+    }
+
+    private void spawnOnce(Map<String,Tag> data,FeatureRegion.Pos at,String key,boolean cat) {
+        if(data.get(key) instanceof ByteTag flag&&flag.value()!=0)return;
+        data.put(key,new ByteTag((byte)1));
+        StockStructureMobs.spawnSwampHutMob(region,at,cat);
     }
 
     private static int prop(int state,String key,String value) {

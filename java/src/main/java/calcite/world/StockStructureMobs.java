@@ -116,27 +116,69 @@ final class StockStructureMobs {
 
     static void spawnEndCitySentry(FeatureRegion region,FeatureRegion.Pos at) {
         // End City sentries are constructed, not finalized.
-        var tags=freshEntity("minecraft:shulker",at.x()+.5,at.y(),at.z()+.5,0);
-        long packed=((long)at.x()&0x3ffffffL)<<38|((long)at.z()&0x3ffffffL)<<12|((long)at.y()&0xfffL);
-        int ordinal=region.nextStructureMobOrdinal(packed,117);
-        var rng=WorldgenRandom.legacy(mix(mix(region.seed()^packed)+((long)ordinal<<32|117L)));
-        long high=(rng.nextLong()&~0xf000L)|0x4000L,low=(rng.nextLong()&0x3fffffffffffffffL)|Long.MIN_VALUE;
-        tags.put("UUID",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}));
-        tags.put("Health",new FloatTag(30));
-        tags.put("HurtTime",new ShortTag((short)0));
-        tags.put("DeathTime",new ShortTag((short)0));
-        tags.put("AbsorptionAmount",new FloatTag(0));
-        tags.put("current_impulse_context_reset_grace_time",new IntTag(0));
-        tags.put("attributes",new ListTag(0,List.of()));
-        tags.put("FallFlying",flag(false));
-        tags.put("Brain",new CompoundTag(Map.of("memories",new CompoundTag(Map.of()))));
-        tags.put("CanPickUpLoot",flag(false));
-        tags.put("PersistenceRequired",flag(false));
-        tags.put("LeftHanded",flag(false));
+        var tags=freshMob(region,at,"minecraft:shulker",117,30,new ListTag(0,List.of()),false,false);
         tags.put("AttachFace",new ByteTag((byte)0));
         tags.put("Peek",new ByteTag((byte)0));
         tags.put("Color",new ByteTag((byte)16));
         region.addEntity(at,new CompoundTag(tags));
+    }
+
+    static void spawnSwampHutMob(FeatureRegion region,FeatureRegion.Pos at,boolean cat) {
+        var random=region.regionRandom();
+        double bonus=random.triangle(0,0.11485000000000001);
+        boolean left=random.nextFloat()<.05f;
+        var modifier=new HashMap<String,Tag>();
+        modifier.put("id",new StringTag(BONUS));
+        modifier.put("amount",new DoubleTag(bonus));
+        modifier.put("operation",new StringTag("add_multiplied_base"));
+        var follow=new HashMap<String,Tag>();
+        follow.put("id",new StringTag("minecraft:follow_range"));
+        follow.put("base",new DoubleTag(16));
+        follow.put("modifiers",new ListTag(10,List.of(new CompoundTag(modifier))));
+        var attributes=new ListTag(10,List.of(new CompoundTag(follow)));
+        var tags=cat?freshMob(region,at,"minecraft:cat",21,10,attributes,true,left)
+                :freshMob(region,at,"minecraft:witch",150,26,attributes,true,left);
+        if(cat) {
+            // The hut selects all_black at a higher priority than every other variant.
+            random.nextInt(1);
+            String sound=random.nextInt(2)==0?"minecraft:classic":"minecraft:royal";
+            tags.put("Age",new IntTag(0));
+            tags.put("ForcedAge",new IntTag(0));
+            tags.put("AgeLocked",flag(false));
+            tags.put("InLove",new IntTag(0));
+            tags.put("Sitting",flag(false));
+            tags.put("CollarColor",new ByteTag((byte)14));
+            tags.put("variant",new StringTag("minecraft:all_black"));
+            tags.put("sound_variant",new StringTag(sound));
+        } else {
+            tags.put("PatrolLeader",flag(false));
+            tags.put("Patrolling",flag(false));
+            tags.put("Wave",new IntTag(0));
+            tags.put("CanJoinRaid",flag(true));
+        }
+        region.addEntity(at,new CompoundTag(tags));
+    }
+
+    private static HashMap<String,Tag> freshMob(FeatureRegion region,FeatureRegion.Pos at,String id,int type,
+                                                float health,ListTag attributes,boolean persistent,boolean left) {
+        var tags=freshEntity(id,at.x()+.5,at.y(),at.z()+.5,0);
+        long packed=((long)at.x()&0x3ffffffL)<<38|((long)at.z()&0x3ffffffL)<<12|((long)at.y()&0xfffL);
+        int ordinal=region.nextStructureMobOrdinal(packed,type);
+        var rng=WorldgenRandom.legacy(mix(mix(region.seed()^packed)+((long)ordinal<<32|Integer.toUnsignedLong(type))));
+        long high=(rng.nextLong()&~0xf000L)|0x4000L,low=(rng.nextLong()&0x3fffffffffffffffL)|Long.MIN_VALUE;
+        tags.put("UUID",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}));
+        tags.put("Health",new FloatTag(health));
+        tags.put("HurtTime",new ShortTag((short)0));
+        tags.put("DeathTime",new ShortTag((short)0));
+        tags.put("AbsorptionAmount",new FloatTag(0));
+        tags.put("current_impulse_context_reset_grace_time",new IntTag(0));
+        tags.put("attributes",attributes);
+        tags.put("FallFlying",flag(false));
+        tags.put("Brain",new CompoundTag(Map.of("memories",new CompoundTag(Map.of()))));
+        tags.put("CanPickUpLoot",flag(false));
+        tags.put("PersistenceRequired",flag(persistent));
+        tags.put("LeftHanded",flag(left));
+        return tags;
     }
 
     static void spawn(FeatureRegion region,FeatureRegion.Pos at,String id,boolean persistent) {

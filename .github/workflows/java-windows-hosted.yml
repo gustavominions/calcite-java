@@ -1,0 +1,122 @@
+name: Java hosted Windows parity
+
+on:
+  push:
+    branches: [java-port]
+    paths: ['.github/workflows/java-windows-hosted.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: java-hosted-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
+      CALX_RELEASE: v0.1.0-nightly.202612162121
+      CALX_ARCHIVE: calx-0.1.0-nightly.202612162121-windows-x64.zip
+      CALX_SHA256: 8f38ed2afff7a46a8f512d4ccc651035765e785e955ba2a1a4729c48e7f73ce8
+      BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
+    steps:
+      - name: Keep the sealed checkout byte-exact
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ellipog/calcite
+          ref: ${{ env.REFERENCE_COMMIT }}
+          path: .native-reference
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+
+      - name: Install the pinned Calx compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "${RUNNER_TEMP:?}/calx-hosted.XXXXXX")"
+          cd "$dir"
+          curl --fail --location --silent --show-error --retry 4 \
+            "https://github.com/ellipog/calx/releases/download/$CALX_RELEASE/$CALX_ARCHIVE" -o "$CALX_ARCHIVE"
+          printf '%s  %s\n' "$CALX_SHA256" "$CALX_ARCHIVE" | sha256sum -c -
+          7z x "$CALX_ARCHIVE" >/dev/null
+          cygpath -w "$dir/calx/bin" >> "$GITHUB_PATH"
+
+      - name: Install the pinned Windows LLVM toolchain
+        uses: ./.native-reference/.github/actions/windows-calx-toolchain
+        with:
+          release: ${{ env.CALX_RELEASE }}
+
+      - name: Compile Java
+        shell: pwsh
+        run: |
+          mvn -B -f java/pom.xml -DskipTests compile
+          exit $LASTEXITCODE
+
+      - name: Compile the native reference on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          calx_bin="$(dirname "$(command -v calx)")"
+          target="$("$calx_bin/../toolchain/bin/clang.exe" -print-effective-triple | tr -d '\r')"
+          [[ "$target" =~ -windows-msvc[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p target/windows-evidence
+          PYTHON=python bash java/tools/build_native_reference.sh --reference faf2c24c \
+            .native-reference "$(command -v calx)" target/calcite-native.exe
+          cp target/calcite-native.exe.json target/windows-evidence/native-build.json
+
+      - name: Verify the official game bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=.native-reference/oracle/jars/server-26.4.1.jar
+          mkdir -p "$(dirname "$bundle")"
+          curl --fail --location --silent --show-error --retry 4 \
+            https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar -o "$bundle"
+          printf '%s  %s\n' "$BUNDLE_SHA256" "$bundle" | sha256sum -c -
+
+      - name: Replay platform-specific and portable storage cases
+        shell: pwsh
+        run: |
+          if (-not $IsWindows) { throw 'Native Windows runner required' }
+          python java/tools/parity_inventory.py --reference faf2c24c `
+            --upstream .native-reference --classes java/target/classes `
+            --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
+            --vanilla-bundle .native-reference/oracle/jars/server-26.4.1.jar `
+            --experimental-world-folder --filefix-post-layout-slice `
+            --filefix-split-level-slice --filefix-legacy-level-slice `
+            --probe allow_list --probe filefix --probe world_folder --progress `
+            --record-replay-inputs --gate observe --report target/windows-evidence/inventory.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Get-Content -Raw target/windows-evidence/inventory.json | ConvertFrom-Json
+          if ($result.replay_inputs.system -ne 'windows' -or -not $result.native_build_receipt_verified -or
+              -not $result.gates.'native-slice' -or -not $result.gates.'vanilla-slice') {
+            throw 'Native Windows parity gaps remain; inspect the per-case report'
+          }
+          foreach ($axis in @($result.axes.original_calcite, $result.axes.vanilla_goldens)) {
+            if ($axis.by_probe.allow_list.match -ne 381 -or
+                $axis.by_probe.filefix.match -ne 175 -or $axis.by_probe.world_folder.match -ne 224) {
+              throw 'Unexpected Windows inventory'
+            }
+          }
+
+      - name: Preserve the native receipt and report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: java-windows-evidence
+          path: target/windows-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 7
