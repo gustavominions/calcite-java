@@ -746,7 +746,8 @@ public final class ScalarItemStacks {
                     HORSE_VARIANT, LLAMA_VARIANT, AXOLOTL_VARIANT, CAT_COLLAR, SHEEP_COLOR, SHULKER_COLOR, CUSHION_COLOR,
                     VILLAGER_VARIANT, WOLF_VARIANT, WOLF_SOUND_VARIANT, PIG_VARIANT, PIG_SOUND_VARIANT,
                     COW_VARIANT, COW_SOUND_VARIANT, CHICKEN_VARIANT, CHICKEN_SOUND_VARIANT, ZOMBIE_NAUTILUS_VARIANT,
-                    FROG_VARIANT, CAT_VARIANT, CAT_SOUND_VARIANT, PAINTING_VARIANT, PROVIDES_POTTERY_PATTERN -> key.variant().fromWire(r.varInt());
+                    FROG_VARIANT, CAT_VARIANT, CAT_SOUND_VARIANT, PAINTING_VARIANT, PROVIDES_POTTERY_PATTERN ->
+                    key.variant().fromWire(r.varInt(), view == View.STOCK_MODELS);
             case DYED_COLOR -> new DyedColor(r.i32());
             case BREAK_SOUND -> {
                 int holder = r.varInt();

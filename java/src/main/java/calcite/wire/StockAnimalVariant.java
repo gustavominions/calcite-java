@@ -81,9 +81,16 @@ public enum StockAnimalVariant {
     public String registry() { return registry; }
 
     Choice fromWire(int id) throws ProtocolException {
+        return fromWire(id, false);
+    }
+
+    Choice fromWire(int id, boolean detached) throws ProtocolException {
         if (registry != null) {
-            if (id < offset || id >= offset + names.size())
+            if (id < offset || id >= offset + names.size()) {
+                // a zero holder with an offset is an inline appearance, not a missing registry entry
+                if (detached && (offset == 0 || id >= offset)) throw StockItemWireDiagnostic.unknownId(id - offset);
                 throw new ProtocolException("unknown or direct stock appearance");
+            }
             return new Choice(this, id - offset);
         }
         if (ids != null) {

@@ -44,6 +44,16 @@ public final class StockDetachedWireRejectionTest {
         check(decoded.unsupported() == null && decoded.data().size() == 1
                 && Arrays.equals(named.toByteArray(), decoded.data().getFirst()), "stock tag alias was not canonicalized");
 
+        int frog = ITEMS.componentId(ScalarItemStacks.Component.FROG_VARIANT);
+        for (int id : List.of(-1, 1000))
+            rejects(header(1, 0).varInt(frog).varInt(id), "java.lang.IllegalArgumentException: No value with id " + id);
+        int painting = ITEMS.componentId(ScalarItemStacks.Component.PAINTING_VARIANT);
+        rejects(header(1, 0).varInt(painting).varInt(1000), "java.lang.IllegalArgumentException: No value with id 999");
+        check(probe(header(1, 0).varInt(painting).varInt(0), "nbt").unsupported() != null, "inline painting misclassified");
+        int horse = ITEMS.componentId(ScalarItemStacks.Component.HORSE_VARIANT);
+        check(probe(header(1, 0).varInt(horse).varInt(1000), "nbt").output().equals(Map.of("empty", false)),
+                "ordinary enum confused with an unknown registry entry");
+
         int custom = ITEMS.componentId(ScalarItemStacks.Component.CUSTOM_DATA);
         for (String text : List.of("x", "second_example")) {
             String quoted = "\"" + text + "\"";
