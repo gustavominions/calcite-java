@@ -70,6 +70,8 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                 });
             }
         }
+        // Start the bound host when the owner becomes ready, before the first tick is advanced.
+        init(0);
     }
 
     private CalciteV1WorldBlocks.World level(String name) {
