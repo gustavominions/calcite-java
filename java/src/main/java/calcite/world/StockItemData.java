@@ -12,6 +12,7 @@ import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.StockModelData;
 import calcite.wire.StockDispenseName;
+import calcite.wire.StockItemTransient;
 import calcite.wire.StockAnimalVariant;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
@@ -1701,6 +1702,7 @@ public final class StockItemData {
         if (!stack.patch().isEmpty()) {
             var patch = new HashMap<String, Tag>();
             for (Change c : stack.patch()) {
+                if (c.component().wireOnly()) continue;
                 if (c.value() == null) patch.put("!" + c.component().key(), emptyCompound());
                 else patch.put(c.component().key(), savedComponent(c.value(), detached));
             }
@@ -1809,6 +1811,7 @@ public final class StockItemData {
             case StockItemUtility.Lodestone tracker -> tracker.saved();
             case StockItemUtility.DebugProperties properties -> properties.saved();
             case StockDispenseName behavior -> behavior.saved();
+            case StockItemTransient ignored -> throw new IllegalArgumentException("wire-only item component cannot be saved");
             case StockItemUtility.Tooltip tooltip -> tooltip.saved();
             case StockItemOrnaments.Entry entry -> entry.saved();
             case StockItemOrnaments.Trim trim -> trim.saved();
@@ -1893,6 +1896,7 @@ public final class StockItemData {
         var added = new LinkedHashMap<Integer, Integer>();
         var removed = new LinkedHashSet<Integer>();
         for (Change change : stack.patch()) {
+            if (change.component().wireOnly()) continue;
             int id = REGISTRY.componentId(change.component());
             if (change.value() == null) removed.add(id);
             else added.put(id, hash(change.value()));
@@ -2160,6 +2164,7 @@ public final class StockItemData {
                 return hashMap(fields);
             }
             case StockDispenseName behavior -> { return hashString(behavior.name()); }
+            case StockItemTransient ignored -> throw new IllegalArgumentException("wire-only item component cannot be hashed");
             case StockItemUtility.Tooltip tooltip -> {
                 var fields = new ArrayList<HashEntry>();
                 if (!tooltip.splitLines()) fields.add(new HashEntry(hashString("split_lines"), hash(new FlagValue(false))));

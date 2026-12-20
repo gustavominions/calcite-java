@@ -7,6 +7,8 @@ C	47	minecraft:dye
 C	48	minecraft:dyed_color
 C	76	minecraft:base_color
 C	49	minecraft:map_id
+C	51	minecraft:map_post_processing
+C	42	minecraft:additional_trade_cost
 C	92	minecraft:wolf/collar
 C	93	minecraft:fox/variant
 C	94	minecraft:salmon/size

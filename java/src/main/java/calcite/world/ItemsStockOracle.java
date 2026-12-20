@@ -76,8 +76,13 @@ public final class ItemsStockOracle {
             if (stack == null) return Result.yes(fields, List.of());
             if (to.equals("nbt")) return Result.yes(fields, List.of(NbtCodec.writeNetwork(StockItemData.toSaved(stack, true))));
             var hash = StockItemData.hashVisible(stack, true);
-            var added = new TreeMap<String, Integer>();
+            var added = new TreeMap<String, Object>();
             for (var e : hash.added().entrySet()) added.put(NAMES.get(e.getKey()), e.getValue());
+            for (var change : stack.patch()) {
+                if (!change.component().wireOnly() || change.value() == null) continue;
+                String key = change.component().key();
+                added.put(key,"error: Component of type " + key + " is not encodable");
+            }
             var removed = new ArrayList<String>();
             for (Integer id : hash.removed()) removed.add(NAMES.get(id));
             removed.sort(null);

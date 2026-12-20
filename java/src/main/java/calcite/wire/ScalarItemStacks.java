@@ -51,6 +51,7 @@ public final class ScalarItemStacks {
         CUSTOM_NAME("custom_name", true), LORE("lore", true), FOOD("food", true), POTION_CONTENTS("potion_contents", true), BEES("bees", true), WRITABLE_BOOK("writable_book_content", true), WRITTEN_BOOK("written_book_content", true),
         ITEM_NAME("item_name", true), ITEM_MODEL("item_model", true), RARITY("rarity", true), BREAK_SOUND("break_sound", true),
         DYE("dye", true), DYED_COLOR("dyed_color", true), BASE_COLOR("base_color", true), MAP_ID("map_id", true),
+        MAP_POST_PROCESSING("map_post_processing", true), ADDITIONAL_TRADE_COST("additional_trade_cost", true),
         FIREWORK_EXPLOSION("firework_explosion", true), FIREWORKS("fireworks", true),
         WOLF_COLLAR("wolf/collar", StockAnimalVariant.DYE),
         FOX_VARIANT("fox/variant", StockAnimalVariant.FOX),
@@ -120,7 +121,8 @@ public final class ScalarItemStacks {
         public StockAnimalVariant variant() { return variant; }
         public String key() { return key; }
         public boolean enchantments() { return this == ENCHANTMENTS || this == STORED_ENCHANTMENTS; }
-        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData() || useData() || equipmentData() || combatData() || worldData() || blockFilter(); }
+        private boolean structured() { return enchantments() || this == BUNDLE_CONTENTS || this == CONTAINER || this == PROFILE || this == CUSTOM_NAME || this == LORE || this == FOOD || this == POTION_CONTENTS || this == BEES || this == WRITABLE_BOOK || this == WRITTEN_BOOK || presentation() || this == MAP_ID || wireOnly() || this == FIREWORK_EXPLOSION || this == FIREWORKS || variant != null || modelData() || inertMetadata() || brewData() || tuning() || utility() || ornament() || stockContents() || attributeData() || signText() || effectsData() || useData() || equipmentData() || combatData() || worldData() || blockFilter(); }
+        public boolean wireOnly() { return this == MAP_POST_PROCESSING || this == ADDITIONAL_TRADE_COST; }
         public boolean brewData() {
             return this == POTION_DURATION_SCALE || this == SUSPICIOUS_STEW_EFFECTS || this == OMINOUS_BOTTLE_AMPLIFIER;
         }
@@ -169,7 +171,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Transformer, StockItemTuning.Charge, StockItemTuning.UseEffects, StockDispenseName, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.BannerOptions, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Transformer, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemTransient, StockDispenseName, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.BannerOptions, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -532,6 +534,7 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
+            if (preservePatch && c.component().wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel || c.value() instanceof StockItemLabel.Lore
                     || c.value() instanceof StockBookCodec.StyledBook || c.value() instanceof StockItemWorldData.Hive))
                 throw new ProtocolException("styled item labels only belong to the detached projection");
@@ -605,6 +608,7 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (int n = 0; n < adding; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
+            if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
             Value value;
             if (delimited) {
                 int maximum = switch (type) {
@@ -620,7 +624,11 @@ public final class ScalarItemStacks {
             if (view != View.BASIC) checkValue(type, value);
             changes.put(type, value);
         }
-        for (int n = 0; n < removing; n++) changes.put(knownComponent(readStackInt(r, detached), view), null);
+        for (int n = 0; n < removing; n++) {
+            Component type = knownComponent(readStackInt(r, detached), view);
+            if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
+            changes.put(type, null);
+        }
         if (detached && template && (item == air || count == 0))
             throw StockItemWireDiagnostic.failure("java.lang.IllegalStateException: Item must be non-empty");
         return normalize(item, count, defaults, changes, template && detached);
@@ -707,6 +715,8 @@ public final class ScalarItemStacks {
             case GLINT_OVERRIDE -> new FlagValue(r.bool());
             case FOOD -> new FoodValue(r.varInt(), r.f32(), r.bool());
             case POTION_CONTENTS -> readPotion(r, view == View.STOCK_MODELS);
+            case MAP_POST_PROCESSING -> StockItemTransient.MapStep.read(r);
+            case ADDITIONAL_TRADE_COST -> new StockItemTransient.TradeCost(StockItemWireDiagnostic.varInt(r));
             case POTION_DURATION_SCALE -> {
                 float scale = r.f32();
                 if (scale < 0 || !Float.isFinite(scale)) throw new ProtocolException("stock potion duration factor outside bounds");
@@ -1058,6 +1068,7 @@ public final class ScalarItemStacks {
             case StockItemTuning.Charge charge -> w.f32(charge.value());
             case StockItemTuning.UseEffects use -> w.bool(use.sprint()).bool(use.vibrations()).f32(use.speed());
             case StockItemTuning.DamageType type -> w.varInt(type.id());
+            case StockItemTransient transientValue -> w.varInt(transientValue.wireValue());
             case StockItemTuning.Transformer transformer -> w.varInt(transformer.id());
             case StockItemUtility.Lodestone tracker -> tracker.write(w);
             case StockItemUtility.DebugProperties properties -> properties.write(w);
@@ -1189,6 +1200,8 @@ public final class ScalarItemStacks {
             case MINIMUM_ATTACK_CHARGE -> v instanceof StockItemTuning.Charge;
             case DAMAGE_TYPE -> v instanceof StockItemTuning.DamageType;
             case BLOCK_TRANSFORMER -> v instanceof StockItemTuning.Transformer;
+            case ADDITIONAL_TRADE_COST -> v instanceof StockItemTransient.TradeCost;
+            case MAP_POST_PROCESSING -> v instanceof StockItemTransient.MapStep;
             case LODESTONE_TRACKER -> v instanceof StockItemUtility.Lodestone;
             case DEBUG_STICK_STATE -> v instanceof StockItemUtility.DebugProperties;
             case TOOLTIP_DISPLAY -> v instanceof StockItemUtility.Tooltip;
@@ -1311,6 +1324,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c.wireOnly()) return view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
         if (view == View.STOCK_MODELS) view = View.STOCK_VARIANTS;
         if (c.variant() != null) return view == View.STOCK_VARIANTS;
@@ -1602,7 +1616,7 @@ public final class ScalarItemStacks {
             for (var key : List.of(Component.ITEM_NAME, Component.ITEM_MODEL, Component.RARITY, Component.BREAK_SOUND,
                     Component.DYE, Component.DYED_COLOR, Component.BASE_COLOR, Component.MAP_ID))
                 readComponent(in, key, typeCount, byId, ids);
-            for (var key : Component.values()) if (key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData() || key.equipmentData() || key.combatData() || key.worldData() || key.blockFilter()) readComponent(in, key, typeCount, byId, ids);
+            for (var key : Component.values()) if (key.wireOnly() || key.variant() != null || key.modelData() || key.brewData() || key.tuning() || key.utility() || key.ornament() || key.stockContents() || key.attributeData() || key.signText() || key.effectsData() || key.useData() || key.equipmentData() || key.combatData() || key.worldData() || key.blockFilter()) readComponent(in, key, typeCount, byId, ids);
             var sounds = new ArrayList<String>(soundCount);
             var soundIds = new LinkedHashMap<String,Integer>();
             for (int i = 0; i < soundCount; i++) {
