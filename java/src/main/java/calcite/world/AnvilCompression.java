@@ -42,7 +42,7 @@ public enum AnvilCompression {
         Objects.requireNonNull(raw, "raw");
         if (raw.length > MAX_INFLATED_BYTES) throw new IOException("chunk exceeds uncompressed size limit");
         if (this == STORED) return raw.clone();
-        if (this == LZ4) return Lz4RegionBlocks.writeStoredBlocks(raw);
+        if (this == LZ4) return Lz4RegionBlocks.writeBlocks(raw);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (OutputStream stream = this == GZIP ? new GZIPOutputStream(bytes) : new DeflaterOutputStream(bytes)) {
             stream.write(raw);

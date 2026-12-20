@@ -1,36 +1,115 @@
 package calcite.world;
 
+// Block-writing order ported from Calx runtime/calx_lz4.c, MIT; see META-INF/LICENSE-CALX.txt.
+
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/**
- * Anvil's lz4-java block stream, not the LZ4 frame format.
- * The writer uses the stream's valid raw-block form; the reader decodes both block methods.
- */
+/** Anvil's lz4-java block stream, not the LZ4 frame format. */
 final class Lz4RegionBlocks {
     private static final byte[] MAGIC = "LZ4Block".getBytes(StandardCharsets.US_ASCII);
     private static final int RAW = 0x10, COMPRESSED = 0x20, SEED = 0x9747b28c;
     private static final int LEVEL = 6, BLOCK = 1 << (10 + LEVEL);
+    private static final int HASH_LOG = 13, MATCH = 4, LAST_LITERALS = 5, SEARCH_LIMIT = 12;
     private static final int P1 = 0x9e3779b1, P2 = 0x85ebca77, P3 = 0xc2b2ae3d, P4 = 0x27d4eb2f, P5 = 0x165667b1;
     private Lz4RegionBlocks() {}
 
-    static byte[] writeStoredBlocks(byte[] data) {
+    static byte[] writeBlocks(byte[] data) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
+        if (data.length == 0) {
+            header(out, RAW, 0, 0, 0);
+            return out.toByteArray();
+        }
+        var block = new byte[BLOCK + BLOCK / 255 + 16];
+        var table = new int[1 << HASH_LOG];
         for (int pos = 0; pos < data.length; pos += BLOCK) {
             int n = Math.min(BLOCK, data.length - pos);
-            header(out, n, checksum(data, pos, n));
-            out.write(data, pos, n);
+            int packed = compressBlock(data, pos, n, block, table);
+            int hash = checksum(data, pos, n);
+            if (packed >= n) {
+                header(out, RAW, n, n, hash);
+                out.write(data, pos, n);
+            } else {
+                header(out, COMPRESSED, packed, n, hash);
+                out.write(block, 0, packed);
+            }
         }
-        header(out, 0, 0);
+        header(out, RAW, 0, 0, 0);
         return out.toByteArray();
     }
-    private static void header(ByteArrayOutputStream out, int n, int checksum) {
+
+    private static int compressBlock(byte[] src, int start, int n, byte[] out, int[] table) {
+        int dst = 0, anchor = start, end = start + n;
+        search: if (n > SEARCH_LIMIT) {
+            int lastSearch = end - SEARCH_LIMIT, matchEnd = end - LAST_LITERALS;
+            Arrays.fill(table, 0);
+            int at = start + 1;
+            for (;;) {
+                int ref, attempts = 64;
+                for (;;) {
+                    if (at > lastSearch) break search;
+                    int word = read32(src, at), key = matchKey(word);
+                    ref = start + table[key];
+                    table[key] = at - start;
+                    if (ref < at && read32(src, ref) == word) break;
+                    at += attempts++ >>> 6;
+                }
+                while (at > anchor && ref > start && src[at - 1] == src[ref - 1]) {
+                    at--;
+                    ref--;
+                }
+                for (;;) {
+                    int match = MATCH;
+                    while (at + match < matchEnd && src[at + match] == src[ref + match]) match++;
+                    dst = putSequence(out, dst, src, anchor, at - anchor, at - ref, match);
+                    at += match;
+                    anchor = at;
+                    if (at > lastSearch) break search;
+                    table[matchKey(read32(src, at - 2))] = at - 2 - start;
+                    int word = read32(src, at), key = matchKey(word);
+                    ref = start + table[key];
+                    table[key] = at - start;
+                    if (ref >= at || read32(src, ref) != word) break;
+                }
+                at++;
+            }
+        }
+        int literals = end - anchor;
+        out[dst++] = (byte) (Math.min(literals, 15) << 4);
+        if (literals >= 15) dst = putLength(out, dst, literals - 15);
+        System.arraycopy(src, anchor, out, dst, literals);
+        return dst + literals;
+    }
+
+    private static int matchKey(int word) { return (word * 0x9e3779b1) >>> (32 - HASH_LOG); }
+
+    private static int putSequence(byte[] out, int dst, byte[] src, int anchor, int literals, int offset, int match) {
+        int code = match - MATCH;
+        out[dst++] = (byte) ((Math.min(literals, 15) << 4) | Math.min(code, 15));
+        if (literals >= 15) dst = putLength(out, dst, literals - 15);
+        System.arraycopy(src, anchor, out, dst, literals);
+        dst += literals;
+        out[dst++] = (byte) offset;
+        out[dst++] = (byte) (offset >>> 8);
+        return code >= 15 ? putLength(out, dst, code - 15) : dst;
+    }
+
+    private static int putLength(byte[] out, int dst, int length) {
+        while (length >= 255) {
+            out[dst++] = (byte) 255;
+            length -= 255;
+        }
+        out[dst++] = (byte) length;
+        return dst;
+    }
+
+    private static void header(ByteArrayOutputStream out, int method, int packed, int n, int checksum) {
         out.writeBytes(MAGIC);
-        out.write(RAW | LEVEL);
-        put32(out, n); put32(out, n); put32(out, checksum);
+        out.write(method | LEVEL);
+        put32(out, packed); put32(out, n); put32(out, checksum);
     }
     private static void put32(ByteArrayOutputStream out, int n) {
         out.write(n); out.write(n >>> 8); out.write(n >>> 16); out.write(n >>> 24);

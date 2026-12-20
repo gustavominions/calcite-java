@@ -171,8 +171,7 @@ public final class SavedWorldWritePlanTest {
         try (var region = AnvilRegionFile.open(dir,1,-1,false)) {
             region.write(a,small,AnvilCompression.DEFLATE,1000);
             region.write(b,wide,AnvilCompression.STORED,1001);
-            // Keep the same one-sector initial layout even with Java's stored-block LZ4 writer.
-            region.write(c,small,AnvilCompression.DEFLATE,1002);
+            region.write(c,small,AnvilCompression.LZ4,1002);
             region.write(b,wider,AnvilCompression.GZIP,1003);
             region.write(a,small,AnvilCompression.DEFLATE,1004);
             var old = ByteBuffer.wrap(Files.readAllBytes(path));
