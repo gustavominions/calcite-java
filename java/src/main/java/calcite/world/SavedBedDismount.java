@@ -47,8 +47,7 @@ final class SavedBedDismount {
         if(!primary.name().equals(foot.name())||!property(foot,mate,"part").equals("foot")||
                 !property(foot,mate,"facing").equals(facing)||!property(foot,mate,"occupied").equals("false"))
             throw new IOException("saved bed lacks its matching unoccupied foot");
-        if(regularBed(registry.blockAt(states.at(head.x(),head.y()-1,head.z())).name()))
-            throw new IOException("bunk-bed respawn is outside the static cohort");
+        boolean bunk=regularBed(registry.blockAt(states.at(head.x(),head.y()-1,head.z())).name());
 
         // Whitelist the whole small inspected neighborhood: no unknown collision, fluid, hazard,
         // climbing, portal, or context-dependent behavior may silently become safe or fallback.
@@ -62,11 +61,22 @@ final class SavedBedDismount {
         float radians=yaw*((float)(Math.PI/180.0));
         if(side.x()*-sine(radians)+side.z()*cosine(radians)>0F)side=side.opposite();
         int sx=side.x(),sz=side.z(),fx=forward.x(),fz=forward.z();
-        int[][] offsets={{sx,sz},{sx-fx,sz-fz},{sx-2*fx,sz-2*fz},{-2*fx,-2*fz},{-sx-2*fx,-sz-2*fz},
-                {-sx-fx,-sz-fz},{-sx,-sz},{-sx+fx,-sz+fz},{fx,fz},{sx+fx,sz+fz},{0,0},{-fx,-fz}};
+        int[][] around={{sx,sz},{sx-fx,sz-fz},{sx-2*fx,sz-2*fz},{-2*fx,-2*fz},{-sx-2*fx,-sz-2*fz},
+                {-sx-fx,-sz-fz},{-sx,-sz},{-sx+fx,-sz+fz},{fx,fz},{sx+fx,sz+fz}};
+        int[][] above={{0,0},{-fx,-fz}};
+        var stand=atOffsets(states,shapes,border,head,head.y(),around);
+        if(stand.isPresent())return stand;
+        if(bunk){
+            stand=atOffsets(states,shapes,border,head,head.y()-1,around);
+            if(stand.isPresent())return stand;
+        }
+        // No dangerous states in the inspected dry subset, so a second pass is identical.
+        return atOffsets(states,shapes,border,head,head.y(),above);
+    }
+    private static Optional<Stand> atOffsets(States states,MovementShapeCatalog shapes,Border border,
+                                            BlockPos origin,int y,int[][] offsets){
         for(var offset:offsets){
-            int x=head.x()+offset[0],y=head.y(),z=head.z()+offset[1];
-            var stand=safe(states,shapes,border,head,x,y,z);
+            var stand=safe(states,shapes,border,origin,origin.x()+offset[0],y,origin.z()+offset[1]);
             if(stand.isPresent())return stand;
         }
         return Optional.empty();
