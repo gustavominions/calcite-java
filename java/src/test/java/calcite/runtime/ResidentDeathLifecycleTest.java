@@ -3,11 +3,13 @@ package calcite.runtime;
 import calcite.game.Aabb;
 import calcite.game.BodyKinematics;
 import calcite.game.ExperienceOrb;
+import calcite.game.PlayerInventory;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayEntityMetadata;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.PlayJoinBootstrap;
 import calcite.world.ChunkPos;
@@ -75,6 +77,7 @@ public final class ResidentDeathLifecycleTest {
             checkSnowballStep(Files.createDirectory(directory.resolve("snowball")));
             checkNoGravity(Files.createDirectory(directory.resolve("no-gravity")),registry);
             checkInvulnerability(Files.createDirectory(directory.resolve("invulnerability")));
+            checkNameTag(Files.createDirectory(directory.resolve("name-tag")),registry);
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -249,6 +252,58 @@ public final class ResidentDeathLifecycleTest {
         var fields=new LinkedHashMap<String,Tag>(floating(uuid,"minecraft:snowball",new Vec3(x,64,.5),"minecraft:snowball",1).children());
         fields.put("Motion",new ListTag(6,List.of(new DoubleTag(2),new DoubleTag(0),new DoubleTag(0))));
         return new CompoundTag(fields);
+    }
+
+    private static void checkNameTag(Path directory,PinnedVanillaRegistrySnapshot registry)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var pig=new UUID(9,1);
+        store.initializeIfAbsent(COLUMN,List.of(protectedMob(pig,"minecraft:pig",4.5,false,0)),1,()->{});
+        var residents=owner(store);
+        residents.activate(COLUMN);
+        var first=new LiveResidentMobTracker(registry);
+        equal(first.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true).size(),2);
+        var target=residents.mobTarget(residents.mobViews().getFirst().entity()).orElseThrow();
+        var player=new StockPlayInventoryOwner(null,7,()->true);
+        var inventory=player.inventory();
+        int id=StockItemData.id("minecraft:name_tag");
+        var unnamed=new Stack(id,1,List.of());
+        var off=PlayerInventory.Equipment.OFFHAND;
+        inventory.setWorn(off,unnamed);
+        equal(PreparedWorldPlay.applyResidentNameTag(residents,target,player,1,unnamed,false),false);
+        equal(inventory.worn(off),unnamed);
+
+        var name=new StringTag("Pip");
+        var patch=List.of(new ScalarItemStacks.Change(ScalarItemStacks.Component.CUSTOM_NAME,
+                new ScalarItemStacks.ItemLiteral(name.value())));
+        var named=new Stack(id,2,patch);
+        var one=new Stack(id,1,patch);
+        equal(PreparedWorldPlay.applyResidentNameTag(residents,target,player,1,named,false),false);
+        inventory.setWorn(off,named);
+        equal(PreparedWorldPlay.applyResidentNameTag(residents,target,player,1,named,false),true);
+        equal(inventory.worn(off),one);
+        equal(inventory.selected(7),null);
+        var update=first.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true);
+        equal(update.size(),1);
+        var nameField=new PlayEntityMetadata.Field(2,new PlayEntityMetadata.OptionalComponent(java.util.Optional.of(name)));
+        equal(PlayEntityMetadata.read(update.getFirst()),new PlayEntityMetadata.Update(target.entity(),List.of(nameField)));
+        equal(first.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true).size(),0);
+
+        inventory.setSlot(7,7,one);
+        equal(PreparedWorldPlay.applyResidentNameTag(residents,target,player,0,one,false),true);
+        equal(inventory.selected(7),null);
+        equal(inventory.worn(off),one);
+        equal(PreparedWorldPlay.applyResidentNameTag(residents,target,player,1,one,true),true);
+        equal(inventory.worn(off),one);
+        equal(first.refresh(residents.mobViews(),residents.mobDeaths(),POSITION,c->true).size(),0);
+
+        equal(residents.pendingTransfers(),true);
+        residents.flush(2,()->{});
+        equal(field(store,pig,"PersistenceRequired"),new ByteTag((byte)1));
+        equal(field(store,pig,"CustomName"),name);
+        var reopened=owner(store);
+        reopened.activate(COLUMN);
+        var late=new LiveResidentMobTracker(registry).refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true);
+        equal(PlayEntityMetadata.read(late.getLast()).fields().contains(nameField),true);
     }
 
     private static boolean floatingFlag(byte[] packet)throws Exception {

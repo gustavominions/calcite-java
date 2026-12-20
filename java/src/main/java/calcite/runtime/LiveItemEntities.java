@@ -332,6 +332,11 @@ public final class LiveItemEntities {
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
     List<LiveResidentMobs.Death> mobDeaths(){check();return mobs.deaths();}
     Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
+    boolean nameResident(LiveResidentMobs.Target target,StringTag name){
+        check();
+        if(!mobs.name(target,name))return false;
+        pendingTransfers=true;return true;
+    }
     boolean feedMob(LiveResidentMobs.Target target,Stack stack,UUID player){
         check();if(stack==null)return false;
         boolean fed=mobs.feed(target,stack.item(),player);

@@ -43,6 +43,8 @@ final class LiveResidentMobTracker {
                         ||!Objects.equals(old.appearance(),mob.appearance())){
                     out.add(metadata(mob,false));
                 }
+                if(!Objects.equals(old.presentation().name(),mob.presentation().name()))
+                    out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),List.of(name(mob)))));
                 if(old.health()!=mob.health()){
                     if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
@@ -85,8 +87,7 @@ final class LiveResidentMobTracker {
         if(pairing){
             var presentation=mob.presentation();
             if(presentation.glowing())fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)64)));
-            if(presentation.name()!=null)fields.add(new PlayEntityMetadata.Field(2,
-                    new PlayEntityMetadata.OptionalComponent(Optional.of(presentation.name()))));
+            if(presentation.name()!=null)fields.add(name(mob));
             if(presentation.visible())fields.add(new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)));
             if(presentation.silent())fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));
             if(mob.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,
@@ -118,6 +119,10 @@ final class LiveResidentMobTracker {
                     fields.add(new PlayEntityMetadata.Field(slot+1,new PlayEntityMetadata.IntegerField(serializer+1,id))));
         }
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
+    }
+    private static PlayEntityMetadata.Field name(LiveResidentMobs.View mob) {
+        return new PlayEntityMetadata.Field(2,new PlayEntityMetadata.OptionalComponent(
+                Optional.ofNullable(mob.presentation().name())));
     }
     private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}
     private static byte angle(float n){return (byte)Math.floor(n*256/360);}

@@ -24,6 +24,8 @@ import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayPreChunkJoin;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.ProtocolException;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.SavedWorldStart;
 import java.io.IOException;
@@ -1123,6 +1125,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var target=items.mobTarget(entity).orElseThrow();
         boolean creative=motion.profile().mode()==AuthoritativeMovement.Mode.CREATIVE;
         String item=calcite.world.StockItemData.name(stack.item());
+        if(item.equals("minecraft:name_tag")){
+            if(applyResidentNameTag(items,target,stockInventory,hand,stack,creative)&&!creative){
+                var packets=new ArrayList<byte[]>();
+                stockInventory.broadcastCommandInventory(packets::add);
+                if(!packets.isEmpty())play.emitPreparedPeer(packets);
+            }
+            return null;
+        }
         if(item.equals("minecraft:bucket")&&target.type().equals("minecraft:cow")&&!target.baby()&&target.health()>0)
             return milkResident(items,motion,hand,stack,creative);
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
@@ -1144,6 +1154,22 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }else if(ageLock)play.emitPreparedPeer(List.of(sound.packet()));
         return sound;
     }
+    static boolean applyResidentNameTag(LiveItemEntities items,LiveResidentMobs.Target target,
+            StockPlayInventoryOwner owner,int hand,Stack observed,boolean creative){
+        if((hand!=0&&hand!=1)||observed==null||observed.item()!=calcite.world.StockItemData.id("minecraft:name_tag"))
+            return false;
+        var component=ScalarItemStacks.builtin().effective(observed,ScalarItemStacks.Component.CUSTOM_NAME);
+        if(!(component instanceof ScalarItemStacks.ItemLiteral literal)
+                ||!literal.siblings().isEmpty()||!ScalarItemStacks.itemLiteralAllowed(literal.text()))return false;
+        var inventory=owner.inventory();
+        int slot=hand==1?45:36+owner.selected();
+        if(!Objects.equals(inventory.menuSlot(slot),observed)||
+                !items.nameResident(target,new StringTag(literal.text())))return false;
+        if(!creative)inventory.setMenuSlot(slot,observed.count()==1?null:
+                new Stack(observed.item(),observed.count()-1,observed.patch()));
+        return true;
+    }
+
     private LiveItemEntities.ResidentSound milkResident(LiveItemEntities items,AuthoritativeMovement.Snapshot motion,
             int hand,Stack observed,boolean creative)throws IOException{
         var plan=stockInventory.prepareMilkBucket(hand,observed,creative);

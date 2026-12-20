@@ -90,7 +90,8 @@ final class LiveResidentMobs {
         final Random growthRandom;
         final SheepGrazing grazing;
         final Appearance appearance;
-        final Presentation presentation;
+        Presentation presentation;
+        boolean namedPersistent;
         final String chickenEgg;
         final boolean jockey,noGravity,invulnerable;
         final byte flags;
@@ -134,7 +135,7 @@ final class LiveResidentMobs {
         double height(){return type.height()*(baby()?.5:1);}
         boolean persistent(){
             var f=original.children();
-            return (growth!=null?growth.persistent():EntityNumbers.byteOr(f.get("PersistenceRequired"),0)!=0)
+            return namedPersistent||(growth!=null?growth.persistent():EntityNumbers.byteOr(f.get("PersistenceRequired"),0)!=0)
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
         Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
@@ -154,6 +155,7 @@ final class LiveResidentMobs {
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
             if(growth!=null)growth.saveFields(f);
+            if(namedPersistent)f.put("PersistenceRequired",new ByteTag((byte)1));
             presentation.save(f);
             if(appearance!=null){
                 f.put("variant",new StringTag(appearance.variant()));
@@ -263,6 +265,13 @@ final class LiveResidentMobs {
     List<Death> deaths(){return List.copyOf(deaths);}
     void breedingSpawn(java.util.function.Predicate<LiveItemEntities.NaturalSpawn> gate){
         breedingGate=Objects.requireNonNull(gate);
+    }
+    boolean name(Target target,StringTag name){
+        var mob=mobs.get(target.uuid());
+        if(mob==null||mob.id!=target.entity()||mob.health<=0)return false;
+        var old=mob.presentation;
+        mob.presentation=new Presentation(name,old.visible(),old.silent(),old.glowing());
+        mob.namedPersistent=true;dirty.add(mob.column());return true;
     }
     boolean feed(Target target,int item,UUID player){
         var mob=mobs.get(target.uuid());
