@@ -585,24 +585,53 @@ public final class StockPlayInventoryOwner {
         @Override public void sendCursor(Stack stack) {
             output.accept(encode(() -> PlayContainerPackets.writeCursor(stack, items.stockMapCodec())));
         }
+        private int moveTableStock(Stack stack,int left,int start,int end) {
+            int maximum = itemMaximum(stack);
+            if (quickMoveStackable(stack)) {
+                for (int n=start;n<end&&left>0;n++) {
+                    Stack current=slot(n);
+                    if (current==null||!sameComponents(current,stack)) continue;
+                    int moved=Math.min(left,maximum-current.count());
+                    if (moved<=0) continue;
+                    Stack grown=withCount(current,current.count()+moved);
+                    if (n<10) grid[n]=grown;
+                    else inventory.changeMenuSlot(n-1,grown);
+                    left-=moved;
+                }
+            }
+            if (left>0) for (int n=start;n<end;n++) {
+                if (slot(n)!=null||!mayPlace(n,stack)) continue;
+                int moved=Math.min(left,maximum);
+                setSlot(n,withCount(stack,moved));
+                left-=moved;
+                break;
+            }
+            return left;
+        }
+
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h) {
             int source = h.slot();
             if (h.input() == PlayContainerPackets.Input.QUICK_MOVE) {
                 if (source < 1 || source >= 46 || (h.button() != 0 && h.button() != 1)) return InventoryMenu.ActionOutcome.DONE;
                 Stack stack = slot(source);
                 if (stack == null) return InventoryMenu.ActionOutcome.DONE;
-                int start = source < 10 ? 10 : source < 37 ? 37 : 10;
-                int end = source < 10 ? 46 : source < 37 ? 46 : 37;
                 int left = stack.count();
-                for (int pass = 0; pass < 2; pass++) for (int n = start; n < end && left > 0; n++) {
-                    Stack current = slot(n);
-                    if (pass == 0 && (current == null || !sameComponents(current, stack))) continue;
-                    if (pass == 1 && current != null) continue;
-                    int present = current == null ? 0 : current.count();
-                    int moved = Math.min(left, Math.max(0, itemMaximum(stack) - present));
-                    if (moved > 0) { setSlot(n, withCount(current == null ? stack : current, present + moved)); left -= moved; }
+                while (left > 0) {
+                    int before = left;
+                    if (source < 10) left = moveTableStock(stack,left,10,46);
+                    else {
+                        left = moveTableStock(stack,left,1,10);
+                        if (left == before) left = source < 37 ? moveTableStock(stack,left,37,46)
+                                : moveTableStock(stack,left,10,37);
+                    }
+                    if (left == before) break;
                 }
-                setSlot(source, left == 0 ? null : withCount(stack, left));
+                if (left == 0) setSlot(source,null);
+                else if (left != stack.count()) {
+                    Stack remainder=withCount(stack,left);
+                    if (source<10) grid[source]=remainder;
+                    else inventory.changeMenuSlot(source-1,remainder);
+                }
                 return InventoryMenu.ActionOutcome.DONE;
             }
             if (h.input() == PlayContainerPackets.Input.SWAP) {
