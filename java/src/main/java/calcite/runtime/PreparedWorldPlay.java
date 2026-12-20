@@ -659,6 +659,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{
                 if(play.takeTicketRespawnRequest()||prepared.immediateRespawn())respawnRequested=true;
                 if(respawnRequested)tryTicketRespawn();
+                if(deathSettled)play.tickPreparedDeath(()->publishDeathEvent((byte)60));
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if(ticketWorld!=null&&stockInventory!=null&&entry!=null){
@@ -841,10 +842,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(trackedOutput!=null)peerState().ifPresent(state->trackedOutput.send(state,body,false));
     }
 
-    private void publishDeath(){
+    private void publishDeathEvent(byte event){
         var source=peerState().orElse(null);
         if(source==null)return;
-        byte[] body=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(source.entity(),(byte)3));
+        byte[] body=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(source.entity(),event));
         sendPeer(List.of(body));
         if(trackedOutput!=null)trackedOutput.send(source,body,false);
     }
@@ -894,10 +895,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
             deathDimension=dimension;deathPosition=motion.position();
             vitals.died(dimension,deathPosition,prepared.keepInventory());
             if(motion.profile().body().alive())entry.motion().die();
-            if(prepareSpawn)play.retirePreparedDeathView();
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
-            if(prepareSpawn)publishDeath();
+            if(prepareSpawn)publishDeathEvent((byte)3);
         }finally{if(hold!=null)hold.close();}
     }
     private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}
@@ -1361,9 +1361,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     boolean seesChunk(String dimension,calcite.world.ChunkPos pos,boolean light) {
         bindOwner();
         return entry!=null&&currentDimension(entry.join().dimension()).equals(dimension)
+                &&play.wantsPreparedWorldPackets()
                 &&(light?play.preparedLightBorder(pos):play.preparedViewContains(pos));
     }
 
+    boolean entityInLevel(){bindOwner();return play.preparedEntityInLevel();}
     boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}
     void sendChunksAtBarrier(){bindOwner();if(entry!=null)play.sendPreparedChunksAtBarrier();}
     boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}

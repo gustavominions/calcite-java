@@ -56,17 +56,39 @@ final class PreparedPeerTracking {
         for(var owner:owners)owner.sendPeer(update);
     }
 
-    void update(List<PreparedWorldPlay> owners)throws IOException {
+    interface PeerView<P> {
+        java.util.OptionalInt listed(P peer);
+        Optional<PreparedWorldPlay.PeerState> state(P peer);
+        boolean inLevel(P peer);
+        boolean sees(P peer,PreparedWorldPlay.PeerState target);
+        boolean send(P peer,List<byte[]> packets);
+    }
+
+    private static final PeerView<PreparedWorldPlay> WORLD_PLAY=new PeerView<>() {
+        public java.util.OptionalInt listed(PreparedWorldPlay peer){return peer.listedEntity();}
+        public Optional<PreparedWorldPlay.PeerState> state(PreparedWorldPlay peer){return peer.peerState();}
+        public boolean inLevel(PreparedWorldPlay peer){return peer.entityInLevel();}
+        public boolean sees(PreparedWorldPlay peer,PreparedWorldPlay.PeerState target){return peer.seesPeer(target);}
+        public boolean send(PreparedWorldPlay peer,List<byte[]> packets){return peer.sendPeer(packets);}
+    };
+
+    void update(List<PreparedWorldPlay> owners)throws IOException {update(owners,WORLD_PLAY);}
+
+    <P> void update(List<P> owners,PeerView<P> views)throws IOException {
         var active=new LinkedHashMap<Integer,PreparedWorldPlay.PeerState>();
         var placed=new HashSet<Integer>();
+        var inLevel=new HashSet<Integer>();
         for(var owner:owners){
-            owner.listedEntity().ifPresent(placed::add);
-            owner.peerState().ifPresent(state->{active.put(state.entity(),state);placed.add(state.entity());});
+            views.listed(owner).ifPresent(placed::add);
+            views.state(owner).ifPresent(state->{
+                active.put(state.entity(),state);placed.add(state.entity());
+                if(views.inLevel(owner))inLevel.add(state.entity());
+            });
         }
         viewers.keySet().retainAll(placed);
         for(int id:placed)if(!active.containsKey(id))resetSpawned(id);
         for(var viewer:owners){
-            var self=viewer.peerState().orElse(null);
+            var self=views.state(viewer).orElse(null);
             if(self==null)continue;
             var known=viewers.computeIfAbsent(self.entity(),ignored->new LinkedHashMap<>());
             var packets=new ArrayList<byte[]>();
@@ -82,7 +104,7 @@ final class PreparedPeerTracking {
                 if(target.entity()==self.entity())continue;
                 var previous=known.get(target.entity());
                 if(previous==null)packets.add(PlayPlayerListPacket.writeUpdate(new PlayPlayerListPacket.Update(255,List.of(target.tab()))));
-                boolean visible=viewer.seesPeer(target);
+                boolean visible=inLevel.contains(self.entity())&&inLevel.contains(target.entity())&&views.sees(viewer,target);
                 boolean spawned=previous!=null&&previous.spawned();
                 Motion motion=null;
                 if(visible&&!spawned){
@@ -100,7 +122,7 @@ final class PreparedPeerTracking {
                 }
                 next.put(target.entity(),new Seen(target,visible,motion));
             }
-            if(viewer.sendPeer(packets)){known.clear();known.putAll(next);}
+            if(views.send(viewer,packets)){known.clear();known.putAll(next);}
         }
     }
 

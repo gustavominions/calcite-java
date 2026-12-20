@@ -118,7 +118,7 @@ public final class BoundedPlayTranscript {
         private PlayItemUseIngress itemUse;
         private LiveGliding gliding;
         private TicketedStockLevel ticketLevel;
-        private int ticketEntity;
+        private int ticketEntity,preparedDeathTicks;
         private boolean ticketPlaced;
         private StockPlayInventoryOwner stockOwner;
         private LivePlayerPunch punch;
@@ -132,6 +132,21 @@ public final class BoundedPlayTranscript {
             if(view.layout().isPresent()||!view.uses(saved)||ticketLevel!=null||distance!=null||localEdit!=null||respawn!=null||
                     !Objects.requireNonNull(level).owns(saved))throw new ProtocolException("ticket level does not own this view");
             level.enter(entity,initial);ticketLevel=level;ticketEntity=entity;ticketPlaced=true;return this;
+        }
+
+        boolean tickTicketedDeath(Runnable removalEvent) {
+            var profile=motion.snapshot().profile();
+            if(!ticketPlaced||profile.body().alive()||!profile.posture().waitingForRespawn())return false;
+            if(++preparedDeathTicks<20)return false;
+            removalEvent.run();
+            retireTicketedDeathView();
+            return true;
+        }
+
+        boolean entityInLevel(){return ticketLevel==null||ticketPlaced;}
+
+        private boolean wantsLiveWorldPackets(){
+            return !sharedChunkBarrier()||(ticketPlaced&&motion.snapshot().profile().body().alive());
         }
 
         void retireTicketedDeathView() {
@@ -152,7 +167,7 @@ public final class BoundedPlayTranscript {
                 target.enter(ticketEntity,snapshot);
                 if(ticketPlaced)ticketLevel.leave(ticketEntity);
             }
-            ticketLevel=target;ticketPlaced=true;
+            ticketLevel=target;ticketPlaced=true;preparedDeathTicks=0;
         }
 
         Session withTicketedStock(StockPlayInventoryOwner stock)throws ProtocolException {
@@ -509,9 +524,19 @@ public final class BoundedPlayTranscript {
         var e=activePreparedPlay();if(e==null)return false;
         boolean requested=e.session.ticketRespawnRequested;e.session.ticketRespawnRequested=false;return requested;
     }
-    void retirePreparedDeathView(){
+    void tickPreparedDeath(Runnable removalEvent){
         var e=activePreparedPlay();
-        if(e!=null&&e.session.sharedChunkBarrier())e.session.retireTicketedDeathView();
+        if(e!=null&&e.session.sharedChunkBarrier())e.session.tickTicketedDeath(removalEvent);
+    }
+
+    boolean preparedEntityInLevel(){
+        var e=activePreparedPlay();
+        return e!=null&&e.session.entityInLevel();
+    }
+
+    boolean wantsPreparedWorldPackets(){
+        var e=activePreparedPlay();
+        return e!=null&&e.session.wantsLiveWorldPackets();
     }
 
     /** Commit a prepared ticketed respawn on the same connection and entity ID. */
@@ -524,6 +549,8 @@ public final class BoundedPlayTranscript {
         boolean same=target==s.ticketLevel;int id=s.motion.nextTeleportId();
         var source=target.view();
         try{
+            // A completed respawn can remove the old body before its usual twentieth tick.
+            if(s.sharedChunkBarrier())s.retireTicketedDeathView();
             var next=same?s.view.rebuildCarryingFlow(source,PlayerChunkView.DEFAULT_BYTES_PER_TICK)
                     :new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var teleport=s.motion.respawn(collision,position,facing);
@@ -960,7 +987,7 @@ public final class BoundedPlayTranscript {
     /** Stock cohorts send due batches once the shared peer/tracking turn has finished. */
     void sendPreparedChunksAtBarrier() {
         var e=activePreparedPlay();
-        if(e==null||!e.session.sharedChunkBarrier()||!e.session.ticketPlaced)return;
+        if(e==null||!e.session.sharedChunkBarrier()||!e.session.wantsLiveWorldPackets())return;
         try{sendReadyChunks(e,e.session.motion.snapshot());}
         catch(IOException|RuntimeException failed){playbackFailure(e,failed);}
     }
@@ -968,7 +995,7 @@ public final class BoundedPlayTranscript {
     private static void sendReadyChunks(Exchange e,AuthoritativeMovement.Snapshot snapshot)throws IOException {
         var s=e.session;
         // A saved-realm handoff waits for this realm's teleport ack before opening its chunk window.
-        if(s.awaitingRealmAck>=0||s.ticketLevel!=null&&!s.ticketPlaced)return;
+        if(s.awaitingRealmAck>=0||!s.wantsLiveWorldPackets())return;
         if(s.sharedChunkBarrier())s.saved.pumpStock(s.view,s.readBudget);
         else s.saved.pump(s.view,s.readBudget);
         if(s.orb!=null)e.emit(s.orb.observe(snapshot,s.view));
@@ -1117,7 +1144,7 @@ public final class BoundedPlayTranscript {
     private static ChunkPos chunk(AuthoritativeMovement.Snapshot pos){return ChunkPos.containing(pos.position().x(),pos.position().z());}
     private static void moveView(Exchange e,AuthoritativeMovement.Snapshot snapshot,TickOutput outputs)throws IOException{
         var s=e.session;
-        if(s.awaitingRealmAck>=0||s.ticketLevel!=null&&!s.ticketPlaced)return;
+        if(s.awaitingRealmAck>=0||!s.wantsLiveWorldPackets())return;
         if(s.sharedChunkBarrier()&&e.canTrack())s.saved.takeStockReady(s.view);
         var policy=s.optionsSetup;
         var next=s.options==null

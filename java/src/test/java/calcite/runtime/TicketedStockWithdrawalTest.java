@@ -8,6 +8,11 @@ import calcite.game.Vec3;
 import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
 import calcite.wire.PlayWorldPackets;
+import calcite.wire.PlayEntityPackets;
+import calcite.wire.PlayJoinBootstrap;
+import calcite.wire.PlayJoinPackets;
+import calcite.wire.PlayMovementPackets;
+import calcite.wire.PlayPlayerListPacket;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.FreshStockLighting;
@@ -18,6 +23,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -162,7 +171,8 @@ public final class TicketedStockWithdrawalTest {
         var jobs=new QueuedWorkers();
         var collision=new AuthoritativeMovement.World() {
             public AuthoritativeMovement.Physics simulate(AuthoritativeMovement.Snapshot old,Vec3 delta,boolean ground){
-                throw new AssertionError("death/respawn does not simulate movement");
+                assert delta.x()==0&&delta.y()==0&&delta.z()==0;
+                return old.physics();
             }
             public boolean boxFree(AuthoritativeMovement.Snapshot state,Aabb box){return true;}
             public boolean collidesWithAnythingNew(AuthoritativeMovement.Snapshot state,Aabb box,Vec3 at){return false;}
@@ -199,10 +209,40 @@ public final class TicketedStockWithdrawalTest {
                 assert view.biomeUpdate(delta).isPresent();
                 view.readyAgain(beside);
                 assert view.pending(beside)&&view.unacknowledged()==1;
+                var tracking=new PreparedPeerTracking();
+                var corpse=observer(42,motion::snapshot,session::entityInLevel,PlayJoinPackets.GameMode.SURVIVAL);
+                var viewer=observer(43,()->new AuthoritativeMovement(collision,center(TARGET),facing).snapshot(),
+                        ()->true,PlayJoinPackets.GameMode.SURVIVAL);
+                var spectator=observer(44,()->new AuthoritativeMovement(collision,center(TARGET),facing).snapshot(),
+                        ()->true,PlayJoinPackets.GameMode.SPECTATOR);
+                var watchers=List.of(corpse,viewer,spectator);
+                tracking.update(watchers,DEATH_VIEW);
+                assert tracking.paired(43,42)&&tracking.paired(44,42);
                 try(var hold=level.holdSpawn(INDEPENDENT)) {
                     player.die();
-                    session.retireTicketedDeathView();
-                    session.retireTicketedDeathView();
+                    for(int tick=1;tick<20;tick++){
+                        assert !session.tickTicketedDeath(()->{throw new AssertionError("early removal event");});
+                        tracking.update(watchers,DEATH_VIEW);
+                        assert tracking.paired(43,42)&&tracking.paired(44,42)&&session.entityInLevel();
+                    }
+                    level.settleBetweenTicks();
+                    assert level.fullDemand().contains(TARGET)&&departed.isEmpty();
+                    viewer.packets().clear();spectator.packets().clear();
+                    assert session.tickTicketedDeath(()->{
+                        assert session.entityInLevel()&&tracking.paired(43,42)&&tracking.paired(44,42);
+                        byte[] event=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(42,(byte)60));
+                        viewer.packets().add(event);spectator.packets().add(event);
+                    });
+                    assert !session.tickTicketedDeath(()->{throw new AssertionError("duplicate removal event");});
+                    tracking.update(watchers,DEATH_VIEW);
+                    for(var witness:List.of(viewer,spectator)){
+                        assert witness.packets().size()==2;
+                        assert PlayJoinBootstrap.readEntityEvent(witness.packets().getFirst())
+                                .equals(new PlayJoinBootstrap.EntityEvent(42,(byte)60));
+                        assert PlayEntityPackets.read(witness.packets().getLast()).equals(new PlayEntityPackets.Remove(List.of(42)));
+                        witness.packets().clear();
+                    }
+                    assert !tracking.paired(43,42)&&!tracking.paired(44,42);
                     level.settleBetweenTicks();
                     assert departed.equals(List.of(42));
                     assert !level.fullDemand().contains(TARGET)&&level.fullDemand().contains(INDEPENDENT);
@@ -222,6 +262,18 @@ public final class TicketedStockWithdrawalTest {
                         var teleport=motion.respawn(collision,center(INDEPENDENT),facing);
                         assert teleport.id()>0&&motion.snapshot().awaitingTeleport();
                         session.arriveTicketed(level,motion.snapshot());
+                        tracking.update(watchers,DEATH_VIEW);
+                        assert !tracking.paired(43,42)&&!tracking.paired(44,42);
+                        var spot=center(INDEPENDENT);
+                        motion.receive(new PlayMovementPackets.TeleportAccepted(teleport.id(),spot.x(),spot.y(),spot.z(),0,0));
+                        assert !motion.snapshot().awaitingTeleport();
+                        tracking.update(watchers,DEATH_VIEW);
+                        assert tracking.paired(43,42)&&tracking.paired(44,42);
+                        for(var witness:List.of(viewer,spectator)){
+                            assert witness.packets().size()==3;
+                            assert PlayEntityPackets.read(witness.packets().get(1)) instanceof PlayEntityPackets.Spawn spawn
+                                    &&spawn.entity()==42&&spawn.uuid().equals(corpse.tab().id());
+                        }
                         next.track(new PlayerChunkView.View(INDEPENDENT,2),true);
                         assert next.pending(INDEPENDENT)&&!next.sent(INDEPENDENT)&&next.next(INDEPENDENT,false).isEmpty();
                         hold.close();
@@ -229,11 +281,39 @@ public final class TicketedStockWithdrawalTest {
                         assert !level.fullDemand().contains(TARGET)&&level.fullDemand().contains(INDEPENDENT);
                     }
                 }
+                player.die();
+                for(int tick=0;tick<5;tick++)
+                    assert !session.tickTicketedDeath(()->{throw new AssertionError("early event after new life");});
+                // Completing the respawn early uses removal, not event 60.
+                session.retireTicketedDeathView();
+                assert !session.tickTicketedDeath(()->{throw new AssertionError("early respawn emitted event 60");});
             }
             level.settleBetweenTicks();
             assert departed.equals(List.of(42,42))&&!level.fullDemand().contains(INDEPENDENT);
         }
     }
+
+    private record Observer(int id,PlayPlayerListPacket.Entry tab,Supplier<AuthoritativeMovement.Snapshot> motion,
+                            BooleanSupplier inLevel,List<byte[]> packets) {}
+
+    private static Observer observer(int id,Supplier<AuthoritativeMovement.Snapshot> motion,BooleanSupplier active,
+                                     PlayJoinPackets.GameMode mode){
+        var tab=new PlayPlayerListPacket.Entry(new UUID(0,id),"viewer"+id,List.of(),Optional.empty(),mode,
+                true,0,Optional.empty(),0,true);
+        return new Observer(id,tab,motion,active,new ArrayList<>());
+    }
+
+    private static final PreparedPeerTracking.PeerView<Observer> DEATH_VIEW=new PreparedPeerTracking.PeerView<>() {
+        public OptionalInt listed(Observer peer){return OptionalInt.of(peer.id());}
+        public Optional<PreparedWorldPlay.PeerState> state(Observer peer){
+            var current=peer.motion().get();
+            return current.awaitingTeleport()?Optional.empty():Optional.of(
+                    new PreparedWorldPlay.PeerState(peer.id(),"minecraft:overworld",peer.tab(),current));
+        }
+        public boolean inLevel(Observer peer){return peer.inLevel().getAsBoolean();}
+        public boolean sees(Observer peer,PreparedWorldPlay.PeerState target){return true;}
+        public boolean send(Observer peer,List<byte[]> packets){peer.packets().addAll(packets);return true;}
+    };
 
     private static Vec3 center(ChunkPos at){return new Vec3(at.x()*16+.5,64,at.z()*16+.5);}
 
