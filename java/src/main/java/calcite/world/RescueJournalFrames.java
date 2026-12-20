@@ -2,6 +2,7 @@ package calcite.world;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -26,6 +27,60 @@ final class RescueJournalFrames {
     }
     record Read(Header header, List<Batch> batches, int torn, String problem) {
         Read { batches = List.copyOf(batches); }
+    }
+
+    static byte[] fileStart(Header header) {
+        var payload = utf8("format=" + FORMAT + "\nlevel=" + headerValue(header.level)
+                + "\ndata-version=" + header.dataVersion + "\nid=" + headerValue(header.id)
+                + "\nlevel-sha256=" + headerValue(header.levelHash)
+                + "\nstarted=" + header.startedMs + "\n");
+        byte[] first = frame(new Batch(0, 0, List.of(new Record(0, 0, "", payload))));
+        return ByteBuffer.allocate(Math.addExact(MAGIC.length, first.length)).put(MAGIC).put(first).array();
+    }
+
+    static byte[] frame(Batch batch) {
+        var keys = new ArrayList<byte[]>(batch.records.size());
+        long length = BATCH;
+        for (Record record : batch.records) {
+            byte[] key = utf8(record.key);
+            if (record.kind < 0 || record.kind > 0xff || key.length > 0xffff)
+                throw new IllegalArgumentException("rescue record kind or key is outside the wire range");
+            length += RECORD + (long) key.length + record.payload.length;
+            if (length > Integer.MAX_VALUE - FRAME)
+                throw new IllegalArgumentException("rescue batch is too large");
+            keys.add(key);
+        }
+
+        int body = (int) length;
+        var out = ByteBuffer.allocate(FRAME + body).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(body).putInt(0).putLong(batch.sequence).putLong(batch.tick).putInt(batch.records.size());
+        int i = 0;
+        for (Record record : batch.records) {
+            byte[] key = keys.get(i++);
+            out.put((byte) record.kind).putLong(record.tick).putShort((short) key.length).put(key)
+                    .putInt(record.payload.length).put(record.payload);
+        }
+        var crc = new CRC32C();
+        crc.update(out.array(), FRAME, body);
+        out.putInt(4, (int) crc.getValue());
+        return out.array();
+    }
+
+    private static String headerValue(String value) {
+        if (value.indexOf('\n') >= 0)
+            throw new IllegalArgumentException("rescue header value spans multiple lines");
+        return value;
+    }
+
+    private static byte[] utf8(String text) {
+        try {
+            var encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
+            var bytes = new byte[encoded.remaining()];
+            encoded.get(bytes);
+            return bytes;
+        } catch (CharacterCodingException invalid) {
+            throw new IllegalArgumentException("invalid rescue journal text", invalid);
+        }
     }
 
     static Read read(byte[] bytes) {
