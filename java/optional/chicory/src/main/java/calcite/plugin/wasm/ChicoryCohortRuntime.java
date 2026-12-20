@@ -89,6 +89,8 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         if (owner == null) owner = Thread.currentThread();
         if (owner != Thread.currentThread()) throw new IllegalStateException("foreign plugin runtime owner");
         if (host != null) return;
+        // If startup fails after loading any guest, shutdown still uses that host tick.
+        this.tick=tick;
         data = new CalciteV1DataService(dataRoot, new CalciteV1DataService.Owners() {
             @Override public UUID player(long handle) { return identities.get(handle); }
             @Override public String world(long handle) {
@@ -455,16 +457,22 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     @Override public void stopped() throws IOException {
         if (stopped) return;
-        stopped = true;
+        if(owner!=null&&owner!=Thread.currentThread())
+            throw new IllegalStateException("foreign plugin runtime owner");
+        stopped=true;
         try {
-            if (host != null) {
-                for (var p : List.copyOf(online.values())) presence(p, true);
-                host.stop(tick);
-            }
+            // Server stop unloads plugins before the cohort removes its remaining peers.
+            // Ordinary departures have already been delivered by continuePlaying.
+            if(host!=null)host.stop(tick);
         } finally {
-            openedWorld = null;
+            host=null;
+            openedWorld=null;
+            online.clear();
+            identities.clear();
+            handles.clear();
             levels.clear();
-            try { if (data != null) data.close(); }
+            worlds.clear();
+            try { if(data!=null)data.close(); }
             finally { next.stopped(); }
         }
     }
