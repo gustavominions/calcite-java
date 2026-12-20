@@ -58,9 +58,13 @@ public final class PoiChunkData {
     }
 
     public static Decoded readCurrent(int minSection, int sectionCount, CompoundTag root) {
+        requireCurrent(root);
+        return decode(minSection, sectionCount, root);
+    }
+
+    private static void requireCurrent(CompoundTag root) {
         if (root != null && ChunkSidecarNbt.version(root, -1) != MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("POI chunk needs its originating version or an explicit conversion");
-        return decode(minSection, sectionCount, root);
     }
 
     static Decoded readOracle(int minSection, int sectionCount, CompoundTag root) {
@@ -68,6 +72,28 @@ public final class PoiChunkData {
     }
 
     private static Decoded decode(int minSection, int sectionCount, CompoundTag root) {
+        var loaded = load(minSection, sectionCount, root);
+        var sections = new HashMap<Integer, Section>();
+        loaded.sections.forEach((y, section) -> sections.put(y, new Section(section.valid, section.slots.writeOrder())));
+        return new Decoded(new Chunk(minSection, sectionCount, sections), loaded.diagnostics);
+    }
+
+    static Map<Integer, Slots> editableCurrent(int minSection, int sectionCount, CompoundTag root) throws IOException {
+        requireCurrent(root);
+        var loaded = load(minSection, sectionCount, root);
+        if (!loaded.diagnostics.isEmpty()) throw new IOException("invalid saved POI records");
+        var sections = new HashMap<Integer, Slots>();
+        for (var entry : loaded.sections.entrySet()) {
+            if (!entry.getValue().valid) throw new IOException("unverified saved POI section");
+            sections.put(entry.getKey(), entry.getValue().slots);
+        }
+        return sections;
+    }
+
+    private record LoadedSection(boolean valid, Slots slots) {}
+    private record Loaded(Map<Integer, LoadedSection> sections, List<EntityChunkData.Diagnostic> diagnostics) {}
+
+    private static Loaded load(int minSection, int sectionCount, CompoundTag root) {
         checkSections(minSection, sectionCount);
         var log = new ArrayList<EntityChunkData.Diagnostic>();
         var input = root != null && root.children().get("Sections") instanceof CompoundTag sections
@@ -77,14 +103,14 @@ public final class PoiChunkData {
             Tag tag = input.get(Integer.toString(minSection + i));
             if (tag != null) partial[i] = parseSection(tag, log);
         }
-        var decoded = new HashMap<Integer,Section>();
+        var decoded = new HashMap<Integer, LoadedSection>();
         // In the original, all codec diagnostics precede the registration warnings.
         for (int i = 0; i < sectionCount; i++) {
             if (partial[i] != null) {
-                decoded.put(minSection + i, new Section(partial[i].valid, register(partial[i].records, log)));
+                decoded.put(minSection + i, new LoadedSection(partial[i].valid, register(partial[i].records, log)));
             }
         }
-        return new Decoded(new Chunk(minSection, sectionCount, decoded), log);
+        return new Loaded(decoded, log);
     }
 
     private static void checkSections(int minSection, int count) {
@@ -275,31 +301,36 @@ public final class PoiChunkData {
         return new CompoundTag(root);
     }
 
-    private static List<Record> register(List<Record> incoming, List<EntityChunkData.Diagnostic> log) {
+    private static Slots register(List<Record> incoming, List<EntityChunkData.Diagnostic> log) {
         var table = new Slots();
         for (Record record : incoming) table.add(record, log);
-        return table.writeOrder();
+        return table;
     }
 
     static Section generatedSection(List<Record> records) throws IOException {
         // SectionPos.blocksInside visits x, then y, then z before registering the points.
         var scan = new ArrayList<>(records);
         scan.sort(Comparator.comparingInt(Record::z).thenComparingInt(Record::y).thenComparingInt(Record::x));
-        var placed = register(scan, new ArrayList<>());
+        var placed = register(scan, new ArrayList<>()).writeOrder();
         if (placed.size() != scan.size()) throw new IOException("duplicate generated POI position");
         return new Section(true, placed);
     }
 
     /** Fastutil short-key table ordering, including the special zero slot and rehash direction. */
-    private static final class Slots {
-        Record[] table = new Record[32];
-        Record zero;
-        int size;
+    static final class Slots {
+        private static final int MIN_SIZE = 32;
+        private Record[] table = new Record[MIN_SIZE];
+        private Record zero;
+        private int size;
+
+        private static int home(int key, int mask) {
+            int hash = key * 0x9e3779b9;
+            return (hash ^ (hash >>> 16)) & mask;
+        }
 
         private static int slot(Record[] table, int key) {
-            int hash = key * 0x9e3779b9;
             int mask = table.length - 1;
-            int at = (hash ^ (hash >>> 16)) & mask;
+            int at = home(key, mask);
             while (table[at] != null && table[at].key() != key) at = (at + 1) & mask;
             return at;
         }
@@ -312,12 +343,49 @@ public final class PoiChunkData {
                 if (old.type.equals(record.type)) return;
                 error(log, "POI data mismatch: already registered at " + record.location());
             }
-            if (at < 0) zero = record; else table[at] = record;
-            if (old == null && size++ >= table.length * 3 / 4) grow();
+            put(at, record);
+            if (old == null) growIfNeeded();
         }
 
-        private void grow() {
-            var out = new Record[table.length * 2];
+        void putNew(Record record) {
+            int at = record.key() == 0 ? -1 : slot(table, record.key());
+            if ((at < 0 ? zero : table[at]) != null) throw new IllegalArgumentException("POI position already occupied");
+            put(at, record);
+            growIfNeeded();
+        }
+
+        private void put(int at, Record record) {
+            if (at < 0) zero = record; else table[at] = record;
+        }
+
+        private void growIfNeeded() {
+            if (size++ >= table.length * 3 / 4) rehash(table.length * 2);
+        }
+
+        Record get(int key) { return key == 0 ? zero : table[slot(table, key)]; }
+
+        void remove(int key) {
+            if (key == 0) {
+                if (zero == null) return;
+                zero = null;
+            } else {
+                int hole = slot(table, key);
+                if (table[hole] == null) return;
+                int mask = table.length - 1;
+                for (int next = (hole + 1) & mask; table[next] != null; next = (next + 1) & mask) {
+                    int home = home(table[next].key(), mask);
+                    if (((hole - home) & mask) < ((next - home) & mask)) {
+                        table[hole] = table[next];
+                        hole = next;
+                    }
+                }
+                table[hole] = null;
+            }
+            if (--size < table.length * 3 / 16 && table.length > MIN_SIZE) rehash(table.length / 2);
+        }
+
+        private void rehash(int length) {
+            var out = new Record[length];
             for (int i = table.length - 1; i >= 0; i--) {
                 Record old = table[i];
                 if (old != null) out[slot(out, old.key())] = old;

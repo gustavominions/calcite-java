@@ -8,14 +8,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 /** Reconcile the POI sidecar when a live column changes block states. */
 final class StockPoiUpdates {
     private StockPoiUpdates() {}
-    private record Pos(int x,int y,int z) {}
+    private record Pos(int x,int y,int z) {
+        int key(){return ((x&15)<<8)|((z&15)<<4)|(y&15);}
+    }
     private record Change(Pos pos,int before,int after) {}
     record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after) {
         void write(int timestamp)throws IOException {
@@ -51,43 +52,35 @@ final class StockPoiUpdates {
         if(changes.isEmpty())return Optional.empty();
         byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
         CompoundTag root=original==null?null:ChunkSidecarNbt.read(original);
-        var records=new HashMap<Integer,LinkedHashMap<Pos,PoiChunkData.Record>>();
-        if(root!=null) {
-            var decoded=PoiChunkData.readCurrent(minSection,sectionCount,root);
-            if(!decoded.diagnostics().isEmpty())throw new IOException("invalid saved POI records");
-            for(var entry:decoded.chunk().sections().entrySet()) {
-                if(!entry.getValue().valid())throw new IOException("unverified saved POI section");
-                var rows=new LinkedHashMap<Pos,PoiChunkData.Record>();
-                for(var r:entry.getValue().records())rows.put(new Pos(r.x(),r.y(),r.z()),r);
-                records.put(entry.getKey(),rows);
-            }
-        } else {
+        var records=PoiChunkData.editableCurrent(minSection,sectionCount,root);
+        if(root==null) {
             // A missing sidecar is legal. Reconstruct untouched POIs from the old terrain.
             for(var entry:oldSections.entrySet()) {
                 int y=entry.getKey();
                 if(y<minSection||y>=minSection+sectionCount)continue;
                 var palette=palette(entry.getValue());
                 if(palette==null)continue;
-                for(int i=0;i<4096;i++) {
-                    int type=StockPoiStates.type(palette.get(i));
+                for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++) {
+                    int type=StockPoiStates.type(palette.get(x,localY,z));
                     if(type<0)continue;
-                    var at=new Pos((pos.x()<<4)+(i&15),(y<<4)+(i>>8),(pos.z()<<4)+((i>>4)&15));
-                    records.computeIfAbsent(y,k->new LinkedHashMap<>()).put(at,StockPoiStates.record(at.x,at.y,at.z,type));
+                    var record=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
+                    records.computeIfAbsent(y,k->new PoiChunkData.Slots()).putNew(record);
                 }
             }
         }
         for(var change:changes) {
             var at=change.pos;
-            var rows=records.computeIfAbsent(at.y>>4,k->new LinkedHashMap<>());
-            var prior=rows.get(at);
-            if(change.before>=0&&(prior==null||!prior.type().equals(StockPoiStates.name(change.before))))
+            var rows=records.computeIfAbsent(at.y>>4,k->new PoiChunkData.Slots());
+            var prior=rows.get(at.key());
+            if(change.before>=0&&(prior==null||!prior.type().equals(StockPoiStates.name(change.before))
+                    ||prior.x()!=at.x||prior.y()!=at.y||prior.z()!=at.z))
                 throw new IOException("saved POI does not match terrain at "+at);
             if(change.before<0&&prior!=null)throw new IOException("unexpected saved POI at "+at);
-            rows.remove(at);
-            if(change.after>=0)rows.put(at,StockPoiStates.record(at.x,at.y,at.z,change.after));
+            rows.remove(at.key());
+            if(change.after>=0)rows.putNew(StockPoiStates.record(at.x,at.y,at.z,change.after));
         }
         var sections=new HashMap<Integer,PoiChunkData.Section>();
-        records.forEach((y,rows)->sections.put(y,new PoiChunkData.Section(true,List.copyOf(rows.values()))));
+        records.forEach((y,rows)->sections.put(y,new PoiChunkData.Section(true,rows.writeOrder())));
         var written=PoiChunkData.writeCurrent(new PoiChunkData.Chunk(minSection,sectionCount,sections));
         var fields=new LinkedHashMap<String,Tag>(root==null?Map.of():root.children());
         var fresh=(CompoundTag)written.children().get("Sections");
