@@ -28,6 +28,7 @@ import calcite.wire.StockItemEffectsData;
 import calcite.wire.StockItemUseData;
 import calcite.wire.StockItemEquipmentData;
 import calcite.wire.StockItemCombatData;
+import calcite.wire.StockItemWorldData;
 import calcite.wire.StockBookCodec;
 import calcite.wire.ScalarItemStacks.*;
 import java.math.BigDecimal;
@@ -371,6 +372,11 @@ public final class StockItemData {
                     typed = StockItemTuning.DamageType.parse(name);
                     if (typed == null) why = "Failed to get element " + whole(name) + " from registry minecraft:damage_type";
                 }
+            } else if (type.worldData()) {
+                var decoded = readWorldData(type, value, nbt);
+                if (decoded == null) return Read.unsupported("world data outside the passive stock subset");
+                typed = decoded.value();
+                why = decoded.error();
             } else if (type.combatData()) {
                 typed = readCombatData(type, value, nbt);
                 if (typed == null) return Read.unsupported("stored combat data outside the passive stock subset");
@@ -434,7 +440,14 @@ public final class StockItemData {
                 why = book.error();
             } else if (type == Component.BEES) {
                 typed = readHive(value, nbt);
-                if (typed == null) return Read.unsupported("only stock bee identity and hive timers are projected");
+                if (typed == null && tree.extended) {
+                    var hive = readStoredHive(value, nbt);
+                    if (hive != null) {
+                        typed = hive.value();
+                        why = hive.error();
+                    }
+                }
+                if (typed == null && why == null) return Read.unsupported("bee data outside the passive stock subset");
             } else if (type == Component.FIREWORK_EXPLOSION || type == Component.FIREWORKS) {
                 typed = type == Component.FIREWORK_EXPLOSION ? parseExplosion(value, nbt) : parseFireworks(value, nbt);
                 if (typed == null) return Read.unsupported("unsupported stock firework component");
@@ -498,7 +511,7 @@ public final class StockItemData {
     }
 
     private static boolean oracleOnly(Component type) {
-        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type == Component.CUSTOM_MODEL_DATA
+        return type.variant() != null || type.inertMetadata() || type.brewData() || type.tuning() || type.utility() || type.ornament() || type.stockContents() || type.attributeData() || type.signText() || type.effectsData() || type.useData() || type.equipmentData() || type.combatData() || type.worldData() || type == Component.CUSTOM_MODEL_DATA
                 || type == Component.NOTE_BLOCK_SOUND || type == Component.TOOLTIP_STYLE;
     }
 
@@ -571,6 +584,75 @@ public final class StockItemData {
     }
 
     private record Utility(Value value, String error) {}
+
+    private static Utility readWorldData(Component type,Object raw,boolean nbt) {
+        if (type == Component.ENTITY_DATA || type == Component.BLOCK_ENTITY_DATA)
+            return readTypedWorld(raw,nbt,type == Component.BLOCK_ENTITY_DATA);
+        var fields = record(raw);
+        if (fields == null) return null;
+        var kind = switch (type) {
+            case COMPOSTABLE -> StockItemWorldData.FuelKind.COMPOST;
+            case COOKING_FUEL -> StockItemWorldData.FuelKind.COOKING;
+            case BREWING_FUEL -> StockItemWorldData.FuelKind.BREWING;
+            default -> throw new IllegalStateException();
+        };
+        var keys = kind == StockItemWorldData.FuelKind.COMPOST ? Set.of(kind.amount()) : Set.of(kind.amount(),"speed_multiplier");
+        if (!fields.keySet().equals(keys)) return null;
+        Tag amount = resolvableWorld(fields.get(kind.amount()),nbt,false);
+        Tag speed = fields.containsKey("speed_multiplier") ? resolvableWorld(fields.get("speed_multiplier"),nbt,true) : null;
+        if (amount == null || fields.containsKey("speed_multiplier") && speed == null) return null;
+        return new Utility(new StockItemWorldData.Fuel(kind,amount,speed),null);
+    }
+
+    private static Tag resolvableWorld(Object raw,boolean nbt,boolean floating) {
+        if (raw == null) return null;
+        String id = documentId(raw);
+        if (id != null) return new StringTag(id);
+        if (floating) {
+            Float x = floatValue(raw,nbt);
+            return x == null || !Float.isFinite(x) ? null : new FloatTag(x);
+        }
+        Integer x = intValue(raw,nbt);
+        return x == null ? null : new IntTag(x);
+    }
+
+    private static Utility readTypedWorld(Object raw,boolean nbt,boolean block) {
+        var data = readMetadata(raw,nbt);
+        if (data == null) return null;
+        var source = data.saved().children();
+        Tag id = source.get("id");
+        if (id == null) return new Utility(null,"Expected 'id' field in " + display(raw,nbt));
+        if (!(id instanceof StringTag name)) return new Utility(null,"Not a string");
+        var idValue = BlockEntitySaveOracle.parseId(name.value()).id();
+        if (idValue == null) return null;
+        if (StockItemWorldData.Typed.typeId(block,idValue) < 0)
+            return new Utility(null,unknownRegistry(block ? "block_entity_type" : "entity_type", idValue));
+        var fields = new HashMap<String,Tag>(16);
+        source.forEach(fields::put);
+        fields.remove("id");
+        try { return new Utility(new StockItemWorldData.Typed(block,idValue,new CompoundTag(fields)), null); }
+        catch (IllegalArgumentException outside) { return null; }
+    }
+
+    private static Utility readStoredHive(Object raw,boolean nbt) {
+        var occupants = StockItemText.elements(raw,nbt);
+        if (occupants == null || occupants.size() > ScalarItemStacks.HIVE_OCCUPANTS) return null;
+        if (occupants.isEmpty()) return new Utility(HiveOccupants.EMPTY,null);
+        var contents = new ArrayList<StockItemWorldData.Occupant>(occupants.size());
+        for (Object value : occupants) {
+            var fields = record(value);
+            if (fields == null || !fields.keySet().equals(Set.of("entity_data","ticks_in_hive","min_ticks_in_hive"))) return null;
+            var decoded = readTypedWorld(fields.get("entity_data"),nbt,false);
+            if (decoded == null) return null;
+            if (decoded.error() != null) return new Utility(null,decoded.error());
+            var bee = (StockItemWorldData.Typed)decoded.value();
+            if (!bee.name().equals("minecraft:bee")) return null;
+            Integer ticks = combatInt(fields,"ticks_in_hive",nbt,0), minimum = combatInt(fields,"min_ticks_in_hive",nbt,0);
+            if (ticks == null || minimum == null) return null;
+            contents.add(new StockItemWorldData.Occupant(bee,ticks,minimum));
+        }
+        return new Utility(new StockItemWorldData.Hive(contents),null);
+    }
 
     private static Value readCombatData(Component type, Object raw, boolean nbt) {
         var map = record(raw);
@@ -1562,6 +1644,9 @@ public final class StockItemData {
             case StockItemEquipmentData.Visibility visibility -> visibility.saved();
             case StockItemCombatData.Shield shield -> shield.saved();
             case StockItemCombatData.Kinetic kinetic -> kinetic.saved();
+            case StockItemWorldData.Typed data -> data.saved();
+            case StockItemWorldData.Hive hive -> hive.saved();
+            case StockItemWorldData.Fuel fuel -> fuel.saved();
             case StockBookCodec.StyledBook book -> {
                 var fields = new HashMap<String,Tag>();
                 fields.put("title", savedBookText(book.title()));
@@ -1823,6 +1908,9 @@ public final class StockItemData {
             case StockItemEquipmentData.Visibility visibility -> { return hashMetadata(visibility.saved()); }
             case StockItemCombatData.Shield shield -> { return hashMetadata(shield.saved()); }
             case StockItemCombatData.Kinetic kinetic -> { return hashMetadata(kinetic.saved()); }
+            case StockItemWorldData.Typed data -> { return hashMetadata(data.saved()); }
+            case StockItemWorldData.Hive hive -> { return hashMetadata(hive.saved()); }
+            case StockItemWorldData.Fuel fuel -> { return hashMetadata(fuel.saved()); }
             case StockItemSign sign -> {
                 var fields = new ArrayList<HashEntry>();
                 fields.add(new HashEntry(hashString("messages"), hashPassiveList(sign.messages())));

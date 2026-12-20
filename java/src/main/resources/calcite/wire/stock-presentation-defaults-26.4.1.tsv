@@ -84,6 +84,11 @@ C	32	minecraft:equippable
 C	88	minecraft:mob_visibility
 C	37	minecraft:blocks_attacks
 C	39	minecraft:kinetic_weapon
+C	61	minecraft:entity_data
+C	63	minecraft:block_entity_data
+C	85	minecraft:compostable
+C	86	minecraft:cooking_fuel
+C	87	minecraft:brewing_fuel
 S	0	minecraft:entity.allay.ambient_with_item
 S	1	minecraft:entity.allay.ambient_without_item
 S	2	minecraft:entity.allay.death

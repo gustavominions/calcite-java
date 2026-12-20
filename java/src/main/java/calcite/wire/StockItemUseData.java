@@ -214,6 +214,12 @@ public final class StockItemUseData {
     }
     private static boolean within(float value, float max) { return value >= 0 && value <= max; }
 
+    static String entityReferenceName(int id) {
+        return id < 0 || id >= EntityNames.NAMES.size() ? null : EntityNames.NAMES.get(id);
+    }
+
+    static int entityReferenceId(String name) { return EntityNames.NAMES.indexOf(name); }
+
     private static final class EntityNames {
         private static final List<String> NAMES = load();
         private static List<String> load() {

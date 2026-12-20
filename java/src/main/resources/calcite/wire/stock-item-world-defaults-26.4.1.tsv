@@ -1,0 +1,588 @@
+R	26.4.1	1686
+COOKING	75	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	76	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	77	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	78	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	79	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	80	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	81	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	82	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	83	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	84	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	85	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	88	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	89	minecraft:compostable/low	-
+COOKING	89	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	90	minecraft:compostable/low	-
+COOKING	90	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	91	minecraft:compostable/low	-
+COOKING	91	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	92	minecraft:compostable/low	-
+COOKING	92	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	93	minecraft:compostable/low	-
+COOKING	93	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	94	minecraft:compostable/low	-
+COOKING	94	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	95	minecraft:compostable/low	-
+COOKING	95	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	96	minecraft:compostable/low	-
+COOKING	96	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	97	minecraft:compostable/low	-
+COOKING	97	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	98	minecraft:compostable/low	-
+COOKING	98	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COOKING	124	minecraft:cooking/time_coal_block	minecraft:cooking/speed_default
+COOKING	175	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	176	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	177	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	178	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	179	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	180	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	181	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	182	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	183	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	184	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	185	minecraft:compostable/low	-
+COOKING	185	minecraft:cooking/time_roots	minecraft:cooking/speed_default
+COOKING	189	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	190	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	191	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	192	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	193	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	194	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	195	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	196	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	197	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	198	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	199	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	202	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	203	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	204	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	205	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	206	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	207	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	208	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	209	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	210	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	211	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	214	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	215	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	216	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	217	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	218	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	219	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	220	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	221	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	222	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	223	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	224	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	227	minecraft:compostable/low	-
+COMPOST	228	minecraft:compostable/low	-
+COMPOST	229	minecraft:compostable/low	-
+COMPOST	230	minecraft:compostable/low	-
+COMPOST	231	minecraft:compostable/low	-
+COMPOST	232	minecraft:compostable/low	-
+COMPOST	233	minecraft:compostable/low	-
+COMPOST	234	minecraft:compostable/low	-
+COMPOST	235	minecraft:compostable/low	-
+COMPOST	236	minecraft:compostable/low	-
+COMPOST	237	minecraft:compostable/low	-
+COMPOST	238	minecraft:compostable/low	-
+COMPOST	239	minecraft:compostable/low	-
+COMPOST	240	minecraft:compostable/low_medium	-
+COMPOST	250	minecraft:compostable/low	-
+COMPOST	251	minecraft:compostable/medium	-
+COMPOST	252	minecraft:compostable/low	-
+COMPOST	253	minecraft:compostable/low	-
+COMPOST	254	minecraft:compostable/medium	-
+COOKING	254	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	255	minecraft:compostable/medium_high	-
+COOKING	255	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COOKING	256	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	257	minecraft:compostable/low	-
+COMPOST	258	minecraft:compostable/low	-
+COOKING	258	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	259	minecraft:compostable/low	-
+COOKING	259	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	260	minecraft:compostable/low	-
+COMPOST	261	minecraft:compostable/medium	-
+COOKING	262	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	263	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	264	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	265	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	266	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	267	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	268	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	269	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	270	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	271	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	272	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	273	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	274	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	275	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	276	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	277	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	278	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	279	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	280	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	281	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	282	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	283	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	284	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	285	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	286	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	287	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	288	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	289	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	290	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	291	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	292	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	293	minecraft:cooking/time_wool	minecraft:cooking/speed_default
+COOKING	294	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	295	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	296	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	297	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	298	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	299	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	300	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	301	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	302	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	303	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	304	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	305	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	306	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	307	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	308	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	309	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COMPOST	310	minecraft:compostable/medium	-
+COMPOST	312	minecraft:compostable/medium	-
+COMPOST	313	minecraft:compostable/medium	-
+COMPOST	314	minecraft:compostable/medium	-
+COMPOST	315	minecraft:compostable/medium	-
+COMPOST	316	minecraft:compostable/medium	-
+COMPOST	317	minecraft:compostable/medium	-
+COMPOST	318	minecraft:compostable/medium	-
+COMPOST	319	minecraft:compostable/medium	-
+COMPOST	320	minecraft:compostable/medium	-
+COMPOST	321	minecraft:compostable/medium	-
+COMPOST	322	minecraft:compostable/medium	-
+COMPOST	323	minecraft:compostable/medium	-
+COMPOST	324	minecraft:compostable/medium	-
+COMPOST	325	minecraft:compostable/medium	-
+COMPOST	326	minecraft:compostable/medium_high	-
+COMPOST	327	minecraft:compostable/medium_high	-
+COMPOST	328	minecraft:compostable/medium	-
+COMPOST	329	minecraft:compostable/medium	-
+COMPOST	330	minecraft:compostable/medium	-
+COMPOST	331	minecraft:compostable/medium	-
+COMPOST	332	minecraft:compostable/medium	-
+COMPOST	333	minecraft:compostable/medium	-
+COMPOST	334	minecraft:compostable/medium	-
+COMPOST	335	minecraft:compostable/medium	-
+COMPOST	336	minecraft:compostable/low_medium	-
+COMPOST	337	minecraft:compostable/low_medium	-
+COMPOST	338	minecraft:compostable/low_medium	-
+COMPOST	339	minecraft:compostable/low_medium	-
+COMPOST	340	minecraft:compostable/low	-
+COMPOST	341	minecraft:compostable/low	-
+COMPOST	342	minecraft:compostable/low	-
+COMPOST	343	minecraft:compostable/low	-
+COOKING	343	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	344	minecraft:compostable/low	-
+COMPOST	345	minecraft:compostable/medium	-
+COMPOST	346	minecraft:compostable/low	-
+COMPOST	347	minecraft:compostable/low	-
+COMPOST	348	minecraft:compostable/medium	-
+COMPOST	349	minecraft:compostable/low	-
+COMPOST	350	minecraft:compostable/medium	-
+COMPOST	351	minecraft:compostable/low	-
+COOKING	352	minecraft:cooking/time_bamboo	minecraft:cooking/speed_default
+COOKING	353	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	354	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	355	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	356	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	357	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	358	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	359	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	360	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	361	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	362	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	363	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	364	minecraft:cooking/time_wood_slabs	minecraft:cooking/speed_default
+COOKING	389	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	390	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	391	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	392	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	394	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	395	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	396	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	397	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	398	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	399	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	400	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	402	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	403	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	416	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	417	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	420	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	429	minecraft:compostable/low_medium	-
+COMPOST	430	minecraft:compostable/low	-
+COOKING	432	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	433	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	434	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	435	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	436	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	437	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	438	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	439	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	440	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	441	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	442	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	443	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	446	minecraft:compostable/medium	-
+COMPOST	447	minecraft:compostable/medium	-
+COMPOST	477	minecraft:compostable/medium_high	-
+COMPOST	478	minecraft:compostable/medium_high	-
+COMPOST	479	minecraft:compostable/medium	-
+COMPOST	499	minecraft:compostable/medium	-
+COMPOST	500	minecraft:compostable/low_medium	-
+COMPOST	501	minecraft:compostable/low_medium	-
+COMPOST	513	minecraft:compostable/medium	-
+COOKING	532	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	533	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	534	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	535	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	536	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	537	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	538	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	539	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	540	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	541	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	542	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	543	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	596	minecraft:compostable/medium_high	-
+COOKING	597	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	598	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	599	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	600	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	601	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	602	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	603	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	604	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	605	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	606	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	607	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	608	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	609	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	610	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	611	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COOKING	612	minecraft:cooking/time_wool_carpets	minecraft:cooking/speed_default
+COMPOST	621	minecraft:compostable/medium	-
+COMPOST	622	minecraft:compostable/medium	-
+COMPOST	623	minecraft:compostable/medium	-
+COMPOST	624	minecraft:compostable/medium	-
+COMPOST	625	minecraft:compostable/low_medium	-
+COMPOST	626	minecraft:compostable/medium	-
+COMPOST	673	minecraft:compostable/medium_high	-
+COMPOST	674	minecraft:compostable/medium_high	-
+COOKING	846	minecraft:cooking/time_bamboo	minecraft:cooking/speed_default
+COOKING	860	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	871	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	875	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	878	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	881	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	882	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	883	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	884	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	885	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	886	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	887	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	888	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	889	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	890	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	891	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COOKING	898	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	899	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	900	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	901	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	902	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	903	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	904	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	905	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	906	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	907	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	908	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	912	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	913	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	914	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	915	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	916	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	917	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	918	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	919	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	920	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	921	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	922	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	934	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	935	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	936	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	937	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	938	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	939	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	940	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	941	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	942	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	943	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	944	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	955	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	956	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	957	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	958	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	959	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	960	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	961	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	962	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	963	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	964	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	965	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+ENTITY	989	minecraft:minecart
+ENTITY	990	minecraft:chest_minecart
+ENTITY	991	minecraft:furnace_minecart
+ENTITY	992	minecraft:tnt_minecart
+ENTITY	993	minecraft:hopper_minecart
+ENTITY	998	minecraft:oak_boat
+COOKING	998	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	999	minecraft:oak_chest_boat
+COOKING	999	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1000	minecraft:spruce_boat
+COOKING	1000	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1001	minecraft:spruce_chest_boat
+COOKING	1001	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1002	minecraft:birch_boat
+COOKING	1002	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1003	minecraft:birch_chest_boat
+COOKING	1003	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1004	minecraft:jungle_boat
+COOKING	1004	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1005	minecraft:jungle_chest_boat
+COOKING	1005	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1006	minecraft:acacia_boat
+COOKING	1006	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1007	minecraft:acacia_chest_boat
+COOKING	1007	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1008	minecraft:cherry_boat
+COOKING	1008	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1009	minecraft:cherry_chest_boat
+COOKING	1009	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1010	minecraft:dark_oak_boat
+COOKING	1010	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1011	minecraft:dark_oak_chest_boat
+COOKING	1011	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1012	minecraft:pale_oak_boat
+COOKING	1012	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1013	minecraft:pale_oak_chest_boat
+COOKING	1013	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1014	minecraft:mangrove_boat
+COOKING	1014	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1015	minecraft:mangrove_chest_boat
+COOKING	1015	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1016	minecraft:poplar_boat
+COOKING	1016	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1017	minecraft:poplar_chest_boat
+COOKING	1017	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1018	minecraft:bamboo_raft
+COOKING	1018	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+ENTITY	1019	minecraft:bamboo_chest_raft
+COOKING	1019	minecraft:cooking/time_boats	minecraft:cooking/speed_default
+COOKING	1029	minecraft:cooking/time_wood_items_extra_small	minecraft:cooking/speed_default
+COMPOST	1030	minecraft:compostable/medium	-
+COOKING	1031	minecraft:cooking/time_wood_items_small	minecraft:cooking/speed_default
+COOKING	1033	minecraft:cooking/time_coal	minecraft:cooking/speed_default
+COOKING	1034	minecraft:cooking/time_coal	minecraft:cooking/speed_default
+COOKING	1048	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1049	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1050	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1051	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1052	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1083	minecraft:cooking/time_dry_plants	minecraft:cooking/speed_default
+COMPOST	1088	minecraft:compostable/low	-
+COMPOST	1089	minecraft:compostable/medium	-
+COMPOST	1090	minecraft:compostable/medium_high	-
+COOKING	1125	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1126	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1127	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1128	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1129	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1130	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1131	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1132	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1133	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1134	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1135	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1138	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1139	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1140	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1141	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1142	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1143	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1144	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1145	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1146	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1147	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1148	minecraft:cooking/time_hanging_signs	minecraft:cooking/speed_default
+COOKING	1153	minecraft:cooking/time_lava_bucket	minecraft:cooking/speed_default
+COMPOST	1168	minecraft:compostable/low_medium	-
+COOKING	1168	minecraft:cooking/time_dried_kelp_block	minecraft:cooking/speed_default
+COOKING	1194	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1195	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1196	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1197	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1198	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1199	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1200	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1201	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1202	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1203	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1204	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1205	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1206	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1207	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1208	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1209	minecraft:cooking/time_wool_slabs	minecraft:cooking/speed_default
+COOKING	1210	minecraft:cooking/time_wood_items_small	minecraft:cooking/speed_default
+COMPOST	1222	minecraft:compostable/medium	-
+COMPOST	1242	minecraft:compostable/always_add_one	-
+COMPOST	1259	minecraft:compostable/medium_high	-
+COMPOST	1260	minecraft:compostable/medium_high	-
+COMPOST	1280	minecraft:compostable/low_medium	-
+COMPOST	1281	minecraft:compostable/low	-
+COMPOST	1282	minecraft:compostable/low	-
+COMPOST	1283	minecraft:compostable/low	-
+COOKING	1290	minecraft:cooking/time_blaze_rod	minecraft:cooking/speed_default
+COMPOST	1293	minecraft:compostable/medium	-
+BREWING	1298	minecraft:brewing/uses_default	minecraft:brewing/speed_default
+ENTITY	1304	minecraft:chicken
+ENTITY	1305	minecraft:cow
+ENTITY	1306	minecraft:pig
+ENTITY	1307	minecraft:sheep
+ENTITY	1308	minecraft:camel
+ENTITY	1309	minecraft:donkey
+ENTITY	1310	minecraft:horse
+ENTITY	1311	minecraft:mule
+ENTITY	1312	minecraft:cat
+ENTITY	1313	minecraft:parrot
+ENTITY	1314	minecraft:wolf
+ENTITY	1315	minecraft:armadillo
+ENTITY	1316	minecraft:bat
+ENTITY	1317	minecraft:bee
+ENTITY	1318	minecraft:fox
+ENTITY	1319	minecraft:goat
+ENTITY	1320	minecraft:llama
+ENTITY	1321	minecraft:ocelot
+ENTITY	1322	minecraft:panda
+ENTITY	1323	minecraft:polar_bear
+ENTITY	1324	minecraft:rabbit
+ENTITY	1325	minecraft:axolotl
+ENTITY	1326	minecraft:cod
+ENTITY	1327	minecraft:dolphin
+ENTITY	1328	minecraft:frog
+ENTITY	1329	minecraft:glow_squid
+ENTITY	1330	minecraft:nautilus
+ENTITY	1331	minecraft:pufferfish
+ENTITY	1332	minecraft:salmon
+ENTITY	1333	minecraft:squid
+ENTITY	1334	minecraft:tadpole
+ENTITY	1335	minecraft:tropical_fish
+ENTITY	1336	minecraft:turtle
+ENTITY	1337	minecraft:allay
+ENTITY	1338	minecraft:mooshroom
+ENTITY	1339	minecraft:sniffer
+ENTITY	1340	minecraft:sulfur_cube
+ENTITY	1341	minecraft:copper_golem
+ENTITY	1342	minecraft:iron_golem
+ENTITY	1343	minecraft:snow_golem
+ENTITY	1344	minecraft:trader_llama
+ENTITY	1345	minecraft:villager
+ENTITY	1346	minecraft:wandering_trader
+ENTITY	1347	minecraft:bogged
+ENTITY	1348	minecraft:camel_husk
+ENTITY	1349	minecraft:drowned
+ENTITY	1350	minecraft:frostbite
+ENTITY	1351	minecraft:husk
+ENTITY	1352	minecraft:parched
+ENTITY	1353	minecraft:skeleton
+ENTITY	1354	minecraft:skeleton_horse
+ENTITY	1355	minecraft:stray
+ENTITY	1356	minecraft:wither
+ENTITY	1357	minecraft:wither_skeleton
+ENTITY	1358	minecraft:zombie
+ENTITY	1359	minecraft:zombie_horse
+ENTITY	1360	minecraft:zombie_nautilus
+ENTITY	1361	minecraft:zombie_villager
+ENTITY	1362	minecraft:cave_spider
+ENTITY	1363	minecraft:spider
+ENTITY	1364	minecraft:breeze
+ENTITY	1365	minecraft:creaking
+ENTITY	1366	minecraft:creeper
+ENTITY	1367	minecraft:elder_guardian
+ENTITY	1368	minecraft:guardian
+ENTITY	1369	minecraft:phantom
+ENTITY	1370	minecraft:silverfish
+ENTITY	1371	minecraft:slime
+ENTITY	1372	minecraft:warden
+ENTITY	1373	minecraft:witch
+ENTITY	1374	minecraft:evoker
+ENTITY	1375	minecraft:pillager
+ENTITY	1376	minecraft:ravager
+ENTITY	1377	minecraft:vindicator
+ENTITY	1378	minecraft:vex
+ENTITY	1379	minecraft:blaze
+ENTITY	1380	minecraft:ghast
+ENTITY	1381	minecraft:happy_ghast
+ENTITY	1382	minecraft:hoglin
+ENTITY	1383	minecraft:magma_cube
+ENTITY	1384	minecraft:piglin
+ENTITY	1385	minecraft:piglin_brute
+ENTITY	1386	minecraft:strider
+ENTITY	1387	minecraft:zoglin
+ENTITY	1388	minecraft:zombified_piglin
+ENTITY	1389	minecraft:ender_dragon
+ENTITY	1390	minecraft:enderman
+ENTITY	1391	minecraft:endermite
+ENTITY	1392	minecraft:shulker
+COMPOST	1403	minecraft:compostable/medium	-
+COMPOST	1404	minecraft:compostable/medium	-
+COMPOST	1405	minecraft:compostable/medium_high	-
+COMPOST	1417	minecraft:compostable/always_add_one	-
+ENTITY	1439	minecraft:command_block_minecart
+COOKING	1442	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1443	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1444	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1445	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1446	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1447	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1448	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1449	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1450	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1451	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1452	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1453	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1454	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1455	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1456	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1457	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	1461	minecraft:compostable/low	-
+COMPOST	1462	minecraft:compostable/low	-
+COMPOST	1463	minecraft:compostable/medium	-
+COMPOST	1464	minecraft:compostable/low	-
+COOKING	1472	minecraft:cooking/time_wood_items_large	minecraft:cooking/speed_default
+COOKING	1517	minecraft:cooking/time_wood_items_small	minecraft:cooking/speed_default
+COOKING	1519	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1531	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1532	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1535	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1536	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COOKING	1538	minecraft:cooking/time_wood_blocks	minecraft:cooking/speed_default
+COMPOST	1551	minecraft:compostable/low	-
+COMPOST	1552	minecraft:compostable/low	-
+COMPOST	1555	minecraft:compostable/medium	-
