@@ -132,13 +132,23 @@ public final class PlayerCrafting<S> {
     private S size(S stack, int count) { return count <= 0 ? null : world.withCount(stack, count); }
     private int count(S stack) { return stack == null ? 0 : world.count(stack); }
 
+    static boolean resultHotkey(int button) { return button >= 0 && button < PlayerInventory.HOTBAR_SLOTS; }
+
     /**
      * Take a complete result and consume one item per matched cell. Shift-click repeats while
      * space remains. Each iteration plans the full mutation before changing live slots.
      */
     public ActionOutcome take(Input input, int button) {
-        if ((input != Input.PICKUP && input != Input.QUICK_MOVE) || (button != 0 && button != 1))
+        int hotbar = -1;
+        if (input == Input.SWAP) {
+            if (!resultHotkey(button)) return ActionOutcome.UNSUPPORTED;
+            if (layout.equals(Layout.PLAYER)) hotbar = 36 + button;
+            else if (layout.equals(Layout.TABLE)) hotbar = 37 + button;
+            else return ActionOutcome.UNSUPPORTED;
+            if (!world.ordinarySwapSlot(hotbar)) return ActionOutcome.UNSUPPORTED;
+        } else if ((input != Input.PICKUP && input != Input.QUICK_MOVE) || (button != 0 && button != 1)) {
             return ActionOutcome.UNSUPPORTED;
+        }
         for (int iteration = 0; iteration < 64; iteration++) {
             var next = snapshot();
             var match = match(next);
@@ -148,7 +158,13 @@ public final class PlayerCrafting<S> {
             // ResultContainer takes the whole result; removeCount sees the requested half.
             if (input == Input.PICKUP && button == 1 && cursor == null)
                 counted = counted / 2 + counted % 2;
-            if (input == Input.PICKUP) {
+            if (hotbar >= 0) {
+                // A result cannot swap out a resident hotbar stack or be taken before it is shown.
+                if (next.get(hotbar) != null || !world.sameStack(next.get(0), result)
+                        || !world.mayPlace(hotbar, result)
+                        || count(result) > Math.min(world.itemMaximum(result), world.slotMaximum(hotbar, result))) break;
+                next.set(hotbar, result);
+            } else if (input == Input.PICKUP) {
                 if (cursor != null && !world.sameComponents(cursor, result)) break;
                 if ((long)count(cursor) + count(result) > world.itemMaximum(result)) break;
                 cursor = size(result, count(cursor) + count(result));
@@ -178,7 +194,7 @@ public final class PlayerCrafting<S> {
             if (!world.sameStack(world.carried(), cursor)) world.setCarried(cursor);
             world.crafted(result,counted);
             refresh();
-            if (input == Input.PICKUP) break;
+            if (input != Input.QUICK_MOVE) break;
         }
         return ActionOutcome.DONE;
     }

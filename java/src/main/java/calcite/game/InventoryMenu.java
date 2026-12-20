@@ -344,7 +344,8 @@ public final class InventoryMenu<S> {
         }
         // Native ends an active drag before any other input or menu-specific callback can act.
         if (crafting != null && h.slot() == 0
-                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE))
+                && (h.input() == Input.PICKUP || h.input() == Input.QUICK_MOVE
+                    || h.input() == Input.SWAP && PlayerCrafting.resultHotkey(h.button())))
             return crafting.take(h.input(), h.button());
         ActionOutcome specific = world.overrideClick(h);
         if (specific != null) return specific;
