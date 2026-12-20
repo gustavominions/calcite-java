@@ -103,17 +103,46 @@ public final class PlayerRecipeBook {
     }
 
     /**
-     * Bind a supported saved book to explicit, already resolved catalog entries.
-     * Refuse missing fields and unresolved names instead of sending a partial replacing book.
+     * Bind a saved book to the owner catalog. Only a complete verified stock catalog
+     * can treat an unresolved ID as absent, rather than outside a partial catalog.
      */
     public static Optional<PlayerRecipeBook> fromSaved(Catalog catalog, CompoundTag player) {
         Objects.requireNonNull(catalog);
-        if (!(player.children().get("recipeBook") instanceof CompoundTag saved)) return Optional.empty();
+        if (!(player.children().get("recipeBook") instanceof CompoundTag saved))
+            return catalog.savedSpecials && player.children().containsKey("recipeBook")
+                    ? Optional.of(new PlayerRecipeBook(catalog)) : Optional.empty();
+        if(catalog.savedSpecials)return Optional.of(loadStock(catalog,saved));
         var known = savedKeys(catalog, saved.children().get("recipes"));
         var highlighted = savedKeys(catalog, saved.children().get("toBeDisplayed"));
         var settings = savedSettings(saved);
         if (known.isEmpty() || highlighted.isEmpty() || settings.isEmpty()) return Optional.empty();
         return Optional.of(fromDecoded(catalog, known.orElseThrow(), highlighted.orElseThrow(), settings.orElseThrow()));
+    }
+
+    private static PlayerRecipeBook loadStock(Catalog catalog,CompoundTag saved) {
+        var fields=saved.children();
+        if(!(fields.get("recipes") instanceof ListTag known)||!(fields.get("toBeDisplayed") instanceof ListTag highlighted))
+            return new PlayerRecipeBook(catalog);
+        var tabs=new ArrayList<BookTab>(4);
+        for(int i=0;i<TAB_KEYS.size();i+=2)
+            tabs.add(new BookTab(flag(fields.get(TAB_KEYS.get(i))).orElse(false),
+                    flag(fields.get(TAB_KEYS.get(i+1))).orElse(false)));
+        return fromDecoded(catalog,stockKeys(catalog,known),stockKeys(catalog,highlighted),
+                new BookSettings(tabs.get(0),tabs.get(1),tabs.get(2),tabs.get(3)));
+    }
+
+    private static List<String> stockKeys(Catalog catalog,ListTag entries) {
+        var keys=new ArrayList<String>();
+        for(var value:entries.elements()) {
+            if(!(value instanceof StringTag key))continue;
+            String id;
+            try{id=canonical(key.value());}
+            catch(IllegalArgumentException invalid){continue;}
+            if(catalog.recipes.containsKey(id))keys.add(id);
+            else System.getLogger(PlayerRecipeBook.class.getName()).log(System.Logger.Level.WARNING,
+                    "Tried to load unrecognized recipe: ResourceKey[minecraft:recipe / {0}] removed now.",id);
+        }
+        return List.copyOf(keys);
     }
 
     private static Optional<List<String>> savedKeys(Catalog catalog, Tag field) {
