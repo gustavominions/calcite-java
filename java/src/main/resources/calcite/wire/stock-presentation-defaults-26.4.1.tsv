@@ -52,6 +52,7 @@ C	22	minecraft:intangible_projectile
 C	70	minecraft:lodestone_tracker
 C	60	minecraft:debug_stick_state
 C	18	minecraft:tooltip_display
+C	45	minecraft:dispense_behavior
 C	59	minecraft:trim
 C	65	minecraft:provides_trim_material
 C	64	minecraft:instrument

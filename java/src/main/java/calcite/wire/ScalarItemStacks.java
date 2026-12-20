@@ -90,7 +90,7 @@ public final class ScalarItemStacks {
         USE_EFFECTS("use_effects", true), MINIMUM_ATTACK_CHARGE("minimum_attack_charge", true),
         DAMAGE_TYPE("damage_type", true), GLIDER("glider", true), INTANGIBLE_PROJECTILE("intangible_projectile", true),
         LODESTONE_TRACKER("lodestone_tracker", true), DEBUG_STICK_STATE("debug_stick_state", true),
-        TOOLTIP_DISPLAY("tooltip_display", true),
+        TOOLTIP_DISPLAY("tooltip_display", true), DISPENSE_BEHAVIOR("dispense_behavior", true),
         TRIM("trim", true), PROVIDES_TRIM_MATERIAL("provides_trim_material", true), INSTRUMENT("instrument", true),
         JUKEBOX_PLAYABLE("jukebox_playable", true), BANNER_PATTERNS("banner_patterns", true), PROVIDES_BANNER_PATTERNS("provides_banner_patterns", true), MAP_DECORATIONS("map_decorations", true),
         CHARGED_PROJECTILES("charged_projectiles", true), POT_DECORATIONS("pot_decorations", true),
@@ -129,7 +129,7 @@ public final class ScalarItemStacks {
                     || this == GLIDER || this == INTANGIBLE_PROJECTILE;
         }
         public boolean utility() {
-            return this == LODESTONE_TRACKER || this == DEBUG_STICK_STATE || this == TOOLTIP_DISPLAY;
+            return this == LODESTONE_TRACKER || this == DEBUG_STICK_STATE || this == TOOLTIP_DISPLAY || this == DISPENSE_BEHAVIOR;
         }
         public boolean ornament() {
             return this == TRIM || this == PROVIDES_TRIM_MATERIAL || this == INSTRUMENT
@@ -169,7 +169,7 @@ public final class ScalarItemStacks {
         }
     }
 
-    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.BannerOptions, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
+    public sealed interface Value permits NumberValue, FlagValue, UnitValue, EnchantmentValue, StockItemEnchantments.Levels, BundleValue, ContainerValue, DisplayProfile, ItemLiteral, ItemLore, StockItemLabel, StockItemLabel.Lore, FoodValue, PotionValue, HiveOccupants, WritableBook, WrittenBook, ItemName, ItemModel, ItemRarity, BreakSound, DyeColor, DyedColor, FireworkExplosion, Fireworks, StockAnimalVariant.Choice, StockModelData, PresentationId, StockItemMetadata, StockItemMetadata.Properties, StewEffects, DurationScale, StockItemTuning.DamageType, StockItemTuning.Charge, StockItemTuning.UseEffects, StockDispenseName, StockItemUtility.Lodestone, StockItemUtility.Tooltip, StockItemUtility.DebugProperties, StockItemOrnaments.Entry, StockItemOrnaments.Trim, StockItemOrnaments.Banner, StockItemOrnaments.BannerOptions, StockItemOrnaments.MapMarks, StockItemContents.Template, StockItemContents.Projectiles, StockItemContents.Pot, StockItemContents.Recipes, StockItemContents.Loot, StockItemAttributes.Modifiers, StockItemAttributes.Animation, StockItemSign, StockBookCodec.StyledBook, StockItemEffectsData.Consumable, StockItemEffectsData.Protection, StockItemUseData.Descriptor, StockItemEquipmentData.Tool, StockItemEquipmentData.Equippable, StockItemEquipmentData.Visibility, StockItemCombatData.Shield, StockItemCombatData.Kinetic, StockItemWorldData.Typed, StockItemWorldData.Hive, StockItemWorldData.Fuel, StockItemBlockFilter {}
     public enum FireworkShape { SMALL_BALL, LARGE_BALL, STAR, CREEPER, BURST;
         public String saved() { return name().toLowerCase(Locale.ROOT); }
         public static FireworkShape named(String name) {
@@ -654,6 +654,7 @@ public final class ScalarItemStacks {
             case LODESTONE_TRACKER -> StockItemUtility.Lodestone.read(r);
             case DEBUG_STICK_STATE -> StockItemUtility.DebugProperties.read(r);
             case TOOLTIP_DISPLAY -> StockItemUtility.Tooltip.read(r);
+            case DISPENSE_BEHAVIOR -> StockDispenseName.read(r);
             case TRIM -> new StockItemOrnaments.Trim(ornament(r, StockItemOrnaments.Registry.MATERIAL),
                     ornament(r, StockItemOrnaments.Registry.PATTERN));
             case PROVIDES_TRIM_MATERIAL -> ornament(r, StockItemOrnaments.Registry.MATERIAL);
@@ -1058,6 +1059,7 @@ public final class ScalarItemStacks {
             case StockItemTuning.DamageType type -> w.varInt(type.id());
             case StockItemUtility.Lodestone tracker -> tracker.write(w);
             case StockItemUtility.DebugProperties properties -> properties.write(w);
+            case StockDispenseName behavior -> behavior.write(w);
             case StockItemUtility.Tooltip tooltip -> tooltip.write(w);
             case StockItemOrnaments.Entry entry -> StockItemOrnaments.writeEntry(this, w, entry);
             case StockItemOrnaments.Trim trim -> {
@@ -1187,6 +1189,7 @@ public final class ScalarItemStacks {
             case LODESTONE_TRACKER -> v instanceof StockItemUtility.Lodestone;
             case DEBUG_STICK_STATE -> v instanceof StockItemUtility.DebugProperties;
             case TOOLTIP_DISPLAY -> v instanceof StockItemUtility.Tooltip;
+            case DISPENSE_BEHAVIOR -> v instanceof StockDispenseName;
             case TRIM -> v instanceof StockItemOrnaments.Trim;
             case PROVIDES_TRIM_MATERIAL -> v instanceof StockItemOrnaments.Entry e && e.registry() == StockItemOrnaments.Registry.MATERIAL;
             case INSTRUMENT -> v instanceof StockItemOrnaments.Entry e && e.registry() == StockItemOrnaments.Registry.INSTRUMENT;
@@ -1434,6 +1437,7 @@ public final class ScalarItemStacks {
                 if (!blockProperties.isEmpty()) defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(blockProperties));
                 defaults.put(Component.USE_EFFECTS, StockItemTuning.UseEffects.DEFAULT);
                 defaults.put(Component.TOOLTIP_DISPLAY, StockItemUtility.Tooltip.DEFAULT);
+                defaults.put(Component.DISPENSE_BEHAVIOR, StockDispenseName.forItem(i));
                 addOrnamentDefaults(i, key, defaults);
                 addContentsDefaults(key, defaults);
                 StockItemUseData.addDefaults(i, defaults);

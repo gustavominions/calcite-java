@@ -11,6 +11,7 @@ import calcite.wire.PlayContainerPackets.HashedStack;
 import calcite.wire.ProtocolException;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.StockModelData;
+import calcite.wire.StockDispenseName;
 import calcite.wire.StockAnimalVariant;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
@@ -1496,6 +1497,10 @@ public final class StockItemData {
     }
 
     private static Utility readUtility(Component type, Object value, boolean nbt) {
+        if (type == Component.DISPENSE_BEHAVIOR) {
+            var descriptor = StockDispenseName.parse(documentId(value));
+            return descriptor == null ? null : new Utility(descriptor, null);
+        }
         var fields = record(value);
         if (fields == null && type == Component.TOOLTIP_DISPLAY)
             return new Utility(null, (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt));
@@ -1794,6 +1799,7 @@ public final class StockItemData {
             case DurationScale scale -> new FloatTag(scale.factor());
             case StockItemUtility.Lodestone tracker -> tracker.saved();
             case StockItemUtility.DebugProperties properties -> properties.saved();
+            case StockDispenseName behavior -> behavior.saved();
             case StockItemUtility.Tooltip tooltip -> tooltip.saved();
             case StockItemOrnaments.Entry entry -> entry.saved();
             case StockItemOrnaments.Trim trim -> trim.saved();
@@ -2143,6 +2149,7 @@ public final class StockItemData {
                 if (!tracker.tracked()) fields.add(new HashEntry(hashString("tracked"), hash(new FlagValue(false))));
                 return hashMap(fields);
             }
+            case StockDispenseName behavior -> { return hashString(behavior.name()); }
             case StockItemUtility.Tooltip tooltip -> {
                 var fields = new ArrayList<HashEntry>();
                 if (!tooltip.splitLines()) fields.add(new HashEntry(hashString("split_lines"), hash(new FlagValue(false))));
