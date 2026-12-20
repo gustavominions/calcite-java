@@ -4,12 +4,11 @@ package calcite.world;
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
 import calcite.wire.NbtCodec.*;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Builds the flat generator and applies its height and structure layout changes. */
+/** Builds 2550's flat generator before the settings are read into the newer schema. */
 final class LegacyFlatSettings {
     private record Placement(int spacing, int separation, int salt) {}
     private LegacyFlatSettings() {}
@@ -79,35 +78,21 @@ final class LegacyFlatSettings {
             }
         }
         var result = new LinkedHashMap<String, Tag>();
-        config.forEach((name, p) -> result.put(name, new CompoundTag(Map.of("type", new StringTag("minecraft:random_spread"),
+        config.forEach((name, p) -> result.put(name, new CompoundTag(Map.of(
                 "spacing", new IntTag(p.spacing()), "separation", new IntTag(p.separation()), "salt", new IntTag(p.salt())))));
-        if (stronghold) result.put("minecraft:stronghold", new CompoundTag(Map.of("type", new StringTag("minecraft:concentric_rings"),
+        var settings = new LinkedHashMap<String, Tag>();
+        settings.put("structures", new CompoundTag(result));
+        if (stronghold) settings.put("stronghold", new CompoundTag(Map.of(
                 "distance", new IntTag(distance), "spread", new IntTag(spread), "count", new IntTag(count))));
-        return new CompoundTag(result);
+        return new CompoundTag(settings);
     }
 
     static CompoundTag generator(Tag options) {
         var fields = options instanceof CompoundTag c ? c.children() : Map.<String, Tag>of();
-        var layers = new ArrayList<Tag>();
-        layers.add(layer("minecraft:air", 64));
-        if (fields.containsKey("layers")) {
-            if (fields.get("layers") instanceof ListTag list) {
-                for (Tag raw : ChunkSidecarNbt.elements(list)) {
-                    if (raw instanceof CompoundTag row && row.children().get("block") instanceof StringTag block) {
-                        var changed = new LinkedHashMap<>(row.children());
-                        changed.put("block", new StringTag(HistoricalBlockState.renameBlock(block.value(), 2551)));
-                        layers.add(new CompoundTag(changed));
-                    } else layers.add(raw);
-                }
-            }
-        } else {
-            layers.add(layer("minecraft:bedrock", 1));
-            layers.add(layer("minecraft:dirt", 2));
-            layers.add(layer("minecraft:grass_block", 1));
-        }
+        Tag layers = fields.getOrDefault("layers",new ListTag(10,List.of(
+                layer("minecraft:bedrock",1),layer("minecraft:dirt",2),layer("minecraft:grass_block",1))));
         String biome = fields.get("biome") instanceof StringTag s ? s.value() : "minecraft:plains";
-        biome = HistoricalChunkBiomes.rename(biome, 2551, 4769);
-        var settings = new CompoundTag(Map.of("layers", ChunkSidecarNbt.mixedList(layers),
+        var settings = new CompoundTag(Map.of("layers", layers,
                 "biome", new StringTag(biome), "structures", structures(options)));
         return new CompoundTag(Map.of("type", new StringTag("minecraft:flat"), "settings", settings));
     }

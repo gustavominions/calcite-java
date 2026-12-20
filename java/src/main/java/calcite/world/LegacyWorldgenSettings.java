@@ -59,7 +59,9 @@ public final class LegacyWorldgenSettings {
         if (source.get("legacy_custom_options") instanceof StringTag custom) rebuilt.put("legacy_custom_options", custom);
         else if (name.equals("customized") && source.get("generatorOptions") instanceof StringTag custom)
             rebuilt.put("legacy_custom_options", custom);
-        return new CompoundTag(rebuilt);
+        var settings = new CompoundTag(rebuilt);
+        // Only the typed layers receive block renames, and only after 2551 reads the preset.
+        return name.equals("flat") ? HistoricalWorldgenSettings.upgrade(settings,2550,4541) : settings;
     }
 
     private static CompoundTag noise(LongTag seed, String setting, CompoundTag biomeSource) {
