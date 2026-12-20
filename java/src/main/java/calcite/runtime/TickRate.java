@@ -7,12 +7,30 @@ public final class TickRate {
     public enum Sprinting { NOW, WAITS, DONE }
     public record Report(int ticksPerSecond, String millisecondsPerTick) {}
     public record Snapshot(float rate, boolean frozen, int stepsRemaining) {}
+    record Work(float rate,boolean frozen,boolean sprinting,long target,long average,long p50,long p95,long p99) {}
     private float rate = 20;
     private long nanos = 50_000_000;
     private boolean frozen, frozenBefore, runs = true;
     private int toRun;
     private long freezeRevision;
     private long sprintLeft, sprintGiven, sprintBegan, sprintSpent, generation;
+    private final long[] work=new long[100];
+    private long workSum;
+    private int nextSample,sampleCount;
+
+    synchronized void recordWork(long elapsed) {
+        workSum+=elapsed-work[nextSample];
+        work[nextSample]=elapsed;
+        nextSample=(nextSample+1)%work.length;
+        if(sampleCount<work.length)sampleCount++;
+    }
+
+    synchronized Work work() {
+        long[] sorted=work.clone();
+        java.util.Arrays.sort(sorted);
+        return new Work(rate,frozen,sprinting(),nanos,Long.divideUnsigned(workSum,Math.max(1,sampleCount)),
+                sorted[50],sorted[95],sorted[99]);
+    }
 
     public synchronized void setRate(float value) {
         rate = value > 1f ? value : 1f;

@@ -23,14 +23,14 @@ public final class StockPlayerCommands {
     public static Optional<List<byte[]>> tickControl(String command,int permission,boolean feedback,TickRate rate,
             java.util.function.IntConsumer publishStep,java.util.function.Consumer<TickRate.Snapshot> publishState)throws IOException {
         if(permission<3||permission>4)return Optional.empty();
+        if(command.equals("tick query"))return Optional.of(feedback?tickQuery(rate.work()):List.of());
         if(command.startsWith("tick rate ")){
             var parsed=calcite.command.CommandParser.floatArgument(command.substring(10),1f,10000f);
             if(parsed.isEmpty())return Optional.empty();
             float value=parsed.orElseThrow();
             rate.setRate(value);
             publishState.accept(rate.snapshot());
-            String shown=String.format(java.util.Locale.ROOT,"%.1f",(double)value);
-            return tickReply(feedback,false,"commands.tick.rate.success",new TranslatableText.Text(new StringTag(shown)));
+            return tickReply(feedback,false,"commands.tick.rate.success",decimal(value));
         }
         if(command.equals("tick freeze")||command.equals("tick unfreeze")){
             boolean freeze=command.equals("tick freeze");
@@ -57,6 +57,26 @@ public final class StockPlayerCommands {
         if(!rate.step(ticks))return tickReply(true,true,"commands.tick.step.fail");
         publishStep.accept(ticks);
         return tickReply(feedback,false,"commands.tick.step.success",new TranslatableText.Number(new IntTag(ticks)));
+    }
+    private static List<byte[]> tickQuery(TickRate.Work work)throws IOException {
+        String mode=work.sprinting()?"sprinting":work.frozen()?"frozen":work.average()>work.target()?"lagging":"running";
+        var status=new TranslatableText("commands.tick.status."+mode);
+        var target=decimal(work.rate());
+        var average=millis(work.average());
+        var rate=work.sprinting()
+                ?new TranslatableText("commands.tick.query.rate.sprinting",Optional.empty(),List.of(target,average))
+                :new TranslatableText("commands.tick.query.rate.running",Optional.empty(),
+                        List.of(target,average,millis(work.target())));
+        var percentiles=new TranslatableText("commands.tick.query.percentiles",Optional.empty(),
+                List.of(millis(work.p50()),millis(work.p95()),millis(work.p99()),new TranslatableText.Number(new IntTag(100))));
+        var packets=new ArrayList<byte[]>(3);
+        for(var text:List.of(status,rate,percentiles))
+            packets.add(new PlayChatPresentation.SystemMessage(text.toNbt(),false).encode());
+        return List.copyOf(packets);
+    }
+    private static TranslatableText.Text millis(long nanos){return decimal((float)nanos/1_000_000f);}
+    private static TranslatableText.Text decimal(float number){
+        return new TranslatableText.Text(new StringTag(String.format(java.util.Locale.ROOT,"%.1f",(double)number)));
     }
     private static Optional<List<byte[]>> tickReply(boolean feedback,boolean failed,String key,
             TranslatableText.Argument... args)throws IOException {

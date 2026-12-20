@@ -168,8 +168,12 @@ public final class TickLoop implements AutoCloseable {
             }
             pacing.start(now, step, sprint, overload);
             if(watch!=null)watch.next(pacing.deadline(),(float)interval/1_000_000f);
-            if (tick.test(now)) completed++;
+            boolean accepted=tick.test(now);
             long done = nanoTime.getAsLong();
+            if(accepted){
+                rate.recordWork(done-now);
+                completed++;
+            }
             if (sprint) {
                 synchronized (rate) {
                     if (generation == rate.generation() && rate.sprinting()) rate.endTickWork(done);
