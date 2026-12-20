@@ -361,6 +361,17 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
     @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
 
+    @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int previous,int requested)
+            throws IOException {
+        var prior=online.get(player.id());
+        if(host!=null&&host.listensForHeldSelection()&&prior!=null&&prior.entity()==player.entity()){
+            online.put(player.id(),player);
+            var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+            if(host.cancelHeldSelection(region,view(Set.of()),handle(player.id()),previous,requested,tick))return false;
+        }
+        return next.allowHeldSelection(player,previous,requested);
+    }
+
     @Override public void changedWorld(PreparedCohortService.Player player,String from)throws IOException {
         var prior=online.get(player.id());
         if(host!=null&&prior!=null&&prior.entity()==player.entity()&&!from.equals(player.dimension())){

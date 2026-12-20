@@ -40,6 +40,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
+    @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int oldSlot,int requested)throws IOException {
+        return next.allowHeldSelection(player,oldSlot,requested);
+    }
+
     @Override public List<PreparedCohortService.Transfer> transfers(long tick,
             List<PreparedCohortService.Player> players) throws IOException {
         return next.transfers(tick, players);

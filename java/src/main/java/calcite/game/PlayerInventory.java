@@ -79,6 +79,13 @@ public final class PlayerInventory<T> {
         return handEpoch;
     }
 
+    /** An accepted slot change invalidates work captured for the old main hand. */
+    public void changeWatchedHand(int selected) {
+        if (!hotbar(selected)) throw new IllegalArgumentException("invalid selected slot");
+        int watched=36+selected;
+        if(watchedHand!=watched){handEpoch++;watchedHand=watched;}
+    }
+
     public T menuSlot(int n) {
         if (n == 0) return result;
         if (n >= 1 && n <= 4) return get(crafting, n - 1);

@@ -198,6 +198,23 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return new JoinQuitResult(result, changed, Optional.ofNullable(changed ? edits.message() : message));
     }
 
+    /** Deliver a changed hotbar selection to one committed regional observer or handler. */
+    public boolean cancelHeldSelection(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            long subject,int previous,int requested,CalciteV1JoinQuit.Priority priority,int subscriptions,
+            boolean cancelled,long tick) {
+        require(State.LOADED);
+        var player=Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(),subject);
+        if(player==null||player.departing()||!Objects.requireNonNull(region).owns(player)
+                ||player.selectedSlot()!=previous||!CalciteV1HotbarDispatch.validSlot(previous)
+                ||!CalciteV1HotbarDispatch.validSlot(requested)||previous==requested)
+            throw new IllegalArgumentException("invalid owned held selection");
+        var input=CalciteV1HotbarDispatch.frame(subject,previous,requested);
+        var edits=new CalciteV1HotbarDispatch.Stage(input,cancelled,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(CalciteV1HotbarDispatch.EVENT,priority,subscriptions),
+                input,hooks.call(),null,tick,new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()>=0?edits.cancelled()!=0:cancelled;
+    }
+
     /** Observe a settled world change with the player lent by the destination region. */
     public Result changedWorld(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
             long subject,long from,long to,CalciteV1JoinQuit.Priority priority,int subscriptions,long tick) {

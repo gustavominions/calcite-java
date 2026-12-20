@@ -122,6 +122,7 @@ public final class BoundedPlayTranscript {
         private int ticketEntity,preparedDeathTicks;
         private boolean ticketPlaced;
         private StockPlayInventoryOwner stockOwner;
+        private StockPlayInventoryOwner.HeldSelection heldSelection;
         private LivePlayerPunch punch;
         private LiveBlockUseIngress blockUse;
         private LiveDiggingIngress liveDigging;
@@ -236,6 +237,10 @@ public final class BoundedPlayTranscript {
             inventory.attach();
             stockOwner=stock;
             return this;
+        }
+        void withTicketedHeldSelection(StockPlayInventoryOwner.HeldSelection callback)throws ProtocolException {
+            if(stockOwner==null||heldSelection!=null)throw new ProtocolException("held selection requires ticketed stock");
+            heldSelection=Objects.requireNonNull(callback);
         }
         Session withGliding(LiveGliding owner)throws ProtocolException {
             if(ticketLevel==null||stockOwner==null||gliding!=null)throw new ProtocolException("gliding requires ticketed stock");
@@ -990,7 +995,8 @@ public final class BoundedPlayTranscript {
                 }
                 else if(s.liveDigging!=null&&LiveDiggingIngress.supports(id))s.liveDigging.receive(packet,outputs::add,s.view::sent);
                   else if(s.stockOwner!=null&&id==PlayHeldInputPackets.CARRIED)
-                      s.stockOwner.select(packet,s.motion.snapshot());
+                      s.stockOwner.select(packet,s.motion.snapshot(),s.heldSelection,
+                              s.itemUse==null?null:s.itemUse::stopUsingMainHand,outputs::add);
                   else if(s.punch!=null&&id==PlayHeldInputPackets.PUNCH)
                       s.punch.receive(packet,s.motion.snapshot().profile().body().alive());
                   else if(s.held!=null&&PlayHeldIngress.supports(id))s.held.receive(packet,outputs::add,e.viewer);

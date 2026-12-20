@@ -124,6 +124,7 @@ public final class StockPlayInventoryOwner {
             throw new ProtocolException("invalid saved hotbar selection");
         this.inventory = StockPlayerSlots.restore(saved == null ? new calcite.wire.NbtCodec.CompoundTag(Map.of()) : saved);
         this.selected = selected;
+        inventory.watchHand(selected);
         this.ready = Objects.requireNonNull(ready);
         this.catalog = catalog;
         this.recipes = catalog == null ? StockPlayerRecipes.recipes() : catalog.recipes();
@@ -510,15 +511,26 @@ public final class StockPlayInventoryOwner {
         return true;
     }
 
-    /** The client predicts a valid hotbar selection. Invalid slots leave the owner untouched. */
-    void select(byte[] body, calcite.game.AuthoritativeMovement.Snapshot motion) throws ProtocolException {
+    @FunctionalInterface interface HeldSelection {
+        boolean allow(int oldSlot,int requested)throws IOException;
+    }
+
+    /** Check the owner's event before accepting the client's predicted selection. */
+    void select(byte[] body,calcite.game.AuthoritativeMovement.Snapshot motion,HeldSelection callback,
+                Runnable stopMainHandUse,Consumer<byte[]> send)throws IOException {
         check();
-        if (!(PlayHeldInputPackets.read(body) instanceof PlayHeldInputPackets.Carried carried))
+        if(!(PlayHeldInputPackets.read(body) instanceof PlayHeldInputPackets.Carried carried))
             throw new ProtocolException("expected a carried item selection");
-        if (motion.loaded() && !motion.awaitingTeleport() && carried.slot() >= 0 && carried.slot() < PlayerInventory.HOTBAR_SLOTS) {
-            selected = carried.slot();
-            inventory.watchHand(selected);
+        int requested=carried.slot();
+        if(!motion.loaded()||motion.awaitingTeleport()||requested<0||requested>=PlayerInventory.HOTBAR_SLOTS
+                ||requested==selected)return;
+        if(callback!=null&&!callback.allow(selected,requested)){
+            send.accept(calcite.wire.PlayJoinPackets.writeHeldSlot(selected));
+            return;
         }
+        inventory.changeWatchedHand(requested);
+        if(stopMainHandUse!=null)stopMainHandUse.run();
+        selected=requested;
     }
     /** Return cursor and grid stock as one plan, before freezing the player save. */
     public void drained(calcite.world.SavedWorldStart.PlayerSession lease, calcite.wire.LoginConfigurationSession.Result source,

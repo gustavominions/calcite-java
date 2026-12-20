@@ -17,7 +17,7 @@ import static calcite.wire.NbtCodec.*;
 
 /** Detached owner decision for a client hotbar request. No inventory or connection is changed. */
 public final class CalciteV1HotbarDispatch {
-    private static final int EVENT = 55;
+    static final int EVENT = 55;
     private static final int MAX_ROUTES = 4096, MAX_STEPS = 512, MAX_TOTAL_STEPS = 32_768;
     private static final byte[] EMPTY = new byte[0];
 
@@ -174,9 +174,9 @@ public final class CalciteV1HotbarDispatch {
                 null, directory, admission, false, stage);
     }
 
-    private static boolean validSlot(int slot) { return slot >= 0 && slot < 9; }
+    static boolean validSlot(int slot) { return slot >= 0 && slot < 9; }
 
-    private static byte[] frame(long player, int old, int next) {
+    static byte[] frame(long player, int old, int next) {
         // These three inserts use the pinned String JavaHashMap's bucket order and insertion ties.
         var fields = new HashMap<String, NbtCodec.Tag>();
         fields.put("old_slot", new IntTag(old));
@@ -202,7 +202,7 @@ public final class CalciteV1HotbarDispatch {
         };
     }
 
-    private static final class Stage implements CalciteV1Core.EventState {
+    static final class Stage implements CalciteV1Core.EventState {
         private final byte[] input;
         private final boolean writable;
         private boolean cancelled;

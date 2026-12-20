@@ -93,6 +93,8 @@ public final class PreparedCohortService {
         /** Let cancellable plugin adapters settle the interaction before gameplay changes. */
         default boolean allowInteraction(Interaction interaction)throws IOException { interacted(interaction);return true; }
         default boolean allowResidentInteraction(ResidentInteraction interaction)throws IOException { return true; }
+        /** Runs only for a valid changed hotbar selection before it reaches the stock owner. */
+        default boolean allowHeldSelection(Player player,int oldSlot,int requested)throws IOException { return true; }
         /** Runs before a validated live placement is committed. */
         default PlacementDecision blockPlacement(BlockPlacement event)throws IOException {
             return new PlacementDecision(event.state(),event.cancelled());
@@ -313,6 +315,8 @@ public final class PreparedCohortService {
                                 }
                                 owner.withCohortCollision(box->clearOfPlayers(gates,owner,box));
                                 owner.withCohortRealmChange((from,peer)->afterTick.changedWorld(player(peer),from));
+                                owner.withCohortHeldSelection((peer,oldSlot,requested)->
+                                        afterTick.allowHeldSelection(player(peer),oldSlot,requested));
                                 owner.withCohortBlockPlacement((pos,against,state)->{
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return new PlacementDecision(state,true);

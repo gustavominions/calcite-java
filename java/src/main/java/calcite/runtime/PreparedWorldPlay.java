@@ -104,6 +104,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         void published(String from,PeerState player)throws IOException;
     }
     private RealmChange realmChange;
+    @FunctionalInterface interface HeldSelection {
+        boolean allow(PeerState player,int oldSlot,int desiredSlot)throws IOException;
+    }
+    private HeldSelection heldSelection;
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
@@ -464,6 +468,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));
                     mobDamage.bindPlayer(peerId());
                     session.withTicketedStock(stockInventory);
+                    if(heldSelection!=null)session.withTicketedHeldSelection((oldSlot,requested)->
+                            heldSelection.allow(peerState().orElseThrow(),oldSlot,requested));
                     punch=new LivePlayerPunch(joined.entityId(),stockInventory,vitals,combat,this::publishSwing);
                     session.withTicketedPunch(punch);
                     session.withItemUse(new LiveStockItemUseWorld(stockInventory,vitals,joined.entityId(),
@@ -826,6 +832,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
             calcite.wire.CommandTreePacket.Tree> tree){
         if(peerUsed.get()||commandTree!=null)throw new IllegalStateException("cohort command tree already bound");
         commandTree=Objects.requireNonNull(tree);
+    }
+
+    void withCohortHeldSelection(HeldSelection callback){
+        if(peerUsed.get()||heldSelection!=null)throw new IllegalStateException("cohort held selection already bound");
+        heldSelection=Objects.requireNonNull(callback);
     }
 
     void withCohortRealmChange(RealmChange callback){

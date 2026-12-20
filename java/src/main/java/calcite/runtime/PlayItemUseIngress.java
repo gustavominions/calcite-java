@@ -65,6 +65,7 @@ final class PlayItemUseIngress {
     }
 
     void stopUsing() { check(); use.stop(); }
+    void stopUsingMainHand() { check(); if(use.hand()==Hand.MAIN)use.stop(); }
 
     /** This route owns the player's cooldown clock for the bound session. */
     void tick() {
