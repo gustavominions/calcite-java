@@ -8,6 +8,7 @@ import calcite.runtime.PreparedCohortService;
 import calcite.runtime.TicketedStockLevel;
 import calcite.runtime.TicketedStockWorld;
 import calcite.runtime.StockCraftingRecipes;
+import calcite.runtime.StockWeatherCycle;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayLevelInfoPackets;
@@ -95,10 +96,14 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
         var clockSave = save.prepareStockClockSave();
+        var weatherStart=save.stockWeatherStart();
+        var levelRandoms=new java.util.LinkedHashMap<String,RandomGenerator>();
         boolean reportToOps=broadcastConsoleToOps&&save.commandFeedback();
         var specs = new ArrayList<TicketedStockWorld.Spec>();
         for (var realm : save.realms()) {
             String dimension = realm.name();
+            RandomGenerator levelRandom=new java.util.Random();
+            levelRandoms.put(dimension,levelRandom);
             var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
             specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {
                 // Effects with no client transport remain local until an audience is bound.
@@ -116,11 +121,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return new LiveSimulationHooks(owner, generation.sky(), shapes, ticks,
                         blocksId -> ticksBlockId(blocksId), id -> id == 1 || id == 2 ? id : 0,
                         1, 2, dimension.equals("minecraft:the_nether"),
-                        !dimension.equals("minecraft:the_nether"), false, RandomGenerator.getDefault(), effects,
+                        !dimension.equals("minecraft:the_nether"), false, levelRandom, effects,
                         edit -> publish.accept(dimension, edit));
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
                     runsNormally, time -> {}));
         }
+        var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
         try{world.restoreSavedTickets(save);}
         catch(IOException|RuntimeException failure){
@@ -179,7 +185,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void settleBeforeGlobalPhase() {world.settleBeforeGlobalPhase();}
-            public void tick() throws IOException {world.tickSettled();}
+            public java.util.Optional<calcite.world.PreparedOverworldEnvironment.Levels> weatherLevels(String dimension) {
+                return weather.levels(dimension);
+            }
+            public java.util.Map<String,List<byte[]>> drainWeatherUpdates(){return weather.drain();}
+            public void tick() throws IOException {world.tickSettled(weather::advance);}
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             public void completedTick(int nextAutosaveInterval)throws IOException {

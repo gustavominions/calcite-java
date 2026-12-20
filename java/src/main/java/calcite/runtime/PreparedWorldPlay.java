@@ -359,7 +359,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
             throw new IOException("headless pre-chunk presentation differs from the prepared level");
         if(ticketWorld!=null){
             var liveTime=ticketWorld.time(ticketRegistries,joined.dimension(),tail.time());
-            tail=new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),liveTime,tail.spawn(),tail.weather(),
+            var weather=ticketWorld.weatherLevels(joined.dimension()).map(PreparedJoinPresentation::joiningWeather)
+                    .orElse(tail.weather());
+            tail=new PlayPreChunkJoin(tail.others(),tail.self(),tail.border(),liveTime,tail.spawn(),weather,
                     tail.ticking(),tail.steps(),tail.view(),tail.activeEffects(),tail.postEffects(),tail.inventory());
         }
         var acknowledged = finalized.get();
@@ -1071,7 +1073,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 stockInventory == null ? prefix.heldSlot() : stockInventory.selected());
         var time=ticketWorld.time(ticketRegistries,request.dimension(),world.time(ticketRegistries));
         var ticking=entry.tail().ticking();
-        var level=new PlayDimensionTransition.Level(world.border(request.dimension()),time,world.worldSpawn(),request.rain(),ticking,entry.tail().steps());
+        var rain=request.rain().or(()->ticketWorld.weatherLevels(request.dimension())
+                .filter(calcite.world.PreparedOverworldEnvironment.Levels::raining)
+                .map(levels->new PlayDimensionTransition.Rain(levels.rainLevel(),levels.thunderLevel())));
+        var level=new PlayDimensionTransition.Level(world.border(request.dimension()),time,world.worldSpawn(),rain,ticking,entry.tail().steps());
         var active=vitals==null?List.<PlayDimensionTransition.ActiveEffect>of():vitals.effects().transferEffects();
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),active,List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source,

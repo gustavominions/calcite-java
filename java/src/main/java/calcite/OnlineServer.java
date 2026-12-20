@@ -29,7 +29,6 @@ import calcite.wire.PreparedCohortListener;
 import calcite.wire.ProtocolException;
 import calcite.wire.WireServer;
 import calcite.world.PreparedOverworldEnvironment;
-import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -208,7 +207,6 @@ final class OnlineServer {
         var commandFeedback = new AtomicBoolean(true);
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
-        var weatherStart = new java.util.concurrent.atomic.AtomicReference<SavedWorldStart.StockWeatherStart>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
                 () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties));
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
@@ -290,13 +288,11 @@ final class OnlineServer {
                     callbacks=providers.getFirst().get().wrap(modules,opts.world.resolve("wasm-plugin-data"),observer);
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
-                        catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
-                        java.util.Objects.requireNonNull(weatherStart.get(),"weather not opened").initialLevels(placed.dimension()));
+                        catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0));
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{
                             commandFeedback.set(save.commandFeedback());
-                            weatherStart.set(save.stockWeatherStart());
                             commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
                             return factory.open(save);
                         }, publications);
@@ -306,8 +302,7 @@ final class OnlineServer {
     }
 
     private static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
-            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission,
-            PreparedOverworldEnvironment.Levels weather) throws IOException {
+            PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission) throws IOException {
         CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();
         var slots = new ArrayList<PlayLevelInfoPackets.Stack>();
         // The ticketed inventory owner supplies the actual stack codec and contents during Play preparation.
@@ -321,7 +316,7 @@ final class OnlineServer {
                 calcite.wire.PlayRecipeBookPackets.packAdd(restored.snapshot()));
         var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
         return new PreparedJoinPresentation.OwnerView(new WireServer.Status(capacity, count, "Calcite Java"), permission, 2, 0,
-                rate.snapshot(), recipes, effects, weather,
+                rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0,0,0,0),
                 new PlayLevelInfoPackets.Content(0, 0, slots, PlayLevelInfoPackets.Stack.empty()));
     }
 }

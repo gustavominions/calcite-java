@@ -415,11 +415,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             tickSettled();
         }
         public void tickSettled()throws IOException {
+            tickSettled((dimension,normal)->{});
+        }
+        /** Run the realm's environmental step at the start of its owner turn. */
+        public void tickSettled(java.util.function.BiConsumer<String,Boolean> beforeLevel)throws IOException {
             check();
             var overworld=dimensions.get("minecraft:overworld");
             boolean normal=overworld.spec.runsNormally().getAsBoolean();
-            timeline.advance(normal,overworld.spec.dueFunctions());
-            for(var world:dimensions.values())world.tickAt(normal&&(world==overworld||world.spec.runsNormally().getAsBoolean()));
+            for(var entry:dimensions.entrySet()){
+                var world=entry.getValue();
+                boolean runs=normal&&(world==overworld||world.spec.runsNormally().getAsBoolean());
+                beforeLevel.accept(entry.getKey(),runs);
+                if(world==overworld)timeline.advance(normal,overworld.spec.dueFunctions());
+                world.tickAt(runs);
+            }
         }
         private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
         @Override public void close()throws IOException {

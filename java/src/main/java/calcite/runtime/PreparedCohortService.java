@@ -162,6 +162,10 @@ public final class PreparedCohortService {
             return java.util.Map.of();
         }
         default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){return Optional.empty();}
+        default Optional<calcite.world.PreparedOverworldEnvironment.Levels> weatherLevels(String dimension) {
+            return Optional.empty();
+        }
+        default java.util.Map<String,List<byte[]>> drainWeatherUpdates(){return java.util.Map.of();}
         /** Apply an authorized difficulty command. False means the requested value was already set. */
         default boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value)throws IOException {
             throw new IOException("difficulty writes are unavailable");
@@ -482,8 +486,11 @@ public final class PreparedCohortService {
                     for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
                     if(worldFactory!=null)tickSamples.begin(now,current.previousWorkNanos(),
                             slot->eligibleTickDebug(slot,afterTick),(slot,packet)->slot.owner.sendPeer(packet));
-                    if(worldFactory!=null)runWorldPhase(ticketed.getNow(null),number,
-                            age->broadcastActive(gates,afterTick,age));
+                    if(worldFactory!=null){
+                        var tickWorld=ticketed.getNow(null);
+                        runWorldPhase(tickWorld,number,age->broadcastActive(gates,afterTick,age));
+                        sendWeatherChanges(tickWorld.drainWeatherUpdates(),gates,afterTick);
+                    }
                     var live=new ArrayList<PreparedWorldPlay>();
                     for(var slot:gates.snapshot()){
                         if(slot.landing!=null&&(slot.finished||slot.closed||slot.landing.isDone())){
@@ -644,6 +651,16 @@ public final class PreparedCohortService {
             if(state==null)continue;
             var packet=updates.get(state.dimension());
             if(packet!=null)peer.sendPeer(List.of(packet));
+        }
+    }
+
+    private static void sendWeatherChanges(java.util.Map<String,List<byte[]>> updates,Gates gates,AfterTick actions) {
+        if(updates.isEmpty())return;
+        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished&&actions.allowPlayer(slot.owner.peerId())){
+            var state=slot.owner.peerState().orElse(null);
+            if(state==null)continue;
+            var packets=updates.get(state.dimension());
+            if(packets!=null)slot.owner.sendPeer(packets);
         }
     }
 

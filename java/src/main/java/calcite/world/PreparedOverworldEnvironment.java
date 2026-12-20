@@ -24,6 +24,9 @@ public final class PreparedOverworldEnvironment {
 
     public enum Change { START_RAINING, STOP_RAINING, RAIN_LEVEL, THUNDER_LEVEL }
     public record Event(Change change, float value, boolean everyone) {}
+    public record Step(Weather weather, Levels levels, List<Event> events) {
+        public Step { events=List.copyOf(events); }
+    }
     public record Sky(float light, int darken) {}
 
     private final boolean weathered;
@@ -45,9 +48,15 @@ public final class PreparedOverworldEnvironment {
     /** Use the level's own bounded random source. The rule gates timers, not the visible levels. */
     public List<Event> advanceWeather(boolean runsNormally, boolean advanceWeather, IntUnaryOperator nextInt) {
         if (!runsNormally || !weathered) return List.of();
-        if (advanceWeather) advanceTimers(nextInt);
-        var before = levels;
-        levels = new Levels(fade(before.rain(), weather.raining()), before.rain(),
+        var step=stepWeather(weather,levels,advanceWeather,nextInt);
+        weather=step.weather();levels=step.levels();
+        return step.events();
+    }
+
+    /** Advance a realm's levels using its effective saved weather bank. */
+    public static Step stepWeather(Weather weather,Levels before,boolean advanceWeather,IntUnaryOperator nextInt) {
+        if (advanceWeather) weather=advanceTimers(weather,nextInt);
+        var levels = new Levels(fade(before.rain(), weather.raining()), before.rain(),
                 fade(before.thunder(), weather.thundering()), before.thunder());
 
         var events = new ArrayList<Event>(5);
@@ -58,7 +67,7 @@ public final class PreparedOverworldEnvironment {
             events.add(new Event(Change.RAIN_LEVEL, levels.rain(), true));
             events.add(new Event(Change.THUNDER_LEVEL, levels.thunder(), true));
         }
-        return List.copyOf(events);
+        return new Step(weather,levels,events);
     }
 
     /** Sample after weather and before tickTime, using the clocks already advanced in the global phase. */
@@ -68,7 +77,7 @@ public final class PreparedOverworldEnvironment {
         return new Sky(light, (int) (15f - light));
     }
 
-    private void advanceTimers(IntUnaryOperator nextInt) {
+    private static Weather advanceTimers(Weather weather,IntUnaryOperator nextInt) {
         int clear = weather.clearTime(), rain = weather.rainTime(), thunder = weather.thunderTime();
         boolean raining = weather.raining(), thundering = weather.thundering();
         if (clear > 0) {
@@ -84,7 +93,7 @@ public final class PreparedOverworldEnvironment {
                 if (--rain == 0) raining = !raining;
             } else rain = raining ? between(nextInt, 12000, 24000) : between(nextInt, 12000, 180000);
         }
-        weather = new Weather(clear, rain, thunder, raining, thundering, true);
+        return new Weather(clear, rain, thunder, raining, thundering, true);
     }
 
     private static int between(IntUnaryOperator nextInt, int min, int max) { return nextInt.applyAsInt(max - min + 1) + min; }
