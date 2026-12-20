@@ -39,16 +39,22 @@ public final class ProgressDataFixOracleTest {
         check("stats", "{DataVersion:5012,x:'\\ud800',y:'\\ud83d\\ude00'}", null,
                 "{\"DataVersion\":5012,\"x\":\"\ufffd\",\"y\":\"😀\"}");
         refuse("stats", "{DataVersion:5012,x:'\\u+123'}");
+        failsToLoad("stats", "{DataVersion:3000,stats:{'minecraft:used':{chain:1e10000}}}");
+        failsToLoad("stats", "{DataVersion:3000,stats:{'minecraft:used':{chain:1e-10000}}}");
+        check("stats", "{DataVersion:3000,stats:{'minecraft:used':{chain:1e9999}}}", null,
+                "{\"DataVersion\":3000,\"stats\":{\"minecraft:used\":{\"minecraft:iron_chain\":0}}}");
+        check("stats", "{DataVersion:3000,stats:{'minecraft:used':{chain:1e-9999}}}", null,
+                "{\"DataVersion\":3000,\"stats\":{\"minecraft:used\":{\"minecraft:iron_chain\":0}}}");
         refuse("stats", "{DataVersion:6000,stats:{}}");
         refuse("stats", "{DataVersion:5012} /*trailing comment*/");
         refuse("stats", "{\"DataVersion\":2699,\"stats\":{\"minecraft:mined\":{\"grass\":1}}}");
         refuse("stats", "{DataVersion:2700,stats:{}}");
         refuse("stats", "{\"DataVersion\":3000,\"stats\":{\"minecraft:mined\":{\"minecraft:stone\":1}}}");
         refuse("advancements", "{\"DataVersion\":3000,\"foo:bar\":{\"done\":true}}");
-        failsToLoad("""
+        failsToLoad("advancements", """
                 {"DataVersion":4310,"minecraft:nether/use_lodestone":{},"minecraft:adventure/use_lodestone":{}}
                 """);
-        failsToLoad("""
+        failsToLoad("advancements", """
                 {"DataVersion":3085,"minecraft:husbandry/complete_catalogue":{"criteria":{"textures/entity/cat/british_shorthair.png":"a","minecraft:british":"b"}}}
                 """);
         System.out.println("Progress datafix: typed JSON counters and criteria, historical keys and version boundaries");
@@ -61,9 +67,9 @@ public final class ProgressDataFixOracleTest {
         if (!Map.of("json", expected.strip()).equals(actual)) throw new AssertionError("expected " + expected + ", got " + actual);
     }
 
-    private static void failsToLoad(String json) {
-        var actual = ProgressDataFixOracle.run(Map.of("type", "advancements", "json", json), List.of());
-        if (!Map.of("loads", false).equals(actual)) throw new AssertionError("expected duplicate-key load failure: " + actual);
+    private static void failsToLoad(String kind, String json) {
+        var actual = ProgressDataFixOracle.run(Map.of("type", kind, "json", json), List.of());
+        if (!Map.of("loads", false).equals(actual)) throw new AssertionError("expected load failure: " + actual);
     }
 
     private static void refuse(String kind, String json) {

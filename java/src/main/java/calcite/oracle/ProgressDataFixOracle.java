@@ -84,7 +84,7 @@ final class ProgressDataFixOracle {
         if (from >= (statistics ? 5012 : 4769)) return encoded(source);
         Map<String, Object> changed;
         try { changed = statistics ? stats(source, from) : advancements(source, from); }
-        catch (DuplicateAdvancementName rejected) { return Map.of("loads", false); }
+        catch (InvalidProgress rejected) { return Map.of("loads", false); }
         if (changed.equals(source)) throw outside();
         return encoded(changed);
     }
@@ -96,8 +96,7 @@ final class ProgressDataFixOracle {
     private static int version(Map<String, Object> input, Map<?, ?> root) {
         if (!input.containsKey("version")) {
             Integer from = WorldFolderProgress.version(root);
-            if (from == null) throw outside();
-            return from;
+            return from == null ? 1343 : from;
         }
         if (!(input.get("version") instanceof String text)) throw new IllegalArgumentException("`version` must be a string");
         try {
@@ -123,8 +122,8 @@ final class ProgressDataFixOracle {
                 String id = statisticName(qualified((String)name), kind, from);
                 BigDecimal number;
                 try { number = new BigDecimal(((NumberToken)value).text()); }
-                catch (NumberFormatException invalid) { throw outside(); }
-                if (Math.abs((long)number.scale()) >= 10_000) throw outside();
+                catch (NumberFormatException invalid) { throw new InvalidProgress("invalid statistic value"); }
+                if (Math.abs((long)number.scale()) >= 10_000) throw new InvalidProgress("invalid statistic scale");
                 values.put(id, new NumberToken(Integer.toString(number.intValue())));
             });
             group.setValue(values);
@@ -199,12 +198,12 @@ final class ProgressDataFixOracle {
     }
 
     private static void put(Map<String, Object> target, String key, Object value, boolean distinct) {
-        if (distinct && target.containsKey(key)) throw new DuplicateAdvancementName(key);
+        if (distinct && target.containsKey(key)) throw new InvalidProgress("duplicate historical advancement field " + key);
         target.put(key, value);
     }
 
-    private static final class DuplicateAdvancementName extends IllegalArgumentException {
-        DuplicateAdvancementName(String name) { super("duplicate historical advancement field " + name); }
+    private static final class InvalidProgress extends IllegalArgumentException {
+        InvalidProgress(String message) { super(message); }
     }
 
     private static String catTexture(String name) {
