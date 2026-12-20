@@ -417,7 +417,7 @@ public final class LiveItemEntities {
     private long nextResidentSoundSeed(){return RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);}
     /** Reserve ordinary drops and experience before applying a lethal resident strike. */
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source)throws IOException{
-        check();if(damage<=0)return null;
+        check();if(damage<=0||!mobs.canTakeOrdinaryStrike(target))return null;
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=mobs.afterArmor(target,damage)>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};

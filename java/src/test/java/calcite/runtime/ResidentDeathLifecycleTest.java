@@ -74,6 +74,7 @@ public final class ResidentDeathLifecycleTest {
             checkNoAi(Files.createDirectory(directory.resolve("no-ai")),registry);
             checkSnowballStep(Files.createDirectory(directory.resolve("snowball")));
             checkNoGravity(Files.createDirectory(directory.resolve("no-gravity")),registry);
+            checkInvulnerability(Files.createDirectory(directory.resolve("invulnerability")));
         } finally {
             try(var paths=Files.walk(directory)){
                 for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
@@ -171,6 +172,64 @@ public final class ResidentDeathLifecycleTest {
         equal(world.start,end);equal(world.end,next);
         equal(owner.snowballViews().getFirst().position(),next);
         equal(owner.snowballViews().getFirst().velocity(),wet);
+    }
+
+    private static void checkInvulnerability(Path directory)throws Exception {
+        var store=new ItemEntityAnvil(directory);
+        var pig=new UUID(8,1);var protectedBlaze=new UUID(8,2);var blaze=new UUID(8,3);
+        store.initializeIfAbsent(COLUMN,List.of(
+                protectedMob(pig,"minecraft:pig",4.5,false,2),
+                protectedMob(protectedBlaze,"minecraft:blaze",8.5,true,0),
+                protectedMob(blaze,"minecraft:blaze",12.5,false,0),
+                shot(new UUID(8,4),7),shot(new UUID(8,5),11)),1,()->{});
+        var owner=owner(store);
+        owner.activate(COLUMN);
+        var pigTarget=owner.mobTarget(owner.mobViews().getFirst().entity()).orElseThrow();
+        var blazeTarget=owner.mobTarget(owner.mobViews().get(1).entity()).orElseThrow();
+        equal(owner.prepareMobStrike(pigTarget,12,POSITION),null);
+        equal(owner.prepareMobStrike(blazeTarget,25,POSITION),null);
+        equal(owner.views(),List.of());
+        equal(owner.orbViews(),List.of());
+        owner.tick(List.of(),1,2);
+        owner.flush(2,()->{});
+        equal(field(store,pig,"invulnerable_time"),new IntTag(2));
+        equal(owner.prepareMobStrike(pigTarget,12,POSITION),null);
+
+        owner.tick(List.of(COLUMN),2,2);
+        owner.flush(3,()->{});
+        equal(field(store,pig,"invulnerable_time"),new IntTag(1));
+        equal(field(store,protectedBlaze,"Invulnerable"),new ByteTag((byte)1));
+        equal(field(store,protectedBlaze,"Health"),new FloatTag(20));
+        equal(field(store,blaze,"Health"),new FloatTag(17));
+        equal(owner.snowballViews(),List.of());
+        equal(owner.prepareMobStrike(pigTarget,1,POSITION),null);
+
+        var reopened=owner(store);
+        reopened.activate(COLUMN);
+        var afterReload=reopened.mobTarget(reopened.mobViews().stream().filter(m->m.uuid().equals(pig))
+                .findFirst().orElseThrow().entity()).orElseThrow();
+        equal(reopened.prepareMobStrike(afterReload,1,POSITION),null);
+        reopened.tick(List.of(COLUMN),3,2);
+        var strike=reopened.prepareMobStrike(afterReload,1,POSITION);
+        if(strike==null)throw new AssertionError("expired protection");
+        strike.run();
+        reopened.flush(4,()->{});
+        equal(field(store,pig,"invulnerable_time"),null);
+        equal(field(store,pig,"Health"),new FloatTag(9));
+    }
+
+    private static CompoundTag protectedMob(UUID uuid,String kind,double x,boolean permanent,int ticks)throws Exception {
+        var fields=new LinkedHashMap<String,Tag>(floating(uuid,kind,new Vec3(x,64,.5),null,0).children());
+        fields.put("NoAI",new ByteTag((byte)1));
+        if(permanent)fields.put("Invulnerable",new IntTag(1));
+        if(ticks>0)fields.put("invulnerable_time",new IntTag(ticks));
+        return new CompoundTag(fields);
+    }
+
+    private static CompoundTag shot(UUID uuid,double x)throws Exception {
+        var fields=new LinkedHashMap<String,Tag>(floating(uuid,"minecraft:snowball",new Vec3(x,64,.5),"minecraft:snowball",1).children());
+        fields.put("Motion",new ListTag(6,List.of(new DoubleTag(2),new DoubleTag(0),new DoubleTag(0))));
+        return new CompoundTag(fields);
     }
 
     private static boolean floatingFlag(byte[] packet)throws Exception {

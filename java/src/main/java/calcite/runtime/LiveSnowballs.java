@@ -46,7 +46,7 @@ final class LiveSnowballs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
-    private record Player(int entity,Aabb box) {}
+    private record Player(int entity,Aabb box,boolean creative) {}
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final LiveResidentMobs mobs;
     private java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate=ignored->true;
@@ -94,7 +94,9 @@ final class LiveSnowballs {
         return true;
     }
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
-        if(player.loaded()&&player.profile().body().alive())players.put(id,new Player(entity,player.box().inflate(.3,.3,.3)));
+        if(player.loaded()&&player.profile().body().alive())
+            players.put(id,new Player(entity,player.box().inflate(.3,.3,.3),
+                    player.profile().mode()==AuthoritativeMovement.Mode.CREATIVE));
     }
     void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate)throws IOException{
@@ -122,7 +124,8 @@ final class LiveSnowballs {
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,entity,blockPos);
                 if(impactGate.test(event)){
                     ball.pos=new Vec3(ball.pos.x()+v.x()*nearest,ball.pos.y()+v.y()*nearest,ball.pos.z()+v.z()*nearest);
-                    if(mobId!=null)mobs.snowball(mobId);
+                    var shooter=players.get(ball.owner);
+                    if(mobId!=null)mobs.snowball(mobId,shooter!=null&&shooter.creative());
                     impact(ball,from);continue;
                 }
             }

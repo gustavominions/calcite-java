@@ -72,10 +72,10 @@ final class LiveResidentMobs {
         final SheepGrazing grazing;
         final Appearance appearance;
         final String chickenEgg;
-        final boolean jockey,silent,noGravity;
+        final boolean jockey,silent,noGravity,invulnerable;
         final byte flags;
         WorldgenRandom.Legacy sheepRandom;
-        Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,wander,noAction,mateTicks,eggTime;
+        Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         long hearts,grazes,growthSequence,eggSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
         LiveItemEntities.ResidentSound eggSound;
@@ -96,6 +96,8 @@ final class LiveResidentMobs {
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
             noGravity=EntityNumbers.byteOr(fields.get("NoGravity"),0)!=0;
+            invulnerable=EntityNumbers.byteOr(fields.get("Invulnerable"),0)!=0;
+            invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
@@ -105,6 +107,7 @@ final class LiveResidentMobs {
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
         boolean noAi(){return (flags&1)!=0;}
+        boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
         boolean baby(){return growth!=null&&growth.baby();}
         boolean canBreed(){return health>0&&growth!=null&&growth.age()==0&&growth.inLove()>0;}
         double width(){return type.width()*(baby()?.5:1);}
@@ -125,6 +128,8 @@ final class LiveResidentMobs {
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(noAi())f.put("NoAI",new ByteTag((byte)1));else f.remove("NoAI");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
+            f.put("Invulnerable",new ByteTag((byte)(invulnerable?1:0)));
+            if(invulnerableTime>0)f.put("invulnerable_time",new IntTag(invulnerableTime));else f.remove("invulnerable_time");
             if(name.equals("minecraft:sheep")){
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
@@ -293,6 +298,7 @@ final class LiveResidentMobs {
             m.growthParticles=List.of();
             m.eggSound=null;
             var from=m.column();if(!ticking.contains(from))continue;
+            if(m.invulnerableTime>0)m.invulnerableTime--;
             if(m.hurtTime>0)m.hurtTime--;
             if(m.health<=0){
                 dirty.add(from);
@@ -527,9 +533,14 @@ final class LiveResidentMobs {
         }
         return nearest;
     }
-    void snowball(UUID uuid){
-        var m=mobs.get(uuid);if(m==null||m.health<=0)return;
+    void snowball(UUID uuid,boolean creative){
+        var m=mobs.get(uuid);if(m==null||m.health<=0||m.protectsFromOrdinaryDamage()&&!creative)return;
         if(m.name.equals("minecraft:blaze")){m.health=Math.max(0,m.health-3);dirty.add(m.column());}
+    }
+    boolean canTakeOrdinaryStrike(Target target){
+        var m=mobs.get(target.uuid());
+        return m!=null&&m.id==target.entity()&&m.health>0&&m.health==target.health()
+                &&!m.protectsFromOrdinaryDamage();
     }
     Optional<Target> target(int id){
         for(var m:mobs.values())if(m.id==id&&m.health>0)
@@ -538,8 +549,8 @@ final class LiveResidentMobs {
         return Optional.empty();
     }
     float damage(Target target,float amount,Vec3 source){
+        if(!canTakeOrdinaryStrike(target))throw new IllegalStateException("resident target changed");
         var m=mobs.get(target.uuid());
-        if(m==null||m.health<=0||m.health!=target.health())throw new IllegalStateException("resident target changed");
         // Zombie has two points of armor.
         if(m.name.equals("minecraft:zombie"))amount=calcite.game.CombatRules.afterArmor(amount,2,0);
         m.health=Math.max(0,m.health-amount);
