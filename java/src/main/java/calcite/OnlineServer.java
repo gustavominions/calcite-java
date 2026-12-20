@@ -261,6 +261,9 @@ final class OnlineServer {
                             boolean changed=world.changeDifficulty(wanted);
                             return Optional.of(StockPlayerCommands.difficultyChange(wanted,changed,commandFeedback.get()));
                         }
+                        var namedTime=StockPlayerCommands.namedTime(command,permission,commandFeedback.get(),
+                                player.dimension(),registry,world,access);
+                        if(namedTime.isPresent())return namedTime;
                         var clock=world.commandClock(player.dimension());
                         var control=StockPlayerCommands.timeControl(command,permission);
                         if(control.isPresent())return Optional.of(StockPlayerCommands.applyTimeControl(

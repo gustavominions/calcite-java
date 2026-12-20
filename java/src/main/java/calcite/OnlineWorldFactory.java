@@ -141,7 +141,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     default -> null;
                 };
                 if(name==null)return java.util.Optional.empty();
-                return world.clocks().effective(dimension).clocks().stream().filter(c->c.name().equals(name)).findFirst();
+                return commandClock(dimension,name,false);
+            }
+            public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global){
+                return world.commandClock(dimension,name,global);
             }
             public ClockChange changeClock(String name,boolean add,int amount) {
                 return world.changeClock(name,add,amount);

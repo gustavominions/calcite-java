@@ -135,6 +135,10 @@ public final class PreparedCohortService {
         default Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension)throws IOException {
             return Optional.empty();
         }
+        /** Resolve in the effective bank for a query or the global bank before a write. */
+        default Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global)throws IOException {
+            return Optional.empty();
+        }
         record ClockChange(String name,long value,boolean changed) {}
         /** Mutate the global bank on the world owner, after command authorization. */
         default ClockChange changeClock(String name,boolean add,int amount)throws IOException {

@@ -368,6 +368,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
         public long gameTime(){check();return timeline.gameTime;}
+        @Override public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global) {
+            world(dimension);
+            var bank=global?timeline.clocks.global():timeline.clocks.effective(dimension);
+            return bank.clocks().stream().filter(c->c.name().equals(name)).findFirst();
+        }
         public WorldClockBanks clocks(){check();return timeline.clocks;}
         @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){check();return java.util.Optional.of(timeline.difficulty);}
         public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value){check();return timeline.difficulty(value);}

@@ -96,7 +96,7 @@ public final class StockCommandTree {
                 int set=nodes.size(),setArg=set+1,add=set+2,addArg=set+3,query=set+4,time=set+5,game=set+6;
                 int pause=set+7,resume=set+8,rate=set+9,rateArg=set+10;
                 nodes.set(index,new CommandTreePacket.Node(new CommandTreePacket.Literal(name),false,true,
-                        List.of(set,add,pause,resume,rate,query),OptionalInt.empty()));
+                        List.of(set,add,pause,resume,rate,query,set+11),OptionalInt.empty()));
                 nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("set"),false,false,
                         List.of(setArg),OptionalInt.empty()));
                 nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("time",58,
@@ -117,11 +117,30 @@ public final class StockCommandTree {
                 nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("rate",15,
                         new byte[]{3,0x37,0x27,(byte)0xc5,(byte)0xac,0x44,0x7a,0,0},Optional.empty()),
                         true,false,List.of(),OptionalInt.empty()));
+                int of=nodes.size(),clock=of+1;
+                nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("of"),false,false,List.of(clock),OptionalInt.empty()));
+                var resource=new CommandTreePacket.Argument("clock",43,
+                        new calcite.wire.PacketWriter().string("minecraft:world_clock",32767).toByteArray(),Optional.empty());
+                nodes.add(new CommandTreePacket.Node(resource,false,false,List.of(),OptionalInt.empty()));
+                var named=List.of(set,add,pause,resume,rate,query).stream().map(id->copyNamedTimeNode(nodes,id)).toList();
+                nodes.set(clock,new CommandTreePacket.Node(resource,false,false,named,OptionalInt.empty()));
             }
         }
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
+    }
+
+    private static int copyNamedTimeNode(ArrayList<CommandTreePacket.Node> nodes,int id) {
+        var original=nodes.get(id);
+        int index=nodes.size();
+        nodes.add(original);
+        var children=original.children().stream().filter(child->
+                !nodes.get(child).kind().equals(new CommandTreePacket.Literal("gametime")))
+                .map(child->copyNamedTimeNode(nodes,child)).toList();
+        nodes.set(index,new CommandTreePacket.Node(original.kind(),original.executable(),original.restricted(),
+                children,original.redirect()));
+        return index;
     }
 
     /** Expose only the tick mode handlers installed by the online world owner. */

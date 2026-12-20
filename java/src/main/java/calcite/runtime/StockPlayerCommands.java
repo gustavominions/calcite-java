@@ -130,6 +130,36 @@ public final class StockPlayerCommands {
                 "extra",new ListTag(10,List.of(message))));
         return Optional.of(List.of(new PlayChatPresentation.SystemMessage(message,false).encode()));
     }
+    private static final String CLOCK_REGISTRY="minecraft:world_clock";
+
+    /** The stock named selector may only route to a world-owned clock and an implemented time verb. */
+    public static Optional<List<byte[]>> namedTime(String command,int permission,boolean feedback,String dimension,
+            calcite.wire.PinnedVanillaRegistrySnapshot registries,PreparedCohortService.TicketedWorld world,
+            PreparedCohortService.CommandAccess access)throws IOException {
+        if(permission<2||permission>4||!command.startsWith("time of "))return Optional.empty();
+        int end=command.indexOf(' ',8);
+        if(end<0)return Optional.empty();
+        String token=command.substring(8,end);
+        if(token.length()>128||!token.matches("(?:[a-z0-9_.-]*:)?[a-z0-9_./-]+"))return Optional.empty();
+        String name=token.indexOf(':')<0?"minecraft:"+token:token.startsWith(":")?"minecraft"+token:token;
+        String action="time "+command.substring(end+1);
+        var control=timeControl(action,permission);
+        var edit=timeEdit(action,permission);
+        boolean query=action.equals("time query time");
+        if(control.isEmpty()&&edit.isEmpty()&&!query)return Optional.empty();
+        if(!registries.verifiedExport()||(!name.equals("minecraft:overworld")&&!name.equals("minecraft:the_end"))
+                ||registries.networkId(CLOCK_REGISTRY,name).isEmpty())
+            return commandReply(true,true,"argument.resource.not_found",
+                    new TranslatableText.Text(new StringTag(name)),new TranslatableText.Text(new StringTag(CLOCK_REGISTRY)));
+        var clock=world.commandClock(dimension,name,!query);
+        if(clock.isEmpty()||!clock.orElseThrow().name().equals(name))return Optional.of(noClock(dimension));
+        if(control.isPresent())return Optional.of(applyTimeControl(control.orElseThrow(),clock,dimension,world,access,feedback));
+        if(edit.isPresent())return Optional.of(applyTimeEdit(edit.orElseThrow(),clock,dimension,world,access,feedback));
+        var selected=clock.orElseThrow();
+        return commandReply(feedback,false,"commands.time.query.absolute",new TranslatableText.Text(new StringTag(name)),
+                new TranslatableText.Number(new LongTag(selected.totalTicks())));
+    }
+
     public sealed interface TimeControl permits TimePause,TimeRate {}
     public record TimePause(boolean pause) implements TimeControl {}
     public record TimeRate(float rate) implements TimeControl {}
