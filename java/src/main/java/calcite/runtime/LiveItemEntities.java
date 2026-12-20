@@ -728,7 +728,7 @@ public final class LiveItemEntities {
         if (!new StringTag("minecraft:item").equals(f.get("id")) || !(f.get("Item") instanceof CompoundTag stack))
             return Optional.empty();
         var decoded=StockItemData.fromSavedPlay(stack);
-        var pos=vector(f.get("Pos")); var vel=savedMotion(f.get("Motion"));
+        var pos=itemPosition(f.get("Pos")); var vel=savedMotion(f.get("Motion"));
         UUID uuid=uuid(f.get("UUID"));
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null || pos==null || vel==null
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
@@ -764,6 +764,26 @@ public final class LiveItemEntities {
                 ((DoubleTag)l.elements().get(2)).value());
         return finite(v)?v:null;
     }
+    /** Body.load accepts numeric arrays as well as the canonical saved double list. */
+    private static Vec3 itemPosition(Tag tag) {
+        Vec3 pos = switch (tag) {
+            case ByteArrayTag array -> {
+                byte[] axes = array.value();
+                yield axes.length < 3 ? null : new Vec3(axes[0],axes[1],axes[2]);
+            }
+            case IntArrayTag array -> {
+                int[] axes = array.value();
+                yield axes.length < 3 ? null : new Vec3(axes[0],axes[1],axes[2]);
+            }
+            case LongArrayTag array -> {
+                long[] axes = array.value();
+                yield axes.length < 3 ? null : new Vec3(axes[0],axes[1],axes[2]);
+            }
+            case null, default -> vector(tag);
+        };
+        return pos != null && finite(pos) ? pos : null;
+    }
+
     /** Saved body velocity is independent of world position limits. */
     static Vec3 savedMotion(Tag tag) {
         if(tag instanceof ListTag list){

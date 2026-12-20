@@ -7,13 +7,17 @@ import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.ScalarItemStacks.Stack;
+import calcite.world.AnvilRegionFile;
 import calcite.world.ChunkPos;
 import calcite.world.ItemEntityAnvil;
 import calcite.world.StockItemData;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -87,12 +91,62 @@ public final class ResidentRotationTest {
             var reopened=owner(store);
             reopened.activate(COLUMN);
             persistedFacts(reopened,expected,motion);
+            savedItemPositionArrays(directory.resolve("positions"));
         }finally{
             try(var paths=Files.walk(directory)){
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
         System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob/orb/snowball Anvil save and reopen");
+    }
+
+    private static void savedItemPositionArrays(Path directory)throws Exception {
+        var store = new ItemEntityAnvil(directory);
+        var neighbor = new ChunkPos(1,0);
+        var sameColumn = List.of(new Vec3(3,-22,5),new Vec3(10,64,8),new Vec3(14,70,11));
+        var tags = List.of(new ByteArrayTag(new byte[]{3,-22,5}),
+                new IntArrayTag(new int[]{10,64,8,99}),new LongArrayTag(new long[]{14,70,11}),
+                new IntArrayTag(new int[]{8,64}),new IntArrayTag(new int[]{16,64,1}));
+        var rows = new java.util.ArrayList<CompoundTag>();
+        for(int i=0;i<tags.size();i++){
+            var fields = new LinkedHashMap<>(row("minecraft:item",new UUID(8,i),floats(0,0),null).children());
+            fields.put("Pos",tags.get(i));
+            rows.add(new CompoundTag(fields));
+        }
+        var adjacentFields = new LinkedHashMap<>(row("minecraft:item",new UUID(8,10),floats(0,0),null).children());
+        adjacentFields.put("Pos",vector(new Vec3(17,64,1)));
+        store.initializeIfAbsent(COLUMN,rows,15,()->{});
+        store.initializeIfAbsent(neighbor,List.of(new CompoundTag(adjacentFields)),16,()->{});
+        Path file = directory.resolve("r.0.0.mca");
+        byte[] original = Files.readAllBytes(file);
+
+        var live = owner(store);
+        live.activate(COLUMN);
+        equal(live.views().stream().map(LiveItemEntities.View::position).toList(),sameColumn);
+        if(!Arrays.equals(original,Files.readAllBytes(file)))throw new AssertionError("activation wrote the MCA");
+        live.drop(null,APPLE,POSITION,ZERO,10).orElseThrow();
+        live.flush(17,()->{});
+        var saved = new LinkedHashMap<UUID,CompoundTag>();
+        for(var item:store.read(COLUMN).entities())saved.put(LiveItemEntities.uuid(item.children().get("UUID")),item);
+        for(int i=0;i<sameColumn.size();i++)
+            equal(saved.get(new UUID(8,i)).children().get("Pos"),vector(sameColumn.get(i)));
+        for(int i=sameColumn.size();i<rows.size();i++)equal(saved.get(new UUID(8,i)),rows.get(i));
+
+        var reopened = owner(store);
+        reopened.activate(COLUMN);
+        equal(reopened.views().stream().filter(v->v.uuid().getMostSignificantBits()==8)
+                .map(LiveItemEntities.View::position).toList(),sameColumn);
+        byte[] published = Files.readAllBytes(file);
+        equal(frame(original,neighbor),frame(published,neighbor));
+        try(var region=AnvilRegionFile.openReadOnly(directory,0,0)){
+            equal(region.timestamp(neighbor),16);
+        }
+    }
+
+    private static ByteBuffer frame(byte[] file,ChunkPos chunk){
+        var header = ByteBuffer.wrap(file);
+        int start = (header.getInt(4*chunk.regionIndex())>>>8)*AnvilRegionFile.SECTOR_BYTES;
+        return ByteBuffer.wrap(file,start,4+header.getInt(start));
     }
 
     private static Vec3 checkMotion(Tag outlier)throws Exception{
