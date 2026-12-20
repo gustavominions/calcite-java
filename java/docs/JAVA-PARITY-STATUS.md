@@ -30,6 +30,26 @@ Use the percentage of the published, sealed cases that match the **original Calc
 adapter**, including its platform-specific cases in the total. The optional
 inputs are supplied explicitly and never shipped in the JAR.
 
+### Complete Calcite case coverage across checkpoints, through `64ae0ce6`
+
+All **85,976 of 85,976** sealed input IDs have passing evidence against
+the pinned original Calcite reference `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`.
+The deduplicated total is 85,059 historical Windows matches, 420
+Linux-exclusive matches, 399 newly verified portable Windows storage
+matches, 95 targeted feature matches, one targeted packs match, and
+two text cases verified in the explicit Calx text profile. Feature
+checks compare the native result and the matching sealed Vanilla digest.
+
+The separate Vanilla evidence count is **85,972 of 85,976** using
+the default Vanilla text profile. The remaining four are the documented
+deep-SNBT reference differences, not hidden skips. A matching case in
+one text profile does not imply a match in the other profile.
+
+This is a coverage ledger assembled across revisions, with no duplicate
+case IDs. It is not a same-build, same-profile cross-platform full gate
+result. The code still needs that full replay and a real client play/save/
+restart acceptance run before claiming total server equivalence.
+
 ### Windows storage verification and case coverage through `1d151b1`
 
 The [native Windows job at `53c399f0`](https://github.com/gustavominions/calcite-java/actions/runs/50679231791)
