@@ -90,6 +90,8 @@ public final class InventoryMenu<S> {
             throwFromSlot(slot, taken);
             return true;
         }
+        /** The physical throw and its cursor removal both committed. */
+        default void cursorThrown(S stack) {}
         default void taken(int n, S stack) {}
         /** ResultSlot's item count, only after the complete craft has committed. */
         default void crafted(S result,int counted) {}
@@ -353,8 +355,10 @@ public final class InventoryMenu<S> {
                 if (carried != null && world.fitsItemEntity(carried)) {
                     boolean all = h.button() == 0;
                     S thrown = all ? carried : size(carried, 1);
-                    if (world.commitCursorThrow(thrown))
+                    if (world.commitCursorThrow(thrown)) {
                         world.setCarried(all ? null : size(carried, amount(carried) - 1));
+                        world.cursorThrown(thrown);
+                    }
                 }
             }
             return ActionOutcome.DONE;

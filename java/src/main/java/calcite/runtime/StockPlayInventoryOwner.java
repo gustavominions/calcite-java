@@ -53,6 +53,12 @@ public final class StockPlayInventoryOwner {
         if(statistics!=null)statistics.award("minecraft:picked_up",StockItemData.name(item),count);
     }
 
+    private void countDrop(Stack dropped) {
+        if(statistics==null)return;
+        statistics.award("minecraft:dropped",StockItemData.name(dropped.item()),dropped.count());
+        statistics.awardCustom("drop",1);
+    }
+
     private java.util.function.Supplier<LiveItemTransfers> transfers;
     void withItemTransfers(java.util.function.Supplier<LiveItemTransfers> transfers){
         check();this.transfers=Objects.requireNonNull(transfers);
@@ -60,7 +66,10 @@ public final class StockPlayInventoryOwner {
     private boolean canThrow(){return transfers!=null&&transfers.get()!=null;}
     private boolean throwCursor(Stack stack){return transfers!=null&&transfers.get()!=null&&transfers.get().cursor(stack);}
     private boolean throwSlot(InventoryMenu.World<Stack> menu,int slot,Stack before,Stack taken,Stack remainder){
-        return transfers!=null&&transfers.get()!=null&&transfers.get().slot(menu,slot,before,taken,remainder);
+        var transfer=transfers==null?null:transfers.get();
+        if(transfer==null||!transfer.slot(menu,slot,before,taken,remainder))return false;
+        countDrop(taken);
+        return true;
     }
     boolean dropHeld(boolean all){
         check();Stack before=held();
@@ -564,6 +573,7 @@ public final class StockPlayInventoryOwner {
         @Override public boolean mayQuickCraft(int n, Stack stack) { return mayPlace(n, stack); }
         @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
         @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
+        @Override public void cursorThrown(Stack stack) { countDrop(stack); }
         @Override public boolean commitSlotThrow(int slot,Stack before,Stack taken,Stack remainder) {
             return throwSlot(this,slot,before,taken,remainder);
         }
@@ -685,6 +695,7 @@ public final class StockPlayInventoryOwner {
         @Override public PlayerInventory.Equipment quickMoveEquipment(Stack stack) { return StockEquipmentSlots.preferred(stack); }
         @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
         @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
+        @Override public void cursorThrown(Stack stack) { countDrop(stack); }
         @Override public boolean commitSlotThrow(int slot,Stack before,Stack taken,Stack remainder) {
             return throwSlot(this,slot,before,taken,remainder);
         }
