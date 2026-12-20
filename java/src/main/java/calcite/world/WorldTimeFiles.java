@@ -212,6 +212,19 @@ final class WorldTimeFiles {
         }
     }
 
+    static Image writeTicketData(Image source,CompoundTag data,Runnable begins)throws IOException {
+        source.verify();
+        var doc=document(source);
+        var root=(CompoundTag)doc.tag();
+        try(var stage=Stage.gzip(source.path(),encode(doc.name(),replace(root,"data",data)))){
+            var expected=stage.image();
+            source.verify();
+            begins.run();
+            stage.publish(ignored->{});
+            return expected;
+        }
+    }
+
     private static byte[] encode(CompoundTag root) throws IOException {
         return encode("",root);
     }

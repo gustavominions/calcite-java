@@ -253,6 +253,8 @@ public final class TicketedStockLevel implements AutoCloseable {
         settleBetweenTicks();
     }
 
+    Map<Long,Long> portalTicketTimers(){check();return graph.portalTicketTimers();}
+
     void ageTickets(boolean runsNormally){
         check();
         if(runsNormally&&graph.ageTickets(key->chunks.readyForTicketExpiry(ChunkPos.unpack(key))))dirty=true;

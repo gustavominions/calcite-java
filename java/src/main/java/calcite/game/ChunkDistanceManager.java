@@ -284,6 +284,14 @@ public final class ChunkDistanceManager {
         return Optional.of(new Demand(holder.serial, holder.blockEpoch));
     }
 
+    public Map<Long,Long> portalTicketTimers() {
+        var out=new HashMap<Long,Long>();
+        for(long key:tickets.chunks(false))for(var ticket:tickets.tickets(key,false)){
+            if(ticket.type()==Type.PORTAL&&ticket.level()==FULL_LEVEL-3)out.put(key,ticket.ticksLeft());
+        }
+        return Map.copyOf(out);
+    }
+
     /** Age the active timers before applying their changes to the dimension's distance graph. */
     public boolean ageTickets(LongPredicate mayExpire) {
         if(!tickets.hasTimedTickets())return false;

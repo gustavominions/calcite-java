@@ -6,14 +6,23 @@ import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
 import calcite.game.ScheduledBlockTicks;
 import calcite.game.Vec3;
-import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.FreshStockLighting;
 import calcite.world.LevelData;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldClocks;
+import calcite.world.SavedWorldStart;
+import calcite.world.SavedWorldStartTest;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.zip.GZIPInputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +42,11 @@ public final class TicketedStockReadinessTest {
     };
 
     public static void main(String[] args)throws Exception {
+        if(args.length==1&&args[0].equals("--portal-file")){
+            portalTimersStayExpiredOnDisk();
+            System.out.println("Stock portal timers: physical checkpoint, expiry, reopen and refused input");
+            return;
+        }
         blockAndEntityPhasesNeedSeparateReadiness();
         bodyCompletionReleasesTheExistingDispatcher();
         residentPromotionsUseFullCompletionOrder();
@@ -41,6 +55,7 @@ public final class TicketedStockReadinessTest {
         fluidsRecheckAfterBlockCallbacks();
         releaseUsesTheCurrentDimensionTime();
         closedQueuesAttemptIndependentColumns();
+        portalTimersStayExpiredOnDisk();
         System.out.println("Stock readiness: owner promotion, view-only exclusion, dispatcher release and saved delays");
     }
 
@@ -247,6 +262,97 @@ public final class TicketedStockReadinessTest {
             assert level.entityListing().get(CENTER).equals(old.get(CENTER));
             assert level.entityListing().get(later)>old.get(later);
         }
+    }
+
+    private static void portalTimersStayExpiredOnDisk()throws Exception {
+        Path root=Files.createTempDirectory("calcite-stock-portal-ticket");
+        try {
+            SavedWorldStartTest.setUp(root);
+            Path folder=Files.createDirectories(root.resolve("dimensions/fixture/deep/data/minecraft"));
+            Path path=folder.resolve("chunk_tickets.dat");
+            var portal=ticket("minecraft:portal",30,CENTER,new LongTag(1));
+            var forced=ticket("minecraft:forced",31,VIEW_ONLY,null);
+            byte[] initial=writeTickets(path,List.of(portal,forced));
+            try(var world=SavedWorldStart.open(root);var level=level()){
+                openTicketStorage(root,world);
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                var loaded=TicketSavedData.stockTickets(input.data());
+                level.restoreTickets(loaded.tickets());
+                var writer=TicketSavedData.portalSave(input,loaded).orElseThrow();
+                level.ageTickets(false);
+                writer.checkpoint(level.portalTicketTimers());
+                assert Arrays.equals(Files.readAllBytes(path),initial);
+                install(level,CENTER);
+                level.ageTickets(true);
+                writer.checkpoint(level.portalTicketTimers());
+                var next=world.stockChunkTickets("fixture:deep");
+                assert next.children().get("tickets").equals(new ListTag(10,List.of(
+                        ticket("minecraft:portal",30,CENTER,null),forced))):next;
+                level.ageTickets(true);
+                writer.checkpoint(level.portalTicketTimers());
+            }
+            try(var world=SavedWorldStart.open(root)){
+                openTicketStorage(root,world);
+                var data=world.stockChunkTickets("fixture:deep");
+                assert data.children().get("tickets").equals(new ListTag(10,List.of(forced))):data;
+                assert data.children().get("extra").equals(new StringTag("kept"));
+                var loaded=TicketSavedData.stockTickets(data);
+                assert loaded.tickets().equals(List.of(new TicketSavedData.Restored(VIEW_ONLY,new Ticket(Type.FORCED,31))));
+            }
+
+            var unknown=ticket("test:unknown",31,VIEW_ONLY,null);
+            byte[] unresolved=writeTickets(path,List.of(portal,unknown));
+            try(var world=SavedWorldStart.open(root)){
+                openTicketStorage(root,world);
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                assert TicketSavedData.portalSave(input,TicketSavedData.stockTickets(input.data())).isEmpty();
+                assert Arrays.equals(unresolved,Files.readAllBytes(path));
+            }
+            byte[] toProtect=writeTickets(path,List.of(portal,forced));
+            try(var world=SavedWorldStart.open(root)){
+                openTicketStorage(root,world);
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                var writer=TicketSavedData.portalSave(input,TicketSavedData.stockTickets(input.data())).orElseThrow();
+                Path target=Files.move(path,folder.resolve("outside.dat"));
+                Files.createSymbolicLink(path,target);
+                try{
+                    writer.checkpoint(Map.of());
+                    throw new AssertionError("ticket writer replaced a symbolic link");
+                }catch(IOException expected){assert Files.isSymbolicLink(path);}
+                assert Arrays.equals(toProtect,Files.readAllBytes(target));
+            }
+        }finally{
+            try(var paths=Files.walk(root)){
+                for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
+            }
+        }
+    }
+
+    private static void openTicketStorage(Path root,SavedWorldStart world)throws IOException {
+        try(var zipped=new GZIPInputStream(Files.newInputStream(root.resolve("data/minecraft/world_gen_settings.dat")))){
+            var envelope=(CompoundTag)NbtCodec.readNamed(zipped.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
+            world.openStockChunkStorage("fixture:deep",(CompoundTag)envelope.children().get("data"),
+                    new SavedChunkTicks(NAMES,NAMES),FreshStockLighting::project);
+        }
+    }
+
+    private static byte[] writeTickets(Path file,List<Tag> rows)throws IOException{
+        var payload=new CompoundTag(Map.of("tickets",new ListTag(10,rows),"extra",new StringTag("kept")));
+        var envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                "root_extra",new StringTag("kept"),"data",payload));
+        byte[] bytes=NbtCodec.writeNamed(new Named("",envelope));
+        Files.write(file,bytes);
+        return bytes;
+    }
+
+    private static CompoundTag ticket(String type,int level,ChunkPos pos,Tag timer){
+        var fields=new java.util.LinkedHashMap<String,Tag>();
+        fields.put("type",new StringTag(type));
+        fields.put("level",new IntTag(level));
+        fields.put("chunk_pos",new IntArrayTag(new int[]{pos.x(),pos.z()}));
+        fields.put("record_extra",new StringTag("kept"));
+        if(timer!=null)fields.put("ticks_left",timer);
+        return new CompoundTag(fields);
     }
 
     private static void install(TicketedStockLevel level,ChunkPos pos)throws IOException {

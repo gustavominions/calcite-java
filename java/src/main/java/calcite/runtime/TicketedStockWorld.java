@@ -338,8 +338,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public void restoreSavedTickets(SavedWorldStart save)throws IOException {
             check();
             for(var entry:dimensions.entrySet()){
-                var loaded=TicketSavedData.stockTickets(save.stockChunkTickets(entry.getKey()));
-                entry.getValue().level.restoreTickets(loaded.tickets());
+                var input=save.prepareStockChunkTickets(entry.getKey());
+                var loaded=TicketSavedData.stockTickets(input.data());
+                var owner=entry.getValue();
+                owner.level.restoreTickets(loaded.tickets());
+                owner.portalSave=TicketSavedData.portalSave(input,loaded).orElse(null);
                 if(loaded.skipped()>0)System.err.println("Skipped "+loaded.skipped()+
                         " unsupported saved chunk ticket entries in "+entry.getKey());
             }
@@ -354,6 +357,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();return world(dimension).liveItems(dimension);
         }
         public void flushItemTransfers(String dimension)throws IOException {world(dimension).flushItemTransfers();}
+        public void checkpointTickets()throws IOException {
+            check();
+            for(var world:dimensions.values())if(world.portalSave!=null)
+                world.portalSave.checkpoint(world.level.portalTicketTimers());
+        }
+
         /** Save each owned dirty resident section before publishing a periodic level.dat snapshot. */
         public void checkpointEntities()throws IOException {
             check();
@@ -433,6 +442,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if (Thread.currentThread() != owner || closed) throw new IllegalStateException("ticketed world owner scope");
     }
 
+    private SavedWorldStart.StockTicketSave portalSave;
+
     private void stopLaunching(){
         check();if(stopping)return;
         level.stopLaunching();workers.shutdown();stopping=true;
@@ -441,6 +452,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public void close() throws IOException {
         check();
         boolean interrupted=false;
+        var portalTimers=portalSave==null?null:level.portalTicketTimers();
         StopAction stores=()->drainStores(simulation::close,this::flushItems,level::close);
         try(stores) {
             stopLaunching();
@@ -449,6 +461,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 catch(InterruptedException stop){interrupted=true;}
             }
         } finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}
+        if(portalSave!=null)portalSave.checkpoint(portalTimers);
     }
 
     static void drainStores(StopAction chunks,StopAction residents,StopAction detach)throws IOException {

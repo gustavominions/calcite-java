@@ -80,7 +80,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -90,6 +90,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case POI -> "POI write may be partial; inspect the save before reopening";
                 case PLAYER -> "player write may be partial and terrain may already be saved; inspect the save before reopening";
                 case WORLD_TIME -> "world time write may be partial; inspect level.dat and world clocks before reopening";
+                case CHUNK_TICKETS -> "chunk ticket write may be partial; inspect chunk_tickets.dat before reopening";
             },cause);
             this.part=part;
         }
@@ -258,6 +259,88 @@ public final class SavedWorldStart implements AutoCloseable {
         if(lock.isShared()||!stockStorageOpened.contains(dimension))throw new IOException("stock chunk tickets are not owned");
         var path=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
         return readData(path,false,"forced_chunks");
+    }
+
+    public record StockTicketInput(CompoundTag data,Optional<StockTicketSave> writable) {}
+
+    /** Capture only an existing current ticket file; legacy and absent files stay read-only. */
+    public synchronized StockTicketInput prepareStockChunkTickets(String dimension)throws IOException {
+        var data=stockChunkTickets(dimension);
+        var path=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
+        var image=WorldTimeFiles.Image.capture(path);
+        if(image.bytes()==null)return new StockTicketInput(data,Optional.empty());
+        var envelope=(CompoundTag)WorldTimeFiles.document(image).tag();
+        if(integer(envelope.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
+            return new StockTicketInput(data,Optional.empty());
+        if(!data.equals(envelope.children().get("data")))throw new IOException("stock ticket source changed");
+        image.verify();
+        return new StockTicketInput(data,Optional.of(new StockTicketSave(dimension,image,data)));
+    }
+
+    /** Checkpoint a validated ticket payload through the same world lease and original file. */
+    public final class StockTicketSave {
+        private final String dimension;
+        private WorldTimeFiles.Image image;
+        private CompoundTag payload;
+        private StockTicketSave(String dimension,WorldTimeFiles.Image image,CompoundTag payload){
+            this.dimension=dimension;this.image=image;this.payload=payload;
+        }
+        public void checkpoint(Map<Long,Long> timers)throws IOException {
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(lock.isShared()||!stockStorageOpened.contains(dimension))
+                    throw new IOException("stock chunk tickets are not owned");
+                var path=directory(dimensionPath(dimension)+"/data/minecraft",true).resolve("chunk_tickets.dat");
+                if(!image.path().equals(path))throw new IOException("stock ticket path changed");
+                var next=stockPortalSnapshot(payload,timers);
+                if(next.equals(payload))return;
+                var publication=new SavePublication();
+                try{
+                    image=WorldTimeFiles.writeTicketData(image,next,()->publication.part=SaveWriteUncertain.Part.CHUNK_TICKETS);
+                    payload=next;
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;
+                    throw uncertain;
+                }
+            }
+        }
+    }
+
+    // No new tickets or unrecognized records can be published by the persisted timer owner.
+    private static CompoundTag stockPortalSnapshot(CompoundTag before,Map<Long,Long> timers)throws IOException {
+        if(!(before.children().get("tickets") instanceof ListTag old))return before;
+        var rows=new ArrayList<Tag>();
+        for(var member:old.elements()){
+            if(!(member instanceof CompoundTag row)
+                    ||!(row.children().get("type") instanceof StringTag type)
+                    ||!(row.children().get("level") instanceof IntTag level)
+                    ||!(row.children().get("chunk_pos") instanceof IntArrayTag pos))
+                throw new IOException("unsupported saved ticket record");
+            if((type.value().equals("forced")||type.value().equals("minecraft:forced"))&&level.value()==31){
+                rows.add(row);continue;
+            }
+            if(!(type.value().equals("portal")||type.value().equals("minecraft:portal"))||level.value()!=30)
+                throw new IOException("unsupported saved ticket record");
+            int[] at=pos.value();
+            if(at.length!=2)throw new IOException("invalid saved portal position");
+            var fields=row.children();
+            Tag raw=fields.get("ticks_left");
+            long was=raw==null?0:longValue(raw,true);
+            Long ticks=timers.get(new ChunkPos(at[0],at[1]).pack());
+            if(ticks==null)continue;
+            if(ticks<0||ticks>300)throw new IOException("invalid saved portal counter");
+            if(was==ticks){rows.add(row);continue;}
+            var next=new LinkedHashMap<>(fields);
+            if(ticks==0)next.remove("ticks_left");
+            else next.put("ticks_left",new LongTag(ticks));
+            rows.add(new CompoundTag(next));
+        }
+        var payload=new LinkedHashMap<>(before.children());
+        if(rows.isEmpty())payload.remove("tickets");
+        else payload.put("tickets",new ListTag(10,rows));
+        return new CompoundTag(payload);
     }
 
     /** Shared sidecar owner for an already opened exclusive stock dimension. */

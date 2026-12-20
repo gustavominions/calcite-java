@@ -185,6 +185,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void completedTick(int nextAutosaveInterval)throws IOException {
                 if(metadataCheckpoint.due(nextAutosaveInterval)){
                     world.checkpointEntities();
+                    world.checkpointTickets();
                     clockSave.checkpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty());
                 }

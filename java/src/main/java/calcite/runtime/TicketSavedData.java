@@ -6,6 +6,7 @@ import calcite.game.ChunkTickets.Type;
 import calcite.game.ChunkDistanceManager;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
+import calcite.world.SavedWorldStart;
 import java.io.IOException;
 import java.util.*;
 
@@ -71,6 +72,18 @@ final class TicketSavedData {
         }
         return new StockTickets(deactivated.chunks(true).stream().flatMap(key->deactivated.tickets(key,true).stream()
                 .map(ticket->new Restored(ChunkPos.unpack(key),ticket))).toList(),skipped);
+    }
+
+    /** Unrecognized or duplicate saved records make the existing file read-only. */
+    static Optional<SavedWorldStart.StockTicketSave> portalSave(SavedWorldStart.StockTicketInput source,StockTickets loaded) {
+        if(source.writable().isEmpty()||loaded.skipped()!=0
+                ||!(source.data().children().get("tickets") instanceof ListTag rows)
+                ||rows.elements().size()!=loaded.tickets().size())return Optional.empty();
+        var portals=new HashSet<Long>();
+        for(var saved:loaded.tickets()){
+            if(saved.ticket().type()==Type.PORTAL&&!portals.add(saved.position().pack()))return Optional.empty();
+        }
+        return portals.isEmpty()?Optional.empty():source.writable();
     }
 
     private static final class Reader{
