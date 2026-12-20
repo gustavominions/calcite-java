@@ -95,6 +95,9 @@ public final class InventoryMenu<S> {
         default void taken(int n, S stack) {}
         /** ResultSlot's item count, only after the complete craft has committed. */
         default void crafted(S result,int counted) {}
+        default int craftingSelectedHotbar() { return -1; }
+        default S craftingTableOffhand() { return null; }
+        default void setCraftingTableOffhand(S stack) {}
         default void changed(int n) {}
         /** Called before processing predictions, including for action paths that threw. */
         default void finishClick(Header h, ActionOutcome outcome) {}

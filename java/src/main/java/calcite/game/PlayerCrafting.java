@@ -142,9 +142,8 @@ public final class PlayerCrafting<S> {
         int hotbar = -1;
         if (input == Input.SWAP) {
             if (!resultHotkey(button)) return ActionOutcome.UNSUPPORTED;
-            if (layout.equals(Layout.PLAYER)) hotbar = 36 + button;
-            else if (layout.equals(Layout.TABLE)) hotbar = 37 + button;
-            else return ActionOutcome.UNSUPPORTED;
+            if (!stockLayout()) return ActionOutcome.UNSUPPORTED;
+            hotbar = stockMenuSlot(button);
             if (!world.ordinarySwapSlot(hotbar)) return ActionOutcome.UNSUPPORTED;
         } else if ((input != Input.PICKUP && input != Input.QUICK_MOVE) || (button != 0 && button != 1)) {
             return ActionOutcome.UNSUPPORTED;
@@ -153,6 +152,9 @@ public final class PlayerCrafting<S> {
             var next = snapshot();
             var match = match(next);
             if (match == null || !world.mayPickup(0)) break;
+            boolean table = layout.equals(Layout.TABLE);
+            S offhand = table ? world.craftingTableOffhand() : null;
+            if (table) next.add(offhand);
             S result = match.result(), cursor = world.carried();
             int counted = count(result);
             // ResultContainer takes the whole result; removeCount sees the requested half.
@@ -181,7 +183,11 @@ public final class PlayerCrafting<S> {
                     else if (left != null && world.sameComponents(left, remainder)
                             && count(left) + count(remainder) <= Math.min(world.itemMaximum(left), world.slotMaximum(n, left)))
                         next.set(n, size(left, count(left) + count(remainder)));
-                    else if (!insert(next, remainder, false)) { fits = false; break; }
+                    else if (!(match.special() || !stockLayout()
+                            ? insert(next, remainder, false) : insertRemainder(next, remainder, table))) {
+                        fits = false;
+                        break;
+                    }
                 }
             }
             if (!fits) break;
@@ -191,6 +197,8 @@ public final class PlayerCrafting<S> {
                     world.changed(n);
                 }
             }
+            if (table && !world.sameStack(offhand, next.get(layout.slotCount())))
+                world.setCraftingTableOffhand(next.get(layout.slotCount()));
             if (!world.sameStack(world.carried(), cursor)) world.setCarried(cursor);
             world.crafted(result,counted);
             refresh();
@@ -198,6 +206,47 @@ public final class PlayerCrafting<S> {
         }
         return ActionOutcome.DONE;
     }
+    private boolean stockLayout() { return layout.equals(Layout.PLAYER) || layout.equals(Layout.TABLE); }
+
+    private int stockMenuSlot(int physical) {
+        if (physical < PlayerInventory.HOTBAR_SLOTS)
+            return layout.inventoryStart() + PlayerInventory.SLOTS - PlayerInventory.HOTBAR_SLOTS + physical;
+        return layout.inventoryStart() + physical - PlayerInventory.HOTBAR_SLOTS;
+    }
+
+    // Inventory.add for plain crafting remainders that could not stay in the grid.
+    private boolean insertRemainder(List<S> next, S stack, boolean table) {
+        int pending = count(stack);
+        int selected = world.craftingSelectedHotbar();
+        if (resultHotkey(selected))
+            pending = mergeRemainder(next, stockMenuSlot(selected), stack, pending);
+        int offhand = table ? layout.slotCount() : PlayerInventory.MENU_SLOTS - 1;
+        pending = mergeRemainder(next, offhand, stack, pending);
+        for (int i = 0; i < PlayerInventory.SLOTS && pending > 0; i++)
+            pending = mergeRemainder(next, stockMenuSlot(i), stack, pending);
+        for (int i = 0; i < PlayerInventory.SLOTS && pending > 0; i++) {
+            int slot = stockMenuSlot(i);
+            if (next.get(slot) != null || !world.mayPlace(slot, stack)) continue;
+            int moved = Math.min(pending, Math.min(world.itemMaximum(stack), world.slotMaximum(slot, stack)));
+            if (moved > 0) {
+                next.set(slot, size(stack, moved));
+                pending -= moved;
+            }
+        }
+        return pending == 0;
+    }
+
+    private int mergeRemainder(List<S> next, int slot, S incoming, int pending) {
+        if (pending == 0) return 0;
+        S current = next.get(slot);
+        if (current == null || !world.sameComponents(current, incoming) || !world.quickMoveStackable(current))
+            return pending;
+        int moved = Math.min(pending, world.itemMaximum(current) - count(current));
+        if (moved <= 0) return pending;
+        next.set(slot, size(current, count(current) + moved));
+        return pending - moved;
+    }
+
     /** Insert into ordinary inventory only. A failed plan leaves the supplied snapshot unchanged. */
     private boolean insert(List<S> slots, S stack, boolean reverse) {
         var planned = new ArrayList<>(slots);

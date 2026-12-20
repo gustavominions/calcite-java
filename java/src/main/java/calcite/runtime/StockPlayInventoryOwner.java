@@ -599,6 +599,9 @@ public final class StockPlayInventoryOwner {
         @Override public boolean ready() { return StockPlayInventoryOwner.this.ready.getAsBoolean() && valid.getAsBoolean(); }
         @Override public void acted() {}
         @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
+        @Override public int craftingSelectedHotbar() { return selected; }
+        @Override public Stack craftingTableOffhand() { return inventory.menuSlot(45); }
+        @Override public void setCraftingTableOffhand(Stack stack) { inventory.setMenuSlot(45,stack); }
         @Override public Stack slot(int n) { return n >= 0 && n <= 9 ? grid[n] : n >= 10 && n < 46 ? inventory.menuSlot(n - 1) : null; }
         @Override public void setSlot(int n, Stack stack) {
             if (n >= 0 && n <= 9) grid[n] = stack;
@@ -714,6 +717,7 @@ public final class StockPlayInventoryOwner {
         @Override public boolean ready() { return ready.getAsBoolean(); }
         @Override public void acted() {}
         @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
+        @Override public int craftingSelectedHotbar() { return selected; }
         @Override public Stack slot(int n) { return inventory.menuSlot(n); }
         @Override public Stack carried() { return cursor; }
         @Override public void setSlot(int n, Stack stack) { inventory.setMenuSlot(n, stack); }
