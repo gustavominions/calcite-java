@@ -170,10 +170,12 @@ public final class PlacedFeatureSlice {
         if(!input.keySet().equals(FIELDS)||!fixedSource(input.get("source"))
                 ||!(input.get("feature") instanceof Map<?,?> feature)||feature.size()!=2
                 ||!(feature.get("feature") instanceof String name)||!name.startsWith("minecraft:")
-                ||!(feature.get("placement") instanceof List<?> steps)||!stockDirectSteps(steps))return false;
+                ||!(feature.get("placement") instanceof List<?> steps))return false;
         if(!(input.get("settings") instanceof String settings))return false;
         boolean overworld=settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
+        boolean finalFloor=overworld&&name.equals("minecraft:sea_pickle");
+        if(!stockDirectSteps(steps,finalFloor))return false;
         int minY=overworld?-64:0, height=overworld?384:256;
         if(!List.of((long)minY,(long)height).equals(input.get("level"))
                 ||!placeOps(input.get("ops"),minY,minY+height))return false;
@@ -185,7 +187,7 @@ public final class PlacedFeatureSlice {
         }
     }
 
-    private static boolean stockDirectSteps(List<?> steps) {
+    private static boolean stockDirectSteps(List<?> steps,boolean finalFloor) {
         if(steps.isEmpty())return true;
         if(steps.size()==1&&steps.getFirst() instanceof Map<?,?> layered&&layered.size()==2
                 &&"minecraft:count_on_every_layer".equals(layered.get("type")))
@@ -195,7 +197,8 @@ public final class PlacedFeatureSlice {
                 &&Map.of("type","minecraft:in_square").equals(steps.get(1))))return false;
         Object height=steps.get(2);
         return FULL_HEIGHT.equals(height)||heightmap("WORLD_SURFACE_WG").equals(height)
-                ||heightmap("OCEAN_FLOOR_WG").equals(height)||heightmap("MOTION_BLOCKING").equals(height);
+                ||heightmap("OCEAN_FLOOR_WG").equals(height)||heightmap("MOTION_BLOCKING").equals(height)
+                ||finalFloor&&heightmap("OCEAN_FLOOR").equals(height);
     }
 
     private static boolean inlineSimple(Object configured,List<?> steps){

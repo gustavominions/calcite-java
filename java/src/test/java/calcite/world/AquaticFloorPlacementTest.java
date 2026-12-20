@@ -1,0 +1,26 @@
+package calcite.world;
+
+import calcite.test.StandaloneSkip;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+public final class AquaticFloorPlacementTest {
+    public static void main(String[] args) throws Exception {
+        String features=System.getenv("CALCITE_TEST_FEATURE_FACTS");
+        if(features==null)StandaloneSkip.missing("feature facts");
+        var slice=PlacedFeatureSlice.open(null,null,Path.of(features));
+        if(!slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",4)))throw new AssertionError("stock pickle rejected");
+        if(slice.supportsStockDirect(input("sea_pickle","OCEAN_FLOOR",17))
+                ||slice.supportsStockDirect(input("sea_pickle","BAD_HEIGHT",4))
+                ||slice.supportsStockDirect(input("forest_rock","OCEAN_FLOOR",4)))
+            throw new AssertionError("bounds or unrelated feature widened");
+    }
+    private static Map<?,?> input(String feature,String height,int count) {
+        return Map.of("settings","minecraft:overworld","source",Map.of("type","minecraft:fixed","biome","minecraft:warm_ocean"),
+                "seed","17","level",List.of(-64L,384L),"ops",List.of(List.of("place",0L,0L,7L,1L,15L,"52")),
+                "feature",Map.of("feature","minecraft:"+feature,"placement",List.of(
+                        Map.of("type","minecraft:count","count",(long)count),Map.of("type","minecraft:in_square"),
+                        Map.of("type","minecraft:heightmap","heightmap",height))));
+    }
+}
