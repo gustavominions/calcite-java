@@ -57,11 +57,36 @@ public final class TreeCrownRowsTest {
         var rejected=PlacedFeatureSlice.open(surfaces,caves,Path.of(features)).run(unread,List.of());
         if(!rejected.output().equals(Map.of("invalid","feature"))||!rejected.blobs().isEmpty())
             throw new AssertionError("missing attempts confused with a runtime failure");
+        roots(surfaces,caves,facts);
+    }
+
+    private static void roots(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts) throws Exception {
+        var stone=Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("id","minecraft:stone")),
+                "placement",List.of(Map.of("type","minecraft:fixed_placement","positions",List.of(
+                        List.of(3L,385L,4L),List.of(5L,385L,4L),List.of(4L,385L,3L),List.of(4L,385L,5L)))));
+        var limits=new HashMap<String,Object>(Map.of("can_grow_through",List.of("minecraft:mud"),"muddy_roots_in",List.of("minecraft:mud"),
+                "muddy_roots_provider",Map.of("id","minecraft:muddy_mangrove_roots"),"max_root_width",1L,"max_root_length",4L,"random_skew_chance",0L));
+        var roots=new HashMap<String,Object>(Map.of("type","minecraft:mangrove_root_placer","trunk_offset_y",65L,
+                "root_provider",Map.of("id","minecraft:mangrove_roots"),"mangrove_root_placement",limits));
+        var rooted=tree("straight","spruce",0,0,Map.of("trunk_height",2L),Map.of("root_placer",roots));
+        var frame=new HashMap<>(input(List.of(stone,rooted)));frame.put("level",List.of(320L,96L));
+        check(surfaces,caves,facts,frame,57456,"458fd7822c9a943de172e7a7ddf883b5cfbd08a853edb908d5f90aa6dd8135d3");
+        roots.put("trunk_offset_y",1000000L);
+        check(surfaces,caves,facts,frame,55832,"38c0f2673efa0a9564b69e29418118f40c11ad26b04b532d0c69f7b1eabfb2bc");
+        limits.put("max_root_length",65L);
+        try { new PlacedBlockFeature(rooted,facts,new CarverProviders.Bounds(320,96,0)); }
+        catch(IllegalArgumentException expected) { return; }
+        throw new AssertionError("unbounded root simulation");
     }
 
     private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,List<? extends Map<?,?>> trees,
                               int length,String expected) throws Exception {
-        var result=PlacedFeatureOracle.run(input(trees),surfaces,caves,facts);
+        check(surfaces,caves,facts,input(trees),length,expected);
+    }
+
+    private static void check(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts,Map<String,Object> frame,
+                              int length,String expected) throws Exception {
+        var result=PlacedFeatureOracle.run(frame,surfaces,caves,facts);
         if(!result.output().isEmpty()||result.blobs().size()!=1)throw new AssertionError("missing tree transcript");
         byte[] bytes=result.blobs().getFirst();
         var digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

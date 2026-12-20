@@ -18,7 +18,7 @@ final class MangroveRoots {
     MangroveRoots(Map<?,?> config,FeatureProviders providers,FeatureFacts facts) {
         if(!ClimateRouter.qualified(SurfaceAssets.text(config.get("type"))).equals("minecraft:mangrove_root_placer"))
             throw new IllegalArgumentException("unknown root placer");
-        offset=CarverProviders.integer(config.get("trunk_offset_y"),-64,64).sample();
+        offset=CarverProviders.integer(config.get("trunk_offset_y"),Integer.MIN_VALUE,Integer.MAX_VALUE).sample();
         root=providers.read(config.get("root_provider"));
         if(config.containsKey("above_root_placement")) {
             var a=SurfaceAssets.map(config.get("above_root_placement"));
@@ -29,7 +29,8 @@ final class MangroveRoots {
         through=Set.copyOf(facts.resolve("block",m.get("can_grow_through")));
         muddyIn=Set.copyOf(facts.resolve("block",m.get("muddy_roots_in")));
         muddy=providers.read(m.get("muddy_roots_provider"));
-        width=SurfaceAssets.i(m.get("max_root_width"));length=SurfaceAssets.i(m.get("max_root_length"));
+        width=CarverProviders.i(m.get("max_root_width"));length=CarverProviders.i(m.get("max_root_length"));
+        if(width<1||width>12||length<1||length>64)throw new IllegalArgumentException("invalid mangrove root bounds");
         skew=TreeDecorators.chance(m,"random_skew_chance");
     }
     int offset(WorldgenRandom r){return offset.draw(r);}

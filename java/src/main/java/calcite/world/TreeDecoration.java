@@ -95,9 +95,10 @@ final class TreeDecoration {
         int crown=spruce?Math.max(4,wanted-canopyHeight.draw(random)):canopyHeight!=null?canopyHeight.draw(random):
                 leafType.equals("minecraft:dark_oak_foliage_placer")?4:height;
         int spread=radius.draw(random)+(pine?random.nextInt(Math.max(1,wanted-crown+1)):0);
-        Pos trunkOrigin=roots==null?p:p.move(0,roots.offset(random),0);
-        if(Math.min(p.y(),trunkOrigin.y())<world.level().minY()+1
-                ||Math.max(p.y(),trunkOrigin.y())+wanted+1>world.level().topExclusive()) return false;
+        long trunkY=(long)p.y()+(roots==null?0:roots.offset(random));
+        if(Math.min(p.y(),trunkY)<(long)world.level().minY()+1
+                ||Math.max(p.y(),trunkY)+wanted+1>world.level().topExclusive()) return false;
+        var trunkOrigin=new Pos(p.x(),(int)trunkY,p.z());
         int fit=free(world,trunkOrigin,wanted);
         if(fit<wanted&&fit<clipped) return false;
         var rootBlocks=new HashSet<Pos>();
