@@ -29,6 +29,10 @@ public final class PlacedFeatureSlice {
             "minecraft:trees_flower_forest","minecraft:trees_grove","minecraft:trees_jungle","minecraft:trees_plains",
             "minecraft:trees_savanna","minecraft:trees_snowy","minecraft:trees_sparse_jungle","minecraft:trees_taiga",
             "minecraft:trees_windswept_hills");
+    private static final Set<String> NETHER_BASALT_COLUMNS=Set.of(
+            "minecraft:small_basalt_columns","minecraft:large_basalt_columns");
+    private static final Map<String,String> NETHER_SOURCE=Map.of(
+            "type","minecraft:multi_noise","preset","minecraft:nether");
     private static final Set<String> NO_LEAVES_FLOOR=Set.of(
             "minecraft:pale_forest_flower","minecraft:pale_moss_patch","minecraft:firefly_bush");
     private static final Map<String,?> FULL_HEIGHT=Map.of("type","minecraft:height_range","height",Map.of(
@@ -185,16 +189,20 @@ public final class PlacedFeatureSlice {
     }
 
     boolean supportsStockDirect(Map<?,?> input) {
-        if(!input.keySet().equals(FIELDS)||!fixedSource(input.get("source"))
+        if(!input.keySet().equals(FIELDS)
                 ||!(input.get("feature") instanceof Map<?,?> feature)||feature.size()!=2
                 ||!(feature.get("feature") instanceof String name)||!name.startsWith("minecraft:")
                 ||!(feature.get("placement") instanceof List<?> steps))return false;
         if(!(input.get("settings") instanceof String settings))return false;
         boolean overworld=settings.equals("minecraft:overworld");
         if(!overworld&&!settings.equals("minecraft:nether")&&!settings.equals("minecraft:end"))return false;
+        Object source=input.get("source");
+        boolean naturalBasalt=settings.equals("minecraft:nether")&&NETHER_SOURCE.equals(source)
+                &&NETHER_BASALT_COLUMNS.contains(name);
+        if(!naturalBasalt&&!fixedSource(source))return false;
         String extraHeight=!overworld?null:FINAL_FLOOR.contains(name)?"OCEAN_FLOOR":
                 NO_LEAVES_FLOOR.contains(name)?"MOTION_BLOCKING_NO_LEAVES":null;
-        if(!stockDirectSteps(steps,extraHeight))return false;
+        if(!(naturalBasalt?stockLayeredSteps(steps):stockDirectSteps(steps,extraHeight)))return false;
         int minY=overworld?-64:0, height=overworld?384:256;
         if(!List.of((long)minY,(long)height).equals(input.get("level"))
                 ||!placeOps(input.get("ops"),minY,minY+height))return false;
@@ -206,11 +214,14 @@ public final class PlacedFeatureSlice {
         }
     }
 
+    private static boolean stockLayeredSteps(List<?> steps) {
+        return steps.size()==1&&steps.getFirst() instanceof Map<?,?> layered&&layered.size()==2
+                &&"minecraft:count_on_every_layer".equals(layered.get("type"))
+                &&layered.get("count") instanceof Long n&&n>=0&&n<=16;
+    }
+
     private static boolean stockDirectSteps(List<?> steps,String extraHeight) {
-        if(steps.isEmpty())return true;
-        if(steps.size()==1&&steps.getFirst() instanceof Map<?,?> layered&&layered.size()==2
-                &&"minecraft:count_on_every_layer".equals(layered.get("type")))
-            return layered.get("count") instanceof Long n&&n>=0&&n<=16;
+        if(steps.isEmpty()||stockLayeredSteps(steps))return true;
         if(!(steps.size()==3&&steps.getFirst() instanceof Map<?,?> count&&count.size()==2
                 &&"minecraft:count".equals(count.get("type"))&&count.get("count") instanceof Long n&&n>=0&&n<=16
                 &&Map.of("type","minecraft:in_square").equals(steps.get(1))))return false;
