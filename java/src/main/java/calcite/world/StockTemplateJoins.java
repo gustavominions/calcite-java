@@ -84,7 +84,7 @@ final class StockTemplateJoins {
                     "WallBannerBlock","LadderBlock","StandingSignBlock","CeilingHangingSignBlock","WallSignBlock",
                     "WallHangingSignBlock","LanternBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock",
                     "CakeBlock","CandleCakeBlock","FaceAttachedHorizontalDirectionalBlock","BellBlock",
-                    "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock","RepeaterBlock" -> true;
+                    "RedstoneWireBlock","TripWireBlock","ObserverBlock","ComparatorBlock","RepeaterBlock","NetherPortalBlock" -> true;
             default -> false;
         };
     }
@@ -129,6 +129,7 @@ final class StockTemplateJoins {
                 yield joined;
             }
             case "BellBlock" -> bell(pos,state,direction,neighbor);
+            case "NetherPortalBlock" -> StockPortalTopology.update(predicates,world,pos,state,direction,neighbor);
             case "DoorBlock" -> door(pos,state,direction,neighbor);
             case "AbstractBedBlock" -> bed(state,direction,neighbor);
             case "BaseTorchBlock","FlowerPotBlock","BannerBlock","BasePressurePlateBlock","CakeBlock","CandleCakeBlock" ->

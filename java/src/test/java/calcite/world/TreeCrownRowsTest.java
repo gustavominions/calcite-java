@@ -93,7 +93,29 @@ public final class TreeCrownRowsTest {
         var rejected=PlacedFeatureSlice.open(surfaces,caves,Path.of(features)).run(unread,List.of());
         if(!rejected.output().equals(Map.of("invalid","feature"))||!rejected.blobs().isEmpty())
             throw new AssertionError("missing attempts confused with a runtime failure");
+        portals(surfaces,caves,facts);
         roots(surfaces,caves,facts);
+    }
+
+    private static void portals(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts) throws Exception {
+        var blocks=new ArrayList<Map<?,?>>();
+        var portal=Map.of("id","minecraft:nether_portal");
+        var obsidian=Map.of("id","minecraft:obsidian");
+        var spruce=Map.<String,Object>of("trunk_height",2L);
+        blocks.add(beside(portal,1,0));
+        blocks.add(tree("straight","spruce",0,0,spruce));
+        for(int y=1;y<4;y++) {
+            blocks.add(at(obsidian,7,y,8));blocks.add(at(obsidian,10,y,8));
+            blocks.add(at(portal,8,y,8));blocks.add(at(portal,9,y,8));
+        }
+        for(int x=8;x<=9;x++) {
+            blocks.add(at(obsidian,x,0,8));blocks.add(at(obsidian,x,4,8));
+        }
+        var cap=tree("straight","spruce",8,8,spruce,Map.of("below_trunk_provider",obsidian));
+        blocks.add(Map.of("feature",cap.get("feature"),
+                "placement",List.of(Map.of("type","minecraft:offset","x",8L,"y",5L,"z",8L))));
+        var frame=new HashMap<>(input(blocks));frame.put("level",List.of(320L,32L));
+        check(surfaces,caves,facts,frame,60440,"afa1570a406acd12bb0c135dd8653ad02ae0ee5844e68d7d209b46d3fdc7fb75");
     }
 
     private static void roots(SurfaceAssets surfaces,CarverAssets caves,FeatureFacts facts) throws Exception {
