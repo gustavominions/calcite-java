@@ -130,7 +130,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
                     result.put(pos,new FreshStockDecoration.Column(body.terrain(),body.ticks(),saved,
                             FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk)));
                 }
-                result.put(pos,result.get(pos).withPois(FeatureRegion.poiRecords(pos,chunk,facts)));
+                result.put(pos,result.get(pos).withPois(chunk.savedPois()));
             }
             closed=true; chunks.clear();
             return Optional.of(Map.copyOf(result));

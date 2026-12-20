@@ -15,8 +15,8 @@ public final class FreshStockLighting {
         public Full {Objects.requireNonNull(packet);Objects.requireNonNull(ticks);}
         public Full(ChunkPacket packet,SavedChunkTicks.Queues ticks){this(packet,ticks,null);}
     }
-    public record Generated(Full full,ChunkNbtDocument document,List<CompoundTag> entities,List<PoiChunkData.Record> pois) {
-        public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);entities=List.copyOf(entities);pois=List.copyOf(pois);}
+    public record Generated(Full full,ChunkNbtDocument document,List<CompoundTag> entities,Map<Integer,PoiChunkData.Section> pois) {
+        public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);entities=List.copyOf(entities);pois=Map.copyOf(pois);}
     }
 
     public static Generated finish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,

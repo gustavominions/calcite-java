@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /** Publish a generated POI section only when its Anvil slot is absent. */
@@ -23,6 +24,24 @@ final class GeneratedPoiAnvil {
         var sections=new HashMap<Integer,PoiChunkData.Section>();
         for(var entry:bySection.entrySet())
             sections.put(entry.getKey(),PoiChunkData.generatedSection(entry.getValue()));
+        return initializeIfAbsent(pos,minSection,sectionCount,sections,timestamp,beginWrite);
+    }
+
+    boolean initializeIfAbsent(ChunkPos pos,int minSection,int sectionCount,Map<Integer,PoiChunkData.Section> sections,
+                               int timestamp,Runnable beginWrite)throws IOException {
+        for(var entry:sections.entrySet()) {
+            int y=entry.getKey();
+            var section=entry.getValue();
+            if(y<minSection||y>=minSection+sectionCount||!section.valid())
+                throw new IOException("invalid generated POI section");
+            var occupied=new java.util.BitSet();
+            for(var record:section.records()) {
+                if(record.x()>>4!=pos.x()||record.z()>>4!=pos.z()||record.y()>>4!=y)
+                    throw new IOException("generated POI lies outside its column");
+                if(occupied.get(record.key())) throw new IOException("duplicate generated POI position");
+                occupied.set(record.key());
+            }
+        }
         var chunk=new PoiChunkData.Chunk(minSection,sectionCount,sections);
         byte[] bytes=ChunkSidecarNbt.write(PoiChunkData.writeCurrent(chunk));
         try(var region=AnvilRegionFile.open(directory,pos.regionX(),pos.regionZ(),true)){

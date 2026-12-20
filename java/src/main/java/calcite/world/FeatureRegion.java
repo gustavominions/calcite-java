@@ -76,6 +76,7 @@ final class FeatureRegion {
         final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
         final Map<TickKey,Tick> blocksScheduled=new LinkedHashMap<>(),fluidsScheduled=new LinkedHashMap<>();
         final List<Tag> entities=new ArrayList<>();
+        private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
             level=base.level();
             blocks=new int[level.height()*256]; nonAir=new int[level.height()/16];
@@ -100,6 +101,22 @@ final class FeatureRegion {
             blocks[local]=state;
             nonAir[section]+= (PROPERTIES.air(old)?0:-1)+(PROPERTIES.air(state)?0:1);
             return old;
+        }
+        void updatePoi(Poi change) {
+            var at=change.pos();
+            int section=at.y>>4;
+            var slots=generatedPois.get(section);
+            if(change.before()>=0&&slots!=null)
+                slots.remove(((at.x&15)<<8)|((at.z&15)<<4)|(at.y&15));
+            if(change.after()>=0){
+                var record=StockPoiStates.record(at.x,at.y,at.z,change.after());
+                generatedPois.computeIfAbsent(section,unused->new PoiChunkData.Slots()).putNew(record);
+            }
+        }
+        Map<Integer,PoiChunkData.Section> savedPois() {
+            var sections=new HashMap<Integer,PoiChunkData.Section>();
+            generatedPois.forEach((y,slots)->sections.put(y,new PoiChunkData.Section(true,slots.writeOrder())));
+            return Map.copyOf(sections);
         }
         int height(WorldChunk.Heightmap kind,int x,int z) {
             int at=((z&15)<<4)|(x&15);
@@ -291,7 +308,11 @@ final class FeatureRegion {
         int before=c.store(at,state);
         c.update(at);
         int oldPoi=facts.poi(before),newPoi=facts.poi(state);
-        if(before!=state&&oldPoi!=newPoi) poi.add(new Poi(at,oldPoi,newPoi));
+        if(before!=state&&oldPoi!=newPoi) {
+            var change=new Poi(at,oldPoi,newPoi);
+            poi.add(change);
+            c.updatePoi(change);
+        }
         if(facts.blockEntity(state)) {
             var existing=c.blockEntities.get(at);
             if(existing==null||!existing.real) {
@@ -433,26 +454,6 @@ final class FeatureRegion {
         }
         return List.copyOf(result);
     }
-    private static final String[] POI_NAMES={"armorer","butcher","cartographer","cleric","farmer","fisherman",
-            "fletcher","leatherworker","librarian","mason","shepherd","toolsmith","weaponsmith","home",
-            "meeting","beehive","bee_nest","nether_portal","lodestone","lightning_rod","test_instance"};
-    /** Derive the fresh POI sidecar from final block states, including neighboring feature writes. */
-    static List<PoiChunkData.Record> poiRecords(ChunkPos pos,Chunk chunk,FeatureFacts facts) {
-        var records=new ArrayList<PoiChunkData.Record>();
-        for(int y=chunk.level.minY();y<chunk.level.topExclusive();y++) {
-            int base=(y-chunk.level.minY())<<8;
-            if(chunk.nonAir[(y-chunk.level.minY())>>4]==0)continue;
-            for(int z=0;z<16;z++)for(int x=0;x<16;x++){
-                int type=facts.poi(chunk.blocks[base|(z<<4)|x]);
-                if(type<0)continue;
-                if(type>=POI_NAMES.length)throw new IllegalStateException("unknown stock POI type "+type);
-                int tickets=type<14?1:type==14?32:0;
-                records.add(new PoiChunkData.Record((pos.x()<<4)+x,y,(pos.z()<<4)+z,"minecraft:"+POI_NAMES[type],tickets));
-            }
-        }
-        return List.copyOf(records);
-    }
-
     void spawner(Pos p,String mob) {
         var fields=new HashMap<String,Tag>();
         fields.put("Delay",new ShortTag((short)20));

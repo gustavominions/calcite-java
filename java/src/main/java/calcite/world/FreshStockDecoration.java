@@ -22,11 +22,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                          calcite.wire.NbtCodec.CompoundTag structures,
                          List<calcite.wire.NbtCodec.CompoundTag> blockEntities,
                          List<calcite.wire.NbtCodec.CompoundTag> entities,
-                         List<PoiChunkData.Record> pois) {
-        public Column { blockEntities=List.copyOf(blockEntities); entities=List.copyOf(entities);pois=List.copyOf(pois); }
+                         Map<Integer,PoiChunkData.Section> pois) {
+        public Column { blockEntities=List.copyOf(blockEntities); entities=List.copyOf(entities);pois=Map.copyOf(pois); }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures,
                       List<calcite.wire.NbtCodec.CompoundTag> blockEntities,List<calcite.wire.NbtCodec.CompoundTag> entities) {
-            this(terrain,ticks,structures,blockEntities,entities,List.of());
+            this(terrain,ticks,structures,blockEntities,entities,Map.of());
         }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures,
                       List<calcite.wire.NbtCodec.CompoundTag> blockEntities) {
@@ -42,7 +42,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         Column withEntities(List<calcite.wire.NbtCodec.CompoundTag> entities) {
             return new Column(terrain,ticks,structures,blockEntities,entities,pois);
         }
-        Column withPois(List<PoiChunkData.Record> pois) {
+        Column withPois(Map<Integer,PoiChunkData.Section> pois) {
             return new Column(terrain,ticks,structures,blockEntities,entities,pois);
         }
     }
@@ -172,7 +172,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var column=templates==null?new Column(body.terrain(),body.ticks())
                         :new Column(body.terrain(),body.ticks(),structureCheck.savedStructures(pos),FeatureRegion.blockEntityTags(chunk));
                 result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk))
-                        .withPois(FeatureRegion.poiRecords(pos,chunk,facts)));
+                        .withPois(chunk.savedPois()));
             }
             taken=true;
             chunks.clear();
