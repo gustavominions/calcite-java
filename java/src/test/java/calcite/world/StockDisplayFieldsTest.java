@@ -22,6 +22,10 @@ public final class StockDisplayFieldsTest {
                 +"No key name in MapLike[{id:[I;1,2,3]}]; Input is not a list of 4 ints; Second: Not a string"
                 +" missed input: {profile:{id:[I;1,2,3]}}","partial",true)) || !bad.data().isEmpty())
             throw new AssertionError("wrong partial record diagnostic: " + bad);
+        var partial = read("{id:paper,components:{profile:{name:'A',id:[I;1,2,3,4,5]}}}", "wire");
+        String message = (String)partial.output().get("error");
+        if (message == null || !message.startsWith("Input is not a list of 4 ints; Input is not a list of 4 ints missed input: "))
+            throw new AssertionError("native kept the partial display record: " + partial);
         var ordinary = JsonReader.parseDocument("{\"id\":\"paper\",\"components\":{\"profile\":\"two words\"}}");
         if (StockItemData.fromDataPack((Map<?,?>)ordinary).status() != StockItemData.Read.DecodedStatus.UNSUPPORTED)
             throw new AssertionError("detached diagnostics changed the ordinary stock projection");

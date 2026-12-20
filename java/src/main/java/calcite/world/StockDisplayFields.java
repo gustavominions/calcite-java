@@ -34,11 +34,13 @@ final class StockDisplayFields {
         }
 
         UUID id = null;
+        boolean hasIdValue = false;
         if (fields.containsKey("id")) {
             var value = fields.get("id");
             if (value == null) return null;
             if (nbt && value instanceof Tag tag) {
                 var parsed = ChunkSidecarNbt.fixedInts(tag, 4);
+                hasIdValue = parsed.numbers() != null;
                 if (parsed.error() != null) problems.put("id", parsed.error());
                 else if (tag instanceof ByteArrayTag || tag instanceof LongArrayTag) {
                     if (tag instanceof LongArrayTag longs)
@@ -54,6 +56,7 @@ final class StockDisplayFields {
                         break;
                     }
                 }
+                hasIdValue = !problems.containsKey("id") && items.size() >= 4;
                 if (items.size() != 4) problems.putIfAbsent("id", "Input is not a list of 4 ints");
                 if (!problems.containsKey("id")) id = StockItemData.uuid(value, false);
             } else problems.put("id", StockItemText.notList(value, false));
@@ -73,7 +76,10 @@ final class StockDisplayFields {
                 else if (!fields.containsKey(key) && !key.equals("properties"))
                     reasons.add("No key " + key + " in MapLike[" + printed + "]");
             }
-            return error(String.join("; ", reasons), notString);
+            String detail = String.join("; ", reasons);
+            // A partial stored record survives the outer Either; its error is not wrapped again.
+            if (hasIdValue && name != null && !problems.containsKey("name")) return new Result(null, detail);
+            return error(detail, notString);
         }
         return id == null ? null : new Result(new DisplayProfile(name, id, name != null), null);
     }
