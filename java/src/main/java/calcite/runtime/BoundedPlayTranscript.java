@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
 import calcite.wire.AuthenticatedPlayChat;
+import calcite.wire.ConfigurationPackets;
 import calcite.wire.ConfigurationPackets.ClientInformation;
 import calcite.wire.ConnectionPackets;
 import calcite.wire.LoginConfigurationSession.Result;
@@ -11,6 +12,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketRegistry;
+import calcite.wire.PacketWriter;
 import calcite.wire.PlayBlockUsePackets;
 import calcite.wire.PlayEntityMetadata;
 import calcite.wire.PlayHeldInputPackets;
@@ -53,7 +55,10 @@ public final class BoundedPlayTranscript {
     }
     private static final int EGRESS_BYTE_LIMIT=32<<20, PACKET_LIMIT=16<<10, CHUNK_ACK=id("chunk_batch_received"), KEEP_ALIVE=id("keep_alive"), TELEPORT_ACK=id("accept_teleportation"),
             CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information"),
-            LATENCY=id("ping_request"), PONG=id("pong");
+            LATENCY=id("ping_request"), PONG=id("pong"), COOKIE_REPLY=id("cookie_response");
+    private static final int CONFIG_COOKIE_REPLY=PacketRegistry.id(MinecraftProtocol.State.CONFIGURATION,
+            PacketRegistry.Direction.SERVERBOUND,"cookie_response");
+    private static final String UNEXPECTED_COOKIE="multiplayer.disconnect.unexpected_query_response";
     private static final MinecraftProtocol.State PLAY=MinecraftProtocol.State.PLAY;
     private static int id(String name){return PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,name);}
 
@@ -845,6 +850,12 @@ public final class BoundedPlayTranscript {
         long token=ConnectionPackets.readLatency(PacketRegistry.Direction.SERVERBOUND,packet);
         return ConnectionPackets.latency(PacketRegistry.Direction.CLIENTBOUND,token);
     }
+    private static void validateCookieBody(PacketReader reader)throws ProtocolException {
+        // The packet ID differs by state but the resource key and optional byte array do not.
+        var configBody=new PacketWriter().varInt(CONFIG_COOKIE_REPLY).raw(reader.rest(PACKET_LIMIT)).toByteArray();
+        ConfigurationPackets.readCookieReply(configBody);
+    }
+
     private void send(Exchange e){
         try{
             while((!e.finished&&e.terminal==null)||!e.outbound.isEmpty()){
@@ -912,7 +923,8 @@ public final class BoundedPlayTranscript {
             // Do not process any packet concurrently with the mutable gameplay or chunk view.
             for(int i=0;i<inboundCount;i++){
                 byte[] packet=e.inbound.poll();if(packet==null)break;
-                int id=new PacketReader(packet).varInt();
+                var packetReader=new PacketReader(packet);
+                int id=packetReader.varInt();
                 // A reload-capable connection has reached this branch only while in Play.
                 if(id==LATENCY){
                     outputs.add(latencyPong(packet));
@@ -921,6 +933,12 @@ public final class BoundedPlayTranscript {
                 if(id==PONG){
                     ConnectionPackets.readPing(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
                     continue;
+                }
+                if(id==COOKIE_REPLY){
+                    validateCookieBody(packetReader);
+                    // This Play owner never requests cookies. Do not retain the key or payload.
+                    endWithTranslation(e,outputs.bodies,UNEXPECTED_COOKIE,CloseReason.REJECTED_PACKET);
+                    return;
                 }
                 if(s.awaitingRealmAck>=0&&id!=KEEP_ALIVE){
                     // Old-world movement/batch replies may already be queued on the same TCP connection.
