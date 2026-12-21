@@ -46,6 +46,8 @@ public final class ClimateRouter {
         private TerrainNoise.Volume bulk;
         private BlendAccess blendAccess;
         private int epoch;
+        private StockCorners stockCorners;
+        private boolean reuseCorners;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
             generation = new int[nodes]; x = new int[nodes]; y = new int[nodes]; z = new int[nodes];
@@ -63,6 +65,21 @@ public final class ClimateRouter {
             // A caller may change the access between samples in the same epoch.
             begin();
         }
+        void beginBulkCorners() {
+            if (blendAccess != null) return;
+            if (stockCorners == null) stockCorners = new StockCorners();
+            stockCorners.begin();
+            reuseCorners = true;
+        }
+
+        void endBulkCorners() {
+            reuseCorners = false;
+        }
+
+        float bulkCorner(int node, int x, int y, int z) {
+            return reuseCorners ? stockCorners.get(this, node, x, y, z) : asVolume(node, x, y, z);
+        }
+
         float call(int node, int a, int b, int c) {
             if (generation[node] == epoch && x[node] == a && y[node] == b && z[node] == c && volumeValues[node] == isVolume && bulkValues[node] == (bulk != null))
                 return results[node];
@@ -75,6 +92,39 @@ public final class ClimateRouter {
             isVolume=true;
             try { return call(node,x,y,z); }
             finally { isVolume=before; }
+        }
+    }
+
+    /** Bounded owner-thread memo of deterministic stock corners, scoped to one volume. */
+    private static final class StockCorners {
+        private static final int SIZE = 4096;
+        private final int[] epochs = new int[SIZE], nodes = new int[SIZE];
+        private final int[] xs = new int[SIZE], ys = new int[SIZE], zs = new int[SIZE];
+        private final float[] samples = new float[SIZE];
+        private int epoch;
+
+        void begin() {
+            if (++epoch == 0) {
+                Arrays.fill(epochs, 0);
+                epoch = 1;
+            }
+        }
+
+        float get(Context c, int node, int x, int y, int z) {
+            int hash = node * 0x9e3779b9 ^ x * 0x85ebca6b ^ y * 0xc2b2ae35 ^ z * 0x27d4eb2f;
+            int slot = (hash ^ (hash >>> 16)) & (SIZE - 1);
+            if (epochs[slot] == epoch && nodes[slot] == node && xs[slot] == x && ys[slot] == y && zs[slot] == z)
+                return samples[slot];
+            // bulkGrid temporarily clears bulk. These are ordinary volume samples,
+            // including interpolation nested below this corner.
+            float value = c.asVolume(node, x, y, z);
+            epochs[slot] = epoch;
+            nodes[slot] = node;
+            xs[slot] = x;
+            ys[slot] = y;
+            zs[slot] = z;
+            samples[slot] = value;
+            return value;
         }
     }
 
@@ -380,7 +430,7 @@ public final class ClimateRouter {
         boolean az=gridAligned(box.z(),box.stepZ(),box.depth(),sz);
         c.bulk=null;
         try {
-            if (ax&&ay&&az) return c.asVolume(src,x,y,z);
+            if (ax&&ay&&az) return c.bulkCorner(src,x,y,z);
             boolean dense=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1;
             int px=box.width()==1?1:box.stepX(),py=box.height()==1?1:box.stepY(),pz=box.depth()==1?1:box.stepZ();
             boolean fallback=(!ax && (sx%px!=0||Math.floorMod(box.x(),sx)%px!=0))||
@@ -410,8 +460,8 @@ public final class ClimateRouter {
     }
 
     private static float blendX(Context c,int src,int x0,int x1,int y,int z,float a,boolean aligned) {
-        float v=c.asVolume(src,x0,y,z);
-        return aligned?v:(1f-a)*v+a*c.asVolume(src,x1,y,z);
+        float v=c.bulkCorner(src,x0,y,z);
+        return aligned?v:(1f-a)*v+a*c.bulkCorner(src,x1,y,z);
     }
 
     private static int maxCorner(int start,int step,int count,int size) {

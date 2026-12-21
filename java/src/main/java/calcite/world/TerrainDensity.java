@@ -66,11 +66,17 @@ public final class TerrainDensity {
     private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
         int at=0;
-        for(int x=0;x<v.width();x++) for(int z=0;z<v.depth();z++) for(int y=0;y<v.height();y++)
-            out[at++]=field==FINAL
-                    ?graph.terrainBulkValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),v)
-                    :graph.terrainValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),true);
-        return out;
+        boolean bulk = field == FINAL;
+        if (bulk && v.size() >= 128) context.beginBulkCorners();
+        try {
+            for(int x=0;x<v.width();x++) for(int z=0;z<v.depth();z++) for(int y=0;y<v.height();y++)
+                out[at++]=bulk
+                        ?graph.terrainBulkValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),v)
+                        :graph.terrainValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),true);
+            return out;
+        } finally {
+            if (bulk) context.endBulkCorners();
+        }
     }
     // Leave room for the largest cell's corner and for end-island neighbor coordinates.
     private static void requireAxis(int min,int count,int step) {
