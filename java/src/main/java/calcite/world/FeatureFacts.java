@@ -37,6 +37,7 @@ final class FeatureFacts {
     }
     private final int[] flags=new int[STATE_COUNT];
     private final byte[] fluid=new byte[STATE_COUNT],entity=new byte[STATE_COUNT];
+    private final byte[] leafDistances=new byte[STATE_COUNT];
     private final short[] poi=new short[STATE_COUNT];
     private final Map<?,?> tags;
     private final Set<String> keepsLeaves;
@@ -62,6 +63,7 @@ final class FeatureFacts {
         tags=SurfaceAssets.map(JsonReader.parseFrame(new String(input.readAllBytes(),StandardCharsets.US_ASCII)));
         keepsLeaves=Set.copyOf(resolve("block","#minecraft:prevents_nearby_leaf_decay"));
         for(var block:ClimateRouter.list(tags.get("flammable"))) flammable.set(SurfaceAssets.i(block));
+        for(int state=0;state<STATE_COUNT;state++) leafDistances[state]=(byte)computeLeafDistance(state);
     }
 
     static FeatureFacts open(Path path) throws IOException {
@@ -90,7 +92,8 @@ final class FeatureFacts {
     boolean precipitates(String biome) { return Boolean.TRUE.equals(SurfaceAssets.map(tags.get("precipitation")).get(biome)); }
     boolean liquid(int state) { return (flags[state]&16)!=0; }
     String shape(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("shape_classes")).get(blockId(state))); }
-    int leafDistance(int state) {
+    int leafDistance(int state) { return leafDistances[state]; }
+    private int computeLeafDistance(int state) {
         if(keepsLeaves.contains(block(state)))return 0;
         if(shape(state).equals("LeavesBlock"))
             for(int d=1;d<7;d++)if(property(state,"distance",Integer.toString(d))==state)return d;
