@@ -59,7 +59,8 @@ public final class WorldChunk {
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
         s.count(old,-1); s.count(state,1);
-        for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
+        int stateHeights = properties.heightMask(state);
+        for (Heightmap kind : LIVE) updateHeightmap(kind, col, y, stateHeights);
         return old;
     }
 
@@ -119,16 +120,22 @@ public final class WorldChunk {
     public boolean updateHeightmap(Heightmap kind,int x,int y,int z,int state) {
         checkedSectionFor(y);
         int col=column(x,z);
+        if (y <= minY + map(kind).get(col) - 2) return false;
+        return updateHeightmap(kind, col, y, properties.heightMask(state));
+    }
+
+    private boolean updateHeightmap(Heightmap kind, int col, int y, int stateHeights) {
         BitStorage map=map(kind);
         int top=minY+map.get(col);
         if(y<=top-2) return false;
-        if(properties.height(state,kind.mask())) {
+        int mask = kind.mask();
+        if((stateHeights & mask) != 0) {
             if(y>=top) { map.set(col,y+1-minY); return true; }
         } else if(y==top-1) {
             for(int by=y-1;by>=minY;) {
                 Section section=sectionFor(by);
                 if(section.nonEmpty==0) { by=(by&~15)-1; continue; }
-                if(properties.height(section.blocks.get((by&15)*256+col),kind.mask())) {
+                if(properties.height(section.blocks.get((by&15)*256+col),mask)) {
                     map.set(col,by+1-minY); return true;
                 }
                 by--;
@@ -143,18 +150,18 @@ public final class WorldChunk {
     public void primeHeightmaps(Set<Heightmap> kinds) {
         if(kinds.isEmpty()) return;
         Heightmap[] selected=kinds.toArray(Heightmap[]::new);
+        int selectedMask = 0;
+        for (Heightmap kind : selected) selectedMask |= kind.mask();
+        int startY = highestSectionBase() + 15;
         for(int col=0;col<256;col++) {
-            int outstanding=0;
-            for(Heightmap k : selected) outstanding |= k.mask();
-            for(int by=highestSectionBase()+15; by>=minY && outstanding!=0;) {
+            int outstanding=selectedMask;
+            for(int by=startY; by>=minY && outstanding!=0;) {
                 Section s=sectionFor(by);
                 if(s.nonEmpty==0) { by=(by&~15)-1; continue; }
-                int state=s.blocks.get((by&15)*256+col);
-                for(Heightmap k : selected)
-                    if((outstanding & k.mask())!=0 && properties.height(state,k.mask())) {
-                        map(k).set(col,by+1-minY);
-                        outstanding &= ~k.mask();
-                    }
+                int hits = outstanding & properties.heightMask(s.blocks.get((by&15)*256+col));
+                outstanding &= ~hits;
+                for (; hits != 0; hits &= hits - 1)
+                    heights[Integer.numberOfTrailingZeros(hits)].set(col,by+1-minY);
                 by--;
             }
         }
@@ -192,8 +199,8 @@ public final class WorldChunk {
             for(Section s : sections) {
                 out.writeShort(s.nonEmpty);
                 out.writeShort(s.fluid);
-                out.write(alignedBlocks ? s.blocks.wireAligned() : s.blocks.wire());
-                out.write(s.biomes.wire());
+                s.blocks.writeWire(out, alignedBlocks);
+                s.biomes.writeWire(out, false);
             }
             return data.toByteArray();
         } catch(IOException impossible) { throw new UncheckedIOException(impossible); }

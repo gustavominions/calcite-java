@@ -7,7 +7,7 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -84,40 +84,87 @@ public final class RuntimePalette {
         try {
             var bytes = new ByteArrayOutputStream();
             var out = new DataOutputStream(bytes);
-            int width = bits();
-            boolean align = alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
-            out.writeByte(align ? 8 : width);
-            if (!global) {
-                if (bits() != 0) writeVarInt(out, palette.size());
-                for (int value : palette) writeVarInt(out, value);
-            }
-            if (align) {
-                BitStorage widened = new BitStorage(8, entries);
-                for (int i = 0; i < entries; i++) widened.set(i, values.get(i));
-                for (long word : widened.words()) out.writeLong(word);
-            } else if (values != null) {
-                for (long word : values.words()) out.writeLong(word);
-            }
+            writeWire(out, alignBlockStates);
             return bytes.toByteArray();
         } catch (IOException impossible) {
             throw new UncheckedIOException(impossible);
         }
     }
 
+    void writeWire(DataOutputStream out, boolean alignBlockStates) throws IOException {
+        int width = bits();
+        boolean align = alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
+        out.writeByte(align ? 8 : width);
+        if (!global) {
+            if (width != 0) writeVarInt(out, palette.size());
+            for (int value : palette) writeVarInt(out, value);
+        }
+        if (align) {
+            int[] unpacked = values.values();
+            for (int start = 0; start < entries; start += 8) {
+                long word = 0;
+                for (int i = 0; i < 8; i++) word |= (long) unpacked[start + i] << (i * 8);
+                out.writeLong(word);
+            }
+        } else if (values != null) {
+            values.writeWords(out);
+        }
+    }
+
     public DiskData pack() {
         if (values == null) return new DiskData(new int[]{palette.getFirst()}, null);
-        Map<Integer, Integer> firstSeen = new LinkedHashMap<>();
-        int[] remapped = new int[entries];
+        int[] indices = values.values();
+        var firstSeen = new OrderedIds(global ? 16 : Math.min(16, palette.size()));
         for (int i = 0; i < entries; i++) {
-            int value = get(i);
-            remapped[i] = firstSeen.computeIfAbsent(value, unused -> firstSeen.size());
+            int value = global ? indices[i] : palette.get(indices[i]);
+            indices[i] = firstSeen.id(value);
         }
-        int[] keys = firstSeen.keySet().stream().mapToInt(Integer::intValue).toArray();
+        int[] keys = Arrays.copyOf(firstSeen.keys, firstSeen.size);
         int bits = diskBits(kind, keys.length);
         if (bits == 0) return new DiskData(keys, null);
-        BitStorage data = new BitStorage(bits, entries);
-        for (int i = 0; i < entries; i++) data.set(i, remapped[i]);
-        return new DiskData(keys, data.words());
+        int perWord = Long.SIZE / bits;
+        long[] words = new long[(entries + perWord - 1) / perWord];
+        int at = 0;
+        for (int word = 0; word < words.length; word++) {
+            int end = Math.min(at + perWord, entries);
+            for (int shift = 0; at < end; shift += bits) words[word] |= (long) indices[at++] << shift;
+        }
+        return new DiskData(keys, words);
+    }
+
+    /** Slots contain insertion indices plus one, so every registry ID is representable. */
+    private static final class OrderedIds {
+        private int[] keys, slots;
+        private int size;
+
+        OrderedIds(int expected) {
+            int capacity = Integer.highestOneBit(Math.max(1, expected - 1)) << 1;
+            keys = new int[capacity];
+            slots = new int[capacity * 2];
+        }
+
+        int id(int value) {
+            int slot = slot(value);
+            int found = slots[slot];
+            if (found != 0) return found - 1;
+            if (size == keys.length) {
+                keys = Arrays.copyOf(keys, size * 2);
+                slots = new int[keys.length * 2];
+                for (int i = 0; i < size; i++) slots[slot(keys[i])] = i + 1;
+                slot = slot(value);
+            }
+            keys[size] = value;
+            slots[slot] = size + 1;
+            return size++;
+        }
+
+        private int slot(int key) {
+            int mask = slots.length - 1;
+            int hash = key * 0x9e3779b9;
+            int slot = (hash ^ (hash >>> 16)) & mask;
+            while (slots[slot] != 0 && keys[slots[slot] - 1] != key) slot = (slot + 1) & mask;
+            return slot;
+        }
     }
 
     public static RuntimePalette unpack(Kind kind, int registry, DiskData packed) {
@@ -184,6 +231,11 @@ public final class RuntimePalette {
     private void resize() {
         int nextWidth = Math.max(kind.minBits, bits() + 1);
         boolean intoGlobal = nextWidth > kind.localMaxBits;
+        if (values == null && !intoGlobal) {
+            // The only existing value is already index zero; no cells need remapping.
+            values = new BitStorage(nextWidth, entries);
+            return;
+        }
         var fresh = new RuntimePalette(kind, registry, get(0));
         fresh.global = intoGlobal;
         fresh.values = new BitStorage(intoGlobal ? bitsFor(registry) : nextWidth, entries);

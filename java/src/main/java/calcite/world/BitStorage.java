@@ -1,5 +1,7 @@
 package calcite.world;
 
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -47,8 +49,15 @@ public final class BitStorage {
     }
     public int[] values() {
         int[] result = new int[capacity];
-        for (int i = 0; i < capacity; i++) result[i] = get(i);
+        int at = 0;
+        for (long word : words) {
+            int end = Math.min(at + perWord, capacity);
+            for (; at < end; at++, word >>>= bits) result[at] = (int) (word & mask);
+        }
         return result;
+    }
+    void writeWords(DataOutputStream out) throws IOException {
+        for (long word : words) out.writeLong(word);
     }
     private long fits(int value) {
         long unsigned = Integer.toUnsignedLong(value);

@@ -21,6 +21,7 @@ public final class FixedBlockLight {
     interface Backing {
         boolean stores(BlockPos pos);
         int level(BlockPos pos);
+        default int levelIfPresent(BlockPos pos) { return stores(pos) ? level(pos) : -1; }
         void level(BlockPos pos, int value);
     }
 
@@ -60,6 +61,10 @@ public final class FixedBlockLight {
                 public int level(BlockPos pos) {
                     NibbleLayer data = tracked.get(section(pos));
                     return data == null ? 0 : data.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+                }
+                public int levelIfPresent(BlockPos pos) {
+                    NibbleLayer data = tracked.get(section(pos));
+                    return data == null ? -1 : data.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
                 }
                 public void level(BlockPos pos, int value) {
                     tracked.get(section(pos)).set(pos.x() & 15, pos.y() & 15, pos.z() & 15, value);
@@ -138,9 +143,8 @@ public final class FixedBlockLight {
         for (int dir = 0; dir < 6; dir++) {
             if ((from.directions & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
-            if (!backing.stores(to)) continue;
-            int old = level(to);
-            if (old == 0) continue;
+            int old = backing.levelIfPresent(to);
+            if (old <= 0) continue;
             int opposite = 1 << (dir ^ 1);
             if (old > from.level - 1) {
                 inc.addLast(new Work(to.pack(), old, opposite, false));
@@ -165,9 +169,8 @@ public final class FixedBlockLight {
         for (int dir = 0; dir < 6; dir++) {
             if ((from.directions & 1 << dir) == 0) continue;
             BlockPos target = step(p, dir);
-            if (!backing.stores(target)) continue;
-            int previous = level(target);
-            if (was - 1 <= previous) continue;
+            int previous = backing.levelIfPresent(target);
+            if (previous < 0 || was - 1 <= previous) continue;
             int next = blocks.get(target.x(), target.y(), target.z());
             int after = was - Math.max(1, states.dampening(next));
             if (after <= previous || states.occluded(sender, next, dir)) continue;
