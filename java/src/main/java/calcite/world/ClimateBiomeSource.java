@@ -40,6 +40,24 @@ public final class ClimateBiomeSource {
         else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,List.of(),p.biome)).toList());
     }
 
+    static final class History {
+        private final ClimateBiomeSource source;
+        private final Node leaf;
+
+        private History(ClimateBiomeSource source, Node leaf) {
+            this.source = source;
+            this.leaf = leaf;
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof History h && h.source == source && h.leaf == leaf;
+        }
+
+        @Override public int hashCode() {
+            return 31 * System.identityHashCode(source) + System.identityHashCode(leaf);
+        }
+    }
+
     /** Keeps the last leaf just as an original climate parameter list does on each thread. */
     public final class Resolver {
         private final ClimateRouter climate;
@@ -48,6 +66,13 @@ public final class ClimateBiomeSource {
         private Resolver(ClimateRouter climate) {
             this.climate=Objects.requireNonNull(climate,"climate");
             context=climate.context();
+        }
+
+        History history() { return new History(ClimateBiomeSource.this, last); }
+
+        void restoreHistory(History history) {
+            if (history.source != ClimateBiomeSource.this) throw new IllegalArgumentException("foreign biome history");
+            last = history.leaf;
         }
 
         public String biomeAtQuart(int qx,int qy,int qz) {

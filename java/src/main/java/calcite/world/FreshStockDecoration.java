@@ -67,6 +67,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final LegacyTerrainBlender.Region blendRegion;
+    private StockTerrainMemo terrainMemo;
     private int terrainNext, decorationNext;
     private boolean failed, taken;
 
@@ -148,6 +149,20 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         terrainPlan=List.copyOf(ordered);
     }
 
+    FreshStockDecoration withStockTerrainMemo(StockTerrainMemo memo) {
+        if (!saved.isEmpty() || structureCheck != null || terrainNext != 0)
+            throw new IllegalStateException("stock terrain memo requires a new unblended, structure-free cohort");
+        terrainMemo = Objects.requireNonNull(memo);
+        return this;
+    }
+
+    FreshStockDecoration withStockNoiseMemo(StockNoiseMemo memo) {
+        if (terrainNext != 0) throw new IllegalStateException("noise memo must be installed before generation");
+        terrain.withNoiseMemo(memo);
+        if (structureCheck != null) structureCheck.withNoiseMemo(memo);
+        return this;
+    }
+
     private boolean placesStructures() {
         return structureCheck!=null&&templates!=null;
     }
@@ -167,7 +182,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     base=SavedTerrainColumns.terrain(document,level);
                 } else if(saved.isEmpty()) {
                     if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
-                    else base=terrain.chunk(pos.x(),pos.z(),level);
+                    else base=terrainMemo==null ? terrain.chunk(pos.x(),pos.z(),level)
+                            : terrainMemo.terrain(terrain,pos,level);
                 } else {
                     var old=neighbors(pos);
                     var filter=old.isEmpty()?null:LegacyCarvingFilter.fromDocuments(pos,old);

@@ -69,6 +69,15 @@ public final class CarverTerrain {
         catch(IllegalArgumentException bad) { throw new Invalid("carvers",bad); }
     }
 
+    StockTerrainMemo.Leaves history() {
+        return new StockTerrainMemo.Leaves(climate.history(), surface.history());
+    }
+
+    void restoreHistory(StockTerrainMemo.Leaves leaves) {
+        climate.restoreHistory(leaves.carvers());
+        surface.restoreHistory(leaves.surface());
+    }
+
     public NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level) {
         return chunk(cx,cz,level,level,false);
     }
@@ -183,6 +192,11 @@ public final class CarverTerrain {
 
     private List<CarvingGeometry.Carver> nearbyCarvers(int x,int z) {
         return forBiome(climate.find(targets.get(x,z,climate)));
+    }
+
+    CarverTerrain withNoiseMemo(StockNoiseMemo memo) {
+        surface.useNoiseMemo(memo);
+        return this;
     }
 
     private List<CarvingGeometry.Carver> forBiome(String biome) {

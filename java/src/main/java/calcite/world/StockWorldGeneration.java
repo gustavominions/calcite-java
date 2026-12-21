@@ -38,6 +38,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     private final CarverAssets carvers;
     private final Path facts;
     private final Structures structureAssets;
+    private final StockTerrainMemo stockTerrainMemo;
+    private final StockNoiseMemo stockNoiseMemo;
 
     /** Read the unwrapped data compound from world_gen_settings.dat. */
     public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
@@ -95,6 +97,12 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case "minecraft:debug" -> { kind=Kind.DEBUG; noise=null; source=null; flat=null; }
             default -> throw new IllegalArgumentException("unsupported generator type");
         }
+        stockTerrainMemo=kind==Kind.NOISE&&!structures ? StockTerrainMemo.bounded() : null;
+        stockNoiseMemo=kind==Kind.NOISE ? StockNoiseMemo.bounded(noise,seed) : null;
+    }
+
+    StockTerrainMemo.Snapshot stockTerrainMemoStats() {
+        return stockTerrainMemo==null ? new StockTerrainMemo.Snapshot(0,0,0,0,0) : stockTerrainMemo.snapshot();
     }
 
     public CompoundTag settings() { return settings; }
@@ -124,7 +132,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         Objects.requireNonNull(pos);
         if(kind==Kind.NOISE&&!neighbors.isEmpty())
             return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
-                    structureAssets,structures,neighbors);
+                    structureAssets,structures,neighbors).withStockNoiseMemo(stockNoiseMemo);
         return begin(pos);
     }
 
@@ -140,8 +148,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case NOISE -> structures
                     ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
                             structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
+                            .withStockNoiseMemo(stockNoiseMemo)
                     :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
-                            structureAssets==null?null:structureAssets.templates());
+                            structureAssets==null?null:structureAssets.templates()).withStockTerrainMemo(stockTerrainMemo);
             case FLAT -> structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
                     :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts,
                             structureAssets==null?null:structureAssets.templates());

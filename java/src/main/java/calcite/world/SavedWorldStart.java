@@ -747,17 +747,28 @@ public final class SavedWorldStart implements AutoCloseable {
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
                 if(raw.isEmpty())return Optional.empty();
-                var document=ChunkNbtDocument.read(raw.orElseThrow());
+                return loaded(at,ChunkNbtDocument.read(raw.orElseThrow()));
+            }
+            private Optional<FreshStockLighting.Full> loaded(ChunkPos at,ChunkNbtDocument document)throws IOException {
                 if(!document.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
                 var full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);
+                var sections=document.sections();
                 if(!pendingPois.containsKey(at)){
-                    var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections());
+                    var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),sections);
                     repair.ifPresent(plan->pendingPois.put(at,plan));
                 }
-                readForPoi.put(document,document.sections());
+                readForPoi.put(document,sections);
                 return Optional.of(full);
+            }
+            private boolean isFull(ChunkNbtDocument document) {
+                String status=document.status().orElse("");
+                return status.equals("minecraft:full")||status.equals("full");
+            }
+            private boolean isCurrentVersion(ChunkNbtDocument document) {
+                return document.tag().children().get("DataVersion") instanceof IntTag version
+                        &&version.value()==ChunkNbtDocument.DATA_VERSION_26_4_1;
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException {
                 synchronized(SavedWorldStart.this){check();return loaded(at);}
@@ -770,8 +781,8 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(bytes.isEmpty()||!permitted.get())return Optional.empty();
                     var original=ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                    if(original.status().filter(s->s.equals("minecraft:full")||s.equals("full")).isPresent())
-                        return loaded(at);
+                    if(isFull(original))
+                        return isCurrentVersion(original)?loaded(at,original):loaded(at);
                     long seed=longValue(expectedSettings.children().get("seed"),true);
                     var finished=LegacyBiomeRetrogen.finish(original,realm.bounds(),seed)
                             .orElseThrow(()->new IOException("saved chunk requires unsupported retrogen at "+at));
@@ -794,6 +805,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     // The modern root layout can be compared with the original bytes at commit.
                     // Older nested Level layouts need a separate region migration.
                     int version=integer(original.tag().children().get("DataVersion"),-1);
+                    // Exact-version FULL has no protochunk normalization or promotion to perform.
+                    // Reuse the parse made under this exclusive lease, without reopening the slot.
+                    if(isCurrentVersion(original)&&isFull(original))
+                        return permitted.get()?loaded(at,original):Optional.empty();
                     if(version<2844)return load(at,permitted);
                     normalized=generationInput(bytes.orElseThrow(),at);
                     var spawned=LegacyProtoCompletion.spawned(normalized);

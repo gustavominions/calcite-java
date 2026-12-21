@@ -54,12 +54,22 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
                                 StockStructureTemplates featureTemplates) {
         this.center=Objects.requireNonNull(center); this.seed=seed; this.level=Objects.requireNonNull(level);
         this.settings=Objects.requireNonNull(settings); this.surfaces=Objects.requireNonNull(surfaces); this.facts=facts;
-        passes=FeatureDependencyPlan.passes(center,1);
+        var completePasses=FeatureDependencyPlan.passes(center,1);
         int limit=30_000_000>>4;
-        var required=FeatureDependencyPlan.terrainFor(passes);
+        var required=FeatureDependencyPlan.terrainFor(completePasses);
         for(var pos:required) {
             if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
                 throw new IllegalArgumentException("flat feature cohort crosses the world boundary");
+        }
+        decorator=new FlatStockDecorator(settings,facts,level,featureTemplates);
+        if(structures==null&&!settings.lakes()&&!settings.decorates()) {
+            // Only fill_layer remains. Its writes (including marks and POI changes)
+            // and its air check stay in the pass's own column.
+            var outputs=FeatureDependencyPlan.window(center,1);
+            passes=decorator.hasFillLayers()?completePasses.stream().filter(outputs::contains).toList():List.of();
+            required=passes.isEmpty()?java.util.Set.copyOf(outputs):FeatureDependencyPlan.terrainFor(passes);
+        } else {
+            passes=completePasses;
         }
         var ordered=new ArrayList<>(required);
         ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
@@ -68,7 +78,6 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         int id=registry.decode(new StringTag(settings.biome()));
         biomeSections=java.util.stream.IntStream.range(0,level.height()>>4)
                 .mapToObj(i->new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),id)).toList();
-        decorator=new FlatStockDecorator(settings,facts,level,featureTemplates);
         assets=structures==null?null:structures.assets();
         templates=featureTemplates;
         if(structures==null)starts=null;
@@ -84,7 +93,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
 
     /** Run one decoration pass. A failed pass closes the cohort. */
     public boolean advance() {
-        if(closed||next==passes.size()) return false;
+        if(closed||(next==passes.size()&&terrainNext==terrainPlan.size())) return false;
         try {
             if(terrainNext<terrainPlan.size()) {
                 if(initial==null) initial=settings.column(level,true);
@@ -106,7 +115,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
 
     /** Return the center 3×3 after every contributing pass, with pending ticks retained. */
     public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take() {
-        if(closed||next!=passes.size()) return Optional.empty();
+        if(closed||terrainNext!=terrainPlan.size()||next!=passes.size()) return Optional.empty();
         try {
             var result=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
             for(var pos:FeatureDependencyPlan.window(center,1)) {

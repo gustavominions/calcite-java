@@ -57,6 +57,11 @@ public final class FreshWorldTerrain {
                 seed,settings,level,source,pools);
     }
 
+    FreshWorldTerrain withNoiseMemo(StockNoiseMemo memo) {
+        terrain.withNoiseMemo(memo);
+        return this;
+    }
+
     /** Generate starts and references before applying their density contribution to the surface and carvers. */
     public Column generate(ChunkPos position) {
         requireBounds(position);

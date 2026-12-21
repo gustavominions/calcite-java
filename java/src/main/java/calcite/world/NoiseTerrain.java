@@ -56,6 +56,46 @@ public final class NoiseTerrain {
             this.marks=marks;
         }
 
+        /** Compact an immutable stock snapshot. IDs outside unsigned 16-bit are not cached. */
+        Compact compactStock() {
+            char[] packed = new char[states.length];
+            for (int i = 0; i < states.length; i++) {
+                int v = states[i];
+                if ((v & ~0xffff) != 0) return null;
+                packed[i] = (char) v;
+            }
+            return new Compact(level, packed, oceanFloor.clone(), worldSurface.clone(),
+                    marks.stream().map(List::copyOf).toList());
+        }
+
+        static final class Compact {
+            private final Level level;
+            private final char[] states;
+            private final int[] oceanFloor, worldSurface;
+            private final List<List<Integer>> marks;
+
+            private Compact(Level level, char[] states, int[] oceanFloor,
+                            int[] worldSurface, List<List<Integer>> marks) {
+                this.level = level;
+                this.states = states;
+                this.oceanFloor = oceanFloor;
+                this.worldSurface = worldSurface;
+                this.marks = marks;
+            }
+
+            long retainedBytes() {
+                long bytes = states.length * 2L + (oceanFloor.length + worldSurface.length) * 4L + 160;
+                for (List<Integer> section : marks) bytes += 64 + section.size() * 32L;
+                return bytes;
+            }
+
+            Chunk expand() {
+                int[] blocks = new int[states.length];
+                for (int i = 0; i < states.length; i++) blocks[i] = states[i];
+                return new Chunk(level, blocks, oceanFloor.clone(), worldSurface.clone(), marks);
+            }
+        }
+
         public Level level() { return level; }
         public int state(int x,int y,int z) { return states[(Objects.checkIndex(y-level.minY,level.height)<<8)|horizontal(x,z)]; }
         public int worldSurface(int x,int z) { return worldSurface[horizontal(x,z)]; }
@@ -96,6 +136,10 @@ public final class NoiseTerrain {
         density=new TerrainDensity(settings.id,seed);
         fluid=stateId(settings.fluid);
         solid=stateId(settings.solid());
+    }
+
+    boolean matchesStock(String setting,long seed) {
+        return this.seed==seed && settings.id.equals(setting);
     }
 
     @FunctionalInterface interface DensityAdjustment { float sample(int x,int y,int z); }

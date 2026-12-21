@@ -48,6 +48,8 @@ final class FlatStockDecorator {
         if(level.height()<=0) throw new IllegalArgumentException("empty flat level");
     }
 
+    boolean hasFillLayers() { return !fills.isEmpty(); }
+
     /** Structure placement, when provided, runs at the start of each generation step. */
     void decorate(FeatureRegion region,int x,int z,long seed,String biome,IntConsumer structures) {
         var random=WorldgenRandom.xoroshiro(0L);

@@ -46,6 +46,11 @@ public final class SurfaceTerrain {
     private final int[] bands;
     private final Rule root;
     private String missingRuleNoise;
+    private StockNoiseMemo noiseMemo;
+
+    void useNoiseMemo(StockNoiseMemo memo) {
+        noiseMemo=java.util.Objects.requireNonNull(memo);
+    }
 
     public SurfaceTerrain(SurfaceAssets assets,String name,long seed,ClimateBiomeSource source,Object custom) {
         this.assets=java.util.Objects.requireNonNull(assets,"verified surface assets");
@@ -67,6 +72,9 @@ public final class SurfaceTerrain {
         bands=clayBands(fromHash("minecraft:clay_bands"));
         root=compileRule(custom==null?settings.rule():custom,0);
     }
+
+    ClimateBiomeSource.History history() { return climate.history(); }
+    void restoreHistory(ClimateBiomeSource.History history) { climate.restoreHistory(history); }
 
     record CarvePlan(CarvingGeometry.Mask mask,Set<Integer> protectedStates) {}
     @FunctionalInterface interface QuartLookup { String at(int x,int y,int z); }
@@ -97,7 +105,8 @@ public final class SurfaceTerrain {
                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
                              LegacyTerrainBlender blender) {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
-        var from=terrain.chunk(cx,cz,level,adjustment,blender);
+        var from=noiseMemo==null?terrain.chunk(cx,cz,level,adjustment,blender)
+                :noiseMemo.chunk(terrain,cx,cz,level,adjustment,blender);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
         if(hi<=lo) return from;
