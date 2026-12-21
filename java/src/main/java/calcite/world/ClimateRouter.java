@@ -347,6 +347,7 @@ public final class ClimateRouter {
     private final TerrainNoise[] noises;
     private final int[] fields;
     private final int stockEndCorner;
+    private final int surfaceCorner;
     private final XzBiomePlan stockXzBiomes;
     private final long seed;
     private final boolean legacy, stockEndErosion;
@@ -375,6 +376,7 @@ public final class ClimateRouter {
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         stockEndCorner=terrain&&stockEndErosion&&fields.length>6?stockEndCorner(data,fields[6]):-1;
+        surfaceCorner=terrain&&legacyOverride==null&&fields.length>7?surfaceCorner(data,fields[7]):-1;
         stockXzBiomes=terrain||legacyOverride!=null?null:switch(key) {
             case "minecraft:overworld" -> BuiltIn.OVERWORLD_BIOMES;
             case "minecraft:amplified" -> BuiltIn.AMPLIFIED_BIOMES;
@@ -458,6 +460,50 @@ public final class ClimateRouter {
         long depth=quantize(c.call(plan.gradient(),x,y,z)+memo.offsets[at]);
         out[0]=memo.quantized[index]; out[1]=memo.quantized[index+1]; out[2]=memo.quantized[index+2];
         out[3]=memo.quantized[index+3]; out[4]=depth; out[5]=memo.quantized[index+4];
+    }
+
+    private static int surfaceCorner(Tables table,int root) {
+        var grid=list(table.nodes.get(root));
+        if(grid.size()!=5||!"grid".equals(grid.getFirst())||integer(grid.get(2))!=16
+                ||integer(grid.get(3))!=1||integer(grid.get(4))!=16)return -1;
+        int src=integer(grid.get(1));
+        return "top".equals(list(table.nodes.get(src)).getFirst())?src:-1;
+    }
+
+    /** The first request in an unblended, aligned surface tile reads all four corners.
+     * The bulk interpolator uses a weighted X blend and a step along Z. */
+    final class SurfaceTile {
+        private final Context context;
+        private final TerrainNoise.Volume volume;
+        private final boolean aligned;
+        private boolean ready;
+        private float nw,ne,sw,se;
+
+        SurfaceTile(Context context,int x,int z) {
+            this.context=context;
+            volume=new TerrainNoise.Volume(16,1,16,x,0,z,1,1,1);
+            aligned=surfaceCorner>=0&&context.blendAccess==null&&((x|z)&15)==0
+                    &&x>=-30_000_000&&x<=29_999_984&&z>=-30_000_000&&z<=29_999_984;
+        }
+
+        float at(int x,int z) {
+            int dx=x-volume.x(),dz=z-volume.z();
+            if(!aligned||(dx|dz)<0||dx>=16||dz>=16||context.blendAccess!=null)
+                return terrainBulkValue(context,7,x,0,z,volume);
+            if(!ready) {
+                int x0=volume.x(),z0=volume.z();
+                begin(context);
+                nw=context.asVolume(surfaceCorner,x0,0,z0);
+                ne=context.asVolume(surfaceCorner,x0+16,0,z0);
+                sw=context.asVolume(surfaceCorner,x0,0,z0+16);
+                se=context.asVolume(surfaceCorner,x0+16,0,z0+16);
+                ready=true;
+            }
+            float u=dx*(1f/16);
+            float north=(1f-u)*nw+u*ne;
+            float south=(1f-u)*sw+u*se;
+            return north+(south-north)*(1f/16)*dz;
+        }
     }
 
     // Do not route a different or custom density graph through the exact End kernel.

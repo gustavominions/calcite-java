@@ -25,7 +25,6 @@ public final class SurfaceTerrain {
     private static final int OF=WorldChunk.Heightmap.OCEAN_FLOOR.mask();
     private static final int BOTTOM_CEILING=-32512;
     // ClimateRouter's chunk_surface_level field.
-    private static final int PRELIMINARY_SURFACE=7;
     @FunctionalInterface private interface Rule { int choose(Cursor cursor); }
     @FunctionalInterface private interface Condition { boolean matches(Cursor cursor); }
     @FunctionalInterface private interface Positional { WorldgenRandomBits at(int x,int y,int z); }
@@ -132,8 +131,8 @@ public final class SurfaceTerrain {
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
         context.blendAccess(blender);
-        var preliminaryVolume=new TerrainNoise.Volume(16,1,16,cx<<4,0,cz<<4,1,1,1);
-        var c=new Cursor(context,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume,
+        var tile=density.new SurfaceTile(context,cx<<4,cz<<4);
+        var c=new Cursor(biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,tile,
                 zoom.new ColumnCorners(cx<<4,lo,cz<<4,hi));
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
@@ -271,23 +270,22 @@ public final class SurfaceTerrain {
     }
 
     private final class Cursor {
-        final ClimateRouter.Context densityScratch;
         final String[] biomeCache;
         Map<BiomeZoom.Quart,String> wrappedBiomes;
         final int lowQuart,highQuart;
         final QuartLookup quartLookup;
-        final TerrainNoise.Volume preliminaryVolume;
+        final ClimateRouter.SurfaceTile tile;
         final BiomeZoom.ColumnCorners corners;
         final Map<TerrainNoise,Double> noise2=new HashMap<>();
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         int biomeY;
         String blockBiome;
         boolean steep;
-        Cursor(ClimateRouter.Context densityScratch,int lowQuart,int highQuart,
-               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,BiomeZoom.ColumnCorners corners) {
+        Cursor(int lowQuart,int highQuart,QuartLookup quartLookup,ClimateRouter.SurfaceTile tile,
+               BiomeZoom.ColumnCorners corners) {
             this.corners=corners;
-            this.preliminaryVolume=preliminaryVolume;
-            this.densityScratch=densityScratch; this.lowQuart=lowQuart; this.highQuart=highQuart;
+            this.tile=tile;
+            this.lowQuart=lowQuart; this.highQuart=highQuart;
             this.biomeCache=new String[Math.multiplyExact(highQuart-lowQuart+1,36)];
             this.quartLookup=quartLookup;
         }
@@ -333,7 +331,7 @@ public final class SurfaceTerrain {
             if(minSurface==Integer.MIN_VALUE) {
                 // The preliminary surface is filled over a chunk volume in the original.
                 // Bulk interpolation can differ from the scalar path at cell boundaries.
-                float value=density.terrainBulkValue(densityScratch,PRELIMINARY_SURFACE,x,0,z,preliminaryVolume);
+                float value=tile.at(x,z);
                 minSurface=(int)Math.floor(value)+surfaceDepth-8;
             }
             return minSurface;
