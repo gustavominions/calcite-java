@@ -52,6 +52,7 @@ public final class ClimateRouter {
         private int epoch;
         private StockCorners stockCorners;
         private DensePlanes stockPlanes;
+        private ColumnValues columnValues;
         private EndIslandHeights.Memo endHeights;
         private XzBiomeTargets xzBiomeTargets;
         private boolean reuseCorners;
@@ -242,6 +243,7 @@ public final class ClimateRouter {
     private static final class TerrainTables {
         static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
         static final int[] END_PLAN = endPlan(DATA);
+        static final int[] COLUMNS = columnNodes(DATA);
         static final OverworldDenseGrid.Plan OVERWORLD_GRID=grid("minecraft:overworld");
         static final OverworldDenseGrid.Plan AMPLIFIED_GRID=grid("minecraft:amplified");
         private static OverworldDenseGrid.Plan grid(String key) {
@@ -306,11 +308,19 @@ public final class ClimateRouter {
         int gradient=integer(add.get(1)),offset=integer(add.get(2));
         var y=list(table.nodes.get(gradient));
         if(!"g".equals(y.getFirst())||integer(y.get(1))!=1)return null;
+        boolean[] pure=horizontalNodes(table,false);
+        if(!pure[offset])return null;
+        for(int i=1;i<=6;i++) if(i!=5&&!pure[integer(roots.get(i))])return null;
+        return new XzBiomePlan(gradient,offset);
+    }
+
+    private static boolean[] horizontalNodes(Tables table,boolean unblended) {
         boolean[] pure=new boolean[table.nodes.size()];
         for(int i=0;i<pure.length;i++) {
             var n=list(table.nodes.get(i));
             pure[i]=switch((String)n.getFirst()) {
                 case "v","a","b" -> true;
+                case "ba","bo" -> unblended;
                 case "n" -> Double.doubleToRawLongBits(decimal(n,3))==0L
                         &&positiveZero(table,integer(n.get(5)))&&pure[integer(n.get(4))]&&pure[integer(n.get(6))];
                 case "abs" -> pure[integer(n.get(1))];
@@ -324,9 +334,46 @@ public final class ClimateRouter {
                 default -> false;
             };
         }
-        if(!pure[offset])return null;
-        for(int i=1;i<=6;i++) if(i!=5&&!pure[integer(roots.get(i))])return null;
-        return new XzBiomePlan(gradient,offset);
+        return pure;
+    }
+
+    // Only the X/Z splines behind a blend-alpha lerp in the pinned terrain graph.
+    private static int[] columnNodes(Tables table) {
+        var pure=horizontalNodes(table,true);
+        var selected=new BitSet();
+        for(int i=0;i<pure.length;i++) {
+            var n=list(table.nodes.get(i));
+            if(pure[i]&&"l".equals(n.getFirst())&&"ba".equals(list(table.nodes.get(integer(n.get(1)))).getFirst()))
+                selected.set(i);
+        }
+        return selected.stream().toArray();
+    }
+
+    /** One 5x5 plane per horizontal spline. This workspace is only enabled during
+     * unblended dense-grid evaluation. All other calls retain their original modes. */
+    private static final class ColumnValues {
+        final float[] values=new float[25*TerrainTables.COLUMNS.length];
+        final boolean[] loaded=new boolean[values.length];
+        final int x0,z0;
+        ColumnValues(TerrainNoise.Volume v) {
+            x0=v.x();z0=v.z();
+        }
+    }
+
+    private static Sampler horizontal(int slot,Sampler original) {
+        return (c,x,y,z)->{
+            var plane=c.columnValues;
+            if(plane==null)return original.sample(c,x,y,z);
+            int dx=x-plane.x0,dz=z-plane.z0;
+            if((dx|dz)<0||dx>16||dz>16||((dx|dz)&3)!=0||c.mode!=Context.VOLUME)
+                return original.sample(c,x,y,z);
+            int index=slot*25+(dx>>2)*5+(dz>>2);
+            if(!plane.loaded[index]) {
+                plane.values[index]=original.sample(c,x,y,z);
+                plane.loaded[index]=true;
+            }
+            return plane.values[index];
+        };
     }
 
     private static boolean positiveZero(Tables table,int id) {
@@ -386,6 +433,10 @@ public final class ClimateRouter {
         int[] plan=stockEndErosion?(terrain?TerrainTables.END_PLAN:BuiltIn.END_PLAN):null;
         if(plan==null) {
             for(int i=0;i<functions.length;i++) functions[i]=compile(list(data.nodes.get(i)));
+            if(terrain&&legacyOverride==null) {
+                int[] columns=TerrainTables.COLUMNS;
+                for(int i=0;i<columns.length;i++)functions[columns[i]]=horizontal(i,functions[columns[i]]);
+            }
         } else {
             for(int i:plan) functions[i]=compile(list(data.nodes.get(i)));
         }
@@ -676,10 +727,15 @@ public final class ClimateRouter {
         var plan=TerrainTables.OVERWORLD_GRID;
         if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
         if(plan==null||fields[6]!=plan.root())return null;
-        return OverworldDenseGrid.sample(plan,v,(node,x,y,z)->{
-            begin(context);
-            return context.asVolume(node,x,y,z);
-        });
+        context.columnValues=new ColumnValues(v);
+        try {
+            return OverworldDenseGrid.sample(plan,v,(node,x,y,z)->{
+                begin(context);
+                return context.asVolume(node,x,y,z);
+            });
+        } finally {
+            context.columnValues=null;
+        }
     }
 
     float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
