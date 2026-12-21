@@ -10,8 +10,9 @@ public final class StockXzBiomeTargetTest {
         var positions=new int[][]{{-5,9},{3,0},{-386,547},{4_200_024,-6_000_017},
                 {4_200_040,-6_000_017},{-5,9},{Integer.MIN_VALUE,Integer.MAX_VALUE}};
         long total=0;
+        for(String key:new String[]{"minecraft:overworld","minecraft:amplified"})
         for(long seed:new long[]{0,-1,42,67982734,Long.MIN_VALUE,Long.MAX_VALUE}) {
-            var climate=new ClimateRouter("minecraft:overworld",seed);
+            var climate=new ClimateRouter(key,seed);
             if(field.get(climate)==null)throw new AssertionError("pinned graph did not qualify");
             var source=ClimateBiomeSource.read(Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
             var original=source.resolver(climate);
@@ -28,9 +29,11 @@ public final class StockXzBiomeTargetTest {
                     total++;
                 }
         }
-        for(var setting:new String[]{"minecraft:large_biomes","minecraft:amplified","minecraft:nether","minecraft:end"})
+        for(var setting:new String[]{"minecraft:large_biomes","minecraft:nether","minecraft:end"})
             if(field.get(new ClimateRouter(setting,0))!=null)throw new AssertionError("cache leaked to "+setting);
-        if(field.get(new ClimateRouter("minecraft:overworld",0,true))!=null)
+        if(field.get(new ClimateRouter("minecraft:overworld",0,true))!=null
+                ||field.get(new ClimateRouter("minecraft:amplified",0,true))!=null
+                ||field.get(new ClimateRouter("minecraft:amplified",0,false,true))!=null)
             throw new AssertionError("cache leaked to the terrain graph");
         System.out.println("Stock climate X/Z target memo: "+total+" exact targets, biome decisions and leaf identities");
     }

@@ -212,7 +212,8 @@ public final class ClimateRouter {
     private static final class BuiltIn {
         static final Tables DATA = load("climate-router-26.4.1.json.gz");
         static final int[] END_PLAN = endPlan(DATA);
-        static final XzBiomePlan OVERWORLD_BIOMES=xzBiomePlan(DATA);
+        static final XzBiomePlan OVERWORLD_BIOMES=xzBiomePlan(DATA,"minecraft:overworld");
+        static final XzBiomePlan AMPLIFIED_BIOMES=xzBiomePlan(DATA,"minecraft:amplified");
         private static Tables load(String filename) {
             try (var resource = ClimateRouter.class.getResourceAsStream(filename);
                  var zip = new GZIPInputStream(Objects.requireNonNull(resource,"26.4.1 climate data"))) {
@@ -295,10 +296,10 @@ public final class ClimateRouter {
 
     private record XzBiomePlan(int gradient,int offset) {}
 
-    // Validate only the operations used by the shipped Overworld scalar router.
+    // Validate each pinned scalar router independently.
     // Unknown or vertically dependent nodes never qualify for this cache.
-    private static XzBiomePlan xzBiomePlan(Tables table) {
-        var roots=list(table.settings.get("minecraft:overworld"));
+    private static XzBiomePlan xzBiomePlan(Tables table,String key) {
+        var roots=list(table.settings.get(key));
         int d=integer(roots.get(5));
         var add=list(table.nodes.get(d));
         if(!"add".equals(add.getFirst()))return null;
@@ -374,7 +375,11 @@ public final class ClimateRouter {
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         stockEndCorner=terrain&&stockEndErosion&&fields.length>6?stockEndCorner(data,fields[6]):-1;
-        stockXzBiomes=!terrain&&legacyOverride==null&&key.equals("minecraft:overworld")?BuiltIn.OVERWORLD_BIOMES:null;
+        stockXzBiomes=terrain||legacyOverride!=null?null:switch(key) {
+            case "minecraft:overworld" -> BuiltIn.OVERWORLD_BIOMES;
+            case "minecraft:amplified" -> BuiltIn.AMPLIFIED_BIOMES;
+            default -> null;
+        };
         // The End uses no other dimensions' normal-noise lattices.
         int[] plan=stockEndErosion?(terrain?TerrainTables.END_PLAN:BuiltIn.END_PLAN):null;
         if(plan==null) {
