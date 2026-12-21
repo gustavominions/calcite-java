@@ -11,7 +11,8 @@ import sys
 
 sys.dont_write_bytecode = True
 from parity_inventory import (
-    CALX_TEXT, MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES, java_hello_profile,
+    CALX_TEXT, FEATURE_PROBE, FEATURE_SHARD, MAX_CASES_PER_SESSION, SESSION_BATCH_PROBE, STATUSES,
+    feature_shard_cases, java_hello_profile,
     read_sealed_cases, reference_description, verify_text_profile,
 )
 from reference_profiles import VERSION, add_reference_argument, load_reference, require
@@ -119,7 +120,7 @@ def java_runtime_profile(report):
     return runtime
 
 
-def case_results(report, axis, expected, scopes, system):
+def case_results(report, axis, expected, scopes, system, feature_cases=None):
     rows = report["axes"][axis]
     selected = set(report["selected_probes"])
     selected_native = set(report["selected_native_probes"])
@@ -150,7 +151,8 @@ def case_results(report, axis, expected, scopes, system):
         for ident in ids:
             status = omitted.get(ident, "match")
             systems = scopes[probe, ident]
-            require((status != "not_selected") == (probe in selected), f"{probe}: invalid selection status")
+            chosen = probe in selected and (probe != FEATURE_PROBE or feature_cases is None or ident in feature_cases)
+            require((status != "not_selected") == chosen, f"{probe}: invalid selection status for {ident}")
             if status == "platform_excluded":
                 require(system not in systems, f"{probe}: in-platform case reported excluded")
             if status == "match":
@@ -172,6 +174,7 @@ def merge(reports, reference, expected, scopes):
     native_profiles, java_runtimes, options_by_system = {}, {}, {}
     evidence = {axis: defaultdict(set) for axis in AXES}
     for report in reports:
+        require(FEATURE_SHARD not in report, "reassemble feature case shards into their complete host inventory first")
         system, current = report_profile(report, reference)
         java_tree, assets, flags, native_data = current
         require(system not in options_by_system or options_by_system[system] == flags,
@@ -249,11 +252,68 @@ def merge(reports, reference, expected, scopes):
             "axes": results, "server_parity_claim": False}
 
 
+def join_feature_case_shards(reports, reference, expected, scopes):
+    """Validate each sealed feature selection and reconstruct one complete probe report."""
+    first = reports[0]
+    common = None
+    indexes = set()
+    count = None
+    axes = {axis: (Counter(), defaultdict(list)) for axis in AXES}
+    differences = []
+    for report in reports:
+        shard = report[FEATURE_SHARD]
+        chosen = feature_shard_cases(expected, shard)
+        index = shard["index"]
+        require(index not in indexes, "duplicate feature case shard")
+        require(count is None or count == shard["count"], "feature case shard counts differ")
+        count = shard["count"]
+        indexes.add(index)
+        require(report["selected_probes"] == report["selected_native_probes"] == [FEATURE_PROBE]
+                and report["native_build_receipt_verified"] is True and digest(report.get("native_receipt_sha256"))
+                and SESSION_BATCH_SIZE not in report and report.get("requested_gate") == "observe",
+                "invalid feature case shard replay profile")
+        stable = {key: value for key, value in report.items()
+                  if key not in {FEATURE_SHARD, "axes", "verified_upstream_differences", "gates", "platform"}}
+        require(common is None or common == stable, "feature case shards have different replay metadata")
+        common = stable
+        system, _ = report_profile(report, reference)
+        for axis, (counts, remaining) in axes.items():
+            # Exhaust the validator: its totals check runs after the last yielded case.
+            for _ in case_results(report, axis, expected, scopes, system, chosen):
+                pass
+            rows = report["axes"][axis]
+            row = rows["by_probe"][FEATURE_PROBE]
+            excluded = sum(system not in scopes[FEATURE_PROBE, ident] for ident in chosen)
+            require(row.get("platform_excluded", 0) == excluded, "feature case shard platform scope differs")
+            counts.update({status: n for status, n in row.items() if status != "not_selected"})
+            for status, cases in rows["remaining_cases"].get(FEATURE_PROBE, {}).items():
+                if status != "not_selected":
+                    remaining[status].extend(cases)
+        differences.extend(report.get("verified_upstream_differences", []))
+    require(indexes == set(range(count)), "missing feature case shard")
+    reconstructed = {}
+    for axis, (counts, remaining) in axes.items():
+        base = first["axes"][axis]
+        by_probe = {**base["by_probe"], FEATURE_PROBE: dict(counts)}
+        remaining_cases = {key: value for key, value in base["remaining_cases"].items() if key != FEATURE_PROBE}
+        if remaining:
+            remaining_cases[FEATURE_PROBE] = dict(remaining)
+        reconstructed[axis] = {"by_probe": by_probe, "remaining_cases": remaining_cases,
+                               "totals": dict(sum(map(Counter, by_probe.values()), Counter())),
+                               "full_match": False, "slice_match": False}
+    return {**common, "platform": first["platform"], "axes": reconstructed, "gates": {"observe": True},
+            "verified_upstream_differences": differences}
+
+
 def single_platform_inventory(reports, reference, expected, scopes):
     """Rebuild one complete observed inventory from disjoint probe reports."""
     reports = list(reports)
+    feature_reports = [report for report in reports if FEATURE_SHARD in report]
+    if feature_reports:
+        reports = [report for report in reports if FEATURE_SHARD not in report]
+        reports.append(join_feature_case_shards(feature_reports, reference, expected, scopes))
     variable = {"axes", "selected_probes", "selected_native_probes", "verified_upstream_differences",
-                "gates", "requested_gate", SESSION_BATCH_SIZE}
+                "gates", "requested_gate", "platform", SESSION_BATCH_SIZE}
     common = None
     seen = set()
     axes = {axis: {"by_probe": {}, "remaining_cases": {}} for axis in AXES}
@@ -289,7 +349,8 @@ def single_platform_inventory(reports, reference, expected, scopes):
                 and totals.get("match", 0) == verified["axes"][axis]["by_platform"][system].get("match", 0),
                 "inventory shard accounting differs")
         result.update(totals=dict(totals), full_match=False, slice_match=False)
-    return {**common, "axes": axes, "selected_probes": sorted(seen), "selected_native_probes": sorted(seen),
+    return {**common, "platform": reports[0]["platform"], "axes": axes,
+            "selected_probes": sorted(seen), "selected_native_probes": sorted(seen),
             "verified_upstream_differences": differences, "requested_gate": "observe", "gates": {"observe": True},
             "server_parity_claim": False}
 

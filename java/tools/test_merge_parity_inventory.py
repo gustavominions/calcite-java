@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from copy import deepcopy
 import io
 from pathlib import Path
 import sys
@@ -14,7 +15,7 @@ from merge_parity_inventory import (
     SELECTOR_DENSITY, STRUCTURE_PALETTE_DATAFIX, SYSTEMS, UNARY_DENSITY, main, merge, single_platform_inventory,
     threshold_result,
 )
-from parity_inventory import Axis, CALX_TEXT, VERSION, sha
+from parity_inventory import Axis, CALX_TEXT, FEATURE_SHARD, VERSION, feature_shard_cases, sha
 
 
 class MergeInventoryTest(unittest.TestCase):
@@ -96,6 +97,92 @@ class MergeInventoryTest(unittest.TestCase):
         wrong = dict(structures, native_receipt_sha256="f" * 64)
         with self.assertRaisesRegex(ValueError, "different replay metadata"):
             single_platform_inventory([demo, wrong], *args)
+
+    def feature_fixture(self, system="linux", failures=False):
+        ids = ("bee", "alder", "cedar", "dogwood")
+        probes = {**self.shard_probes, "features": {"probe_version": 1, "hashes": dict.fromkeys(ids, "digest")}}
+        scopes = {**self.shard_scopes, **{("features", case): owners for case, owners in
+                   zip(ids, ({"linux"}, SYSTEMS, {"windows"}, SYSTEMS))}}
+
+        def report(probe, index=None):
+            doc = self.shard("demo", system)
+            for adapter in ("java_adapter", "native_adapter"):
+                doc[adapter]["probes"]["features"] = 1
+            doc["selected_probes"] = doc["selected_native_probes"] = [probe]
+            axis = Axis()
+            if index is not None:
+                doc["requested_gate"] = "observe"
+                doc[FEATURE_SHARD] = {"index": index, "count": 2}
+                chosen = feature_shard_cases(probes, doc[FEATURE_SHARD])
+            else:
+                chosen = probes[probe]["hashes"]
+            for (name, ident), owners in scopes.items():
+                status = "not_selected"
+                if name == probe and ident in chosen:
+                    status = "platform_excluded" if system not in owners else "match"
+                    if failures and ident == "dogwood":
+                        status = "mismatch"
+                axis.add(name, ident, status)
+            doc["axes"] = {name: axis.report(len(scopes)) for name in AXES}
+            return doc
+
+        return ({}, probes, scopes), [report("demo"), report("structures"),
+                                     report("features", 0), report("features", 1)]
+
+    def test_feature_case_shards_cover_host_platforms_and_keep_mismatches(self):
+        args, shards = self.feature_fixture(failures=True)
+        for result in single_platform_inventory(shards, *args)["axes"].values():
+            self.assertEqual(result["by_probe"]["features"], {"match": 2, "platform_excluded": 1, "mismatch": 1})
+            self.assertEqual(result["remaining_cases"]["features"], {"platform_excluded": ["cedar"], "mismatch": ["dogwood"]})
+        _, linux = self.feature_fixture()
+        _, windows = self.feature_fixture("windows")
+        whole = merge([single_platform_inventory(linux[::-1], *args), single_platform_inventory(windows, *args)], *args)
+        self.assertTrue(all(axis["full_match"] for axis in whole["axes"].values()))
+        with self.assertRaisesRegex(ValueError, "complete host inventory"):
+            merge(shards, *args)
+
+    def test_feature_case_shards_keep_a_real_host_label_and_recalculate_gates(self):
+        args, shards = self.feature_fixture()
+        for i, report in enumerate(shards):
+            report["platform"] = f"Linux-runner-{i}"
+            report["gates"] = {"observe": True, "native-full": i % 2 == 0}
+        full = single_platform_inventory(shards, *args)
+        self.assertEqual(full["platform"], "Linux-runner-0")
+        self.assertEqual(full["gates"], {"observe": True})
+        bad = deepcopy(shards)
+        bad[-1]["platform"] = "Windows-other-host"
+        with self.assertRaisesRegex(ValueError, "inconsistent report platform"):
+            single_platform_inventory(bad, *args)
+        bad = deepcopy(shards)
+        bad[-1]["requested_gate"] = "native-full"
+        with self.assertRaisesRegex(ValueError, "invalid feature case shard replay profile"):
+            single_platform_inventory(bad, *args)
+
+    def test_feature_case_shards_reject_missing_duplicate_corrupt_or_incompatible_reports(self):
+        args, shards = self.feature_fixture()
+        with self.assertRaisesRegex(ValueError, "missing feature case shard"):
+            single_platform_inventory(shards[:-1], *args)
+        with self.assertRaisesRegex(ValueError, "duplicate feature case shard"):
+            single_platform_inventory([*shards, shards[-1]], *args)
+
+        bad = deepcopy(shards)
+        # Same counts, but substituting a selected case for an unselected case falsely claims a match.
+        for axis in bad[-1]["axes"].values():
+            axis["remaining_cases"]["features"]["not_selected"][0] = "bee"
+        with self.assertRaisesRegex(ValueError, "invalid selection status"):
+            single_platform_inventory(bad, *args)
+
+        bad = deepcopy(shards)
+        for axis in bad[-1]["axes"].values():
+            axis["remaining_cases"]["features"]["not_selected"].pop()
+        with self.assertRaisesRegex(ValueError, "status is not backed by cases"):
+            single_platform_inventory(bad, *args)
+
+        for field, value in (("native_receipt_sha256", "f" * 64), ("explicit_stock_items_slice", True)):
+            bad = deepcopy(shards)
+            bad[-1][field] = value
+            with self.assertRaisesRegex(ValueError, "different replay metadata"):
+                single_platform_inventory(bad, *args)
 
     def test_cross_platform_gate_requires_compatible_structures_batching(self):
         args = ({}, self.shard_probes, self.shard_scopes)

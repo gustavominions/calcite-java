@@ -24,6 +24,8 @@ DIVERGENCES = HERE / "reference" / "pinned-upstream-divergences.json"
 CALX_TEXT = "explicit_calx_text_utf8"
 JAVA_OPTION_ENV = ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 JAVA_HELLO_KEYS = ("os.arch", "java.vm.version", "config")
+FEATURE_SHARD = "feature_case_shard"
+FEATURE_PROBE = "features"
 SESSION_BATCH_PROBE = "structures"
 MAX_CASES_PER_SESSION = 10000
 STATUSES = (
@@ -35,6 +37,17 @@ STATUSES = (
 
 def read_sealed_cases(root, probe, fixture_files):
     return parse_cases(probe, sealed_case_files(root, probe, fixture_files))
+
+
+def feature_shard_cases(expected, shard):
+    """Interleave sorted sealed IDs, independent of fixture order or the host."""
+    require(isinstance(shard, dict) and shard.keys() == {"index", "count"}
+            and type(shard["index"]) is int and type(shard["count"]) is int,
+            "invalid feature case shard metadata")
+    ids = sorted(expected[FEATURE_PROBE]["hashes"])
+    index, count = shard["index"], shard["count"]
+    require(2 <= count <= len(ids) and 0 <= index < count, "invalid feature case shard index or count")
+    return frozenset(ids[index::count])
 
 
 def reference_description(manifest, expected, quarantined, manifest_hash):
@@ -245,8 +258,9 @@ class ReplayAdapterBatches:
 class SweepProgress:
     """Optional stderr-only progress; numbers count classified selected cases, not matches."""
 
-    def __init__(self, expected, selected, stream, *, clock=time.monotonic, interval=5):
-        self.total = sum(len(expected[probe]["hashes"]) for probe in selected)
+    def __init__(self, expected, selected, stream, *, feature_cases=None, clock=time.monotonic, interval=5):
+        self.total = sum(len(feature_cases if probe == FEATURE_PROBE and feature_cases is not None
+                             else expected[probe]["hashes"]) for probe in selected)
         self.stream = stream
         self.clock = clock
         self.interval = interval
@@ -276,7 +290,7 @@ class SweepProgress:
 
 
 def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_native,
-          progress=None, before_case=None, *, fixture_files):
+          progress=None, before_case=None, *, fixture_files, feature_cases=None):
     gold = Axis()
     original = Axis()
     request_id = 0
@@ -284,20 +298,23 @@ def sweep(upstream, expected, selected, jp, j_hello, native, n_hello, selected_n
         version = baseline["probe_version"]
         is_java = j_hello["probes"].get(probe) == version
         is_native = n_hello is not None and n_hello["probes"].get(probe) == version
+        chosen = feature_cases if probe == FEATURE_PROBE else None
         show_progress = progress is not None and probe in selected
         if show_progress:
-            progress.start(probe, len(baseline["hashes"]))
+            progress.start(probe, len(baseline["hashes"] if chosen is None else chosen))
         cases = read_sealed_cases(upstream, probe, fixture_files) if probe in selected else {}
-        for complete, (ident, expected_digest) in enumerate(baseline["hashes"].items()):
-            if show_progress:
-                progress.between_cases(complete)
+        complete = 0
+        for ident, expected_digest in baseline["hashes"].items():
             def both(status, reason=None):
                 failure(gold, status, ident, probe, reason)
                 failure(original, status, ident, probe, reason)
 
-            if probe not in selected:
+            if probe not in selected or (chosen is not None and ident not in chosen):
                 both("not_selected")
                 continue
+            if show_progress:
+                progress.between_cases(complete)
+                complete += 1
             if ident not in cases or cases[ident][0] != version:
                 both("reference_error", "pinned binding or version missing")
                 continue
@@ -426,6 +443,8 @@ def main():
                         "native-slice", "observe"))
     parser.add_argument("--cases-per-session", type=int,
                         help="Split the isolated structures probe into sessions of this many replayed cases")
+    parser.add_argument("--shard-index", type=int, help="Zero-based sealed feature case shard index")
+    parser.add_argument("--shard-count", type=int, help="Number of independent feature case shards")
     parser.add_argument("--progress", action="store_true", help="Report completed case counts and elapsed time to stderr")
     parser.add_argument("--record-replay-inputs", action="store_true",
                         help="Fingerprint Java classes, assets and observable runtime inputs for inventory comparison")
@@ -457,6 +476,14 @@ def main():
         selected_native = set(a.native_probe or selected)
         require(selected <= expected.keys(), "unknown selected probe")
         require(selected_native <= selected, "native probes must be in the selected probe set")
+        shard = None
+        feature_cases = None
+        if a.shard_index is not None or a.shard_count is not None:
+            require(selected == selected_native == {FEATURE_PROBE} and a.gate == "observe"
+                    and a.record_replay_inputs and a.native_receipt is not None,
+                    "feature case sharding requires an observed features-only replay with a verified native receipt")
+            shard = {"index": a.shard_index, "count": a.shard_count}
+            feature_cases = feature_shard_cases(expected, shard)
         require(not a.native_receipt or a.native_adapter, "a receipt requires a local native adapter")
         native_binary = a.native_adapter.resolve() if a.native_adapter else None
         native_hash = sha(native_binary.read_bytes()) if native_binary else None
@@ -548,9 +575,11 @@ def main():
                 native, n_hello = (stack.enter_context(adapter(native_command, upstream, "calcite"))
                                    if native_command is not None else (None, None))
             verify_text_profile(j_hello, a.text_calx_utf8, a.text_literal_slice, a.vanilla_bundle is not None)
-            progress = SweepProgress(expected, selected, sys.stderr) if a.progress else None
+            progress = (SweepProgress(expected, selected, sys.stderr, feature_cases=feature_cases)
+                        if a.progress else None)
             gold, original = sweep(upstream, expected, selected, jp, j_hello, native, n_hello,
-                                   selected_native, progress, before_case, fixture_files=manifest["fixture_files"])
+                                   selected_native, progress, before_case, fixture_files=manifest["fixture_files"],
+                                   feature_cases=feature_cases)
         require(inputs is None or inputs == replay_inputs(a), "replay inputs changed while the inventory was running")
         if native_binary is not None:
             require(local_game_data == check_local_game_data(upstream, manifest),
@@ -588,6 +617,8 @@ def main():
             "gates": gates, "requested_gate": a.gate,
             "server_parity_claim": False,
         }
+        if shard is not None:
+            result[FEATURE_SHARD] = shard
         if a.cases_per_session is not None:
             result["cases_per_adapter_session"] = a.cases_per_session
         if a.text_literal_slice:

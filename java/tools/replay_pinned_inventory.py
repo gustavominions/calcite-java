@@ -12,6 +12,7 @@ import sys
 import zipfile
 
 sys.dont_write_bytecode = True
+from parity_inventory import FEATURE_SHARD, feature_shard_cases
 from reference_profiles import load_reference, require
 
 HERE = Path(__file__).resolve().parent
@@ -105,6 +106,11 @@ def replay(a, expected, manifest):
             "unexpected sealed probe inventory")
     require(a.java and a.classes and a.assets and a.native_adapter and a.native_receipt,
             "replay requires Java, classes, assets, native adapter and receipt")
+    name = a.shard
+    if a.shard_index is not None:
+        shard = {"index": a.shard_index, "count": a.shard_count}
+        feature_shard_cases(expected, shard)
+        name = f"features-{a.shard_index}"
     if a.java_build:
         verify_classes(a.classes, a.java_build)
     bundle = a.upstream / manifest["optional_game_data"]["path"]
@@ -114,7 +120,7 @@ def replay(a, expected, manifest):
            "--classes", str(a.classes.resolve()), "--vanilla-bundle", str(bundle.resolve()),
            "--native-adapter", str(a.native_adapter.resolve()), "--native-receipt", str(a.native_receipt.resolve()),
            "--record-replay-inputs", "--progress", "--gate", "observe",
-           "--report", str((a.output / f"{a.shard}.json").resolve()), *FLAGS]
+           "--report", str((a.output / f"{name}.json").resolve()), *FLAGS]
     for flag, (name, want) in ASSETS.items():
         path = a.assets / name
         got = sha(path)
@@ -122,23 +128,32 @@ def replay(a, expected, manifest):
         cmd.extend((flag, str(path.resolve())))
     if a.shard == "structures":
         cmd.extend(("--cases-per-session", str(STRUCTURE_SESSION_SIZE)))
+    if a.shard_index is not None:
+        cmd.extend(("--shard-index", str(a.shard_index), "--shard-count", str(a.shard_count)))
     for name in sorted(selected):
         cmd.extend(("--probe", name))
     return subprocess.run(cmd).returncode
 
 
 def merge_host(a):
-    inputs = [str((a.output / f"{name}.json").resolve()) for name in SHARDS]
+    names = SHARDS
+    if a.shard_count is not None:
+        names = (*SHARDS[:-1], *(f"features-{index}" for index in range(a.shard_count)))
+        for index, name in enumerate(names[len(SHARDS) - 1:]):
+            with (a.output / f"{name}.json").open(encoding="utf-8") as src:
+                shard = json.load(src).get(FEATURE_SHARD)
+            require(shard == {"index": index, "count": a.shard_count}, f"{name}: feature case shard metadata differs")
+    inputs = [str((a.output / f"{name}.json").resolve()) for name in names]
     output = a.output / "inventory.json"
     raw = subprocess.check_output([sys.executable, str(HERE / "merge_parity_inventory.py"),
                                    "--reference", REF, "--upstream", str(a.upstream.resolve()),
                                    "--single-platform-inventory", "--gate", "observe", *inputs])
     report = json.loads(raw)
-    with output.open("xb") as f:
-        f.write(raw)
-    host = platform.system().lower()
+    host = a.host or platform.system().lower()
     require(report["replay_inputs"]["system"] == host and report["native_build_receipt_verified"],
             "a host observation requires that host's verified native receipt")
+    with output.open("xb") as f:
+        f.write(raw)
     native = report["axes"]["original_calcite"]["totals"]
     vanilla = report["axes"]["vanilla_goldens"]["totals"]
     print(json.dumps({"host": host, "original_calcite": native, "vanilla_goldens": vanilla,
@@ -157,20 +172,32 @@ def main():
     p.add_argument("--java-build", type=Path)
     p.add_argument("--native-adapter", type=Path)
     p.add_argument("--native-receipt", type=Path)
+    p.add_argument("--shard-count", type=int, help="Number of disjoint feature case shards to run or merge")
+    p.add_argument("--shard-index", type=int, help="Zero-based index for the features replay")
+    p.add_argument("--host", choices=EXPECTED_EXCLUDED, help="Validate a complete inventory for this host (merge only)")
     p.add_argument("--output", type=Path, required=True)
     a = p.parse_args()
     try:
         require(platform.system().lower() in EXPECTED_EXCLUDED, "run on native Linux or Windows")
+        require(a.host is None or a.shard == "merge", "--host is for merging only")
+        if a.shard == "features":
+            require((a.shard_index is None) == (a.shard_count is None), "features sharding takes both --shard-index and --shard-count")
+        else:
+            require(a.shard_index is None and (a.shard_count is None or a.shard == "merge"),
+                    "only features replay and merge accept case sharding")
+
         if a.shard == "archive":
             require(a.classes is not None, "archive requires a compiled classes directory")
             archive_classes(a.classes, a.output)
             return 0
         require(a.upstream is not None, "an exact pinned upstream checkout is required")
         a.output.mkdir(parents=True, exist_ok=True)
-        if a.shard == "merge":
-            return merge_host(a)
         manifest, expected, _, _ = load_reference(a.upstream, REF)
         require(manifest["recorded_cases"] == DENOMINATOR, "sealed denominator differs")
+        if a.shard == "merge":
+            if a.shard_count is not None:
+                feature_shard_cases(expected, {"index": 0, "count": a.shard_count})
+            return merge_host(a)
         return replay(a, expected, manifest)
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"pinned inventory error: {exc}", file=sys.stderr)

@@ -3,7 +3,11 @@ name: Java hosted cross-platform inventory
 on:
   push:
     branches: [java-port]
-    paths: ['.github/workflows/java-windows-full.yml']
+    paths:
+      - '.github/workflows/java-windows-full.yml'
+      - 'java/tools/replay_pinned_inventory.py'
+      - 'java/tools/parity_inventory.py'
+      - 'java/tools/merge_parity_inventory.py'
   workflow_dispatch:
 
 permissions:
@@ -43,10 +47,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  replay:
-    needs: build-java
+  native-windows:
     runs-on: windows-2025
-    timeout-minutes: 355
+    timeout-minutes: 25
     env:
       REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       CALX_RELEASE: v0.1.0-nightly.202612162121
@@ -66,12 +69,7 @@ jobs:
           ref: ${{ env.REFERENCE_COMMIT }}
           path: .native-reference
           persist-credentials: false
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: microsoft
-          java-version: '21'
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
-
       - name: Install the pinned Calx compiler
         shell: bash
         run: |
@@ -83,12 +81,69 @@ jobs:
           printf '%s  %s\n' "$CALX_SHA256" "$CALX_ARCHIVE" | sha256sum -c -
           7z x "$CALX_ARCHIVE" >/dev/null
           cygpath -w "$dir/calx/bin" >> "$GITHUB_PATH"
-
       - name: Install the pinned Windows LLVM toolchain
         uses: ./.native-reference/.github/actions/windows-calx-toolchain
         with:
           release: ${{ env.CALX_RELEASE }}
+      - name: Compile the native reference on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          calx_bin="$(dirname "$(command -v calx)")"
+          target="$("$calx_bin/../toolchain/bin/clang.exe" -print-effective-triple | tr -d '\r')"
+          [[ "$target" =~ -windows-msvc[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p target/windows-evidence
+          PYTHON=python bash java/tools/build_native_reference.sh --reference faf2c24c \
+            .native-reference "$(command -v calx)" target/calcite-native.exe
 
+      - name: Compile the pinned registry exporter
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(pwd)"
+          upstream="$root/.native-reference"
+          cp java/tools/reference/export_registry_wire.calx "$upstream/src/export_registry_wire.calx"
+          (cd "$upstream" && calx build --release src/export_registry_wire.calx -o "$root/target/export-registry.exe")
+
+      - name: Share the pinned executables and receipt, not game data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: calcite-native-windows
+          path: |
+            target/calcite-native.exe
+            target/calcite-native.exe.json
+            target/export-registry.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  replay-windows:
+    needs: [build-java, native-windows]
+    runs-on: windows-2025
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [base, '0', '1', '2', '3', '4', '5', '6', '7']
+    env:
+      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
+      BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
+    steps:
+      - name: Keep the sealed checkout byte-exact
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ellipog/calcite
+          ref: ${{ env.REFERENCE_COMMIT }}
+          path: .native-reference
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: microsoft
+          java-version: '21'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: calcite-java-classes
@@ -104,17 +159,10 @@ jobs:
           python -m zipfile -e target/portable-java/classes.zip target/replay
           exit $LASTEXITCODE
 
-      - name: Compile the native reference on Windows
-        shell: bash
-        run: |
-          set -euo pipefail
-          calx_bin="$(dirname "$(command -v calx)")"
-          target="$("$calx_bin/../toolchain/bin/clang.exe" -print-effective-triple | tr -d '\r')"
-          [[ "$target" =~ -windows-msvc[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mkdir -p target/windows-evidence
-          PYTHON=python bash java/tools/build_native_reference.sh --reference faf2c24c \
-            .native-reference "$(command -v calx)" target/calcite-native.exe
-          cp target/calcite-native.exe.json target/windows-evidence/native-build.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: calcite-native-windows
+          path: target
 
       - name: Verify the official game bundle
         shell: bash
@@ -125,7 +173,6 @@ jobs:
           curl --fail --location --silent --show-error --retry 4 \
             https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar -o "$bundle"
           printf '%s  %s\n' "$BUNDLE_SHA256" "$bundle" | sha256sum -c -
-
       - name: Generate the same authenticated local assets as Linux
         id: windows-assets
         shell: bash
@@ -145,11 +192,11 @@ jobs:
             python "java/tools/extract-$exporter.py" "$bundle" "$assets/$dest.gz"
           done
           python java/tools/extract-feature-facts.py "$upstream" "$bundle" "$assets/features.gz"
-          cp java/tools/reference/export_registry_wire.calx "$upstream/src/export_registry_wire.calx"
-          (cd "$upstream" && calx build --release src/export_registry_wire.calx -o "$root/target/export-registry.exe")
           (cd "$upstream/oracle/jars" && "$root/target/export-registry.exe")
           mv "$upstream/oracle/jars/registry-wire-779.bin" "$assets/registry-wire-779.bin"
+
       - name: Replay 38 ordinary probes
+        if: ${{ matrix.lane == 'base' }}
         timeout-minutes: 50
         shell: pwsh
         run: |
@@ -163,7 +210,7 @@ jobs:
             --output target/windows-evidence
           exit $LASTEXITCODE
       - name: Replay structures in bounded sessions
-        if: ${{ !cancelled() && steps.windows-assets.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.lane == 'base' && steps.windows-assets.outcome == 'success' }}
         timeout-minutes: 20
         shell: pwsh
         run: |
@@ -177,21 +224,9 @@ jobs:
             --output target/windows-evidence
           exit $LASTEXITCODE
       # Keep completed shards even if the long feature replay is interrupted.
-      - name: Preserve completed Windows shards before features
-        if: ${{ !cancelled() && steps.windows-assets.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: java-windows-replay-checkpoint
-          path: |
-            target/windows-evidence/native-build.json
-            target/windows-evidence/ordinary.json
-            target/windows-evidence/structures.json
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Replay all 640 feature cases
-        if: ${{ !cancelled() && steps.windows-assets.outcome == 'success' }}
-        timeout-minutes: 270
+      - name: Replay a feature shard
+        if: ${{ matrix.lane != 'base' }}
+        timeout-minutes: 155
         shell: pwsh
         run: |
           if (-not $IsWindows) { throw 'Native Windows runner required' }
@@ -201,27 +236,21 @@ jobs:
             --upstream .native-reference --classes target/replay/classes --java "$java" `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
-            --output target/windows-evidence
-          exit $LASTEXITCODE
-      - name: Validate and join the Windows evidence
-        shell: pwsh
-        run: |
-          python java/tools/replay_pinned_inventory.py merge --upstream .native-reference --output target/windows-evidence
+            --shard-index ${{ matrix.lane }} --shard-count 8 --output target/windows-evidence
           exit $LASTEXITCODE
 
-      - name: Preserve reports and receipts, including failed cases
+      - name: Preserve the unique shard reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: java-windows-full-evidence
+          name: java-windows-report-${{ matrix.lane }}
           path: target/windows-evidence/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
 
-  replay-linux:
-    needs: build-java
+  native-linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 355
+    timeout-minutes: 25
     env:
       REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       CALX_RELEASE: v0.1.0-nightly.202612162121
@@ -229,6 +258,73 @@ jobs:
       CALX_SHA256: 5a7b3f78e156428f9a1936e7ff9a771baf5606fe0f9fab34b4b82dea0a401eb1
       LLVM_ARCHIVE: calx-toolchain-llvm-23.1.5-linux-x64.tar.xz
       LLVM_SHA256: c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9
+      BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ellipog/calcite
+          ref: ${{ env.REFERENCE_COMMIT }}
+          path: .native-reference
+          persist-credentials: false
+      - name: Install pinned Linux Calx and LLVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          dir="$(mktemp -d "${RUNNER_TEMP:?}/calx-full.XXXXXX")"
+          cd "$dir"
+          for archive in "$CALX_ARCHIVE" "$LLVM_ARCHIVE"; do
+            curl --fail --location --silent --show-error --retry 4 \
+              "https://github.com/ellipog/calx/releases/download/$CALX_RELEASE/$archive" -o "$archive"
+          done
+          printf '%s  %s\n' "$CALX_SHA256" "$CALX_ARCHIVE" "$LLVM_SHA256" "$LLVM_ARCHIVE" | sha256sum -c -
+          tar -xzf "$CALX_ARCHIVE"
+          tar -xJf "$LLVM_ARCHIVE" -C calx
+          "$dir/calx/toolchain/bin/clang" --version
+          printf '%s\n' "$dir/calx/bin" "$dir/calx/toolchain/bin" >> "$GITHUB_PATH"
+          printf 'CALX_CACHE=%s\n' "$dir/cache" >> "$GITHUB_ENV"
+      - name: Compile the independent native Linux reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/linux-evidence
+          PYTHON=python3 bash java/tools/build_native_reference.sh --reference faf2c24c \
+            .native-reference "$(command -v calx)" target/calcite-native
+
+      - name: Compile the pinned registry exporter
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(pwd)"
+          upstream="$root/.native-reference"
+          cp java/tools/reference/export_registry_wire.calx "$upstream/src/export_registry_wire.calx"
+          (cd "$upstream" && calx build --release src/export_registry_wire.calx -o "$root/target/export-registry")
+
+      - name: Share the pinned executables and receipt, not game data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: calcite-native-linux
+          path: |
+            target/calcite-native
+            target/calcite-native.json
+            target/export-registry
+          if-no-files-found: error
+          retention-days: 7
+
+  replay-linux:
+    needs: [build-java, native-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [base, '0', '1', '2', '3', '4', '5', '6', '7']
+    env:
+      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -263,33 +359,10 @@ jobs:
           PY_EOF
           python3 -m zipfile -e target/portable-java/classes.zip target/replay
 
-      - name: Install pinned Linux Calx and LLVM
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(uname -s)" = Linux
-          test "$(uname -m)" = x86_64
-          dir="$(mktemp -d "${RUNNER_TEMP:?}/calx-full.XXXXXX")"
-          cd "$dir"
-          for archive in "$CALX_ARCHIVE" "$LLVM_ARCHIVE"; do
-            curl --fail --location --silent --show-error --retry 4 \
-              "https://github.com/ellipog/calx/releases/download/$CALX_RELEASE/$archive" -o "$archive"
-          done
-          printf '%s  %s\n' "$CALX_SHA256" "$CALX_ARCHIVE" "$LLVM_SHA256" "$LLVM_ARCHIVE" | sha256sum -c -
-          tar -xzf "$CALX_ARCHIVE"
-          tar -xJf "$LLVM_ARCHIVE" -C calx
-          "$dir/calx/toolchain/bin/clang" --version
-          printf '%s\n' "$dir/calx/bin" "$dir/calx/toolchain/bin" >> "$GITHUB_PATH"
-          printf 'CALX_CACHE=%s\n' "$dir/cache" >> "$GITHUB_ENV"
-
-      - name: Compile the independent native Linux reference
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p target/linux-evidence
-          PYTHON=python3 bash java/tools/build_native_reference.sh --reference faf2c24c \
-            .native-reference "$(command -v calx)" target/calcite-native
-          cp target/calcite-native.json target/linux-evidence/native-build.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: calcite-native-linux
+          path: target
 
       - name: Generate the same pinned local inputs as Windows
         id: linux-assets
@@ -304,17 +377,16 @@ jobs:
           curl --fail --location --silent --show-error --retry 4 \
             https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar -o "$bundle"
           printf '%s  %s\n' "$BUNDLE_SHA256" "$bundle" | sha256sum -c -
+          chmod +x target/calcite-native target/export-registry
           python3 java/tools/extract-surface-materials.py "$bundle" "$assets/surface.gz"
           python3 java/tools/extract-carver-assets.py "$bundle" "$assets/carver.gz"
           python3 java/tools/extract-structure-assets.py "$bundle" "$assets/structures.gz"
           python3 java/tools/extract-feature-facts.py "$upstream" "$bundle" "$assets/features.gz"
-          cp java/tools/reference/export_registry_wire.calx "$upstream/src/export_registry_wire.calx"
-          (cd "$upstream" && calx build --release src/export_registry_wire.calx -o "$root/target/export-registry")
           (cd "$upstream/oracle/jars" && "$root/target/export-registry")
           mv "$upstream/oracle/jars/registry-wire-779.bin" "$assets/registry-wire-779.bin"
 
       - name: Replay 38 ordinary probes on Linux
-        if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
+        if: ${{ matrix.lane == 'base' }}
         shell: bash
         timeout-minutes: 50
         run: |
@@ -326,9 +398,8 @@ jobs:
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
             --output target/linux-evidence
-
       - name: Replay structures in bounded Linux sessions
-        if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.lane == 'base' && steps.linux-assets.outcome == 'success' }}
         shell: bash
         timeout-minutes: 20
         run: |
@@ -342,22 +413,10 @@ jobs:
             --output target/linux-evidence
 
       # Keep completed shards even if the long feature replay is interrupted.
-      - name: Preserve completed Linux shards before features
-        if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: java-linux-replay-checkpoint
-          path: |
-            target/linux-evidence/native-build.json
-            target/linux-evidence/ordinary.json
-            target/linux-evidence/structures.json
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Replay all 640 feature cases on Linux
-        if: ${{ !cancelled() && steps.linux-assets.outcome == 'success' }}
+      - name: Replay a feature shard on Linux
+        if: ${{ matrix.lane != 'base' }}
         shell: bash
-        timeout-minutes: 270
+        timeout-minutes: 155
         run: |
           set -euo pipefail
           java="$JAVA_HOME/bin/java"
@@ -366,23 +425,19 @@ jobs:
             --upstream .native-reference --classes target/replay/classes --java "$java" \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
-            --output target/linux-evidence
+            --shard-index ${{ matrix.lane }} --shard-count 8 --output target/linux-evidence
 
-      - name: Validate and join the Linux evidence
-        shell: bash
-        run: python3 java/tools/replay_pinned_inventory.py merge --upstream .native-reference --output target/linux-evidence
-
-      - name: Preserve Linux reports and receipts, including failed cases
+      - name: Preserve the unique shard reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: java-linux-full-evidence
+          name: java-linux-report-${{ matrix.lane }}
           path: target/linux-evidence/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
 
   cross-platform-native-gate:
-    needs: [replay, replay-linux]
+    needs: [replay-windows, replay-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -397,12 +452,21 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: java-linux-full-evidence
+          pattern: java-linux-report-*
+          merge-multiple: true
           path: target/linux-evidence
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: java-windows-full-evidence
+          pattern: java-windows-report-*
+          merge-multiple: true
           path: target/windows-evidence
+      - name: Validate all sealed shards on both hosts
+        run: |
+          set -euo pipefail
+          for host in linux windows; do
+            python3 java/tools/replay_pinned_inventory.py merge --host "$host" --shard-count 8 \
+              --upstream .native-reference --output "target/$host-evidence"
+          done
       - name: Require complete Calx parity on the shared build
         run: |
           set -euo pipefail
@@ -414,6 +478,9 @@ jobs:
         if: always()
         with:
           name: java-cross-platform-calx-evidence
-          path: target/cross-platform-native.json
+          path: |
+            target/cross-platform-native.json
+            target/linux-evidence/inventory.json
+            target/windows-evidence/inventory.json
           if-no-files-found: warn
           retention-days: 7

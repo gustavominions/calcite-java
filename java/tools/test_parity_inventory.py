@@ -12,7 +12,7 @@ from unittest.mock import patch
 from contextlib import contextmanager
 
 sys.dont_write_bytecode = True
-from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, java_launch_inputs, main, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
+from parity_inventory import Axis, ReplayAdapterBatches, SweepProgress, annotate_divergences, checked_file, feature_shard_cases, java_launch_inputs, main, native_receipt_hash, sha, slice_match, sweep, verify_native_receipt
 from score_oracle import digest
 from oracle_unordered import sorted_registry_contents
 from test_unordered_registry_nbt import compound, frame, entry, record
@@ -78,6 +78,34 @@ class InventoryTest(unittest.TestCase):
             "parity: missing 0/1 started; selected 2/3 classified; 8.0s elapsed",
             "parity: missing 1/1 finished; selected 3/3 classified; 8.0s elapsed",
         ])
+
+    def test_feature_case_shard_invokes_only_its_sealed_members(self):
+        # Reversed fixture order does not change deterministic shard assignment.
+        ids = ("c", "d", "a", "b")
+        expected = {"features": {"probe_version": 1, "hashes": dict.fromkeys(ids, digest({}, []))}}
+        chosen = feature_shard_cases(expected, {"index": 0, "count": 2})
+        self.assertEqual(chosen, {"a", "c"})
+        cases = {key: (1, {"input": {}, **({"system": "windows"} if key == "a" else {})}) for key in ids}
+        hello = {"probes": {"features": 1}}
+        selected = {"features"}
+        trace = io.StringIO()
+        progress = SweepProgress(expected, selected, trace, feature_cases=chosen)
+        with patch("parity_inventory.platform.system", return_value="Linux"), \
+                patch("parity_inventory.read_sealed_cases", return_value=cases), \
+                patch("parity_inventory.invoke", return_value=("ok", {}, [])) as invoke:
+            results = sweep(pathlib.Path("."), expected, selected, "java", hello, "native", hello,
+                            selected, progress, fixture_files={}, feature_cases=chosen)
+        self.assertEqual([call.args[1]["case"] for call in invoke.call_args_list], ["c", "c"])
+        self.assertIn("selected 2/2 classified", trace.getvalue())
+        for axis in results:
+            self.assertEqual(axis.report(4)["totals"], {"match": 1, "platform_excluded": 1, "not_selected": 2})
+
+    def test_feature_case_shard_rejects_invalid_metadata(self):
+        expected = {"features": {"hashes": dict.fromkeys(("a", "b", "c"), "sealed")}}
+        for shard in ({"index": 0, "count": 1}, {"index": 3, "count": 3}, {"index": -1, "count": 2},
+                      {"index": False, "count": 2}, {"index": 0, "count": 4}, {"index": 0, "count": None}, {}):
+            with self.subTest(shard=shard), self.assertRaisesRegex(ValueError, "invalid feature case shard"):
+                feature_shard_cases(expected, shard)
 
     def test_platform_scope_applies_when_java_does_not_advertise_probe(self):
         with tempfile.TemporaryDirectory() as temp:
