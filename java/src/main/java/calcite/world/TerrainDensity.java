@@ -57,6 +57,8 @@ public final class TerrainDensity {
         return volumeUnchecked(context,v,field);
     }
 
+    ClimateRouter.EndColumnSampler stockEndColumnSampler() { return graph.stockEndColumnSampler(); }
+
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v) {
         // Native generation accepts some whole packed-int coordinates beyond the public sampling border.
         // The caller has already checked the bounded aquifer grid, and Volume caps the sample count.

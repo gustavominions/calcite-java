@@ -46,3 +46,22 @@ Do not enable the experimental one-column specialization: it preserved
 bit-level output but did not improve the matched benchmark. Reusing
 unblended corner samples between successive column requests is a separate
 candidate and needs owner-scoped state and an equality test before use.
+
+## End structure-owner columns
+
+StructureStarts owns a detached, bounded 64-slot corner-column table for
+unblended stock End. It keeps only exact old float results, using a
+33-bit validity mask per slot. The table is lazy, per owner, and does not
+reach placement clones, public single-column queries, or other dimensions.
+Eviction and fallback never change the output. This version uses the
+one-column loop only with the owning sampler, where reuse pays for it.
+
+EndColumnOwnerTest checks 239,616 raw float samples and 1,152 block
+columns. The separately matched release Calcite checked 39 focused cases
+(terrain, structures and features). EndOwnerColumnsBench simulates
+End City-style groups of four corner queries, comparing its fast and
+slow modes on equal data. CPU6 ABBA, 32 timed sweeps per mode: clustered
+86.29 → 26.52 µs of owner CPU per column; dispersed 114.36 → 38.46 µs.
+The separate starts-end_city reference case matched exactly and improved
+20.61 → 9.51 ms in four paired Java forks. The native adapter was still
+faster (0.112 ms); this is only that one case, not full structure throughput.

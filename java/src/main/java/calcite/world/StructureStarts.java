@@ -60,6 +60,7 @@ final class StructureStarts {
     private final CarverProviders.Bounds gen;
     private final NoiseTerrain terrain;
     private final NoiseTerrain.Column flatColumn;
+    private final NoiseTerrain.EndColumns endColumns;
     private final Set<String> possibleBiomes;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<ChunkPos,List<Start>> starts=new HashMap<>();
@@ -80,6 +81,7 @@ final class StructureStarts {
         noiseBottom=dimension.minY();
         gen=new CarverProviders.Bounds(Math.max(dimension.minY(),level.minY()),Math.min(dimension.height(),level.height()),sea);
         terrain=new NoiseTerrain(settings,seed);
+        endColumns=terrain.endColumns(level);
         flatColumn=null;
         biomes=source.resolver(new ClimateRouter(settings,seed));
         pristine=null;
@@ -91,7 +93,7 @@ final class StructureStarts {
         this.assets=assets;this.surfaces=surfaces;this.placement=placement;this.seed=seed;this.level=level;
         jigsawPools=pools;possibleBiomes=Set.copyOf(source.possibleBiomes());
         sea=-63;noiseBottom=level.minY();gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
-        terrain=null;flatColumn=flat.column(level,true);
+        terrain=null;flatColumn=flat.column(level,true);endColumns=null;
         biomes=source.resolver(new ClimateRouter("minecraft:overworld",seed));
         pristine=null;
     }
@@ -99,7 +101,7 @@ final class StructureStarts {
     private StructureStarts(StructureStarts base) {
         assets=base.assets; surfaces=base.surfaces; placement=base.placement; jigsawPools=base.jigsawPools;
         seed=base.seed; level=base.level; sea=base.sea; noiseBottom=base.noiseBottom; gen=base.gen;
-        terrain=base.terrain; flatColumn=base.flatColumn; possibleBiomes=base.possibleBiomes;
+        terrain=base.terrain; flatColumn=base.flatColumn; endColumns=null; possibleBiomes=base.possibleBiomes;
         biomes=base.biomes; pristine=base;
     }
 
@@ -107,7 +109,8 @@ final class StructureStarts {
         return new StructureStarts(this);
     }
     private NoiseTerrain.Column column(int x,int z) {
-        return flatColumn==null?terrain.column(x,z,level):flatColumn;
+        if(flatColumn!=null)return flatColumn;
+        return endColumns==null?terrain.column(x,z,level):endColumns.at(x,z);
     }
 
     byte[] serialized(int cx,int cz) throws IOException {

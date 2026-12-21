@@ -216,14 +216,36 @@ public final class NoiseTerrain {
         return column(blockX,blockZ,level,STONE);
     }
 
+    EndColumns endColumns(Level level) {
+        if(settings!=Setting.END)return null;
+        return new EndColumns(level);
+    }
+
+    /** Per-structure-worker stock End column view. Standalone NoiseTerrain remains stateless. */
+    final class EndColumns {
+        private final Level level;
+        private ClimateRouter.EndColumnSampler sampler;
+        private EndColumns(Level level) { this.level=Objects.requireNonNull(level); }
+        Column at(int x,int z) {
+            if(sampler==null)sampler=density.stockEndColumnSampler();
+            return column(x,z,level,solid,sampler);
+        }
+    }
+
     private Column column(int blockX,int blockZ,Level level,int defaultSolid) {
+        return column(blockX,blockZ,level,defaultSolid,null);
+    }
+
+    private Column column(int blockX,int blockZ,Level level,int defaultSolid,ClimateRouter.EndColumnSampler end) {
         int low=Math.max(level.minY,settings.minY);
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
         int floor=low, surface=low;
         int[] blocks=new int[Math.max(0,high-low)];
         if (high>low) {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
-            float[] samples=density.densityForBaseTerrain(density.context(),new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
+            float[] samples=end==null?null:end.density(blockX,blockZ,low,high-low);
+            if(samples==null)samples=density.densityForBaseTerrain(density.context(),
+                    new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
             for(int y=low;y<high;y++) {
                 int id=aquatic==null?material(y,samples[y-low],defaultSolid):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
