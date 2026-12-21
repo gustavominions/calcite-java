@@ -24,6 +24,17 @@ final class FeatureFacts {
     private static final String PAYLOAD_SHA="53a645d5c8147f9e74b8c0c705148348831f7354616b36d190211a4f69a83da5";
     private static final int LIMIT=1024*1024,STATE_COUNT=37840;
     private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
+    private static final int[] STATE_BLOCKS=stateBlocks();
+
+    private static int[] stateBlocks() {
+        int[] result=new int[STATE_COUNT];
+        for(int i=0;i<REGISTRY.blockTypeCount();i++) {
+            int start=REGISTRY.definitionAt(i).first();
+            int end=i+1<REGISTRY.blockTypeCount()?REGISTRY.definitionAt(i+1).first():STATE_COUNT;
+            java.util.Arrays.fill(result,start,end,i);
+        }
+        return result;
+    }
     private final int[] flags=new int[STATE_COUNT];
     private final byte[] fluid=new byte[STATE_COUNT],entity=new byte[STATE_COUNT];
     private final short[] poi=new short[STATE_COUNT];
@@ -102,32 +113,23 @@ final class FeatureFacts {
     int poi(int state) { return poi[state]; }
     static String block(int state) { return REGISTRY.blockAt(state).name(); }
     static int blockId(int state) {
-        var b=REGISTRY.blockAt(state);
-        int lo=0,hi=REGISTRY.blockTypeCount()-1;
-        while(lo<=hi) {
-            int m=(lo+hi)>>>1;
-            var def=REGISTRY.definitionAt(m);
-            if(def.first()<b.first()) lo=m+1;
-            else if(def.first()>b.first()) hi=m-1;
-            else return m;
-        }
-        throw new IllegalArgumentException("unknown pinned state");
+        return STATE_BLOCKS[state];
     }
 
     static int property(int state,String key,String value) {
         var b=REGISTRY.blockAt(state);
-        int[] indices=b.indices(state-b.first());
-        int offset=0; boolean present=false;
-        for(int i=0;i<b.props().length;i++) {
+        int offset=state-b.first(),stride=1;
+        for(int i=b.props().length-1;i>=0;i--) {
             var property=b.props()[i];
-            int choice=indices[i];
             if(property.name().equals(key)) {
-                choice=property.index(value); present=true;
+                int choice=property.index(value);
                 if(choice<0) return -1;
+                int current=(offset/stride)%property.options().length;
+                return state+(choice-current)*stride;
             }
-            offset=offset*property.options().length+choice;
+            stride*=property.options().length;
         }
-        return present?b.first()+offset:-1;
+        return -1;
     }
 
     static int copyProperties(int target,int source) {
