@@ -7,6 +7,7 @@ public final class OreCornerReuseTest {
     public static void main(String[] args) {
         verify(4,8,4);
         verify(3,5,7);
+        verifyChunkCorners();
     }
 
     private static void verify(int sx,int sy,int sz) {
@@ -23,6 +24,31 @@ public final class OreCornerReuseTest {
                     if(Float.floatToRawIntBits(wanted)!=Float.floatToRawIntBits(got))
                         throw new AssertionError(px+","+py+","+pz+" volume="+volume+" expected="+wanted+" got="+got);
                 }
+    }
+
+    private static void verifyChunkCorners() {
+        var def=Map.of("type","minecraft:upscale","input","minecraft:overworld/depth",
+                "x",axis(4),"y",axis(8),"z",axis(4));
+        var scope=new OreDensity.ChunkScope();
+        int[] calls={0};
+        var density=new OreDensity(null,null,(x,y,z,bulk)->{
+            if(bulk) calls[0]++;
+            return corner(x,y,z,bulk);
+        },scope).read(def,0);
+        var generic=new OreDensity(null,null,OreCornerReuseTest::corner).read(def,0);
+        int[][] chunks={{0,0},{16,-16},{-30_000_000,29_999_984},{-16,16},{0,0}};
+        for(var origin:chunks) {
+            scope.select(origin[0],origin[1]);
+            calls[0]=0;
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) for(int y=63;y>=-64;y--)
+                for(boolean bulk:new boolean[]{true,false}) {
+                    int bx=origin[0]+x,bz=origin[1]+z;
+                    float actual=density.at(bx,y,bz,bulk), expected=generic.at(bx,y,bz,bulk);
+                    if(Float.floatToRawIntBits(actual)!=Float.floatToRawIntBits(expected))
+                        throw new AssertionError("stock ore cache changed bits at "+bx+","+y+","+bz);
+                 }
+            if(calls[0]!=5*5*17) throw new AssertionError("visits per chunk: "+calls[0]);
+        }
     }
 
     private static Map<String,Object> axis(int size) {

@@ -15,9 +15,25 @@ final class OreDensity {
     private final SurfaceAssets assets;
     private final Function<String,TerrainNoise> noise;
     private final Field overworldDepth;
+    private final ChunkScope scope;
 
     OreDensity(SurfaceAssets assets,Function<String,TerrainNoise> noise,Field overworldDepth) {
-        this.assets=assets; this.noise=noise; this.overworldDepth=overworldDepth;
+        this(assets,noise,overworldDepth,null);
+    }
+
+    OreDensity(SurfaceAssets assets,Function<String,TerrainNoise> noise,Field overworldDepth,ChunkScope scope) {
+        this.assets=assets; this.noise=noise; this.overworldDepth=overworldDepth; this.scope=scope;
+    }
+
+    /** Coordinates only, shared by this stock material worker's ore grids. */
+    static final class ChunkScope {
+        int blockX,blockZ;
+        boolean active;
+
+        void select(int x,int z) {
+            active=((x|z)&15)==0&&x>=-30_000_000&&x<=29_999_984&&z>=-30_000_000&&z<=29_999_984;
+            blockX=x; blockZ=z;
+        }
     }
 
     Field read(Object raw,int depth) {
@@ -91,8 +107,9 @@ final class OreDensity {
                 };
             }
             case "minecraft:upscale" -> {
-                var source=new Corners(read(f.get("input"),depth+1));
+                Field input=read(f.get("input"),depth+1);
                 int sx=cell(map(f.get("x"))),sy=cell(map(f.get("y"))),sz=cell(map(f.get("z")));
+                var source=new Corners(input,sx==4&&sy==8&&sz==4?scope:null);
                 yield (x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk);
             }
             default -> throw new IllegalArgumentException("unsupported density: "+f.get("type"));
@@ -105,14 +122,37 @@ final class OreDensity {
     private static final class Corners implements Field {
         private static final int SIZE=256;
         private final Field input;
+        private final ChunkScope scope;
+        private final float[] chunkValues;
+        private final boolean[] chunkPresent;
+        private int chunkX,chunkZ;
         private final int[] xs=new int[SIZE], ys=new int[SIZE], zs=new int[SIZE];
         private final float[] value=new float[SIZE];
         private final boolean[] present=new boolean[SIZE];
 
-        Corners(Field input) { this.input=input; }
+        Corners(Field input,ChunkScope scope) {
+            this.input=input; this.scope=scope;
+            chunkValues=scope==null?null:new float[5*5*17];
+            chunkPresent=scope==null?null:new boolean[chunkValues.length];
+        }
 
         @Override public float at(int x,int y,int z,boolean volume) {
             if(!volume) return input.at(x,y,z,false);
+            if(scope!=null&&scope.active&&y>=-64&&y<=64) {
+                int baseX=scope.blockX,baseZ=scope.blockZ;
+                int dx=x-baseX,dz=z-baseZ;
+                if((dx|dz)>=0&&dx<=16&&dz<=16) {
+                    if(chunkX!=baseX||chunkZ!=baseZ) {
+                        java.util.Arrays.fill(chunkPresent,false);
+                        chunkX=baseX; chunkZ=baseZ;
+                    }
+                    int at=((dx>>2)*5+(dz>>2))*17+((y+64)>>3);
+                    if(chunkPresent[at]) return chunkValues[at];
+                    float output=input.at(x,y,z,true);
+                    chunkValues[at]=output; chunkPresent[at]=true;
+                    return output;
+                }
+            }
             int hash=x*0x1f1f1f1f+y*0x9e3779b9+z*0x85ebca6b;
             int i=(hash^(hash>>>16))&(SIZE-1);
             if(present[i]&&xs[i]==x&&ys[i]==y&&zs[i]==z) return value[i];

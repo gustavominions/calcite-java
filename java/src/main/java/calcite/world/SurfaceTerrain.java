@@ -45,6 +45,7 @@ public final class SurfaceTerrain {
     private final TerrainNoise primary;
     private final int[] bands;
     private final Rule root;
+    private final OreDensity.ChunkScope oreCorners;
     private String missingRuleNoise;
     private StockNoiseMemo noiseMemo;
 
@@ -70,6 +71,7 @@ public final class SurfaceTerrain {
         position=legacy==null?modern::at:legacy::at;
         primary=noise("minecraft:surface");
         bands=clayBands(fromHash("minecraft:clay_bands"));
+        oreCorners=custom==null&&settings.name().equals("minecraft:overworld")?new OreDensity.ChunkScope():null;
         root=compileRule(custom==null?settings.rule():custom,0);
     }
 
@@ -115,6 +117,7 @@ public final class SurfaceTerrain {
         var carvedFluids=plan==null?null:terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender);
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
+        if(oreCorners!=null) oreCorners.select(cx<<4,cz<<4);
         int n=level.height()*256;
         int[] blocks=new int[n], floor=new int[256], surface=new int[256];
         Arrays.fill(floor,level.minY()); Arrays.fill(surface,level.minY());
@@ -354,7 +357,7 @@ public final class SurfaceTerrain {
                         return overworld.scalarClimateDepth(context,x,y,z);
                     }
                 }
-                var fieldsReader=new OreDensity(assets,this::noise,new DepthReference());
+                var fieldsReader=new OreDensity(assets,this::noise,new DepthReference(),oreCorners);
                 var shape=fieldsReader.read(fields.get("density"),recursion+1);
                 var richness=fieldsReader.read(fields.get("richness"),recursion+1);
                 var gap=fieldsReader.read(fields.get("filler_gap"),recursion+1);
