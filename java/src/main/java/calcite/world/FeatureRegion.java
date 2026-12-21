@@ -343,9 +343,15 @@ final class FeatureRegion {
     boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }
 
     int state(Pos at) {
-        var c=resolve(at.x,at.z);
-        if(outside(at.y)) return VOID;
-        return c==null?AIR:c.state(at);
+        return state(at.x,at.y,at.z);
+    }
+
+    int state(int x,int y,int z) {
+        var c=resolve(x,z);
+        if(outside(y)) return VOID;
+        if(c==null) return AIR;
+        int sy=y-level.minY();
+        return c.nonAir[sy>>4]==0?AIR:c.blocks[(sy<<8)|((z&15)<<4)|(x&15)];
     }
 
     int height(WorldChunk.Heightmap kind,int x,int z) {
@@ -359,12 +365,17 @@ final class FeatureRegion {
     }
 
     int section(Pos p) {
-        if(outside(p.y)) return AIR;
-        var c=resolve(p.x,p.z);
-        return c==null?AIR:c.blocks[((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15)];
+        return section(p.x,p.y,p.z);
+    }
+
+    int section(int x,int y,int z) {
+        if(outside(y)) return AIR;
+        var c=resolve(x,z);
+        return c==null?AIR:c.blocks[((y-level.minY())<<8)|((z&15)<<4)|(x&15)];
     }
 
     boolean canWrite(Pos p) { return writableY(p.y)&&!outside(p.y)&&chunk(p.x,p.z)!=null; }
+    boolean canWrite(int x,int y,int z) { return writableY(y)&&!outside(y)&&chunk(x,z)!=null; }
 
     void direct(Pos p,int state) {
         if(!writableY(p.y))return;

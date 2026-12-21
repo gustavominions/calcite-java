@@ -3,7 +3,6 @@ package calcite.world;
 import calcite.world.FeatureRegion.Pos;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -17,7 +16,7 @@ final class OreFeatures {
     private static final float PI=3.1415927f;
     private static final double TRIG=10430.378350470453;
     private static final float[] SINE=table();
-    private final List<Target> targets;
+    private final Target[] targets;
     private final int size;
     private final float discard;
 
@@ -27,7 +26,7 @@ final class OreFeatures {
             var t=SurfaceAssets.map(item);
             parsed.add(new Target(read(t.get("target"),facts,0),SurfaceAssets.state(t.get("state"))));
         }
-        targets=List.copyOf(parsed);
+        targets=parsed.toArray(Target[]::new);
         size=config.containsKey("size")?SurfaceAssets.i(config.get("size")):0;
         discard=config.containsKey("discard_chance_on_air_exposure")?(float)SurfaceAssets.number(config.get("discard_chance_on_air_exposure")):0f;
         if(size<0||size>64||discard<0f||discard>1f) throw new IllegalArgumentException("invalid ore configuration");
@@ -83,7 +82,7 @@ final class OreFeatures {
             int ox=Math.round((r.nextFloat()-r.nextFloat())*reach);
             int oy=Math.round((r.nextFloat()-r.nextFloat())*reach);
             int oz=Math.round((r.nextFloat()-r.nextFloat())*reach);
-            at(w,r,p.move(ox,oy,oz),false);
+            at(w,r,p.x()+ox,p.y()+oy,p.z()+oz,false);
         }
         return true;
     }
@@ -143,23 +142,28 @@ final class OreFeatures {
             int i=x*side+z;
             if(lower[i]==Integer.MAX_VALUE) continue;
             for(int y=lower[i];y<=upper[i];y++) {
-                var site=new Pos(bx+x,y,bz+z);
-                if(w.canWrite(site)&&at(w,r,site,true)) placed=true;
+                int px=bx+x,pz=bz+z;
+                if(w.canWrite(px,y,pz)&&at(w,r,px,y,pz,true)) placed=true;
             }
         }
         return placed;
     }
 
     private boolean at(FeatureRegion w,WorldgenRandom r,Pos p,boolean direct) {
-        int before=direct?w.section(p):w.state(p);
-        for(var t:targets) if(t.rule.accepts(before,p.y(),r)) {
+        return at(w,r,p.x(),p.y(),p.z(),direct);
+    }
+
+    private boolean at(FeatureRegion w,WorldgenRandom r,int x,int y,int z,boolean direct) {
+        int before=direct?w.section(x,y,z):w.state(x,y,z);
+        for(var t:targets) if(t.rule.accepts(before,y,r)) {
             if(discard>0f&&!(discard<1f&&r.nextFloat()>=discard))
                 for(var offset:SIDES) {
-                    var at=p.move(offset[0],offset[1],offset[2]);
-                    if(PROPERTIES.air(direct?w.section(at):w.state(at))) return false;
+                    int ax=x+offset[0],ay=y+offset[1],az=z+offset[2];
+                    if(PROPERTIES.air(direct?w.section(ax,ay,az):w.state(ax,ay,az))) return false;
                 }
-            if(direct) w.direct(p,t.state);
-            else w.set(p,t.state,2);
+            var at=new Pos(x,y,z);
+            if(direct) w.direct(at,t.state);
+            else w.set(at,t.state,2);
             return true;
         }
         return false;
