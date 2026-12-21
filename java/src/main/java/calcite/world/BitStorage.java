@@ -1,12 +1,14 @@
 package calcite.world;
 
-import java.io.DataOutputStream;
-import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Objects;
 
 /** Fixed-width non-straddling slots, matching the layout of vanilla SimpleBitStorage. */
 public final class BitStorage {
+    private static final VarHandle WIRE_LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
     private final int bits, capacity, perWord, divisionShift;
     private final long divisionMultiplier;
     private final long mask;
@@ -61,8 +63,34 @@ public final class BitStorage {
         }
         return result;
     }
-    void writeWords(DataOutputStream out) throws IOException {
-        for (long word : words) out.writeLong(word);
+    int wireBytes() { return words.length * Long.BYTES; }
+
+    int writeWords(byte[] out, int offset) {
+        for (long word : words) {
+            WIRE_LONG.set(out, offset, word);
+            offset += Long.BYTES;
+        }
+        return offset;
+    }
+
+    // For block section storage widened from 5–7 bits to 8 for the wire.
+    int writeAlignedBytes(byte[] out, int offset) {
+        int at = 0, lane = 0;
+        long target = 0;
+        for (long word : words) {
+            int end = at + Math.min(perWord, capacity - at);
+            for (; at < end; at++, word >>>= bits) {
+                target |= (word & mask) << lane;
+                lane += 8;
+                if (lane == Long.SIZE) {
+                    WIRE_LONG.set(out, offset, target);
+                    offset += Long.BYTES;
+                    target = 0;
+                    lane = 0;
+                }
+            }
+        }
+        return offset;
     }
     int wordIndex(int index) {
         return (int) ((index * divisionMultiplier) >>> divisionShift);

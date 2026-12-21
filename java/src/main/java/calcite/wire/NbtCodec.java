@@ -5,12 +5,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Network (unnamed root) and named-root binary NBT. Not an SNBT parser. */
 public final class NbtCodec {
@@ -64,15 +69,28 @@ public final class NbtCodec {
 
     public record CompoundTag(Map<String, Tag> children) implements Tag {
         public CompoundTag {
-            var copy = new LinkedHashMap<String, Tag>();
-            for (var e : children.entrySet()) {
-                Tag child = Objects.requireNonNull(e.getValue());
-                if (child == End.INSTANCE) throw new IllegalArgumentException("End is not a compound value");
-                copy.put(Objects.requireNonNull(e.getKey()), child);
+            if (children instanceof ParsedCompoundMap parsed) {
+                children = Collections.unmodifiableMap(parsed.entries);
+            } else {
+                var copy = new LinkedHashMap<String, Tag>();
+                for (var e : children.entrySet()) {
+                    Tag child = Objects.requireNonNull(e.getValue());
+                    if (child == End.INSTANCE) throw new IllegalArgumentException("End is not a compound value");
+                    copy.put(Objects.requireNonNull(e.getKey()), child);
+                }
+                children = Collections.unmodifiableMap(copy);
             }
-            children = Collections.unmodifiableMap(copy);
         }
         public int type() { return 10; }
+    }
+
+    /** Consumes the validated map owned solely by the binary reader. */
+    private static final class ParsedCompoundMap extends AbstractMap<String, Tag> {
+        private final LinkedHashMap<String, Tag> entries;
+
+        ParsedCompoundMap(LinkedHashMap<String, Tag> owned) { entries = owned; }
+
+        @Override public Set<Entry<String, Tag>> entrySet() { return entries.entrySet(); }
     }
 
     public record IntArrayTag(int[] value) implements Tag {
@@ -95,15 +113,41 @@ public final class NbtCodec {
         public Named { Objects.requireNonNull(name); Objects.requireNonNull(tag); }
     }
 
+    /** One reusable JDK modified-UTF decoder per named document. */
+    private static final class UtfScratch extends ByteArrayInputStream {
+        private final DataInputStream decoder = new DataInputStream(this);
+
+        UtfScratch() { super(new byte[64]); }
+
+        String read(PacketReader reader, int length) throws IOException {
+            int size = length + 2;
+            if (size > buf.length) buf = new byte[Math.max(size, buf.length * 2)];
+            buf[0] = (byte) (length >>> 8);
+            buf[1] = (byte) length;
+            reader.readInto(buf, 2, length);
+            // DataInputStream.readUTF accepts each single-byte code unit, including
+            // an unescaped NUL. Anything with the high bit set still uses its decoder.
+            int ascii = 2;
+            while (ascii < size && buf[ascii] >= 0) ascii++;
+            if (ascii == size) return new String(buf, 2, length, StandardCharsets.ISO_8859_1);
+            pos = 0;
+            count = size;
+            // Use precisely the same decoding and malformed-input handling as readUTF().
+            return decoder.readUTF();
+        }
+    }
+
     private static final class ReadBudget {
         private final PacketReader reader;
         private final Limits limits;
         private final int start;
         private int tags;
-        private ReadBudget(PacketReader reader, Limits limits) {
+        private final UtfScratch utfScratch;
+        private ReadBudget(PacketReader reader, Limits limits, boolean reuseUtf) {
             this.reader = reader;
             this.limits = limits;
             start = reader.position();
+            utfScratch = reuseUtf ? new UtfScratch() : null;
         }
         private void checkBytes(int allowance) throws ProtocolException {
             if (allowance > reader.remaining() || (long) reader.position() - start + allowance > limits.bytes()) {
@@ -124,6 +168,7 @@ public final class NbtCodec {
         private String utf() throws IOException {
             int n = reader.u16();
             checkBytes(n);
+            if (utfScratch != null) return utfScratch.read(reader, n);
             byte[] wire = new byte[n + 2];
             wire[0] = (byte) (n >>> 8);
             wire[1] = (byte) n;
@@ -142,7 +187,7 @@ public final class NbtCodec {
     }
 
     public static Tag readNetwork(PacketReader reader, Limits limits) throws IOException {
-        var budget = new ReadBudget(reader, limits);
+        var budget = new ReadBudget(reader, limits, false);
         Tag result = readPayload(budget, reader.u8(), 0);
         budget.checkBytes(0);
         return result;
@@ -157,7 +202,7 @@ public final class NbtCodec {
 
     /** Detached NbtIo-style read: bound this root without requiring EOF after it. */
     public static Named readNamedPrefix(PacketReader reader, Limits limits) throws IOException {
-        var budget = new ReadBudget(reader, limits);
+        var budget = new ReadBudget(reader, limits, true);
         int type = reader.u8();
         String name = type == 0 ? "" : budget.utf();
         Tag tag = readPayload(budget, type, 0);
@@ -197,16 +242,18 @@ public final class NbtCodec {
                     String name = b.utf();
                     children.put(name, readPayload(b, next, depth + 1));
                 }
-                yield new CompoundTag(children);
+                yield new CompoundTag(b.utfScratch != null ? new ParsedCompoundMap(children) : children);
             }
             case 11 -> {
                 int[] data = new int[b.count(4)];
-                for (int i = 0; i < data.length; i++) data[i] = r.i32();
+                if (b.utfScratch != null && data.length >= 32) r.readInto(data);
+                else for (int i = 0; i < data.length; i++) data[i] = r.i32();
                 yield new IntArrayTag(data);
             }
             case 12 -> {
                 long[] data = new long[b.count(8)];
-                for (int i = 0; i < data.length; i++) data[i] = r.i64();
+                if (b.utfScratch != null && data.length >= 32) r.readInto(data);
+                else for (int i = 0; i < data.length; i++) data[i] = r.i64();
                 yield new LongArrayTag(data);
             }
             default -> throw new ProtocolException("unknown NBT type " + type);
@@ -221,17 +268,101 @@ public final class NbtCodec {
         return write(named, true);
     }
 
+    /** Writable, thread-confined backing array for named NBT numeric payloads. */
+    private static final class NamedBytes extends ByteArrayOutputStream {
+        boolean writePacked(int[] values) {
+            if (values.length < 32 || !reserve((long)values.length * Integer.BYTES)) return false;
+            ByteBuffer.wrap(buf, count, values.length * Integer.BYTES).asIntBuffer().put(values);
+            count += values.length * Integer.BYTES;
+            return true;
+        }
+
+        boolean writePacked(long[] values) {
+            if (values.length < 32 || !reserve((long)values.length * Long.BYTES)) return false;
+            ByteBuffer.wrap(buf, count, values.length * Long.BYTES).asLongBuffer().put(values);
+            count += values.length * Long.BYTES;
+            return true;
+        }
+
+        private boolean reserve(long extra) {
+            long end = count + extra;
+            // Exceptional enormous values use the ordinary stream growth path.
+            if (end > Integer.MAX_VALUE - 8) return false;
+            if (end > buf.length) {
+                int grown = Math.max((int)end, (int)Math.min(Integer.MAX_VALUE - 8L, 2L * buf.length));
+                buf = Arrays.copyOf(buf, grown);
+            }
+            return true;
+        }
+    }
+
+    /**
+     * Encode a disk document and verify the default reader bounds without building a second
+     * tree. Only this encoder's own output is used: its names have already been encoded by
+     * writeUTF, so validation can skip their byte ranges instead of decoding them again.
+     */
+    public static byte[] writeNamedChecked(Named named) throws IOException {
+        byte[] bytes = writeNamed(named);
+        var reader = new PacketReader(bytes);
+        var budget = new ReadBudget(reader, DEFAULT_LIMITS, false);
+        int type = reader.u8();
+        if (type != 0) skipWrittenUtf(budget);
+        checkWrittenPayload(budget, type, 0);
+        budget.checkBytes(0);
+        reader.finish();
+        return bytes;
+    }
+
+    private static void skipWrittenUtf(ReadBudget b) throws ProtocolException {
+        int length = b.reader.u16();
+        b.checkBytes(length);
+        b.reader.skip(length);
+    }
+
+    private static void checkWrittenPayload(ReadBudget b, int type, int depth) throws ProtocolException {
+        b.tag(depth);
+        PacketReader r = b.reader;
+        switch (type) {
+            case 0 -> {}
+            case 1 -> r.skip(1);
+            case 2 -> r.skip(2);
+            case 3, 5 -> r.skip(4);
+            case 4, 6 -> r.skip(8);
+            case 7 -> r.skip(b.count(1));
+            case 8 -> skipWrittenUtf(b);
+            case 9 -> {
+                int element = r.u8();
+                int count = b.count(0);
+                if (element > 12 || (element == 0 && count != 0) || count > b.limits.tags() - b.tags)
+                    throw new ProtocolException("invalid NBT list type or count");
+                for (int i = 0; i < count; i++) checkWrittenPayload(b, element, depth + 1);
+            }
+            case 10 -> {
+                int next, entries = 0;
+                while ((next = r.u8()) != 0) {
+                    if (++entries > b.limits.collectionLength()) throw new ProtocolException("too many NBT compound entries");
+                    skipWrittenUtf(b);
+                    checkWrittenPayload(b, next, depth + 1);
+                }
+            }
+            case 11 -> r.skip(b.count(4) * 4);
+            case 12 -> r.skip(b.count(8) * 8);
+            default -> throw new ProtocolException("unknown NBT type " + type);
+        }
+    }
+
     private static byte[] write(Named named, boolean name) throws IOException {
-        var bytes = new ByteArrayOutputStream();
+        var namedBytes = name ? new NamedBytes() : null;
+        var bytes = name ? namedBytes : new ByteArrayOutputStream();
         try (var w = new DataOutputStream(bytes)) {
             w.writeByte(named.tag().type());
             if (name && named.tag().type() != 0) w.writeUTF(named.name());
-            writePayload(named.tag(), w, 0);
+            writePayload(named.tag(), w, 0, namedBytes);
         }
         return bytes.toByteArray();
     }
 
-    private static void writePayload(Tag tag, DataOutputStream w, int depth) throws IOException {
+    private static void writePayload(Tag tag, DataOutputStream w, int depth, NamedBytes namedBytes) throws IOException {
         if (depth > DEFAULT_LIMITS.depth()) throw new ProtocolException("NBT depth budget exceeded");
         switch (tag) {
             case End ignored -> {}
@@ -249,23 +380,25 @@ public final class NbtCodec {
             case ListTag e -> {
                 w.writeByte(e.elementType());
                 w.writeInt(e.elements().size());
-                for (Tag child : e.elements()) writePayload(child, w, depth + 1);
+                for (Tag child : e.elements()) writePayload(child, w, depth + 1, namedBytes);
             }
             case CompoundTag e -> {
                 for (var child : e.children().entrySet()) {
                     w.writeByte(child.getValue().type());
                     w.writeUTF(child.getKey());
-                    writePayload(child.getValue(), w, depth + 1);
+                    writePayload(child.getValue(), w, depth + 1, namedBytes);
                 }
                 w.writeByte(0);
             }
             case IntArrayTag e -> {
                 w.writeInt(e.value.length);
-                for (int value : e.value) w.writeInt(value);
+                if (namedBytes == null || !namedBytes.writePacked(e.value))
+                    for (int value : e.value) w.writeInt(value);
             }
             case LongArrayTag e -> {
                 w.writeInt(e.value.length);
-                for (long value : e.value) w.writeLong(value);
+                if (namedBytes == null || !namedBytes.writePacked(e.value))
+                    for (long value : e.value) w.writeLong(value);
             }
         }
     }

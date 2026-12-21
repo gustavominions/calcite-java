@@ -103,6 +103,8 @@ public final class ChunkNbtDocument {
     }
 
     public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
+    byte[] bytesChecked() throws IOException { return NbtCodec.writeNamedChecked(new Named(name, root)); }
+
     public Optional<String> status() {
         return root.children().get("status") instanceof StringTag tag ? Optional.of(tag.value()) : Optional.empty();
     }

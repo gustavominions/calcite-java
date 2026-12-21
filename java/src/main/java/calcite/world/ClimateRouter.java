@@ -47,6 +47,7 @@ public final class ClimateRouter {
         private BlendAccess blendAccess;
         private int epoch;
         private StockCorners stockCorners;
+        private DensePlanes stockPlanes;
         private boolean reuseCorners;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
@@ -65,10 +66,14 @@ public final class ClimateRouter {
             // A caller may change the access between samples in the same epoch.
             begin();
         }
-        void beginBulkCorners() {
+        void beginBulkCorners(TerrainNoise.Volume volume) {
             if (blendAccess != null) return;
             if (stockCorners == null) stockCorners = new StockCorners();
             stockCorners.begin();
+            if (dense(volume)) {
+                if (stockPlanes == null) stockPlanes = new DensePlanes();
+                stockPlanes.begin();
+            }
             reuseCorners = true;
         }
 
@@ -125,6 +130,59 @@ public final class ClimateRouter {
             zs[slot] = z;
             samples[slot] = value;
             return value;
+        }
+    }
+
+    /** The two height planes after X/Z interpolation are unchanged within a dense Y cell. */
+    private static final class DensePlanes {
+        private static final int SIZE = 512;
+        private final int[] epochs = new int[SIZE], nodes = new int[SIZE];
+        private final int[] xs = new int[SIZE], ys = new int[SIZE], zs = new int[SIZE];
+        private final int[] widths = new int[SIZE], heights = new int[SIZE], depths = new int[SIZE];
+        private final float[] lows = new float[SIZE], highs = new float[SIZE];
+        private int epoch;
+
+        void begin() {
+            if (++epoch == 0) {
+                Arrays.fill(epochs, 0);
+                epoch = 1;
+            }
+        }
+
+        float sample(Context c, int src, int sx, int sy, int sz, int x, int y, int z, TerrainNoise.Volume box) {
+            int dy = Math.floorMod(y, sy), y0 = y - dy;
+            int hash = src * 0x9e3779b9 ^ x * 0x85ebca6b ^ y0 * 0xc2b2ae35 ^ z * 0x27d4eb2f;
+            int slot = (hash ^ (hash >>> 16)) & (SIZE - 1);
+            float w0, w1;
+            if (epochs[slot] == epoch && nodes[slot] == src && xs[slot] == x && ys[slot] == y0 && zs[slot] == z
+                    && widths[slot] == sx && heights[slot] == sy && depths[slot] == sz) {
+                w0 = lows[slot];
+                w1 = highs[slot];
+            } else {
+                int dx = Math.floorMod(x, sx), dz = Math.floorMod(z, sz);
+                int x0 = x - dx, z0 = z - dz;
+                int x1 = Math.min(x0 + sx, maxCorner(box.x(), 1, box.width(), sx));
+                int y1 = Math.min(y0 + sy, maxCorner(box.y(), 1, box.height(), sy));
+                int z1 = Math.min(z0 + sz, maxCorner(box.z(), 1, box.depth(), sz));
+                float u = (float)dx / sx, w = (float)dz / sz;
+                float c00 = blendX(c, src, x0, x1, y0, z0, u, false);
+                float c01 = blendX(c, src, x0, x1, y0, z1, u, false);
+                float c10 = blendX(c, src, x0, x1, y1, z0, u, false);
+                float c11 = blendX(c, src, x0, x1, y1, z1, u, false);
+                w0 = (1f - w) * c00 + w * c01;
+                w1 = (1f - w) * c10 + w * c11;
+                epochs[slot] = epoch;
+                nodes[slot] = src;
+                xs[slot] = x;
+                ys[slot] = y0;
+                zs[slot] = z;
+                widths[slot] = sx;
+                heights[slot] = sy;
+                depths[slot] = sz;
+                lows[slot] = w0;
+                highs[slot] = w1;
+            }
+            return w0 + (w1 - w0) * (1f / sy) * dy;
         }
     }
 
@@ -424,14 +482,21 @@ public final class ClimateRouter {
 
     // The original bulk upscaler uses step arithmetic in its innermost linear axis,
     // unlike the weighted X/Z/Y scalar interpolation. Aligned axes use nearest samples.
+    private static boolean dense(TerrainNoise.Volume box) {
+        return box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1;
+    }
+
     private static float bulkGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z,TerrainNoise.Volume box) {
-        boolean ax=gridAligned(box.x(),box.stepX(),box.width(),sx);
-        boolean ay=gridAligned(box.y(),box.stepY(),box.height(),sy);
-        boolean az=gridAligned(box.z(),box.stepZ(),box.depth(),sz);
+        boolean dense=dense(box);
         c.bulk=null;
         try {
+            // A unit-step, multi-sample Y axis cannot be aligned when sy > 1.
+            if (dense && sy > 1 && c.reuseCorners)
+                return c.stockPlanes.sample(c, src, sx, sy, sz, x, y, z, box);
+            boolean ax=gridAligned(box.x(),box.stepX(),box.width(),sx);
+            boolean ay=gridAligned(box.y(),box.stepY(),box.height(),sy);
+            boolean az=gridAligned(box.z(),box.stepZ(),box.depth(),sz);
             if (ax&&ay&&az) return c.bulkCorner(src,x,y,z);
-            boolean dense=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1;
             int px=box.width()==1?1:box.stepX(),py=box.height()==1?1:box.stepY(),pz=box.depth()==1?1:box.stepZ();
             boolean fallback=(!ax && (sx%px!=0||Math.floorMod(box.x(),sx)%px!=0))||
                     (!ay && (sy%py!=0||Math.floorMod(box.y(),sy)%py!=0))||

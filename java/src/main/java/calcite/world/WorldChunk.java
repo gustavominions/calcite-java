@@ -1,9 +1,5 @@
 package calcite.world;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Set;
@@ -187,23 +183,28 @@ public final class WorldChunk {
 
     /** Only the biome palettes, from the bottom section up. */
     public byte[] writeBiomeSections() {
-        var data=new ByteArrayOutputStream();
-        for(Section s:sections) data.writeBytes(s.biomes.wire());
-        return data.toByteArray();
+        int size = 0;
+        for (Section s : sections) size += s.biomes.wireSize(false);
+        byte[] bytes = new byte[size];
+        int at = 0;
+        for (Section s : sections) at = s.biomes.writeWire(bytes, at, false);
+        return bytes;
     }
 
     private byte[] writeSections(boolean alignedBlocks) {
-        try {
-            var data=new ByteArrayOutputStream();
-            var out=new DataOutputStream(data);
-            for(Section s : sections) {
-                out.writeShort(s.nonEmpty);
-                out.writeShort(s.fluid);
-                s.blocks.writeWire(out, alignedBlocks);
-                s.biomes.writeWire(out, false);
-            }
-            return data.toByteArray();
-        } catch(IOException impossible) { throw new UncheckedIOException(impossible); }
+        int size = 0;
+        for (Section s : sections) size += 4 + s.blocks.wireSize(alignedBlocks) + s.biomes.wireSize(false);
+        byte[] bytes = new byte[size];
+        int at = 0;
+        for (Section s : sections) {
+            bytes[at++] = (byte) (s.nonEmpty >>> 8);
+            bytes[at++] = (byte) s.nonEmpty;
+            bytes[at++] = (byte) (s.fluid >>> 8);
+            bytes[at++] = (byte) s.fluid;
+            at = s.blocks.writeWire(bytes, at, alignedBlocks);
+            at = s.biomes.writeWire(bytes, at, false);
+        }
+        return bytes;
     }
 
     private BitStorage map(Heightmap kind) { return heights[kind.ordinal()]; }

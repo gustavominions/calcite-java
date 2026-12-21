@@ -62,6 +62,30 @@ public final class PacketReader {
         return value;
     }
 
+    void readInto(byte[] destination, int offset, int size) throws ProtocolException {
+        require(size);
+        in.get(destination, offset, size);
+    }
+
+    void readInto(int[] destination) throws ProtocolException {
+        int size = Math.multiplyExact(destination.length, Integer.BYTES);
+        require(size);
+        in.asIntBuffer().get(destination);
+        in.position(in.position() + size);
+    }
+
+    void readInto(long[] destination) throws ProtocolException {
+        int size = Math.multiplyExact(destination.length, Long.BYTES);
+        require(size);
+        in.asLongBuffer().get(destination);
+        in.position(in.position() + size);
+    }
+
+    void skip(int size) throws ProtocolException {
+        require(size);
+        in.position(in.position() + size);
+    }
+
     public byte[] byteArray(int max) throws ProtocolException { return bytes(count(max)); }
     public byte[] rest(int max) throws ProtocolException {
         if (max < 0 || remaining() > max) throw new ProtocolException("Remaining bytes exceed limit");

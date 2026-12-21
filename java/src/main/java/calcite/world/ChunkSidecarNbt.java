@@ -158,10 +158,7 @@ final class ChunkSidecarNbt {
     static String typeName(Tag tag) { return NAMES.get(tag.type()); }
 
     static byte[] write(CompoundTag tag) throws IOException {
-        byte[] bytes = NbtCodec.writeNamed(new Named("", tag));
-        // Reject our writes if the bounded binary decoder would reject them on reopen.
-        NbtCodec.readNamed(bytes, NbtCodec.DEFAULT_LIMITS);
-        return bytes;
+        return NbtCodec.writeNamedChecked(new Named("", tag));
     }
 
     static CompoundTag read(byte[] bytes) throws IOException {

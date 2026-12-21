@@ -99,8 +99,8 @@ public final class SavedWorldWritePlan {
     static Entry prepare(LoadedChunk c, Set<Integer> lightChanges, Set<Integer> blockChanges,
                          WorldLighting engine, boolean hasSky) throws IOException {
         var result = project(c, c.originalDocument(), lightChanges, blockChanges, engine, hasSky);
-        byte[] bytes = result.bytes();
-        if (!ChunkNbtDocument.read(bytes).position().equals(c.position())) throw new IOException("save moved a chunk");
+        byte[] bytes = result.bytesChecked();
+        if (!result.position().equals(c.position())) throw new IOException("save moved a chunk");
         return new Entry(c.position(), c.sourceDigest(), bytes);
     }
 

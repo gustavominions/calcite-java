@@ -67,7 +67,7 @@ public final class TerrainDensity {
         float[] out=new float[v.size()];
         int at=0;
         boolean bulk = field == FINAL;
-        if (bulk && v.size() >= 128) context.beginBulkCorners();
+        if (bulk && v.size() >= 128) context.beginBulkCorners(v);
         try {
             for(int x=0;x<v.width();x++) for(int z=0;z<v.depth();z++) for(int y=0;y<v.height();y++)
                 out[at++]=bulk

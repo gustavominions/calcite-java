@@ -1,9 +1,5 @@
 package calcite.world;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -85,34 +81,36 @@ public final class RuntimePalette {
     public byte[] wireAligned() { return wire(true); }
 
     private byte[] wire(boolean alignBlockStates) {
-        try {
-            var bytes = new ByteArrayOutputStream();
-            var out = new DataOutputStream(bytes);
-            writeWire(out, alignBlockStates);
-            return bytes.toByteArray();
-        } catch (IOException impossible) {
-            throw new UncheckedIOException(impossible);
-        }
+        byte[] bytes = new byte[wireSize(alignBlockStates)];
+        writeWire(bytes, 0, alignBlockStates);
+        return bytes;
     }
 
-    void writeWire(DataOutputStream out, boolean alignBlockStates) throws IOException {
+    private boolean align(boolean alignBlockStates, int width) {
+        return alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
+    }
+
+    int wireSize(boolean alignBlockStates) {
         int width = bits();
-        boolean align = alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
-        out.writeByte(align ? 8 : width);
+        int bytes = 1;
         if (!global) {
-            if (width != 0) writeVarInt(out, palette.size);
-            for (int i = 0; i < palette.size; i++) writeVarInt(out, palette.keys[i]);
+            if (width != 0) bytes += varIntSize(palette.size);
+            for (int i = 0; i < palette.size; i++) bytes += varIntSize(palette.keys[i]);
         }
-        if (align) {
-            int[] unpacked = values.values();
-            for (int start = 0; start < entries; start += 8) {
-                long word = 0;
-                for (int i = 0; i < 8; i++) word |= (long) unpacked[start + i] << (i * 8);
-                out.writeLong(word);
-            }
-        } else if (values != null) {
-            values.writeWords(out);
+        if (values != null) bytes += align(alignBlockStates, width) ? entries : values.wireBytes();
+        return bytes;
+    }
+
+    int writeWire(byte[] out, int offset, boolean alignBlockStates) {
+        int width = bits();
+        boolean align = align(alignBlockStates, width);
+        out[offset++] = (byte) (align ? 8 : width);
+        if (!global) {
+            if (width != 0) offset = writeVarInt(out, offset, palette.size);
+            for (int i = 0; i < palette.size; i++) offset = writeVarInt(out, offset, palette.keys[i]);
         }
+        if (align) return values.writeAlignedBytes(out, offset);
+        return values == null ? offset : values.writeWords(out, offset);
     }
 
     public DiskData pack() {
@@ -285,8 +283,13 @@ public final class RuntimePalette {
     }
     private static int bitsFor(int distinct) { return Integer.SIZE - Integer.numberOfLeadingZeros(distinct - 1); }
     private static int diskBits(Kind kind, int distinct) { return distinct <= 1 ? 0 : Math.max(kind.minBits, bitsFor(distinct)); }
-    private static void writeVarInt(DataOutputStream out, int value) throws IOException {
-        while ((value & ~127) != 0) { out.writeByte((value & 127) | 128); value >>>= 7; }
-        out.writeByte(value);
+    private static int varIntSize(int value) {
+        return (38 - Integer.numberOfLeadingZeros(value | 1)) / 7;
+    }
+
+    private static int writeVarInt(byte[] out, int offset, int value) {
+        while ((value & ~127) != 0) { out[offset++] = (byte) ((value & 127) | 128); value >>>= 7; }
+        out[offset++] = (byte) value;
+        return offset;
     }
 }
