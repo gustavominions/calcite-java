@@ -59,6 +59,8 @@ public final class TerrainDensity {
 
     ClimateRouter.EndColumnSampler stockEndColumnSampler() { return graph.stockEndColumnSampler(); }
 
+    boolean provenEndMaterialCeiling() { return graph.provenEndMaterialCeiling(); }
+
     float[] stockEndChunkCorners(TerrainNoise.Volume v) {
         return graph.stockEndChunkCorners(graph.context(),v);
     }

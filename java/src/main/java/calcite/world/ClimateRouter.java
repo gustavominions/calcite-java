@@ -6,6 +6,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
@@ -205,7 +208,7 @@ public final class ClimateRouter {
         }
     }
 
-    private record Tables(Map<?,?> settings, List<?> nodes, List<?> noise, Map<?,?> tags) {}
+    private record Tables(Map<?,?> settings,List<?> nodes,List<?> noise,Map<?,?> tags,boolean provenEndCeiling) {}
     private static final class BuiltIn {
         static final Tables DATA = load("climate-router-26.4.1.json.gz");
         static final int[] END_PLAN = endPlan(DATA);
@@ -217,10 +220,21 @@ public final class ClimateRouter {
                 if (data.length > 4 * 1024 * 1024) throw new IOException("climate table exceeds its byte budget");
                 var root = list(JsonReader.parseFrame(new String(data, StandardCharsets.UTF_8)));
                 if (root.size()!=4) throw new IOException("invalid climate table");
-                return new Tables((Map<?,?>)root.get(0),list(root.get(1)),list(root.get(2)),(Map<?,?>)root.get(3));
+                boolean provenEndCeiling=filename.equals("terrain-blending-26.4.1.json.gz")&&matchesEndCeilingGraph(data);
+                return new Tables((Map<?,?>)root.get(0),list(root.get(1)),list(root.get(2)),(Map<?,?>)root.get(3),provenEndCeiling);
             } catch (IOException e) {
                 throw new IllegalStateException("reading pinned climate data",e);
             }
+        }
+    }
+
+    /** The material cap is only proved for this exact decoded stock table. */
+    private static boolean matchesEndCeilingGraph(byte[] data) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data))
+                    .equals("96acdd410dfa94246e799bd152e4f94fcda8f79e6ac6433e5d4ee04196e62935");
+        } catch(NoSuchAlgorithmException unavailable) {
+            return false;
         }
     }
 
@@ -435,6 +449,8 @@ public final class ClimateRouter {
         return "grid".equals(grid.getFirst())&&integer(grid.get(2))==8&&integer(grid.get(3))==4
                 &&integer(grid.get(4))==8?integer(grid.get(1)):-1;
     }
+
+    boolean provenEndMaterialCeiling() { return stockEndCorner>=0&&data.provenEndCeiling; }
 
     /** Stock End's 3×Y×3 corner grid for one exact, unblended dense chunk. */
     float[] stockEndChunkCorners(Context c,TerrainNoise.Volume v) {

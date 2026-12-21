@@ -186,9 +186,19 @@ public final class NoiseTerrain {
         int low=Math.max(level.minY,settings.minY);
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
         if(settings==Setting.END&&adjustment==null&&blend==null&&high>low) {
-            var corners=density.stockEndChunkCorners(new TerrainNoise.Volume(16,high-low,16,bx,low,bz,1,1,1));
+            int materialHigh=high;
+            // The pinned stock End is strictly negative from its y=92 corner
+            // plane onward. Keep the real boundary plane in the last section,
+            // and do not change the generic path outside these world bounds.
+            if(density.provenEndMaterialCeiling()&&bx>=-30_000_000&&bz>=-30_000_000
+                    &&bx<=29_999_984&&bz<=29_999_984) {
+                materialHigh=Math.min(high,96);
+                if(materialHigh<=low)
+                    return new Chunk(level,blocks,floor,surface,java.util.Collections.nCopies(level.height>>4,List.of()));
+            }
+            var corners=density.stockEndChunkCorners(new TerrainNoise.Volume(16,materialHigh-low,16,bx,low,bz,1,1,1));
             if(corners!=null) {
-                fillEndFromCorners(level,low,high,defaultSolid,corners,blocks,floor,surface);
+                fillEndFromCorners(level,low,materialHigh,defaultSolid,corners,blocks,floor,surface);
                 return new Chunk(level,blocks,floor,surface,java.util.Collections.nCopies(level.height>>4,List.of()));
             }
         }
