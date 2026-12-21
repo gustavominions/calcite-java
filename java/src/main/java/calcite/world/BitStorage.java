@@ -85,12 +85,42 @@ public final class BitStorage {
 
     static int firstOutsidePalette(int bits, int perWord, long mask, int size, long[] words, int paletteSize) {
         if (paletteSize > mask) return -1;
+        // Compare all packed lanes at once. Adding to the low bits of each lane
+        // can set its high bit without carrying into the next lane.
+        if (bits <= 16 && paletteSize > 0 && size >= perWord) {
+            long high = 0, add = 0;
+            int half = 1 << (bits - 1);
+            long lowAdd = half - (paletteSize & (half - 1));
+            for (int shift = 0; shift < perWord * bits; shift += bits) {
+                high |= (long) half << shift;
+                add |= lowAdd << shift;
+            }
+            int full = size / perWord;
+            boolean requireHigh = (paletteSize & half) != 0;
+            for (int w = 0; w < full; w++) {
+                long word = words[w];
+                long carry = ((word & ~high & laneMask(bits, perWord)) + add) & high;
+                long outside = requireHigh ? word & carry & high : (word | carry) & high;
+                if (outside != 0)
+                    return w * perWord + Long.numberOfTrailingZeros(outside) / bits;
+            }
+            int at = full * perWord;
+            if (at == size) return -1;
+            long word = words[full];
+            for (; at < size; at++, word >>>= bits) if ((word & mask) >= paletteSize) return at;
+            return -1;
+        }
         int at = 0;
         for (long word : words) {
             int end = at + Math.min(perWord, size - at);
             for (; at < end; at++, word >>>= bits) if ((word & mask) >= paletteSize) return at;
         }
         return -1;
+    }
+
+    private static long laneMask(int bits, int perWord) {
+        int used = bits * perWord;
+        return used == Long.SIZE ? -1L : (1L << used) - 1;
     }
 
     /** Inputs are validated palette ordinals or registry IDs known to fit the destination. */

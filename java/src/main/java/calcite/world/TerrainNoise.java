@@ -39,9 +39,10 @@ public final class TerrainNoise {
     private record Octave(int index, double frequency, double amplitude) {}
     private static final double INPUT_FACTOR = 1.0181268882175227, TARGET_DEVIATION = 0.3333333333333333;
     private static final double LAYER_DEVIATION = 0.2702247831245211, SQRT2 = 1.4142135623730951;
+    private static final Layer[] NO_LAYERS = new Layer[0];
     private final Mode mode;
     private final NoiseLattice direct;
-    private final List<Layer> layers;
+    private final Layer[] layers;
     private final boolean smeared;
     private final double fudge;
     private final Range range, parametersRange;
@@ -49,7 +50,7 @@ public final class TerrainNoise {
     private TerrainNoise(Mode mode, WorldgenRandomBits random, boolean discardOffset, double fudge) {
         this.mode = mode;
         direct = new NoiseLattice(random, discardOffset);
-        layers = List.of();
+        layers = NO_LAYERS;
         smeared = mode == Mode.SMEARED;
         this.fudge = fudge;
         range = symmetric(smeared ? (float) (Math.abs(fudge)+2.0) : 2f);
@@ -59,7 +60,7 @@ public final class TerrainNoise {
     private TerrainNoise(List<Layer> layers, boolean smeared, Range parametersRange) {
         mode = Mode.STACK;
         direct = null;
-        this.layers = List.copyOf(layers);
+        this.layers = layers.toArray(Layer[]::new);
         this.smeared = smeared;
         fudge = 0.0;
         float min=0f, max=0f;

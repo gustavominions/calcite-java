@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.world.ChunkPos;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,10 +34,11 @@ final class ResidentTurns<T> {
         for(var id:order) {
             var old=placed.get(id);
             var resident=old.resident();
-            var now=new Section(column.apply(resident),section.applyAsInt(resident));
-            if(!old.section().equals(now)) {
+            var columnNow=column.apply(resident);
+            int sectionNow=section.applyAsInt(resident);
+            if(!old.section().column().equals(columnNow)||old.section().y()!=sectionNow) {
                 leave(id,old.section());
-                enter(id,resident,now);
+                enter(id,resident,new Section(columnNow,sectionNow));
             }
         }
         residents.forEach((id,resident)->{
@@ -55,7 +58,9 @@ final class ResidentTurns<T> {
                 order.remove(id);order.add(id);
             }
         }
-        return order.stream().map(residents::get).toList();
+        var turn=new ArrayList<T>(order.size());
+        for(var id:order)turn.add(residents.get(id));
+        return Collections.unmodifiableList(turn);
     }
 
     private void enter(UUID id,T resident,Section at) {

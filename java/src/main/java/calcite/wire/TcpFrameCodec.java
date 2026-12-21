@@ -134,7 +134,9 @@ public final class TcpFrameCodec {
         byte[] decoded = new byte[advertised];
         Inflater zlib = new Inflater();
         try {
-            zlib.setInput(envelope.rest(maxFrameBytes));
+            // The frame already owns the compressed bytes. Avoid copying its suffix.
+            int offset = envelope.position();
+            zlib.setInput(frame, offset, frame.length - offset);
             int pos = 0;
             while (pos < decoded.length && !zlib.finished()) {
                 int n = zlib.inflate(decoded, pos, decoded.length - pos);

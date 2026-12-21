@@ -72,8 +72,18 @@ public final class PersistentSkyLight {
             if (layer == null) continue;
             if (around == null) {
                 around = new int[324];
-                for (int z = -1; z <= 16; z++) for (int x = -1; x <= 16; x++)
-                    around[x + 1 + 18 * (z + 1)] = lowest(minX + x, minZ + z, Integer.MIN_VALUE);
+                // The 18x18 footprint spans at most nine chunks. Resolve each source
+                // once, then read its column thresholds directly.
+                for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+                    int x0 = dx < 0 ? -1 : dx == 0 ? 0 : 16;
+                    int x1 = dx < 0 ? -1 : dx == 0 ? 15 : 16;
+                    int z0 = dz < 0 ? -1 : dz == 0 ? 0 : 16;
+                    int z1 = dz < 0 ? -1 : dz == 0 ? 15 : 16;
+                    SkyLightSources source = chunks.get(new ChunkPos((minX + x0) >> 4, (minZ + z0) >> 4));
+                    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++)
+                        around[x + 1 + 18 * (z + 1)] = source == null
+                                ? Integer.MIN_VALUE : source.lowestSourceY(x & 15, z & 15);
+                }
             }
             int minY = sy << 4, maxY = minY + 15;
             boolean sourcesBelow = false;

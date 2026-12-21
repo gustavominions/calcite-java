@@ -34,8 +34,10 @@ public final class PacketReader {
     public boolean bool() throws ProtocolException { return u8() != 0; }
 
     public int varInt() throws ProtocolException {
-        int value = 0;
-        for (int i = 0; i < 5; i++) {
+        int first = u8();
+        if (first < 0x80) return first;
+        int value = first & 0x7f;
+        for (int i = 1; i < 5; i++) {
             int b = u8();
             value |= (b & 0x7f) << (7 * i);
             if ((b & 0x80) == 0) return value;
@@ -44,8 +46,10 @@ public final class PacketReader {
     }
 
     public long varLong() throws ProtocolException {
-        long value = 0;
-        for (int i = 0; i < 10; i++) {
+        int first = u8();
+        if (first < 0x80) return first;
+        long value = first & 0x7f;
+        for (int i = 1; i < 10; i++) {
             int b = u8();
             value |= (long) (b & 0x7f) << (7 * i);
             if ((b & 0x80) == 0) return value;

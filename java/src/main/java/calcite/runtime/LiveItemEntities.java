@@ -704,9 +704,11 @@ public final class LiveItemEntities {
             if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i);
             if (!i.data.removed()) i.data.finishTick(()->{});
         }
-        for (var i : List.copyOf(items.values())) if (i.data.removed()) {
-            dirty.add(i.column()); items.remove(i.uuid);
-        }
+        items.values().removeIf(i->{
+            if(!i.data.removed())return false;
+            dirty.add(i.column());
+            return true;
+        });
         orbs.tick(ticking,relisted,gameTime,this::activate);
         fireworks.tick(ticking,relisted,this::activate);
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
@@ -723,7 +725,8 @@ public final class LiveItemEntities {
         return count;
     }
     private void merge(Item item) {
-        for (var other : List.copyOf(items.values())) {
+        // Merging changes item data but does not remove entries until the end of the turn.
+        for (var other : items.values()) {
             if (other==item || other.data.removed() || !near(item.position,other.position,0.75,0.25)) continue;
             var result=item.data.mergeWith(other.data,new DroppedItem.Stacks() {
                 public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }

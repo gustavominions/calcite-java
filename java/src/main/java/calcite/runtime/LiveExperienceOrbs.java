@@ -115,7 +115,8 @@ final class LiveExperienceOrbs {
         orbs.values().removeIf(r->r.orb.removed());
     }
     private void merge(ExperienceOrb into){
-        for(var r:List.copyOf(orbs.values())){
+        // takeIn marks the other orb removed; the map is cleaned after the turn.
+        for(var r:orbs.values()){
             var other=r.orb;if(other==into||other.removed()||!into.box().inflate(.5,.5,.5).intersects(other.box()))continue;
             if(into.takeIn(other)){dirty.add(r.column());var p=into.position();dirty.add(ChunkPos.containing(p.x(),p.z()));}
         }
