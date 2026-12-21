@@ -74,8 +74,9 @@ public final class SurfaceTerrain {
         position=legacy==null?modern::at:legacy::at;
         primary=noise("minecraft:surface");
         bands=clayBands(fromHash("minecraft:clay_bands"));
-        oreCorners=custom==null&&settings.name().equals("minecraft:overworld")?new OreDensity.ChunkScope():null;
-        root=compileRule(custom==null?settings.rule():custom,0);
+        boolean stock=custom==null&&settings.rule().equals("minecraft:overworld");
+        oreCorners=stock?new OreDensity.ChunkScope():null;
+        root=stock?compileOverworld():compileRule(custom==null?settings.rule():custom,0);
     }
 
     ClimateBiomeSource.History history() { return climate.history(); }
@@ -342,6 +343,36 @@ public final class SurfaceTerrain {
             }
             return minSurface;
         }
+    }
+
+    // SurfaceAssets verifies the complete 26.4.1 export. Compile its top-level
+    // choices in file order, preserving each noise and positional RNG factory.
+    // Custom rules always use the recursive compiler, even for named references.
+    private Rule compileOverworld() {
+        var sequence=ClimateRouter.list(map(assets.rules.get(settings.rule())).get("sequence"));
+        Rule bedrock=compileRule(sequence.get(0),2);
+        Rule copper=compileRule(sequence.get(1),2);
+        Rule iron=compileRule(sequence.get(2),2);
+        Rule surface=compileRule(map(sequence.get(3)).get("then_run"),3);
+        var underground=ClimateRouter.list(map(assets.rules.get(sequence.get(4))).get("sequence"));
+        Rule sulfur=compileRule(map(underground.get(0)).get("then_run"),5);
+        Rule ice=compileRule(map(underground.get(1)).get("then_run"),5);
+        Rule deepslate=compileRule(underground.get(2),4);
+        int stone=state(map(sequence.get(5)).get("result_state"));
+        int bedrockEnd=settings.minY()+5;
+        return c->{
+            int y=c.y,block;
+            if(y<bedrockEnd&&(block=bedrock.choose(c))!=NONE)return block;
+            if(y>=0&&y<50&&(block=copper.choose(c))!=NONE)return block;
+            if(y>=-60&&y< -8&&(block=iron.choose(c))!=NONE)return block;
+            if(y>=c.preliminary()&&(block=surface.choose(c))!=NONE)return block;
+            // Even an ordinary stone block advances a history-sensitive biome search.
+            String biome=c.biome();
+            if(biome.equals("minecraft:sulfur_caves")&&(block=sulfur.choose(c))!=NONE)return block;
+            if(biome.equals("minecraft:ice_caves")&&(block=ice.choose(c))!=NONE)return block;
+            if(y<8&&(block=deepslate.choose(c))!=NONE)return block;
+            return stone;
+        };
     }
 
     private Rule compileRule(Object value,int recursion) {
