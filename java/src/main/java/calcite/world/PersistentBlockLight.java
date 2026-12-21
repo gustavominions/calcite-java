@@ -22,10 +22,8 @@ public final class PersistentBlockLight {
         Objects.requireNonNull(blocks, "block states");
         this.states = Objects.requireNonNull(states, "light states");
         engine = new FixedBlockLight(states, blocks, new FixedBlockLight.Backing() {
-            public boolean stores(BlockPos pos) { return store.stores(pos); }
-            public int level(BlockPos pos) { return store.storedLevel(pos); }
-            public int levelIfPresent(BlockPos pos) { return store.storedLevelIfPresent(pos); }
-            public void level(BlockPos pos, int value) { store.setStoredLevel(pos, value); }
+            public int levelIfPresent(int x, int y, int z) { return store.storedLevelIfPresent(x, y, z); }
+            public void level(int x, int y, int z, int value) { store.setStoredLevel(x, y, z, value); }
         });
     }
 

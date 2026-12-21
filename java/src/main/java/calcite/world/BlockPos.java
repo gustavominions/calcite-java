@@ -2,12 +2,16 @@ package calcite.world;
 
 /** Vanilla's signed 26/12/26-bit block coordinates; port of world/pos.calx. */
 public record BlockPos(int x, int y, int z) {
-    public long pack() {
+    public long pack() { return pack(x, y, z); }
+    static long pack(int x, int y, int z) {
         return ((x & 0x3ffffffL) << 38) | ((z & 0x3ffffffL) << 12) | (y & 0xfffL);
     }
     public static BlockPos unpack(long bits) {
-        return new BlockPos((int) (bits >> 38), (int) (bits << 52 >> 52), (int) (bits << 26 >> 38));
+        return new BlockPos(x(bits), y(bits), z(bits));
     }
+    static int x(long bits) { return (int) (bits >> 38); }
+    static int y(long bits) { return (int) (bits << 52 >> 52); }
+    static int z(long bits) { return (int) (bits << 26 >> 38); }
     public ChunkPos chunk() { return new ChunkPos(x >> 4, z >> 4); }
     public int sectionY() { return y >> 4; }
     @Override public int hashCode() { return (y + z * 31) * 31 + x; }

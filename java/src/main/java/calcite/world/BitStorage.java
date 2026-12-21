@@ -7,7 +7,8 @@ import java.util.Objects;
 
 /** Fixed-width non-straddling slots, matching the layout of vanilla SimpleBitStorage. */
 public final class BitStorage {
-    private final int bits, capacity, perWord;
+    private final int bits, capacity, perWord, divisionShift;
+    private final long divisionMultiplier;
     private final long mask;
     private final long[] words;
 
@@ -19,6 +20,10 @@ public final class BitStorage {
         this.capacity = capacity;
         this.perWord = 64 / bits;
         this.mask = (1L << bits) - 1;
+        // Round up with enough fractional bits that the error is strictly less than
+        // 1/perWord for any nonnegative int. The product fits in a signed long.
+        divisionShift = 32 + (31 - Integer.numberOfLeadingZeros(perWord));
+        divisionMultiplier = ((1L << divisionShift) + perWord - 1) / perWord;
         int length = (int) ((capacity + (long) perWord - 1) / perWord);
         if (data != null && data.length != length)
             throw new IllegalArgumentException("Invalid length given for storage, got: " + data.length + " but expected: " + length);
@@ -30,13 +35,13 @@ public final class BitStorage {
     public long[] words() { return words.clone(); }
     public int get(int index) {
         Objects.checkIndex(index, capacity);
-        int word = index / perWord, shift = (index - word * perWord) * bits;
+        int word = wordIndex(index), shift = (index - word * perWord) * bits;
         return (int) ((words[word] >>> shift) & mask);
     }
     public int getAndSet(int index, int value) {
         Objects.checkIndex(index, capacity);
         long v = fits(value);
-        int word = index / perWord, shift = (index - word * perWord) * bits;
+        int word = wordIndex(index), shift = (index - word * perWord) * bits;
         long last = words[word];
         words[word] = (last & ~(mask << shift)) | (v << shift);
         return (int) ((last >>> shift) & mask);
@@ -58,6 +63,9 @@ public final class BitStorage {
     }
     void writeWords(DataOutputStream out) throws IOException {
         for (long word : words) out.writeLong(word);
+    }
+    int wordIndex(int index) {
+        return (int) ((index * divisionMultiplier) >>> divisionShift);
     }
     private long fits(int value) {
         long unsigned = Integer.toUnsignedLong(value);

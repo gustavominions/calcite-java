@@ -109,11 +109,11 @@ public final class SavedWorldWritePlan {
                                     Set<Integer> lightChanges, Set<Integer> blockChanges,
                                     WorldLighting engine, boolean hasSky) {
         var registry = VanillaWorldRegistries.v26_4_1();
-        var result = original;
+        var edits = original.editSections();
         var affected = new TreeSet<>(lightChanges);
         affected.addAll(blockChanges);
         for (int y : affected) {
-            var existed = original.section(y);
+            var existed = edits.section(y);
             var section = existed.orElseGet(() -> ChunkSectionNbt.create(y));
             if (blockChanges.contains(y)) section = c.world().copySectionPalettes(section, registry.blockStates(), registry.biomes());
             if (lightChanges.contains(y)) {
@@ -126,8 +126,9 @@ public final class SavedWorldWritePlan {
                 // Preserve original section entries (including unknown tags) even if now empty.
                 if (existed.isEmpty() && !blockChanges.contains(y) && block == null && sky == null) continue;
             }
-            result = result.withSection(section);
+            edits.replace(section);
         }
+        var result = edits.finish();
         if (!blockChanges.isEmpty()) {
             var root = new LinkedHashMap<>(result.tag().children());
             var maps = new LinkedHashMap<String, Tag>();

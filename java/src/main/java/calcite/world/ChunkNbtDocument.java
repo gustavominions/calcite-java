@@ -143,6 +143,60 @@ public final class ChunkNbtDocument {
         return new ChunkNbtDocument(name, new CompoundTag(copy));
     }
 
+    /** Batch edits with the same ordering and duplicate checks as successive section replacements. */
+    SectionEdits editSections() { return new SectionEdits(this); }
+
+    static final class SectionEdits {
+        private final ChunkNbtDocument original;
+        private ArrayList<ChunkSectionNbt> values;
+        // A section Y is a byte. Zero denotes no entry, positive values are offsets + 1,
+        // and negative values record a duplicate while retaining the first lookup position.
+        private int[] offsets;
+        private boolean changed;
+
+        private SectionEdits(ChunkNbtDocument original) { this.original = original; }
+
+        private void initialize() {
+            if (values != null) return;
+            values = new ArrayList<>(original.sections());
+            offsets = new int[256];
+            for (int i = 0; i < values.size(); i++) {
+                int key = values.get(i).y() + 128;
+                offsets[key] = offsets[key] == 0 ? i + 1 : -Math.abs(offsets[key]);
+            }
+        }
+
+        Optional<ChunkSectionNbt> section(int y) {
+            initialize();
+            if (y < Byte.MIN_VALUE || y > Byte.MAX_VALUE || offsets[y + 128] == 0) return Optional.empty();
+            return Optional.of(values.get(Math.abs(offsets[y + 128]) - 1));
+        }
+
+        void replace(ChunkSectionNbt updated) {
+            Objects.requireNonNull(updated, "updated section");
+            initialize();
+            int key = updated.y() + 128;
+            int position = offsets[key];
+            if (position < 0) throw new IllegalArgumentException("duplicate chunk section at y=" + updated.y());
+            if (position == 0) {
+                values.add(updated);
+                offsets[key] = values.size();
+            } else {
+                values.set(position - 1, updated);
+            }
+            changed = true;
+        }
+
+        ChunkNbtDocument finish() {
+            if (!changed) return original;
+            var tags = new ArrayList<Tag>(values.size());
+            for (var section : values) tags.add(section.tag());
+            var copy = new LinkedHashMap<>(original.root.children());
+            copy.put("sections", new ListTag(10, tags));
+            return new ChunkNbtDocument(original.name, new CompoundTag(copy));
+        }
+    }
+
     public Optional<ChunkSectionNbt> section(int y) {
         return sections().stream().filter(section -> section.y() == y).findFirst();
     }

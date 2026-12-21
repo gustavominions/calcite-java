@@ -66,34 +66,54 @@ final class ChunkTickTable extends AbstractMap<Long,Long> {
         }
         v2[larger]=values[n];keys=k2;values=v2;n=larger;
     }
-    private final class TableIterator implements Iterator<Map.Entry<Long,Long>>{
-        int position=n,last=-1,left=count;
-        long lastKey;
-        boolean first=zero;
-        final List<Long> wrapped=new ArrayList<>();
-        @Override public boolean hasNext(){return left!=0;}
-        @Override public Map.Entry<Long,Long> next(){
-            if(left==0)throw new NoSuchElementException();
-            left--;int idx;
-            if(first){first=false;last=idx=n;}
+    Cursor cursor() { return new Cursor(); }
+
+    final class Cursor {
+        private int position=n,last=-1,left=count,slot;
+        private long key;
+        private boolean first=zero;
+        private List<Long> wrapped;
+
+        boolean advance(){
+            if(left==0)return false;
+            left--;
+            if(first){first=false;last=slot=n;}
             else{
                 for(;;){
-                    if(--position<0){last=Integer.MIN_VALUE;idx=index(wrapped.get(-position-1));break;}
-                    if(keys[position]!=0){last=idx=position;break;}
+                    if(--position<0){last=Integer.MIN_VALUE;slot=index(wrapped.get(-position-1));break;}
+                    if(keys[position]!=0){last=slot=position;break;}
                 }
             }
-            lastKey=keys[idx];final long key=lastKey;
-            return new AbstractMap.SimpleEntry<>(key,values[idx]){
+            key=keys[slot];
+            return true;
+        }
+
+        long key(){return key;}
+        long value(){return values[slot];}
+        void setValue(long value){values[slot]=value;}
+
+        void remove(){
+            if(last==-1)throw new IllegalStateException();
+            if(last==n){zero=false;count--;}
+            else if(position>=0){
+                if(wrapped==null)wrapped=new ArrayList<>();
+                shift(last,wrapped);count--;
+            }else ChunkTickTable.this.remove(key);
+            last=-1;
+        }
+    }
+
+    private final class TableIterator implements Iterator<Map.Entry<Long,Long>>{
+        final Cursor cursor=cursor();
+        @Override public boolean hasNext(){return cursor.left!=0;}
+        @Override public Map.Entry<Long,Long> next(){
+            if(!cursor.advance())throw new NoSuchElementException();
+            final long key=cursor.key();
+            return new AbstractMap.SimpleEntry<>(key,cursor.value()){
                 @Override public Long setValue(Long value){ChunkTickTable.this.put(key,value);return super.setValue(value);}
             };
         }
-        @Override public void remove(){
-            if(last==-1)throw new IllegalStateException();
-            if(last==n){zero=false;count--;}
-            else if(position>=0){shift(last,wrapped);count--;}
-            else ChunkTickTable.this.remove(Long.valueOf(lastKey));
-            last=-1;
-        }
+        @Override public void remove(){cursor.remove();}
     }
     @Override public Set<Map.Entry<Long,Long>> entrySet(){
         return new AbstractSet<>(){

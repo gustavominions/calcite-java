@@ -75,12 +75,13 @@ final class StockInitialBonusChest {
             if(!touched.containsKey(at)&&!lit.containsKey(at))continue;
             var col=columns.get(at);
             var doc=col.originalDocument();
+            var edits=doc.editSections();
             var sections=new HashSet<>(touched.getOrDefault(at,Set.of()));
             sections.addAll(lit.getOrDefault(at,Set.of()));
             int bottom=col.world().minY()>>4;
             for(int y:sections){
                 if(y<bottom-1||y>bottom+col.world().sectionCount())continue;
-                var old=doc.section(y);
+                var old=edits.section(y);
                 var section=old.orElseGet(()->ChunkSectionNbt.create(y));
                 if(touched.getOrDefault(at,Set.of()).contains(y))
                     section=col.world().copySectionPalettes(section,registry.blockStates(),registry.biomes());
@@ -91,8 +92,9 @@ final class StockInitialBonusChest {
                     section=section.withLight(false,block).withLight(true,sky);
                     if(old.isEmpty()&&!touched.getOrDefault(at,Set.of()).contains(y)&&block==null&&sky==null)continue;
                 }
-                doc=doc.withSection(section);
+                edits.replace(section);
             }
+            doc=edits.finish();
             var fields=new LinkedHashMap<String,Tag>(doc.tag().children());
             if(touched.containsKey(at)){
                 var heights=new LinkedHashMap<String,Tag>();

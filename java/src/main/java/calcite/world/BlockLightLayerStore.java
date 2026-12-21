@@ -45,6 +45,8 @@ public final class BlockLightLayerStore {
     // Owner-thread caches. The published, concurrently readable map is independent.
     private Section cachedSection, lastTouchedSection;
     private NibbleLayer cachedLayer;
+    private Section writingSection;
+    private NibbleLayer writingLayer;
     private int lastTouchedEdges;
 
     public BlockLightLayerStore() { this(null); }
@@ -104,7 +106,7 @@ public final class BlockLightLayerStore {
         return topology.hasWork() || queuedWork || !payloadChanged.isEmpty() || !touched.isEmpty();
     }
 
-    boolean stores(BlockPos pos) { return updatingAt(pos) != null; }
+    boolean stores(BlockPos pos) { return updatingAt(pos.x(), pos.y(), pos.z()) != null; }
     boolean stores(Section section) { return updating.containsKey(section); }
     NibbleLayer borrowedUpdatingLayer(Section section) { return updating.get(section); }
 
@@ -113,18 +115,25 @@ public final class BlockLightLayerStore {
     }
 
     int storedLevelIfPresent(BlockPos pos) {
-        var layer = updatingAt(pos);
-        return layer == null ? -1 : layer.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+        return storedLevelIfPresent(pos.x(), pos.y(), pos.z());
     }
 
-    private NibbleLayer updatingAt(BlockPos pos) {
-        int x = pos.x() >> 4, y = pos.y() >> 4, z = pos.z() >> 4;
-        var section = cachedSection;
-        if (section == null || section.x() != x || section.y() != y || section.z() != z) {
-            cachedSection = new Section(x, y, z);
+    int storedLevelIfPresent(int x, int y, int z) {
+        var layer = updatingAt(x, y, z);
+        return layer == null ? -1 : layer.get(x & 15, y & 15, z & 15);
+    }
+
+    private NibbleLayer updatingAt(int x, int y, int z) {
+        int sx = x >> 4, sy = y >> 4, sz = z >> 4;
+        if (!at(cachedSection, sx, sy, sz)) {
+            cachedSection = new Section(sx, sy, sz);
             cachedLayer = updating.get(cachedSection);
         }
         return cachedLayer;
+    }
+
+    private static boolean at(Section section, int x, int y, int z) {
+        return section != null && section.x() == x && section.y() == y && section.z() == z;
     }
 
     private void putUpdating(Section section, NibbleLayer layer) {
@@ -142,20 +151,33 @@ public final class BlockLightLayerStore {
     /** A voxel write updates the owner map without altering the published snapshot. */
     public void setStoredLevel(BlockPos input, int value) {
         if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");
-        BlockPos pos = BlockPos.unpack(input.pack());
-        Section section = section(pos);
-        layerToWrite(section).set(pos.x() & 15, pos.y() & 15, pos.z() & 15, value);
-        int edges = edge(pos.x()) | (edge(pos.y()) << 2) | (edge(pos.z()) << 4);
-        if (edges == lastTouchedEdges && section.equals(lastTouchedSection)) return;
+        setStoredLevel(input.x(), input.y(), input.z(), value);
+    }
+
+    void setStoredLevel(int x, int y, int z, int value) {
+        if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");
+        // Preserve coordinate normalization at the packed boundary.
+        x = (x << 6) >> 6;
+        y = (y << 20) >> 20;
+        z = (z << 6) >> 6;
+        int sx = x >> 4, sy = y >> 4, sz = z >> 4;
+        if (!at(writingSection, sx, sy, sz)) {
+            Section section = at(cachedSection, sx, sy, sz) ? cachedSection : new Section(sx, sy, sz);
+            writingLayer = layerToWrite(section);
+            writingSection = section;
+        }
+        writingLayer.set(x & 15, y & 15, z & 15, value);
+        int edges = edge(x) | (edge(y) << 2) | (edge(z) << 4);
+        if (edges == lastTouchedEdges && writingSection.equals(lastTouchedSection)) return;
         lastTouchedEdges = edges;
-        lastTouchedSection = section;
+        lastTouchedSection = writingSection;
         if (edges == 0) {
-            touched.add(section);
+            touched.add(writingSection);
         } else {
-            for (int x = (pos.x() - 1) >> 4; x <= (pos.x() + 1) >> 4; x++) {
-                for (int y = (pos.y() - 1) >> 4; y <= (pos.y() + 1) >> 4; y++) {
-                    for (int z = (pos.z() - 1) >> 4; z <= (pos.z() + 1) >> 4; z++)
-                        touched.add(new Section(x, y, z));
+            for (int tx = (x - 1) >> 4; tx <= (x + 1) >> 4; tx++) {
+                for (int ty = (y - 1) >> 4; ty <= (y + 1) >> 4; ty++) {
+                    for (int tz = (z - 1) >> 4; tz <= (z + 1) >> 4; tz++)
+                        touched.add(new Section(tx, ty, tz));
                 }
             }
         }
@@ -191,6 +213,8 @@ public final class BlockLightLayerStore {
     }
 
     public Publication publish() {
+        writingSection = null;
+        writingLayer = null;
         var before = topology.pending();
         if (before.inconsistent() || queuedWork) {
             queuedWork = false;

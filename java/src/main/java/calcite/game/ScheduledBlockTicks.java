@@ -65,7 +65,9 @@ public final class ScheduledBlockTicks {
     }
 
     private final Map<Long, Container> containers = new HashMap<>();
-    private final Map<Long, Long> next = new ChunkTickTable();
+    private final ChunkTickTable next = new ChunkTickTable();
+    // A conservative bound; unloading a chunk can leave it stale until the next scan.
+    private long earliestPossible = Long.MAX_VALUE;
     private final Set<Long> stalled = new HashSet<>();
 
     public void register(ChunkPos chunk) { register(chunk, List.of()); }
@@ -169,23 +171,33 @@ public final class ScheduledBlockTicks {
         if (limit < 0) throw new IllegalArgumentException("negative tick limit");
         Objects.requireNonNull(ticking, "ticking");
         if (recheckStalled) stalled.clear();
-        PriorityQueue<Due> due = new PriorityQueue<>(DUE_ORDER);
-        var entries = next.entrySet().iterator();
-        List<Due> selected = new ArrayList<>();
-        while (entries.hasNext()) {
-            var entry = entries.next();
-            long key = entry.getKey();
-            if (entry.getValue() > time || stalled.contains(key)) continue;
+        if (earliestPossible > time || next.isEmpty()) return List.of();
+        PriorityQueue<Due> due = null;
+        var entries = next.cursor();
+        long earliestRemaining = Long.MAX_VALUE;
+        while (entries.advance()) {
+            long key = entries.key(), trigger = entries.value();
+            if (trigger > time || stalled.contains(key)) {
+                earliestRemaining = Math.min(earliestRemaining, trigger);
+                continue;
+            }
             Container c = containers.get(key);
             Tick n = c == null ? null : c.queue.peek();
             if (n == null) entries.remove();
-            else if (n.trigger() > time) entry.setValue(n.trigger());
-            else if (ticking.contains(ChunkPos.unpack(key))) {
-                selected.add(new Due(key, n));
+            else if (n.trigger() > time) {
+                entries.setValue(n.trigger());
+                earliestRemaining = Math.min(earliestRemaining, n.trigger());
+            } else if (ticking.contains(ChunkPos.unpack(key))) {
+                if (due == null) due = new PriorityQueue<>(DUE_ORDER);
+                due.add(new Due(key, n));
                 entries.remove();
-            } else stalled.add(key);
+            } else {
+                stalled.add(key);
+                earliestRemaining = Math.min(earliestRemaining, trigger);
+            }
         }
-        due.addAll(selected);
+        earliestPossible = earliestRemaining;
+        if (due == null) return List.of();
 
         List<Owned> out = new ArrayList<>();
         while (out.size() < limit && !due.isEmpty()) {
@@ -215,6 +227,7 @@ public final class ScheduledBlockTicks {
 
     private void noteNext(long key, long trigger) {
         next.put(key, trigger);
+        earliestPossible = Math.min(earliestPossible, trigger);
         stalled.remove(key);
     }
 

@@ -5,11 +5,9 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /** Section palette with zero-bit uniform, indexed, and global registry-ID storage. */
@@ -33,8 +31,7 @@ public final class RuntimePalette {
 
     private final Kind kind;
     private final int registry, entries;
-    private List<Integer> palette = new ArrayList<>();
-    private Map<Integer, Integer> reverse = new HashMap<>();
+    private OrderedIds palette = new OrderedIds(2);
     private BitStorage values;
     private boolean global;
 
@@ -56,23 +53,30 @@ public final class RuntimePalette {
     public int get(int index) {
         Objects.checkIndex(index, entries);
         int id = values == null ? 0 : values.get(index);
-        return global ? id : palette.get(id);
+        return global ? id : palette.keys[id];
     }
-    public void set(int index, int value) { getAndSet(index, value); }
+    public void set(int index, int value) {
+        Objects.checkIndex(index, entries);
+        checkValue(value);
+        setChecked(index, value);
+    }
     public int getAndSet(int index, int value) {
         int before = get(index);
         checkValue(value);
+        setChecked(index, value);
+        return before;
+    }
+    private void setChecked(int index, int value) {
         if (global) {
             values.set(index, value);
-            return before;
+            return;
         }
-        Integer id = reverse.get(value);
-        if (id == null) {
-            if (palette.size() == 1 << bits()) resize();
+        int id = palette.find(value);
+        if (id < 0) {
+            if (palette.size == 1 << bits()) resize();
             id = global ? value : add(value);
         }
         if (values != null) values.set(index, id);
-        return before;
     }
 
     public byte[] wire() { return wire(false); }
@@ -96,8 +100,8 @@ public final class RuntimePalette {
         boolean align = alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
         out.writeByte(align ? 8 : width);
         if (!global) {
-            if (width != 0) writeVarInt(out, palette.size());
-            for (int value : palette) writeVarInt(out, value);
+            if (width != 0) writeVarInt(out, palette.size);
+            for (int i = 0; i < palette.size; i++) writeVarInt(out, palette.keys[i]);
         }
         if (align) {
             int[] unpacked = values.values();
@@ -112,12 +116,19 @@ public final class RuntimePalette {
     }
 
     public DiskData pack() {
-        if (values == null) return new DiskData(new int[]{palette.getFirst()}, null);
+        if (values == null) return new DiskData(new int[]{palette.keys[0]}, null);
         int[] indices = values.values();
-        var firstSeen = new OrderedIds(global ? 16 : Math.min(16, palette.size()));
-        for (int i = 0; i < entries; i++) {
-            int value = global ? indices[i] : palette.get(indices[i]);
-            indices[i] = firstSeen.id(value);
+        var firstSeen = new OrderedIds(global ? 16 : Math.min(16, palette.size));
+        if (global) {
+            for (int i = 0; i < entries; i++) indices[i] = firstSeen.id(indices[i]);
+        } else {
+            int[] remapped = new int[palette.size];
+            for (int i = 0; i < entries; i++) {
+                int raw = indices[i];
+                int mapped = remapped[raw];
+                if (mapped == 0) remapped[raw] = mapped = firstSeen.id(palette.keys[raw]) + 1;
+                indices[i] = mapped - 1;
+            }
         }
         int[] keys = Arrays.copyOf(firstSeen.keys, firstSeen.size);
         int bits = diskBits(kind, keys.length);
@@ -143,14 +154,33 @@ public final class RuntimePalette {
             slots = new int[capacity * 2];
         }
 
+        int find(int value) { return slots[slot(value)] - 1; }
+
+        /** Unpack accepts duplicate IDs; preserve their indices but reverse-map the first. */
+        int append(int value) {
+            ensureCapacity();
+            int slot = slot(value);
+            keys[size] = value;
+            if (slots[slot] == 0) slots[slot] = size + 1;
+            return size++;
+        }
+
+        private void ensureCapacity() {
+            if (size < keys.length) return;
+            keys = Arrays.copyOf(keys, size * 2);
+            slots = new int[keys.length * 2];
+            for (int i = 0; i < size; i++) {
+                int slot = slot(keys[i]);
+                if (slots[slot] == 0) slots[slot] = i + 1;
+            }
+        }
+
         int id(int value) {
             int slot = slot(value);
             int found = slots[slot];
             if (found != 0) return found - 1;
             if (size == keys.length) {
-                keys = Arrays.copyOf(keys, size * 2);
-                slots = new int[keys.length * 2];
-                for (int i = 0; i < size; i++) slots[slot(keys[i])] = i + 1;
+                ensureCapacity();
                 slot = slot(value);
             }
             keys[size] = value;
@@ -182,8 +212,7 @@ public final class RuntimePalette {
         }
         result.global = diskWidth > kind.localMaxBits;
         if (result.global) {
-            result.palette.clear();
-            result.reverse.clear();
+            result.palette = null;
             result.values = new BitStorage(bitsFor(registry), result.entries);
         } else {
             result.values = raw;
@@ -199,16 +228,21 @@ public final class RuntimePalette {
     }
 
     public List<Count> counts() {
-        if (values == null) return List.of(new Count(palette.getFirst(), entries));
+        if (values == null) return List.of(new Count(palette.keys[0], entries));
         List<Count> counts = new ArrayList<>();
         if (global) {
-            Map<Integer, Integer> tally = new HashMap<>();
-            for (int i = 0; i < entries; i++) tally.merge(values.get(i), 1, Integer::sum);
-            tally.forEach((id, count) -> counts.add(new Count(id, count)));
+            var ids = new OrderedIds(16);
+            int[] tally = new int[16];
+            for (int i = 0; i < entries; i++) {
+                int id = ids.id(values.get(i));
+                if (id == tally.length) tally = Arrays.copyOf(tally, tally.length * 2);
+                tally[id]++;
+            }
+            for (int i = 0; i < ids.size; i++) counts.add(new Count(ids.keys[i], tally[i]));
         } else {
-            int[] tally = new int[palette.size()];
+            int[] tally = new int[palette.size];
             for (int i = 0; i < entries; i++) tally[values.get(i)]++;
-            for (int i = 0; i < tally.length; i++) if (tally[i] > 0) counts.add(new Count(palette.get(i), tally[i]));
+            for (int i = 0; i < tally.length; i++) if (tally[i] > 0) counts.add(new Count(palette.keys[i], tally[i]));
         }
         counts.sort(Comparator.comparingInt(Count::value).thenComparingInt(Count::count));
         return List.copyOf(counts);
@@ -222,12 +256,7 @@ public final class RuntimePalette {
         if (value < 0 || value >= registry)
             throw new IllegalArgumentException("registry value must be from 0 to " + (registry - 1));
     }
-    private int add(int value) {
-        int id = palette.size();
-        palette.add(value);
-        reverse.putIfAbsent(value, id);
-        return id;
-    }
+    private int add(int value) { return palette.append(value); }
     private void resize() {
         int nextWidth = Math.max(kind.minBits, bits() + 1);
         boolean intoGlobal = nextWidth > kind.localMaxBits;
@@ -236,16 +265,23 @@ public final class RuntimePalette {
             values = new BitStorage(nextWidth, entries);
             return;
         }
-        var fresh = new RuntimePalette(kind, registry, get(0));
-        fresh.global = intoGlobal;
-        fresh.values = new BitStorage(intoGlobal ? bitsFor(registry) : nextWidth, entries);
-        if (intoGlobal) { fresh.palette.clear(); fresh.reverse.clear(); }
-        for (int i = 0; i < entries; i++) {
-            int value = get(i);
-            Integer existing = fresh.reverse.get(value);
-            fresh.values.set(i, intoGlobal ? value : existing != null ? existing : fresh.add(value));
+        var fresh = new BitStorage(intoGlobal ? bitsFor(registry) : nextWidth, entries);
+        if (intoGlobal) {
+            for (int i = 0; i < entries; i++) fresh.set(i, palette.keys[values.get(i)]);
+            palette = null;
+        } else {
+            var ids = new OrderedIds(palette.size);
+            int[] remap = new int[palette.size];
+            for (int i = 0; i < entries; i++) {
+                int raw = values.get(i);
+                int mapped = remap[raw];
+                if (mapped == 0) remap[raw] = mapped = ids.id(palette.keys[raw]) + 1;
+                fresh.set(i, mapped - 1);
+            }
+            palette = ids;
         }
-        global = fresh.global; values = fresh.values; palette = fresh.palette; reverse = fresh.reverse;
+        global = intoGlobal;
+        values = fresh;
     }
     private static int bitsFor(int distinct) { return Integer.SIZE - Integer.numberOfLeadingZeros(distinct - 1); }
     private static int diskBits(Kind kind, int distinct) { return distinct <= 1 ? 0 : Math.max(kind.minBits, bitsFor(distinct)); }

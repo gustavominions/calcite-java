@@ -2,7 +2,6 @@ package calcite.world;
 
 import calcite.world.LightSectionTopology.Section;
 
-import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -20,7 +19,6 @@ public final class PersistentSkyLight {
     }
 
     public record Run(int drainedEntries, BlockLightLayerStore.Publication publication) {}
-    private record Work(long key, int level, int ways, boolean virtualAir) {}
     private static final int ALL = 63, WITHOUT_UP = ALL ^ (1 << UP);
     private static final int[] DX = {0, 0, 0, 0, -1, 1},
             DY = {-1, 1, 0, 0, 0, 0}, DZ = {0, 0, -1, 1, 0, 0};
@@ -29,7 +27,7 @@ public final class PersistentSkyLight {
     private final SourceChunks chunks;
     private final SkyLightLayerStore store = new SkyLightLayerStore();
     private final FixedBlockLight.PendingChecks checks = new FixedBlockLight.PendingChecks();
-    private final ArrayDeque<Work> decreases = new ArrayDeque<>(), increases = new ArrayDeque<>();
+    private final LightWorkQueue decreases = new LightWorkQueue(), increases = new LightWorkQueue();
 
     public PersistentSkyLight(LightStates states, FixedBlockLight.StateSource blocks, SourceChunks chunks) {
         this.states = Objects.requireNonNull(states, "light states");
@@ -102,8 +100,8 @@ public final class PersistentSkyLight {
     public Run runLightUpdates() {
         checks.drain(this::checkNode);
         int count = 0;
-        while (!decreases.isEmpty()) { decrease(decreases.removeFirst()); count++; }
-        while (!increases.isEmpty()) { increase(increases.removeFirst()); count++; }
+        while (!decreases.isEmpty()) { decrease(decreases.firstPosition(), decreases.removeFirstWork()); count++; }
+        while (!increases.isEmpty()) { increase(increases.firstPosition(), increases.removeFirstWork()); count++; }
         return new Run(count, store.publish());
     }
 
@@ -160,17 +158,17 @@ public final class PersistentSkyLight {
         }
     }
 
-    private void decrease(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void decrease(long position, int work) {
+        BlockPos p = BlockPos.unpack(position);
+        int queued = work & 15, ways = (work >>> 4) & ALL;
         int gap = countGapBelowEdge(p);
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.ways & 1 << dir) == 0) continue;
+            if ((ways & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
-            if (!stores(to)) continue;
-            int previous = store.storedLevel(to);
-            if (previous == 0) continue;
+            int previous = store.storedLevelIfPresent(to);
+            if (previous <= 0) continue;
             int opposite = 1 << (dir ^ 1);
-            if (previous > from.level - 1) {
+            if (previous > queued - 1) {
                 enqueue(increases, to, previous, opposite, false);
                 continue;
             }
@@ -180,18 +178,18 @@ public final class PersistentSkyLight {
         }
     }
 
-    private void increase(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void increase(long position, int work) {
+        BlockPos p = BlockPos.unpack(position);
+        int queued = work & 15, ways = (work >>> 4) & ALL;
         int level = store.storedLevel(p);
-        if (level != from.level || level <= 1) return;
+        if (level != queued || level <= 1) return;
         int gap = countGapBelowEdge(p);
-        int sender = from.virtualAir ? 0 : state(p);
+        int sender = (work & 1 << 10) != 0 ? 0 : state(p);
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.ways & 1 << dir) == 0) continue;
+            if ((ways & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
-            if (!stores(to)) continue;
-            int previous = store.storedLevel(to);
-            if (level - 1 <= previous) continue;
+            int previous = store.storedLevelIfPresent(to);
+            if (previous < 0 || level - 1 <= previous) continue;
             int receiver = state(to);
             int next = level - Math.max(1, states.dampening(receiver));
             if (next <= previous || states.occluded(sender, receiver, dir)) continue;
@@ -244,8 +242,8 @@ public final class PersistentSkyLight {
         return source == null ? missing : source.lowestSourceY(x & 15, z & 15);
     }
 
-    private static void enqueue(ArrayDeque<Work> queue, BlockPos p, int level, int ways, boolean air) {
-        queue.addLast(new Work(p.pack(), level, ways, air));
+    private static void enqueue(LightWorkQueue queue, BlockPos p, int level, int ways, boolean air) {
+        queue.add(p.pack(), level, ways, air);
     }
 
     private static BlockPos step(BlockPos pos, int dir) {

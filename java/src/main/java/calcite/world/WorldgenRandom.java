@@ -19,6 +19,11 @@ public final class WorldgenRandom extends WorldgenRandomBits {
     /** Like WorldgenRandom, changing the inner seed does not clear this wrapper's Gaussian cache. */
     @Override public void setSeed(long seed) { source.setSeed(seed); }
     @Override public int nextBits(int n) { return source.nextBits(n); }
+    @Override public void consume(int count) {
+        if (source instanceof Legacy legacy) legacy.consume(count);
+        else if (source instanceof Xoroshiro xoroshiro) xoroshiro.consume(count);
+        else super.consume(count);
+    }
 
     public long setDecorationSeed(long levelSeed, int x, int z) {
         setSeed(levelSeed);
@@ -58,6 +63,35 @@ public final class WorldgenRandom extends WorldgenRandomBits {
             seed = (seed * MULT + 11) & MASK;
             return (int) (seed >>> (48 - bits));
         }
+        /** Discard draws without touching the independent Gaussian cache. */
+        @Override public void consume(int count) {
+            if (count <= 0) return;
+            long next = seed;
+            if (count < 5) {
+                for (int i = 0; i < count; i++) next = next * MULT + 11;
+            } else {
+                // Compose the selected powers of the affine LCG update modulo 2^48.
+                // The low 48 bits are unchanged by Java's 64-bit overflow.
+                while (count != 0) {
+                    int step = Integer.numberOfTrailingZeros(count);
+                    next = next * Skip.MULTIPLIERS[step] + Skip.INCREMENTS[step];
+                    count &= count - 1;
+                }
+            }
+            seed = next & MASK;
+        }
+        private static final class Skip {
+            private static final long[] MULTIPLIERS = new long[31], INCREMENTS = new long[31];
+            static {
+                long multiplier = MULT, increment = 11;
+                for (int i = 0; i < MULTIPLIERS.length; i++) {
+                    MULTIPLIERS[i] = multiplier;
+                    INCREMENTS[i] = increment;
+                    increment = (increment * (multiplier + 1)) & MASK;
+                    multiplier = (multiplier * multiplier) & MASK;
+                }
+            }
+        }
         public Legacy fork() { return new Legacy(nextLong()); }
         public LegacyPositions forkPositional() { return new LegacyPositions(nextLong()); }
     }
@@ -95,6 +129,17 @@ public final class WorldgenRandom extends WorldgenRandomBits {
             lo = Long.rotateLeft(s0, 49) ^ s1 ^ (s1 << 21);
             hi = Long.rotateLeft(s1, 28);
             return result;
+        }
+        @Override public void consume(int count) {
+            if (count <= 0) return;
+            long s0 = lo, s1 = hi;
+            for (int i = 0; i < count; i++) {
+                s1 ^= s0;
+                s0 = Long.rotateLeft(s0, 49) ^ s1 ^ (s1 << 21);
+                s1 = Long.rotateLeft(s1, 28);
+            }
+            lo = s0;
+            hi = s1;
         }
         @Override public int nextBits(int bits) {
             requireIntBits(bits);

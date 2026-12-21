@@ -1,6 +1,5 @@
 package calcite.world;
 
-import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -19,16 +18,13 @@ public final class FixedBlockLight {
     public record Section(int x, int y, int z) {}
 
     interface Backing {
-        boolean stores(BlockPos pos);
-        int level(BlockPos pos);
-        default int levelIfPresent(BlockPos pos) { return stores(pos) ? level(pos) : -1; }
-        void level(BlockPos pos, int value);
+        int levelIfPresent(int x, int y, int z);
+        void level(int x, int y, int z, int value);
     }
 
     /** Return bedrock for missing chunk columns, and air above/below the loaded chunk bounds. */
     @FunctionalInterface public interface StateSource { int get(int x, int y, int z); }
 
-    private record Work(long key, int level, int directions, boolean emission) {}
     public static final int MISSING_CHUNK_STATE = 88;
     private static final int ALL = 63;
     // Direction's 3D values: down, up, north, south, west, east.
@@ -38,7 +34,7 @@ public final class FixedBlockLight {
     private final Map<Section, NibbleLayer> tracked;
     private final Backing backing;
     private final Set<ChunkPos> lit = new HashSet<>();
-    private final ArrayDeque<Work> dec = new ArrayDeque<>(), inc = new ArrayDeque<>();
+    private final LightWorkQueue dec = new LightWorkQueue(), inc = new LightWorkQueue();
     private final PendingChecks checks = new PendingChecks();
 
     public FixedBlockLight(LightStates states, StateSource blocks, Collection<Section> sections) {
@@ -57,17 +53,12 @@ public final class FixedBlockLight {
             backing = dynamic;
         } else {
             backing = new Backing() {
-                public boolean stores(BlockPos pos) { return tracked.containsKey(section(pos)); }
-                public int level(BlockPos pos) {
-                    NibbleLayer data = tracked.get(section(pos));
-                    return data == null ? 0 : data.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
+                public int levelIfPresent(int x, int y, int z) {
+                    NibbleLayer data = tracked.get(new Section(x >> 4, y >> 4, z >> 4));
+                    return data == null ? -1 : data.get(x & 15, y & 15, z & 15);
                 }
-                public int levelIfPresent(BlockPos pos) {
-                    NibbleLayer data = tracked.get(section(pos));
-                    return data == null ? -1 : data.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
-                }
-                public void level(BlockPos pos, int value) {
-                    tracked.get(section(pos)).set(pos.x() & 15, pos.y() & 15, pos.z() & 15, value);
+                public void level(int x, int y, int z, int value) {
+                    tracked.get(new Section(x >> 4, y >> 4, z >> 4)).set(x & 15, y & 15, z & 15, value);
                 }
             };
         }
@@ -95,9 +86,9 @@ public final class FixedBlockLight {
         setLightEnabled(column, true);
         for (BlockPos source : sources) {
             if (!source.chunk().equals(column)) throw new IllegalArgumentException("source is not in the chunk");
-            if (!backing.stores(source)) continue;
+            if (backing.levelIfPresent(source.x(), source.y(), source.z()) < 0) continue;
             int emit = emission(source);
-            if (emit > 0) inc.addLast(new Work(source.pack(), emit, ALL, true));
+            if (emit > 0) inc.add(source.pack(), emit, ALL, true);
         }
     }
 
@@ -106,7 +97,7 @@ public final class FixedBlockLight {
     public boolean hasLightWork() { return !checks.isEmpty() || !dec.isEmpty() || !inc.isEmpty(); }
 
     public int level(BlockPos pos) {
-        return backing.level(pos);
+        return Math.max(0, backing.levelIfPresent(pos.x(), pos.y(), pos.z()));
     }
 
     public Optional<NibbleLayer> snapshot(Section section) {
@@ -119,75 +110,73 @@ public final class FixedBlockLight {
     public int runUpdates() {
         checks.drain(this::checkNode);
         int count = 0;
-        while (!dec.isEmpty()) { decrease(dec.removeFirst()); count++; }
-        while (!inc.isEmpty()) { increase(inc.removeFirst()); count++; }
+        while (!dec.isEmpty()) { decrease(dec.firstPosition(), dec.removeFirstWork()); count++; }
+        while (!inc.isEmpty()) { increase(inc.firstPosition(), inc.removeFirstWork()); count++; }
         return count;
     }
 
     private void checkNode(long key) {
-        BlockPos p = BlockPos.unpack(key);
-        if (!backing.stores(p)) return;
-        int emit = emission(p), was = level(p);
+        int x = BlockPos.x(key), y = BlockPos.y(key), z = BlockPos.z(key);
+        int was = backing.levelIfPresent(x, y, z);
+        if (was < 0) return;
+        int emit = emission(x, y, z);
         if (emit < was) {
-            level(p, 0);
-            dec.addLast(new Work(key, was, ALL, false));
+            backing.level(x, y, z, 0);
+            dec.add(key, was, ALL, false);
         } else {
             // Pull surviving light from all adjacent blocks into a newly transparent block.
-            dec.addLast(new Work(key, 1, ALL, false));
+            dec.add(key, 1, ALL, false);
         }
-        if (emit > 0) inc.addLast(new Work(key, emit, ALL, true));
+        if (emit > 0) inc.add(key, emit, ALL, true);
     }
 
-    private void decrease(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void decrease(long position, int work) {
+        int x = BlockPos.x(position), y = BlockPos.y(position), z = BlockPos.z(position);
+        int level = work & 15, directions = (work >>> 4) & ALL;
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.directions & 1 << dir) == 0) continue;
-            BlockPos to = step(p, dir);
-            int old = backing.levelIfPresent(to);
+            if ((directions & 1 << dir) == 0) continue;
+            int tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
+            int old = backing.levelIfPresent(tx, ty, tz);
             if (old <= 0) continue;
             int opposite = 1 << (dir ^ 1);
-            if (old > from.level - 1) {
-                inc.addLast(new Work(to.pack(), old, opposite, false));
+            if (old > level - 1) {
+                inc.add(BlockPos.pack(tx, ty, tz), old, opposite, false);
                 continue;
             }
-            int emit = emission(to);
-            level(to, 0);
-            if (emit < old) dec.addLast(new Work(to.pack(), old, ALL ^ opposite, false));
-            if (emit > 0) inc.addLast(new Work(to.pack(), emit, ALL, true));
+            int emit = emission(tx, ty, tz);
+            backing.level(tx, ty, tz, 0);
+            if (emit < old) dec.add(BlockPos.pack(tx, ty, tz), old, ALL ^ opposite, false);
+            if (emit > 0) inc.add(BlockPos.pack(tx, ty, tz), emit, ALL, true);
         }
     }
 
-    private void increase(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
-        int was = level(p);
-        if (from.emission && was < from.level) {
-            level(p, from.level);
-            was = from.level;
+    private void increase(long position, int work) {
+        int x = BlockPos.x(position), y = BlockPos.y(position), z = BlockPos.z(position);
+        int level = work & 15, directions = (work >>> 4) & ALL;
+        int was = Math.max(0, backing.levelIfPresent(x, y, z));
+        if ((work & 1 << 10) != 0 && was < level) {
+            backing.level(x, y, z, level);
+            was = level;
         }
-        if (was != from.level || was <= 1) return;
-        int sender = blocks.get(p.x(), p.y(), p.z());
+        if (was != level || was <= 1) return;
+        int sender = blocks.get(x, y, z);
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.directions & 1 << dir) == 0) continue;
-            BlockPos target = step(p, dir);
-            int previous = backing.levelIfPresent(target);
+            if ((directions & 1 << dir) == 0) continue;
+            int tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
+            int previous = backing.levelIfPresent(tx, ty, tz);
             if (previous < 0 || was - 1 <= previous) continue;
-            int next = blocks.get(target.x(), target.y(), target.z());
+            int next = blocks.get(tx, ty, tz);
             int after = was - Math.max(1, states.dampening(next));
             if (after <= previous || states.occluded(sender, next, dir)) continue;
-            level(target, after);
-            if (after > 1) inc.addLast(new Work(target.pack(), after, ALL ^ (1 << (dir ^ 1)), false));
+            backing.level(tx, ty, tz, after);
+            if (after > 1) inc.add(BlockPos.pack(tx, ty, tz), after, ALL ^ (1 << (dir ^ 1)), false);
         }
     }
 
-    private int emission(BlockPos p) {
-        return lit.contains(p.chunk()) ? states.emission(blocks.get(p.x(), p.y(), p.z())) : 0;
-    }
+    private int emission(BlockPos p) { return emission(p.x(), p.y(), p.z()); }
 
-    private static Section section(BlockPos p) { return new Section(p.x() >> 4, p.y() >> 4, p.z() >> 4); }
-    private void level(BlockPos p, int newLevel) { backing.level(p, newLevel); }
-
-    private static BlockPos step(BlockPos p, int dir) {
-        return new BlockPos(p.x() + DX[dir], p.y() + DY[dir], p.z() + DZ[dir]);
+    private int emission(int x, int y, int z) {
+        return lit.contains(new ChunkPos(x >> 4, z >> 4)) ? states.emission(blocks.get(x, y, z)) : 0;
     }
 
     /**
@@ -220,6 +209,7 @@ public final class FixedBlockLight {
         }
 
         void drain(LongConsumer action) {
+            if (size == 0) return;
             if (hasZero) action.accept(0);
             for (int i = keys.length - 1; i >= 0; i--) if (keys[i] != 0) action.accept(keys[i]);
             keys = new long[BASE];

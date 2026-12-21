@@ -174,9 +174,10 @@ public final class LiveChunkEditor {
             var registry = VanillaWorldRegistries.v26_4_1();
             var lightSections = layers.getOrDefault(at, Set.of());
             var affected = new TreeSet<>(lightSections);
+            var edits = doc.editSections();
             if (at.equals(center)) affected.add(pos.sectionY());
             for (int y : affected) {
-                var existed = doc.section(y);
+                var existed = edits.section(y);
                 var section = existed.orElseGet(() -> ChunkSectionNbt.create(y));
                 if (at.equals(center) && y == pos.sectionY())
                     section = chunk.world().copySectionPalettes(section, registry.blockStates(), registry.biomes());
@@ -188,8 +189,9 @@ public final class LiveChunkEditor {
                     if (hasSky) section = section.withLight(true, sky);
                     if (existed.isEmpty() && !(at.equals(center) && y == pos.sectionY()) && block == null && sky == null) continue;
                 }
-                doc = doc.withSection(section);
+                edits.replace(section);
             }
+            doc = edits.finish();
             if (at.equals(center)) {
                 var fields = new LinkedHashMap<String, Tag>(doc.tag().children());
                 var heights = new LinkedHashMap<String, Tag>();
