@@ -105,9 +105,7 @@ public final class TerrainHandoff {
             // which can differ from the Voronoi biome at the section's first block.
             var biomes = new RuntimePalette(RuntimePalette.Kind.BIOMES, props.biomeCount(),
                     ordered.get(4).get(section).get(0));
-            for (int dy = 0; dy < 16; dy++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                biomes.set(x, dy, z, zoom.biome(source, minX + x, y + dy, minZ + z));
-            }
+            zoom.fillSection(source, minX, y, minZ, biomes);
             owner.restoreSection(y, blocks, biomes);
             var marks = terrain.fluidUpdates(sy);
             for (int off : marks) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid post-processing offset");

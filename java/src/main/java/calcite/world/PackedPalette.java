@@ -17,7 +17,7 @@ public final class PackedPalette {
         if ((bits == 0) != (palette.length == 1) || (long) palette.length > (1L << bits))
             throw new IllegalArgumentException("palette does not fit bit width");
         for (int value : palette) if (value < 0) throw new IllegalArgumentException("negative registry ID");
-        if (Arrays.stream(palette).distinct().count() != palette.length)
+        if (palette.length > 1 && Arrays.stream(palette).distinct().count() != palette.length)
             throw new IllegalArgumentException("repeated palette entry");
         int entriesPerWord = bits == 0 ? 1 : 64 / bits;
         if (words.length != (bits == 0 ? 0 : (int) ((size + (long) entriesPerWord - 1) / entriesPerWord)))
@@ -36,22 +36,44 @@ public final class PackedPalette {
         if (biomeIds.length != 64) throw new IllegalArgumentException("biome section must have 64 entries");
         return build(biomeIds, 1);
     }
+    static PackedPalette blocks(int[] stateIds, int start) {
+        Objects.checkFromIndexSize(start, 4096, stateIds.length);
+        return build(stateIds, start, 4096, 4);
+    }
     public static PackedPalette build(int[] entries, int minimumBits) {
-        if (entries.length == 0 || minimumBits < 1 || minimumBits > 31)
+        return build(entries, 0, entries.length, minimumBits);
+    }
+    private static PackedPalette build(int[] entries, int start, int length, int minimumBits) {
+        if (length == 0 || minimumBits < 1 || minimumBits > 31)
             throw new IllegalArgumentException("invalid size or minimum width");
+        int first = entries[start], i = 1;
+        while (i < length && entries[start + i] == first) i++;
+        if (i == length) return new PackedPalette(length, 0, new int[]{first}, new long[0]);
+
         var index = new LinkedHashMap<Integer, Integer>();
-        int[] values = new int[entries.length];
-        for (int i = 0; i < entries.length; i++) {
-            int value = entries[i];
-            values[i] = index.computeIfAbsent(value, ignored -> index.size());
+        index.put(first, 0);
+        int[] values = new int[length];
+        for (; i < length; i++) {
+            Integer value = entries[start + i];
+            Integer entry = index.get(value);
+            if (entry == null) {
+                entry = index.size();
+                index.put(value, entry);
+            }
+            values[i] = entry;
         }
         int[] palette = index.keySet().stream().mapToInt(Integer::intValue).toArray();
-        if (palette.length == 1) return new PackedPalette(entries.length, 0, palette, new long[0]);
         int bits = Math.max(minimumBits, Integer.SIZE - Integer.numberOfLeadingZeros(palette.length - 1));
         int group = 64 / bits;
-        long[] words = new long[(int) ((entries.length + (long) group - 1) / group)];
-        for (int i = 0; i < values.length; i++) words[i / group] |= (long) values[i] << ((i % group) * bits);
-        return new PackedPalette(entries.length, bits, palette, words);
+        long[] words = new long[(int) ((length + (long) group - 1) / group)];
+        int at = 0;
+        for (int word = 0; word < words.length; word++) {
+            int end = at + Math.min(group, length - at);
+            long packed = 0;
+            for (int shift = 0; at < end; shift += bits) packed |= (long) values[at++] << shift;
+            words[word] = packed;
+        }
+        return new PackedPalette(length, bits, palette, words);
     }
     private int indexAt(int index) {
         if (bits == 0) return 0;

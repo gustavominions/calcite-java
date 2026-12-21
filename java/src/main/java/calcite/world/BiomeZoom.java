@@ -53,6 +53,61 @@ public final class BiomeZoom {
         return source.biome(q.x,q.y,q.z);
     }
 
+    /**
+     * Fills a fresh palette from a stable quart lookup. Every block in a 16-aligned section can
+     * reach only six consecutive quart coordinates on each axis. Keep the vanilla corner
+     * order, floating point expression order and strict tie rule, but reuse corner jitter.
+     */
+    void fillSection(QuartSource source, int x0, int y0, int z0, RuntimePalette destination) {
+        final int span = 6, plane = span * span;
+        int minX = (x0 - 2) >> 2, minY = (y0 - 2) >> 2, minZ = (z0 - 2) >> 2;
+        int[] values = new int[span * plane];
+        int first = source.biome(minX, minY, minZ);
+        boolean uniform = true;
+        for (int y = 0; y < span; y++) for (int z = 0; z < span; z++) for (int x = 0; x < span; x++) {
+            int index = y * plane + z * span + x;
+            int value = index == 0 ? first : source.biome(minX + x, minY + y, minZ + z);
+            values[index] = value;
+            uniform &= value == first;
+        }
+        if (uniform) {
+            // When the seeded value differs, retain it as the unused first wire entry.
+            if (destination.get(0) != first)
+                for (int i = 0; i < destination.entries(); i++) destination.set(i, first);
+            return;
+        }
+
+        double[] jitter = new double[values.length * 3];
+        for (int y = 0; y < span; y++) for (int z = 0; z < span; z++) for (int x = 0; x < span; x++) {
+            int qx = minX + x, qy = minY + y, qz = minZ + z;
+            long state = mix(seed, qx);
+            state = mix(state, qy); state = mix(state, qz);
+            state = mix(state, qx); state = mix(state, qy); state = mix(state, qz);
+            int at = (y * plane + z * span + x) * 3;
+            jitter[at] = fiddle(state);
+            state = mix(state, seed);
+            jitter[at + 1] = fiddle(state);
+            state = mix(state, seed);
+            jitter[at + 2] = fiddle(state);
+        }
+
+        for (int y = 0, cell = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++, cell++) {
+            int base = ((y + 2) >> 2) * plane + ((z + 2) >> 2) * span + ((x + 2) >> 2);
+            double fx = ((x + 2) & 3) * 0.25, fy = ((y + 2) & 3) * 0.25, fz = ((z + 2) & 3) * 0.25;
+            int best = base;
+            double minimum = Double.POSITIVE_INFINITY;
+            for (int corner = 0; corner < 8; corner++) {
+                int rx = (corner >> 2) & 1, ry = (corner >> 1) & 1, rz = corner & 1;
+                int index = base + rx + ry * plane + rz * span;
+                int at = index * 3;
+                double dx = fx - rx + jitter[at], dy = fy - ry + jitter[at + 1], dz = fz - rz + jitter[at + 2];
+                double distance = dx * dx + dy * dy + dz * dz;
+                if (distance < minimum) { best = index; minimum = distance; }
+            }
+            destination.set(cell, values[best]);
+        }
+    }
+
     public List<RuntimePalette> upscale(QuartSource source,ChunkPos chunk,int minY,int sections,int biomeCount) {
         Objects.requireNonNull(source,"source");
         if ((minY&15)!=0 || minY < -2032 || sections<1 || sections>254 || minY+sections*16>2032)

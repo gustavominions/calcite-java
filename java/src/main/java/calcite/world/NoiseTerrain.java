@@ -64,7 +64,7 @@ public final class NoiseTerrain {
         public List<Integer> fluidUpdates(int sectionY) { return marks.get(sectionY-(level.minY>>4)); }
         public PackedPalette section(int sectionY) {
             int at=Objects.checkIndex(sectionY-(level.minY>>4),level.height>>4)*4096;
-            return PackedPalette.blocks(Arrays.copyOfRange(states,at,at+4096));
+            return PackedPalette.blocks(states, at);
         }
     }
 
