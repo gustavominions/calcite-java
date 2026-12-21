@@ -109,7 +109,8 @@ final class OreDensity {
             case "minecraft:upscale" -> {
                 Field input=read(f.get("input"),depth+1);
                 int sx=cell(map(f.get("x"))),sy=cell(map(f.get("y"))),sz=cell(map(f.get("z")));
-                var source=new Corners(input,sx==4&&sy==8&&sz==4?scope:null);
+                if(scope!=null&&sx==4&&sy==8&&sz==4)yield new OreGrid(input,scope);
+                var source=new Corners(input,null);
                 yield (x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk);
             }
             default -> throw new IllegalArgumentException("unsupported density: "+f.get("type"));
@@ -159,6 +160,34 @@ final class OreDensity {
             float v=input.at(x,y,z,true);
             xs[i]=x; ys[i]=y; zs[i]=z; value[i]=v; present[i]=true;
             return v;
+        }
+    }
+
+    // Stock material evaluation visits descending Y on a fixed X/Z column.
+    // Only the final Y interpolation changes within the same eight-block cell.
+    private static final class OreGrid implements Field {
+        private final Corners input;
+        private int x,z,baseY;
+        private boolean ready;
+        private float bottom,step;
+
+        OreGrid(Field field,ChunkScope scope) { input=new Corners(field,scope); }
+
+        @Override public float at(int bx,int by,int bz,boolean bulk) {
+            if(!bulk)return grid(input,4,8,4,bx,by,bz,false);
+            int dx=bx&3,dz=bz&3,dy=by&7;
+            if((dx|dy|dz)==0)return input.at(bx,by,bz,true);
+            int y=by-dy;
+            if(!ready||x!=bx||z!=bz||baseY!=y) {
+                int x0=bx-dx,z0=bz-dz;
+                float wx=dx*0.25f,wz=dz*0.25f;
+                float a=(1f-wz)*x(input,x0,y,z0,4,wx)+wz*x(input,x0,y,z0+4,4,wx);
+                float b=(1f-wz)*x(input,x0,y+8,z0,4,wx)+wz*x(input,x0,y+8,z0+4,4,wx);
+                x=bx; z=bz; baseY=y;
+                bottom=a; step=(b-a)*0.125f;
+                ready=true;
+            }
+            return bottom+step*dy;
         }
     }
 
