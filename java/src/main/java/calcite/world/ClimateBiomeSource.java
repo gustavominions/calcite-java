@@ -38,8 +38,17 @@ public final class ClimateBiomeSource {
     private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points,ChunkSectionNbt.Registry biomeRegistry) {
         this.biomeRegistry=biomeRegistry;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
-        if (points.isEmpty()) tree=null;
-        else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,NO_CHILDREN,p.biome)).toList());
+        tree=points.isEmpty()?null:parameterTree(this.points);
+    }
+
+    private static Node parameterTree(List<Point> points) {
+        return build(points.stream().map(p->new Node(p.lo,p.hi,NO_CHILDREN,p.biome)).toList());
+    }
+
+    // Only the immutable search structure is shared. Resolver history still belongs to this source.
+    private ClimateBiomeSource(Preset preset,ChunkSectionNbt.Registry registry) {
+        kind=Kind.MULTI_NOISE; shift=0; biomeRegistry=registry;
+        names=preset.names; points=preset.points; tree=preset.tree;
     }
 
     static final class History {
@@ -207,13 +216,29 @@ public final class ClimateBiomeSource {
                 if (points==null) {
                     Object preset=fields.get("preset");
                     String name=qualified(preset instanceof String t?t:string(fields(preset).get("preset")));
-                    points=Presets.LISTS.get(name);
-                    if (points==null) throw new IllegalArgumentException("unknown climate preset");
+                    var selected=switch(name) {
+                        case "minecraft:overworld" -> Overworld.PRESET;
+                        case "minecraft:nether" -> Nether.PRESET;
+                        default -> throw new IllegalArgumentException("unknown climate preset");
+                    };
+                    yield new ClimateBiomeSource(selected,biomeRegistry);
                 }
                 yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points,biomeRegistry);
             }
             default -> throw new IllegalArgumentException("unknown biome source "+type);
         };
+    }
+
+    private record Preset(List<Point> points,List<String> names,Node tree) {
+        Preset(List<Point> points) {
+            this(points,points.stream().map(Point::biome).toList(),parameterTree(points));
+        }
+    }
+    private static final class Overworld {
+        static final Preset PRESET=new Preset(Presets.LISTS.get("minecraft:overworld"));
+    }
+    private static final class Nether {
+        static final Preset PRESET=new Preset(Presets.LISTS.get("minecraft:nether"));
     }
 
     private static final class Presets {
