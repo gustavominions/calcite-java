@@ -5,9 +5,16 @@ public final class TerrainDensity {
     private static final int FINAL=6, SURFACE=7;
     static final int BARRIER=8, FLOODEDNESS=9, SPREAD=10, LAVA=11, EXCLUSION=12, AQUIFER_SURFACE=13;
     private final ClimateRouter graph;
+    private final boolean stockOverworld;
 
-    public TerrainDensity(String settings,long seed) { graph=new ClimateRouter(settings,seed,true); }
-    TerrainDensity(String settings,long seed,boolean legacyOverride) { graph=new ClimateRouter(settings,seed,true,legacyOverride); }
+    public TerrainDensity(String settings,long seed) {
+        graph=new ClimateRouter(settings,seed,true);
+        stockOverworld="minecraft:overworld".equals(ClimateRouter.qualified(settings));
+    }
+    TerrainDensity(String settings,long seed,boolean legacyOverride) {
+        graph=new ClimateRouter(settings,seed,true,legacyOverride);
+        stockOverworld=false;
+    }
 
     /** The owning thread keeps one scratch context per density graph. */
     public ClimateRouter.Context context() { return graph.context(); }
@@ -63,6 +70,12 @@ public final class TerrainDensity {
 
     float[] stockEndChunkCorners(TerrainNoise.Volume v) {
         return graph.stockEndChunkCorners(graph.context(),v);
+    }
+
+    float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v,boolean rawStock) {
+        // Do not hoist or reorder a mixed/callback material preparation request.
+        var raw=rawStock&&stockOverworld?graph.stockOverworldChunkDensity(context,v):null;
+        return raw!=null?raw:densityForBaseTerrain(context,v);
     }
 
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v) {

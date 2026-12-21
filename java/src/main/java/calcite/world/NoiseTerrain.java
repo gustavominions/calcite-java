@@ -213,7 +213,8 @@ public final class NoiseTerrain {
             float[][] samples=new float[parts][];
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
-                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1));
+                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1),
+                        adjustment==null&&blend==null);
             }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);

@@ -241,6 +241,8 @@ public final class ClimateRouter {
     private static final class TerrainTables {
         static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
         static final int[] END_PLAN = endPlan(DATA);
+        static final OverworldDenseGrid.Plan OVERWORLD_GRID=OverworldDenseGrid.plan(DATA.nodes,
+                integer(list(DATA.settings.get("minecraft:overworld")).get(7)));
     }
 
     /** Traverse only the End's pinned roots, retaining original node IDs and compile order.
@@ -597,6 +599,16 @@ public final class ClimateRouter {
     float terrainValue(Context context,int field,int x,int y,int z,boolean volume) {
         begin(context);
         return volume ? context.asVolume(fields[field],x,y,z) : context.call(fields[field],x,y,z);
+    }
+
+    float[] stockOverworldChunkDensity(Context context,TerrainNoise.Volume v) {
+        var plan=TerrainTables.OVERWORLD_GRID;
+        if(plan==null||data!=TerrainTables.DATA||fields[6]!=plan.root()||context.blendAccess!=null
+                ||context.mode!=0||!OverworldDenseGrid.eligible(v))return null;
+        return OverworldDenseGrid.sample(plan,v,(node,x,y,z)->{
+            begin(context);
+            return context.asVolume(node,x,y,z);
+        });
     }
 
     float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
