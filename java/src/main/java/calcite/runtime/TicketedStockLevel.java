@@ -200,7 +200,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     public SavedChunkViewSource view(){check();return SavedChunkViewSource.ticketed(chunks);}
     boolean owns(SavedChunkViewSource view){check();return view.uses(chunks);}
     java.util.List<ChunkPos> fullDemand(){
-        check();return graph.activeChunks().stream().filter(k->graph.fullDemand(k).isPresent()).map(ChunkPos::unpack).toList();
+        check();return graph.fullDemandPositions();
     }
     boolean blocksTicking(ChunkPos at) {
         check();
@@ -234,7 +234,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();
         long key=at.pack();
         return graph.simulationLevel(key)<=ChunkDistanceManager.ENTITY_LEVEL&&entityList.containsKey(key)
-                &&chunks.ready(at).isPresent();
+                &&chunks.isReady(at);
     }
 
     List<ChunkPos> entityTickingColumns() {
@@ -275,7 +275,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         long last=0;
         for(int dz=-2;dz<=2;dz++)for(int dx=-2;dx<=2;dx++) {
             var at=new ChunkPos(center.x()+dx,center.z()+dz);
-            if(chunks.ready(at).isEmpty())return 0;
+            if(!chunks.isReady(at))return 0;
             last=Math.max(last,fullAt.get(at.pack()));
         }
         return last;
@@ -283,12 +283,12 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     private boolean readySquare(ChunkPos center,int radius) {
         for(int dz=-radius;dz<=radius;dz++)for(int dx=-radius;dx<=radius;dx++) {
-            if(chunks.ready(new ChunkPos(center.x()+dx,center.z()+dz)).isEmpty())return false;
+            if(!chunks.isReady(new ChunkPos(center.x()+dx,center.z()+dz)))return false;
         }
         return true;
     }
     public java.util.Optional<calcite.world.FreshStockLighting.Full> full(ChunkPos at){check();return chunks.full(at);}
-    boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
+    boolean available(ChunkPos at){check();return chunks.isReady(at);}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
     int inFlight(){check();return chunks.inFlight();}
     int flightLimit(){check();return chunks.flightLimit();}
@@ -370,7 +370,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(!changed){
                 graph.dropUnloaded();while(graph.unload()){}
                 graph.promote();chunks.reap();settleBlockBodies();
-                fullAt.keySet().removeIf(key->chunks.ready(ChunkPos.unpack(key)).isEmpty());
+                fullAt.keySet().removeIf(key->!chunks.isReady(ChunkPos.unpack(key)));
                 awaitingEntityList.entrySet().stream().sorted(Map.Entry.comparingByValue())
                         .map(Map.Entry::getKey).forEach(key->entityList.put(key,++bodyClock));
                 awaitingEntityList.clear();dirty=false;return;

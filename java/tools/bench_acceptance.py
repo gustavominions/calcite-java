@@ -18,6 +18,9 @@ from prepare_vanilla_benchmark import BUNDLE_SHA256, PIN
 from reference_profiles import VERSION, load_reference
 
 PROBES = ("chunk", "rng", "light", "chunk_nbt", "ticks", "palette")
+OPTIONAL_PROBES = ("biomes", "terrain", "density")
+DENSITY_FLAGS = tuple("--density-" + name + "-slice" for name in
+    ("direct", "unary", "arithmetic", "rounding", "power", "selector", "noise", "blended", "extended"))
 
 
 def cp_digest(roots):
@@ -89,7 +92,8 @@ def main():
     p.add_argument("--native", type=Path, required=True)
     p.add_argument("--native-receipt", type=Path, required=True)
     p.add_argument("--vanilla-config", type=Path, help="Pinned config emitted by prepare_vanilla_benchmark.py")
-    p.add_argument("--probe", choices=PROBES, action="append")
+    p.add_argument("--bundle", type=Path, help="Pinned Mojang bundle for Java stock density router assets")
+    p.add_argument("--probe", choices=PROBES + OPTIONAL_PROBES, action="append")
     p.add_argument("--case", action="append", metavar="PROBE/ID", help="Optional explicit case filter; not full-family timing")
     p.add_argument("--cpu", required=True, type=int)
     p.add_argument("--warmup", type=int, default=6)
@@ -117,11 +121,20 @@ def main():
     roots = [q.resolve() for q in a.classes]
     common = ["-XX:-UsePerfData", f"-Xms{a.heap}", f"-Xmx{a.heap}"]
     java = [str(a.java.resolve()), *common, "-cp", os.pathsep.join(map(str, roots)), "calcite.oracle.Main"]
+    if "density" in (a.probe or ()):
+        java.extend(DENSITY_FLAGS)
+    if a.bundle:
+        with a.bundle.open("rb") as file:
+            bench.checked(hashlib.file_digest(file, "sha256").hexdigest() == BUNDLE_SHA256,
+                          "the supplied bundle differs from the pinned Mojang server")
+        java.extend(("--vanilla-bundle", str(a.bundle.resolve())))
     adapters = {"java": (java, upstream), "calx": ([str(native)], upstream)}
     provenance = {"java_build_commit_operator_supplied": a.java_build_commit, "java_classpath_sha256": cp_digest(roots),
                   "java_version": subprocess.check_output([java[0], "-version"], stderr=subprocess.STDOUT,
                                                          text=True).strip(),
                   "calx_receipt": receipt}
+    if a.bundle:
+        provenance["java_bundle_sha256"] = BUNDLE_SHA256
     if a.vanilla_config:
         doc = json.loads(a.vanilla_config.read_text())
         bench.checked(doc["game_version"] == VERSION and doc["adapter"] == "vanilla"

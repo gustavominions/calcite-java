@@ -9,6 +9,9 @@ import calcite.wire.ProtocolException;
 import calcite.wire.TcpFrameCodec;
 
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -172,6 +175,26 @@ public final class ChunkPacket {
             return new Packed(present, empty, data);
         }
 
+        private int encodedSize() {
+            int bytes = byteArraySize(skyMask) + byteArraySize(blockMask)
+                    + byteArraySize(emptySkyMask) + byteArraySize(emptyBlockMask);
+            bytes += varIntSize(sky.size()) + varIntSize(block.size());
+            for (byte[] layer : sky) bytes += byteArraySize(layer);
+            for (byte[] layer : block) bytes += byteArraySize(layer);
+            return bytes;
+        }
+
+        private void write(ChunkBody body) {
+            body.byteArray(skyMask);
+            body.byteArray(blockMask);
+            body.byteArray(emptySkyMask);
+            body.byteArray(emptyBlockMask);
+            body.varInt(sky.size());
+            for (byte[] layer : sky) body.byteArray(layer);
+            body.varInt(block.size());
+            for (byte[] layer : block) body.byteArray(layer);
+        }
+
         void write(PacketWriter w) {
             w.byteArray(skyMask, MAX_LIGHT_SECTIONS / 8).byteArray(blockMask, MAX_LIGHT_SECTIONS / 8)
                     .byteArray(emptySkyMask, MAX_LIGHT_SECTIONS / 8).byteArray(emptyBlockMask, MAX_LIGHT_SECTIONS / 8);
@@ -196,6 +219,7 @@ public final class ChunkPacket {
     }
 
     public byte[] encode() throws IOException {
+        if (blockEntities.isEmpty()) return encodeWithoutEntities();
         var w = new PacketWriter(sections.length + 256).varInt(CHUNK).i32(pos.x()).i32(pos.z());
         w.varInt(heightmaps.size());
         for (Heightmap map : heightmaps) {
@@ -216,6 +240,67 @@ public final class ChunkPacket {
         light.write(w);
         checkBody(w);
         return w.toByteArray();
+    }
+
+    // The common terrain packet has no block entities. Its exact length is already
+    // known from the immutable snapshot, so use one owned output instead of expanding
+    // a stream buffer and copying again to return it to the caller.
+    private byte[] encodeWithoutEntities() throws ProtocolException {
+        int bytes = varIntSize(CHUNK) + 2 * Integer.BYTES + varIntSize(heightmaps.size())
+                + byteArraySize(sections) + 1 + light.encodedSize();
+        for (Heightmap map : heightmaps) {
+            bytes += varIntSize(map.kind) + varIntSize(map.words.length) + Long.BYTES * map.words.length;
+        }
+        var body = new ChunkBody(bytes);
+        body.varInt(CHUNK);
+        body.i32(pos.x());
+        body.i32(pos.z());
+        body.varInt(heightmaps.size());
+        for (Heightmap map : heightmaps) {
+            body.varInt(map.kind);
+            body.varInt(map.words.length);
+            for (long word : map.words) body.i64(word);
+        }
+        body.byteArray(sections);
+        body.varInt(0); // no block entities
+        light.write(body);
+        return body.finish();
+    }
+
+    private static int byteArraySize(byte[] value) {
+        return varIntSize(value.length) + value.length;
+    }
+    private static int varIntSize(int value) {
+        return (38 - Integer.numberOfLeadingZeros(value | 1)) / 7;
+    }
+
+    private static final class ChunkBody {
+        private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+        private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+        private final byte[] bytes;
+        private int at;
+        ChunkBody(int size) throws ProtocolException {
+            if (size > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("oversized chunk packet");
+            bytes = new byte[size];
+        }
+        void i32(int value) { INT.set(bytes, at, value); at += Integer.BYTES; }
+        void i64(long value) { LONG.set(bytes, at, value); at += Long.BYTES; }
+        void varInt(int value) {
+            while ((value & ~0x7f) != 0) {
+                bytes[at++] = (byte) (value | 0x80);
+                value >>>= 7;
+            }
+            bytes[at++] = (byte) value;
+        }
+        void byteArray(byte[] value) {
+            varInt(value.length);
+            System.arraycopy(value, 0, bytes, at, value.length);
+            at += value.length;
+        }
+        byte[] finish() {
+            if (at != bytes.length) throw new IllegalStateException("chunk body length differs from its exact size");
+            return bytes;
+        }
     }
 
     public static ChunkPacket decode(byte[] bytes) throws IOException {
@@ -246,10 +331,13 @@ public final class ChunkPacket {
     public record LightUpdate(ChunkPos position, Light light) {
         public LightUpdate { Objects.requireNonNull(position); Objects.requireNonNull(light); }
         public byte[] encode() throws ProtocolException {
-            var w = new PacketWriter().varInt(LIGHT_UPDATE).varInt(position.x()).varInt(position.z());
-            light.write(w);
-            checkBody(w);
-            return w.toByteArray();
+            var body = new ChunkBody(varIntSize(LIGHT_UPDATE) + varIntSize(position.x())
+                    + varIntSize(position.z()) + light.encodedSize());
+            body.varInt(LIGHT_UPDATE);
+            body.varInt(position.x());
+            body.varInt(position.z());
+            light.write(body);
+            return body.finish();
         }
         public static LightUpdate decode(byte[] bytes) throws ProtocolException {
             PacketReader r = from(bytes, LIGHT_UPDATE);

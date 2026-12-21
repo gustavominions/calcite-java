@@ -37,6 +37,16 @@ public final class BiomeZoomTest {
             int wanted=zoom.biome(source,-32+x,-64+i*16+y,48+z);
             if(palettes.get(i).get(x,y,z)!=wanted) throw new AssertionError("section coordinate order");
         }
+        for(int[] origin: new int[][]{{-32,48},{0,0},{Integer.MIN_VALUE,Integer.MAX_VALUE-15}}) {
+            var column=zoom.new ColumnCorners(origin[0],-64,origin[1],48);
+            // Include surface-at-top, negative quart coordinates, and the fallback
+            // where vanilla's narrowing of block coordinates wraps around.
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) for(int y=48;y>=-64;y--) {
+                int bx=origin[0]+x,bz=origin[1]+z;
+                if(!column.corner(bx,y,bz).equals(zoom.corner(bx,y,bz)))
+                    throw new AssertionError("column jitter changed vanilla corner");
+            }
+        }
         System.out.println("BiomeZoomTest: 60,000 vanilla quart corners and 8,192 upscaled block positions");
     }
 }

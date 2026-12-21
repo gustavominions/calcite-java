@@ -131,7 +131,8 @@ public final class SurfaceTerrain {
         var context=density.context();
         context.blendAccess(blender);
         var preliminaryVolume=new TerrainNoise.Volume(16,1,16,cx<<4,0,cz<<4,1,1,1);
-        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume);
+        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume,
+                zoom.new ColumnCorners(cx<<4,lo,cz<<4,hi));
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
@@ -273,13 +274,15 @@ public final class SurfaceTerrain {
         final int lowQuart,highQuart;
         final QuartLookup quartLookup;
         final TerrainNoise.Volume preliminaryVolume;
+        final BiomeZoom.ColumnCorners corners;
         final Map<TerrainNoise,Double> noise2=new HashMap<>();
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         int biomeY;
         String blockBiome;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
-               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume) {
+               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,BiomeZoom.ColumnCorners corners) {
+            this.corners=corners;
             this.preliminaryVolume=preliminaryVolume;
             this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
             this.quartLookup=quartLookup;
@@ -297,7 +300,7 @@ public final class SurfaceTerrain {
         String biome() {
             // Several predicates query the same block before material selection completes.
             if(blockBiome!=null&&biomeY==y) return blockBiome;
-            BiomeZoom.Quart corner=zoom.corner(x,y,z);
+            BiomeZoom.Quart corner=corners.corner(x,y,z);
             // Persisted noise biome palettes clamp Y to the neighbor chunk's vertical range.
             var key=new BiomeZoom.Quart(corner.x(),Math.clamp(corner.y(),lowQuart,highQuart),corner.z());
             blockBiome=biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
@@ -325,7 +328,8 @@ public final class SurfaceTerrain {
                 yield cursor->id;
             }
             case "minecraft:sequence","sequence" -> {
-                var children=ClimateRouter.list(fields.get("sequence")).stream().map(v->compileRule(v,recursion+1)).toList();
+                var children=ClimateRouter.list(fields.get("sequence")).stream()
+                        .map(v->compileRule(v,recursion+1)).toArray(Rule[]::new);
                 yield cursor->{
                     for (var branch:children) {
                         int output=branch.choose(cursor);

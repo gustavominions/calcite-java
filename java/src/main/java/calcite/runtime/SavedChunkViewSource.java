@@ -71,6 +71,12 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         var original=ready.get(c);
         return Optional.ofNullable(original==null||projection==null?original:projection.apply(original));
     }
+    @Override public boolean isReady(ChunkPos c){
+        owner();
+        // A caller-supplied projection may drop a snapshot; preserve that behavior.
+        if(projection!=null)return ready(c).isPresent();
+        return eligible(c)&&(frontier!=null?frontier.isReady(c):ready.containsKey(c));
+    }
     public Optional<Failure> failure(ChunkPos c){owner();return Optional.ofNullable(failed.get(c));}
     public int buffered(){owner();return frontier==null?reading.size()+ready.size():frontier.buffered();}
 
@@ -106,7 +112,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
                 if(!eligible(at))continue;
                 try{
                     if(frontier.advance(at,requestBudget>0))requestBudget--;
-                    if(frontier.ready(at).isPresent()){
+                    if(frontier.isReady(at)){
                         failed.remove(at);
                         if(!view.sent(at)&&!view.pending(at))view.readyAgain(at);
                     }

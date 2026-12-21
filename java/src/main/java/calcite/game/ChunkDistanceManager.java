@@ -6,6 +6,7 @@ package calcite.game;
 import calcite.game.ChunkTickets.Ticket;
 import calcite.game.ChunkTickets.Type;
 import calcite.world.ChunkLevelTracker;
+import calcite.world.ChunkPos;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -35,7 +36,7 @@ public final class ChunkDistanceManager {
 
     private static final class MutableHolder {
         final long serial;
-        long fullEpoch, blockEpoch;
+        Demand fullDemand, blockDemand;
         int level, previous = NO_TICKET, waiting;
         EntityReadiness readiness = EntityReadiness.UNLOADED;
         MutableHolder(long serial, int level) { this.serial = serial; this.level = level; }
@@ -56,6 +57,7 @@ public final class ChunkDistanceManager {
         final ArrayDeque<Unload> unloads = new ArrayDeque<>();
         long serial, demandEpoch;
         boolean modified;
+        List<ChunkPos> fullPositions;
 
         @Override public int level(long chunk) {
             var holder = active.get(chunk);
@@ -70,6 +72,7 @@ public final class ChunkDistanceManager {
                 if (holder != null) changed.add(chunk);
                 return;
             }
+            if ((old <= FULL_LEVEL) != (level <= FULL_LEVEL)) fullPositions = null;
             if (holder != null) {
                 holder.level = level;
                 if (level <= MAX_LOADED) dropping.remove(chunk); else dropping.put(chunk,0L);
@@ -90,9 +93,10 @@ public final class ChunkDistanceManager {
             var holder = active.get(chunk);
             // The loading graph can assign temporary levels while propagating. Only the
             // published transition to the holder's futures can start a new demand.
-            if (holder.previous > FULL_LEVEL && holder.level <= FULL_LEVEL) holder.fullEpoch = ++demandEpoch;
+            if (holder.previous > FULL_LEVEL && holder.level <= FULL_LEVEL)
+                holder.fullDemand = new Demand(holder.serial, ++demandEpoch);
             if (holder.previous > BLOCK_LEVEL && holder.level <= BLOCK_LEVEL) {
-                holder.blockEpoch = ++demandEpoch;
+                holder.blockDemand = new Demand(holder.serial, ++demandEpoch);
                 blockOrder.add(chunk);
             } else if (holder.previous <= BLOCK_LEVEL && holder.level > BLOCK_LEVEL) blockOrder.remove(chunk);
             boolean was = holder.previous <= ENTITY_LEVEL, now = holder.level <= ENTITY_LEVEL;
@@ -274,16 +278,18 @@ public final class ChunkDistanceManager {
 
     /** The current uninterrupted full-chunk demand, not a claim that its body has arrived. */
     public Optional<Demand> fullDemand(long chunk) {
-        if (holders.level(chunk) > FULL_LEVEL) return Optional.empty();
         var holder = holders.active.get(chunk);
-        return Optional.of(new Demand(holder.serial, holder.fullEpoch));
+        if (holder == null || holder.level > FULL_LEVEL) return Optional.empty();
+        if (holder.fullDemand == null) holder.fullDemand = new Demand(holder.serial, 0L);
+        return Optional.of(holder.fullDemand);
     }
 
     /** A fresh demand after crossing back to 32, even when the FULL demand was never lost. */
     public Optional<Demand> tickingDemand(long chunk) {
-        if (holders.level(chunk) > BLOCK_LEVEL) return Optional.empty();
         var holder = holders.active.get(chunk);
-        return Optional.of(new Demand(holder.serial, holder.blockEpoch));
+        if (holder == null || holder.level > BLOCK_LEVEL) return Optional.empty();
+        if (holder.blockDemand == null) holder.blockDemand = new Demand(holder.serial, 0L);
+        return Optional.of(holder.blockDemand);
     }
 
     public Map<Long,Long> portalTicketTimers() {
@@ -465,6 +471,19 @@ public final class ChunkDistanceManager {
     public List<Long> waitingChunks() { return List.copyOf(holders.waitingOrder); }
     public List<Long> blockDemandOrder() { return List.copyOf(holders.blockOrder); }
     public List<Long> activeChunks() { return List.copyOf(holders.active.keySet()); }
+
+    /** FULL holder coordinates in holder insertion order; these are demands, not ready bodies. */
+    public List<ChunkPos> fullDemandPositions() {
+        var known = holders.fullPositions;
+        if (known != null) return known;
+        var positions = new ArrayList<ChunkPos>();
+        // Only unloaded-level holders enter dropping; removing them cannot reorder FULL holders.
+        // setLevel invalidates whenever a holder moves across the FULL boundary.
+        holders.active.forEach((key, holder) -> {
+            if (holder.level <= FULL_LEVEL) positions.add(ChunkPos.unpack(key));
+        });
+        return holders.fullPositions = List.copyOf(positions);
+    }
     public Holder holder(long chunk) {
         var holder=holders.active.get(chunk);
         return holder==null ? null : holder.snapshot();

@@ -48,6 +48,52 @@ public final class BiomeZoom {
         return new Quart(px+((best>>2)&1),py+((best>>1)&1),pz+(best&1));
     }
 
+    // Surface rules ask for block corners in the same column repeatedly and in
+    // overlapping columns. Cache only seed jitter, not the biome or resolver state.
+    final class ColumnCorners {
+        private static final int SPAN=6, PLANE=SPAN*SPAN;
+        private final int qx0,qy0,qz0,qyEnd;
+        private final double[] jitter;
+        private final boolean[] populated;
+
+        ColumnCorners(int x0,int minY,int z0,int top) {
+            qx0=(x0-2)>>2; qy0=(minY-2)>>2; qz0=(z0-2)>>2;
+            qyEnd=((top-2)>>2)+1; // the surface sample may include top
+            populated=new boolean[(qyEnd-qy0+1)*PLANE];
+            jitter=new double[populated.length*3];
+        }
+
+        Quart corner(int x,int y,int z) {
+            int ax=x-2, ay=y-2, az=z-2, px=ax>>2, py=ay>>2, pz=az>>2;
+            int lx=px-qx0, lz=pz-qz0;
+            if(lx<0||lx>=SPAN-1||lz<0||lz>=SPAN-1||py<qy0||py>=qyEnd)
+                return BiomeZoom.this.corner(x,y,z); // includes wrapped extreme coordinates
+            int base=(py-qy0)*PLANE+lz*SPAN+lx;
+            double fx=(ax&3)*0.25, fy=(ay&3)*0.25, fz=(az&3)*0.25;
+            int best=0;
+            double minimum=Double.POSITIVE_INFINITY;
+            for(int i=0;i<8;i++) {
+                int rx=(i>>2)&1, ry=(i>>1)&1, rz=i&1;
+                int index=base+rx+ry*PLANE+rz*SPAN;
+                int at=index*3;
+                if(!populated[index]) {
+                    int qx=px+rx,qy=py+ry,qz=pz+rz;
+                    long state=mix(seed,qx);
+                    state=mix(state,qy); state=mix(state,qz);
+                    state=mix(state,qx); state=mix(state,qy); state=mix(state,qz);
+                    jitter[at]=fiddle(state);
+                    state=mix(state,seed); jitter[at+1]=fiddle(state);
+                    state=mix(state,seed); jitter[at+2]=fiddle(state);
+                    populated[index]=true;
+                }
+                double dx=fx-rx+jitter[at], dy=fy-ry+jitter[at+1], dz=fz-rz+jitter[at+2];
+                double distance=dx*dx+dy*dy+dz*dz;
+                if(distance<minimum) { best=i; minimum=distance; }
+            }
+            return new Quart(px+((best>>2)&1),py+((best>>1)&1),pz+(best&1));
+        }
+    }
+
     public int biome(QuartSource source,int x,int y,int z) {
         Quart q=corner(x,y,z);
         return source.biome(q.x,q.y,q.z);

@@ -75,6 +75,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         boolean pinned;
         IOException failure;
         Work(ChunkDistanceManager.Demand demand){this.demand=demand;}
+        boolean pendingAdmission(){return demand!=null&&full!=null&&readyOrder==0;}
     }
     private final Thread owner=Thread.currentThread();
     private final ChunkDistanceManager tickets;
@@ -98,6 +99,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private long revision,discardedRevision;
     private boolean stopping,closed;
     private long lastReadyOrder;
+    // Completed, demanded bodies which have yet to receive a ready order. Use a count
+    // rather than another ordered collection to preserve work's existing admission order.
+    private int pendingAdmissions;
 
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                                ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime){
@@ -138,13 +142,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 current.job=workers.submit(()->prepareHalo(position,Optional.of(body),auxiliary));
                 startedHalo=true;
             }
-            current.demand=demand;
+            setDemand(current,demand);
         }
         if(current!=null&&!Objects.equals(current.demand,demand)){
             if(current.pinned)return false;
             if(current.full!=null&&haloNeeded(position)) {
-                current.demand=demand;
-                current.readyOrder=0;
+                setDemand(current,demand);
                 if(demand==null)return false;
             } else {
                 retire(position,current);current=null;
@@ -201,6 +204,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     current.permitted.set(false);throw current.failure;
                 }else {
                     current.full=full;
+                    if(current.pendingAdmission())pendingAdmissions++;
                     if(full.document()!=null)installHalo(position,current);
                     flushLighting();
                 }
@@ -328,7 +332,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(demand==null&&!haloNeeded(at))retire(at,current);
             } else if(!current.demand.equals(demand)) {
                 if(current.full!=null&&haloNeeded(at)) {
-                    current.demand=null;current.readyOrder=0;
+                    setDemand(current,null);
                 } else retire(at,current);
             }
         }
@@ -387,6 +391,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return current==null?Optional.empty():Optional.of(current.full.packet());
     }
 
+    @Override public boolean isReady(ChunkPos position){
+        check();return sendable(position)!=null;
+    }
+
     private Work sendable(ChunkPos position){
         var current=work.get(position);
         return current!=null&&current.full!=null&&current.demand!=null&&current.readyOrder!=0&&
@@ -395,7 +403,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     public Optional<FreshStockLighting.Full> full(ChunkPos position){
         check();var current=work.get(position);
-        return current==null||current.full==null||current.readyOrder==0||(!current.pinned&&ready(position).isEmpty())
+        return current==null||current.full==null||current.readyOrder==0||(!current.pinned&&!isReady(position))
                 ?Optional.empty():Optional.of(current.full);
     }
 
@@ -433,23 +441,34 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     private void flushLighting() throws IOException {
-        for(var entry:java.util.List.copyOf(lightWrites.entrySet())){
-            saveOwned(entry.getKey(),entry.getValue());
-            lightWrites.remove(entry.getKey());
+        if(!lightWrites.isEmpty()){
+            for(var entry:java.util.List.copyOf(lightWrites.entrySet())){
+                saveOwned(entry.getKey(),entry.getValue());
+                lightWrites.remove(entry.getKey());
+            }
         }
         while(!lightPublications.isEmpty())lightPublished.accept(lightPublications.removeFirst());
         // A saved full column can wait for its 3×3 neighborhood to initialize. Publish only
         // after the light engine has finished and all resulting document writes have succeeded.
+        if(pendingAdmissions==0)return;
         for(var entry:java.util.List.copyOf(work.entrySet())) {
             var current=entry.getValue();
-            if(current.demand!=null&&tickets.fullDemand(entry.getKey().pack()).filter(current.demand::equals).isPresent()
-                    &&current.full!=null&&(current.full.document()==null||current.editable!=null)
-                    &&current.readyOrder==0&&!lighting.isAwaitingLight(entry.getKey())) {
+            if(current.pendingAdmission()&&(current.full.document()==null||current.editable!=null)
+                    &&tickets.fullDemand(entry.getKey().pack()).filter(current.demand::equals).isPresent()
+                    &&!lighting.isAwaitingLight(entry.getKey())&&work.get(entry.getKey())==current) {
                 current.readyOrder=++lastReadyOrder;
+                pendingAdmissions--;
                 current.halo=Map.of();
                 becameFull.accept(entry.getKey());
+                if(pendingAdmissions==0)break;
             }
         }
+    }
+
+    private void setDemand(Work current,ChunkDistanceManager.Demand demand) {
+        if(current.pendingAdmission())pendingAdmissions--;
+        current.demand=demand;current.readyOrder=0;
+        if(current.pendingAdmission())pendingAdmissions++;
     }
 
     /** Publish an edited document and packet after the storage comparison succeeds. */
@@ -503,7 +522,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         current.permitted.set(false);
         // The old result is no longer admissible, but its worker may still be finishing the slot.
-        if(work.remove(position,current)&&!current.job.isDone())withdrawing.put(position,current.job);
+        if(work.remove(position,current)){
+            if(current.pendingAdmission())pendingAdmissions--;
+            if(!current.job.isDone())withdrawing.put(position,current.job);
+        }
     }
     private void check(){
         if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("chunk frontier requires its live owner");
@@ -515,7 +537,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         finally {
             closed=true;
             for(var current:work.values())current.permitted.set(false);
-            work.clear();withdrawing.clear();
+            work.clear();withdrawing.clear();pendingAdmissions=0;
         }
     }
 }

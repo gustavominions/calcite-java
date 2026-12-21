@@ -37,7 +37,7 @@ public final class ClimateBiomeSource {
         this.biomeRegistry=biomeRegistry;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
         if (points.isEmpty()) tree=null;
-        else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,List.of(),p.biome)).toList());
+        else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,NO_CHILDREN,p.biome)).toList());
     }
 
     static final class History {
@@ -63,6 +63,8 @@ public final class ClimateBiomeSource {
         private final ClimateRouter climate;
         private final ClimateRouter.Context context;
         private Node last;
+        private int endX,endZ;
+        private String endBiome;
         private Resolver(ClimateRouter climate) {
             this.climate=Objects.requireNonNull(climate,"climate");
             context=climate.context();
@@ -88,7 +90,7 @@ public final class ClimateBiomeSource {
 
         public String find(ClimateRouter.Target target) {
             if (tree==null) throw new IllegalStateException("not a multi-noise biome source");
-            if (tree.children.isEmpty()) { last=tree; return tree.biome; }
+            if (tree.children.length==0) { last=tree; return tree.biome; }
             var search=new Closest(last,last==null?Long.MAX_VALUE:last.distance(target));
             tree.search(target,search);
             last=search.node;
@@ -98,10 +100,10 @@ public final class ClimateBiomeSource {
 
         /** Section order, with local Z fastest, then Y, then X. */
         public List<String> chunk(ChunkPos chunk,int minY,int height) {
-            if ((minY&15)!=0 || (height&15)!=0 || height<16 || minY< -2032 || (long)minY+height>2032)
-                throw new IllegalArgumentException("a biome chunk must span complete world sections");
-            var out=new ArrayList<String>(height*4);
+            checkChunkHeight(minY,height);
             int qx=(chunk.x()*16)>>2,qz=(chunk.z()*16)>>2,qy=minY>>2;
+            if(uniformSectionBiomes()) return java.util.Collections.nCopies(height*4,biomeAtQuart(qx,qy,qz));
+            var out=new ArrayList<String>(height*4);
             for(int s=0;s<height/16;s++) for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++)
                 out.add(biomeAtQuart(qx+x,qy+4*s+y,qz+z));
             return List.copyOf(out);
@@ -109,8 +111,17 @@ public final class ClimateBiomeSource {
 
         /** Packs the selected 4³ noise-biome values per section without per-block upscaling. */
         public List<RuntimePalette> quartPalettes(ChunkPos position,int minY,int height) {
-            var resolved=chunk(position,minY,height);
             var registry=biomeRegistry;
+            if(uniformSectionBiomes()) {
+                checkChunkHeight(minY,height);
+                int id=registry.decode(new StringTag(biomeAtQuart((position.x()*16)>>2,minY>>2,(position.z()*16)>>2)));
+                var uniform=new ArrayList<RuntimePalette>(height/16);
+                // RuntimePalette is mutable. Allocate a separate singleton per section.
+                for(int i=0;i<height/16;i++)
+                    uniform.add(new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),id));
+                return List.copyOf(uniform);
+            }
+            var resolved=chunk(position,minY,height);
             var sections=new ArrayList<RuntimePalette>(height/16);
             int a=0;
             for(int i=0;i<height/16;i++) {
@@ -123,12 +134,25 @@ public final class ClimateBiomeSource {
             return List.copyOf(sections);
         }
 
+        private boolean uniformSectionBiomes() {
+            return kind==Kind.FIXED || kind==Kind.END && climate.stockEndErosion();
+        }
+
         private String end(int x,int y,int z) {
             int cx=(x<<2)>>4,cz=(z<<2)>>4;
             if ((long)cx*cx+(long)cz*cz<=4096) return names.getFirst();
+            boolean stock=climate.stockEndErosion();
+            if(stock&&endBiome!=null&&endX==cx&&endZ==cz) return endBiome;
             float erosion=climate.erosionAtBlock(context,(cx*2+1)*8,y<<2,(cz*2+1)*8);
-            return names.get(erosion>.25f?1:erosion>=-.0625f?2:erosion<-.21875f?3:4);
+            var biome=names.get(erosion>.25f?1:erosion>=-.0625f?2:erosion<-.21875f?3:4);
+            if(stock) { endBiome=biome; endX=cx; endZ=cz; }
+            return biome;
         }
+    }
+
+    private static void checkChunkHeight(int minY,int height) {
+        if((minY&15)!=0 || (height&15)!=0 || height<16 || minY < -2032 || (long)minY+height>2032)
+            throw new IllegalArgumentException("a biome chunk must span complete world sections");
     }
 
     public Resolver resolver(ClimateRouter climate) { return new Resolver(climate); }
@@ -269,7 +293,9 @@ public final class ClimateBiomeSource {
         throw new IllegalArgumentException("expected biome object");
     }
 
-    private record Node(long[] lo,long[] hi,List<Node> children,String biome) {
+    private static final Node[] NO_CHILDREN = new Node[0];
+
+    private record Node(long[] lo,long[] hi,Node[] children,String biome) {
         long center(int axis) { return (lo[axis]+hi[axis])/2; }
         long magnitude() {
             long sum=0;
@@ -281,20 +307,23 @@ public final class ClimateBiomeSource {
             for(int i=0;i<7;i++) sum+=Math.abs(hi[i]-lo[i]);
             return sum;
         }
+        private long distanceAxis(int i,long v) {
+            // Keep exact signed-long overflow and the pinned upper-end +1.
+            long above=v-hi[i]+1, below=lo[i]-v;
+            long away=above>0?above:below>0?below:0;
+            return away*away;
+        }
         long distance(ClimateRouter.Target t) {
-            long sum=0;
-            for(int i=0;i<7;i++) {
-                long v=t.coordinate(i), above=v-hi[i]+1, below=lo[i]-v;
-                long away=above>0?above:below>0?below:0;
-                sum+=away*away;
-            }
-            return sum;
+            return distanceAxis(0,t.temperature()) + distanceAxis(1,t.humidity())
+                    + distanceAxis(2,t.continentalness()) + distanceAxis(3,t.erosion())
+                    + distanceAxis(4,t.depth()) + distanceAxis(5,t.weirdness())
+                    + distanceAxis(6,0L);
         }
         void search(ClimateRouter.Target target,Closest best) {
             for(var child:children) {
                 long dist=child.distance(target);
                 if(dist>=best.distance) continue;
-                if(child.children.isEmpty()) {
+                if(child.children.length==0) {
                     best.node=child;best.distance=dist;
                 } else child.search(target,best);
             }
@@ -326,7 +355,7 @@ public final class ClimateBiomeSource {
             }
             if(total<least) { least=total;chosen=groups;axis=i; }
         }
-        return branch(Objects.requireNonNull(chosen).stream().sorted(byCenter(axis,true)).map(k->build(k.children)).toList());
+        return branch(Objects.requireNonNull(chosen).stream().sorted(byCenter(axis,true)).map(k->build(java.util.Arrays.asList(k.children))).toList());
     }
 
     private static Comparator<Node> byCenter(int start,boolean absolute) {
@@ -347,6 +376,6 @@ public final class ClimateBiomeSource {
             lo[i]=Long.MAX_VALUE;hi[i]=Long.MIN_VALUE;
             for(var n:nodes) { lo[i]=Math.min(lo[i],n.lo[i]);hi[i]=Math.max(hi[i],n.hi[i]); }
         }
-        return new Node(lo,hi,nodes,null);
+        return new Node(lo,hi,nodes.toArray(Node[]::new),null);
     }
 }

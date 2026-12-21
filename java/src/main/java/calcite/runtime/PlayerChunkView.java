@@ -38,11 +38,16 @@ public final class PlayerChunkView {
             long z=Math.max(0,Math.abs((long)pos.z()-center.z())-2);
             return x<radius&&z<radius&&x*x+z*z<(long)radius*radius;
         }
+        private int left() { return center.x()-radius-1; }
+        private int right() { return center.x()+radius+1; }
+        private int zReach(int x) {
+            int a=Math.max(0,Math.abs(x-center.x())-2);
+            return 2+(int)Math.sqrt(radius*radius-a*a-1);
+        }
         public List<ChunkPos> chunks(){
             var c=new ArrayList<ChunkPos>();
-            for(int x=center.x()-radius-1;x<=center.x()+radius+1;x++){
-                int a=Math.max(0,Math.abs(x-center.x())-2);
-                int reach=2+(int)Math.sqrt(radius*radius-a*a-1);
+            for(int x=left();x<=right();x++){
+                int reach=zReach(x);
                 for(int z=center.z()-reach;z<=center.z()+reach;z++)c.add(new ChunkPos(x,z));
             }
             return List.copyOf(c);
@@ -51,6 +56,7 @@ public final class PlayerChunkView {
     @FunctionalInterface public interface Chunks {
         /** Nonblocking lookup of the authoritative snapshot known to be sendable now. */
         Optional<ChunkPacket> ready(ChunkPos chunk);
+        default boolean isReady(ChunkPos chunk) { return ready(chunk).isPresent(); }
     }
     public record Delta(Optional<ChunkPos> newCenter,List<ChunkPos> forgotten) {
         public Delta {forgotten=List.copyOf(forgotten);}
@@ -99,7 +105,7 @@ public final class PlayerChunkView {
         for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
             if(dx==0&&dz==0)continue;
             var neighbor=new ChunkPos(column.x()+dx,column.z()+dz);
-            if(!view.sees(neighbor)||(!seen.contains(neighbor)&&source.ready(neighbor).isPresent()))return true;
+            if(!view.sees(neighbor)||(!seen.contains(neighbor)&&source.isReady(neighbor)))return true;
         }
         return false;
     }
@@ -135,23 +141,44 @@ public final class PlayerChunkView {
             boolean sent=seen.remove(c);
             if(alive&&(sent||!pending.has(c.pack())))lost.add(c);
         }
-        var changes=new TreeMap<ChunkPos,Boolean>(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
-        for(var c:before)if(!next.sees(c))changes.put(c,false);
-        for(var c:after)if(old==null||!old.sees(c))changes.put(c,true);
         view=next;tracked=after;
         boolean overlap=old!=null&&Math.abs(old.center.x()-next.center.x())<=old.radius+next.radius+2
                 &&Math.abs(old.center.z()-next.center.z())<=old.radius+next.radius+2;
         if(!overlap){
-            for(var e:changes.entrySet())if(!e.getValue())pending.remove(e.getKey().pack());
-            for(var e:changes.entrySet())if(e.getValue()&&source.ready(e.getKey()).isPresent())pending.add(e.getKey().pack());
+            // Upstream removes the old entries first when the optimized overlap test fails.
+            for(var at:before) if(!next.sees(at)) pending.remove(at.pack());
+            for(var at:after) if((old==null||!old.sees(at))&&source.isReady(at)) pending.add(at.pack());
         } else {
-            for(var e:changes.entrySet()){
-                if(!e.getValue())pending.remove(e.getKey().pack());
-                else if(source.ready(e.getKey()).isPresent())pending.add(e.getKey().pack());
+            // Merge only the nonoverlapping z intervals in each x column. Keep x/z
+            // order: Pending's insertion/backshift order breaks distance ties.
+            for(int x=Math.min(old.left(),next.left());x<=Math.max(old.right(),next.right());x++){
+                if(x<old.left()||x>old.right()){
+                    int reach=next.zReach(x);
+                    addRange(x,next.center.z()-reach,next.center.z()+reach);
+                }else if(x<next.left()||x>next.right()){
+                    int reach=old.zReach(x);
+                    removeRange(x,old.center.z()-reach,old.center.z()+reach);
+                }else{
+                    int a=old.zReach(x),b=next.zReach(x);
+                    int loA=old.center.z()-a,hiA=old.center.z()+a,loB=next.center.z()-b,hiB=next.center.z()+b;
+                    if(loA<loB)removeRange(x,loA,Math.min(hiA,loB-1));
+                    else addRange(x,loB,Math.min(hiB,loA-1));
+                    if(hiA>hiB)removeRange(x,Math.max(loA,hiB+1),hiA);
+                    else addRange(x,Math.max(loB,hiA+1),hiB);
+                }
             }
         }
         boolean moved=old==null||!old.center.equals(next.center);
         return new Delta(moved?Optional.of(next.center):Optional.empty(),lost);
+    }
+    private void addRange(int x,int minZ,int maxZ){
+        for(int z=minZ;z<=maxZ;z++){
+            var at=new ChunkPos(x,z);
+            if(source.isReady(at))pending.add(at.pack());
+        }
+    }
+    private void removeRange(int x,int minZ,int maxZ){
+        for(int z=minZ;z<=maxZ;z++)pending.remove(new ChunkPos(x,z).pack());
     }
     /** Death clears the view without Forget packets; the connection still owns batch flow. */
     void retire(){

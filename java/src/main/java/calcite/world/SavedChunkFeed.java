@@ -114,12 +114,20 @@ public final class SavedChunkFeed {
         try { file = AnvilRegionFile.openReadOnly(regionFolder, position.regionX(), position.regionZ()); }
         catch (NoSuchFileException missingRegion) { return Optional.empty(); }
         try (file) {
-            var bytes = file.read(position);
-            if (bytes.isEmpty()) return Optional.empty();
-            var document = ChunkNbtDocument.read(bytes.get());
-            if (!document.position().equals(position)) throw new IOException("chunk position does not match its Anvil slot");
-            return Optional.of(decode(document, rememberDigest ? SavedWorldWritePlan.digest(bytes.get()) : null));
+            return readLoaded(position, file, rememberDigest);
         }
+    }
+
+    Optional<LoadedChunk> readLoaded(ChunkPos position, AnvilRegionFile file) throws IOException {
+        return file == null ? Optional.empty() : readLoaded(position, file, true);
+    }
+
+    private Optional<LoadedChunk> readLoaded(ChunkPos position, AnvilRegionFile file, boolean rememberDigest) throws IOException {
+        var bytes = file.read(position);
+        if (bytes.isEmpty()) return Optional.empty();
+        var document = ChunkNbtDocument.read(bytes.get());
+        if (!document.position().equals(position)) throw new IOException("chunk position does not match its Anvil slot");
+        return Optional.of(decode(document, rememberDigest ? SavedWorldWritePlan.digest(bytes.get()) : null));
     }
 
     public ChunkPacket fromDocument(ChunkNbtDocument document) throws IOException { return decode(document, null).packet(); }

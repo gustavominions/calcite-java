@@ -212,7 +212,7 @@ public final class ClimateRouter {
     private final TerrainNoise[] noises;
     private final int[] fields;
     private final long seed;
-    private final boolean legacy;
+    private final boolean legacy, stockEndErosion;
     private final WorldgenRandom.LegacyPositions previous;
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;
@@ -223,10 +223,13 @@ public final class ClimateRouter {
 
     ClimateRouter(String settings,long seed,boolean terrain,Boolean legacyOverride) {
         data = terrain ? TerrainTables.DATA : BuiltIn.DATA;
-        var raw = data.settings.get(qualified(settings));
+        String key=qualified(settings);
+        var raw = data.settings.get(key);
         if (raw == null) throw new IllegalArgumentException("no climate settings "+settings);
         var roots = list(raw);
         this.seed = seed;
+        // Both pinned End tables use max(slice at y=0, end islands).
+        stockEndErosion=key.equals("minecraft:end");
         legacy = legacyOverride!=null?legacyOverride:Boolean.TRUE.equals(roots.getFirst());
         previous = legacy ? new WorldgenRandom.Legacy(seed).forkPositional() : null;
         modern = legacy ? null : new WorldgenRandom.Xoroshiro(seed).forkPositional();
@@ -269,6 +272,8 @@ public final class ClimateRouter {
                 quantize(context.call(fields[2],x,y,z)),quantize(context.call(fields[3],x,y,z)),
                 quantize(context.call(fields[4],x,y,z)),quantize(context.call(fields[5],x,y,z)));
     }
+
+    boolean stockEndErosion() { return stockEndErosion; }
 
     public float erosionAtBlock(Context context,int x,int y,int z) {
         begin(context);
@@ -370,7 +375,7 @@ public final class ClimateRouter {
                     r.consume(17292);
                     endNoise=TerrainNoise.simplex(r,true);
                 }
-                yield (c,x,y,z)->endIslands(endNoise,x/8,z/8);
+                yield (c,x,y,z)->EndIslandHeights.sample(endNoise,x,z);
             }
             case "abs","squeeze","cube","square","half_negative","quarter_negative" -> {
                 int src=integer(n.get(1));
@@ -573,19 +578,6 @@ public final class ClimateRouter {
         var p=new TerrainNoise.NormalParameters(decimal(raw,1),integer(raw.get(2)),integer(raw.get(3)),
                 TerrainNoise.Normalization.values()[integer(raw.get(4))],modifiers);
         return TerrainNoise.normal(random,p,nether);
-    }
-
-    private static float endIslands(TerrainNoise noise,int x,int z) {
-        int cx=x/2,cz=z/2,sx=x%2,sz=z%2;
-        float height=-100f;
-        for(int dx=-12;dx<=12;dx++) for(int dz=-12;dz<=12;dz++) {
-            long ix=cx+dx,iz=cz+dz;
-            if (ix*ix+iz*iz<=4096 || !(noise.sample((double)ix,(double)iz)<-.9f)) continue;
-            float size=(Math.abs((float)ix)*3439f+Math.abs((float)iz)*147f)%13f+9f;
-            float a=sx-dx*2,b=sz-dz*2, density=Math.clamp(100f-(float)Math.sqrt(a*a+b*b)*size,-100f,80f);
-            height=Math.max(height,density);
-        }
-        return (height-8f)/128f;
     }
 
     static List<?> list(Object value) {

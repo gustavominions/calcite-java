@@ -83,6 +83,11 @@ public final class TicketedStockReadinessTest {
         }
     }
 
+    private static void disableRandomTicks(TicketedStockSimulation simulation) {
+        // These scheduled-tick fixtures carry synthetic packets, not editable world sections.
+        simulation.bindRandomTicks(()->0,new java.util.Random(0L));
+    }
+
     private static void savedDelaysStartAtBlockBodyPreparation()throws Exception {
         var at=new BlockPos(0,64,0);
         var saved=new SavedChunkTicks.Queues(List.of(new ScheduledBlockTicks.Saved(1,at,3,0)),
@@ -98,6 +103,7 @@ public final class TicketedStockReadinessTest {
                 LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),hooks)) {
             level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,31))));
             install(level,CENTER);
+            disableRandomTicks(simulation);
             simulation.tickAt(true,2,0);
             assert seen.isEmpty();
             for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)if(x!=0||z!=0)install(level,new ChunkPos(x,z));
@@ -153,6 +159,7 @@ public final class TicketedStockReadinessTest {
             })) {
                 var center=new BlockPos(0,64,0);
                 var other=new BlockPos(VIEW_ONLY.x()*16,64,VIEW_ONLY.z()*16);
+                disableRandomTicks(simulation);
                 simulation.tickAt(true,1,0);
                 assert simulation.scheduleBlock(new ScheduledBlockTicks.Tick(1,center,2,0,1));
                 assert simulation.scheduleFluid(new ScheduledBlockTicks.Tick(2,center,2,0,2));
@@ -183,6 +190,7 @@ public final class TicketedStockReadinessTest {
                 })) {
             level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.ENDER_PEARL,33))));
             install(level,CENTER);
+            disableRandomTicks(simulation);
             simulation.tickAt(true,50,0);
             assert simulation.scheduleBlock(new ScheduledBlockTicks.Tick(1,pos,110,0,0));
             assert simulation.scheduleFluid(new ScheduledBlockTicks.Tick(2,pos,115,0,1));
@@ -209,6 +217,7 @@ public final class TicketedStockReadinessTest {
                     if(tried.size()==1)throw failure;
                 }
             });
+            disableRandomTicks(simulation);
             simulation.tickAt(true,10,0);
             try{simulation.close();throw new AssertionError("lost the failed queue save");}
             catch(IOException expected){assert expected==failure;}

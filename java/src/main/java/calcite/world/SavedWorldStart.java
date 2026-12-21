@@ -2061,29 +2061,34 @@ public final class SavedWorldStart implements AutoCloseable {
         catch(NoSuchAlgorithmException unavailable){throw new AssertionError("required SHA-256 missing",unavailable);}
         long wireBytes=0;
         int area=PlayerPlacement.SPAWN_RADIUS;
-        for(int cx=((x-radius)>>4)-area;cx<=((x+radius)>>4)+area;cx++)
-            for(int cz=((z-radius)>>4)-area;cz<=((z+radius)>>4)+area;cz++){
-                var p=new ChunkPos(cx,cz);
-                var source=feed.readLoaded(p);
-                if(source.isEmpty()&&ticketedBootstrap){
-                    generateBootstrap(realm.name(),p);
-                    source=feed.readLoaded(p);
+        // A non-generating admission scans a bounded square under the world lease.
+        // Reuse the read-only headers across its columns, never across distinct snapshots.
+        try(var terrainFiles=ticketedBootstrap?null:new CohortAnvilReaders(region);
+            var entityFiles=ticketedBootstrap||orb!=null?null:new CohortAnvilReaders(entityDir)){
+            for(int cx=((x-radius)>>4)-area;cx<=((x+radius)>>4)+area;cx++)
+                for(int cz=((z-radius)>>4)-area;cz<=((z+radius)>>4)+area;cz++){
+                    var p=new ChunkPos(cx,cz);
+                    var source=terrainFiles==null?feed.readLoaded(p):feed.readLoaded(p,terrainFiles.forChunk(p));
+                    if(source.isEmpty()&&ticketedBootstrap){
+                        generateBootstrap(realm.name(),p);
+                        source=feed.readLoaded(p);
+                    }
+                    var loaded=source.orElseThrow(()->new IOException("missing required FULL Anvil chunk "+p));
+                    if(!projectBlockEntities&&!loaded.entityPositions().isEmpty())throw new IOException("block entities are not activated by the saved bootstrap");
+                    if(entityStore!=null)entityStore.read(p);
+                    else if(entityFiles!=null)requireNoSavedEntities(entityFiles.forChunk(p),p);
+                    var packet=loaded.packet();
+                    byte[] body=packet.encode();
+                    wireBytes+=body.length;
+                    if(wireBytes>MAX_PREPARED_WIRE_BYTES)throw new IOException("saved spawn exceeds prepared chunk packet budget");
+                    if(digest!=null){
+                        int n=body.length;
+                        digest.update((byte)(n>>>24));digest.update((byte)(n>>>16));
+                        digest.update((byte)(n>>>8));digest.update((byte)n);digest.update(body);
+                    }
+                    chunks.put(p,new Column(loaded,packet));
                 }
-                var loaded=source.orElseThrow(()->new IOException("missing required FULL Anvil chunk "+p));
-                if(!projectBlockEntities&&!loaded.entityPositions().isEmpty())throw new IOException("block entities are not activated by the saved bootstrap");
-                if(entityStore!=null)entityStore.read(p);
-                else if(orb==null)requireNoSavedEntities(entityDir,p);
-                var packet=loaded.packet();
-                byte[] body=packet.encode();
-                wireBytes+=body.length;
-                if(wireBytes>MAX_PREPARED_WIRE_BYTES)throw new IOException("saved spawn exceeds prepared chunk packet budget");
-                if(digest!=null){
-                    int n=body.length;
-                    digest.update((byte)(n>>>24));digest.update((byte)(n>>>16));
-                    digest.update((byte)(n>>>8));digest.update((byte)n);digest.update(body);
-                }
-                chunks.put(p,new Column(loaded,packet));
-            }
+        }
         var checked=orb==null?null:OrdinaryOrbAnvil.read(entityDir,chunks.keySet(),orb);
         return new LoadedColumns(Map.copyOf(chunks),digest==null?null:digest.digest(),wireBytes,checked);
     }
@@ -2755,11 +2760,9 @@ public final class SavedWorldStart implements AutoCloseable {
             return compound(top.children().get("data"));
         }catch(NoSuchFileException missing){if(required)throw missing;return new CompoundTag(Map.of());}
     }
-    private static void requireNoSavedEntities(Path folder,ChunkPos p)throws IOException {
-        AnvilRegionFile file;
-        try{file=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ());}
-        catch(NoSuchFileException absent){return;}
-        try(var region=file){
+    private static void requireNoSavedEntities(AnvilRegionFile region,ChunkPos p)throws IOException {
+        if(region==null)return;
+        try{
             if(!region.diagnostics().isEmpty())throw new IOException("unsafe entity region at "+p);
             var content=region.read(p);
             if(content.isEmpty())return;

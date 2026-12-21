@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
+import calcite.wire.PacketWriter;
 import calcite.wire.PacketRegistry;
 import calcite.wire.ProtocolException;
 
@@ -10,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 
 public final class ChunkPacketTest {
     /** Adaptation of Calcite src/test/virtual_objects.calx::chunk_packet, with independent field bytes. */
@@ -61,7 +63,37 @@ public final class ChunkPacketTest {
         for (int i = 0; i < 18; i++) require(r.varInt() == i, "widened palette IDs preserved");
         require(r.i64() == 0x0706050403020100L, "widened words preserve the per-entry index");
         require(local.wire()[0] == 5, "alignment does not mutate the source palette");
+        exactBody();
         System.out.println("ChunkPacketTest: upstream virtual_objects chunk bytes, global/8-bit palettes, masks, entities and light update");
+    }
+
+    private static void exactBody() throws Exception {
+        var rng = new Random(67668);
+        for (int n : new int[]{0, 1, 127, 128, 16383, 16384, 2097152}) {
+            byte[] sections = new byte[n], layer = new byte[Math.min(n, 2048)];
+            byte[] mask = n == 0 ? new byte[0] : new byte[]{17, 21, -1};
+            long[] words = new long[Math.min(n, 1024)];
+            rng.nextBytes(sections);
+            rng.nextBytes(layer);
+            for (int i = 0; i < words.length; i++) words[i] = rng.nextLong();
+            var pos = new ChunkPos(Integer.MIN_VALUE, Integer.MAX_VALUE);
+            var light = new ChunkPacket.Light(mask, mask, mask, mask, List.of(layer), List.of(layer, layer));
+            var maps = List.of(new ChunkPacket.Heightmap(-105, words));
+            var packet = new ChunkPacket(pos, maps, sections, List.of(), light);
+
+            var expected = new PacketWriter().varInt(PacketRegistry.id(MinecraftProtocol.State.PLAY,
+                    PacketRegistry.Direction.CLIENTBOUND, "level_chunk_with_light"))
+                    .i32(pos.x()).i32(pos.z()).varInt(1).varInt(-105).varInt(words.length);
+            for (long word : words) expected.i64(word);
+            expected.varInt(sections.length).raw(sections).varInt(0);
+            for (int i = 0; i < 4; i++) expected.varInt(mask.length).raw(mask);
+            expected.varInt(1).varInt(layer.length).raw(layer).varInt(2)
+                    .varInt(layer.length).raw(layer).varInt(layer.length).raw(layer);
+            var encoded = packet.encode();
+            require(Arrays.equals(expected.toByteArray(),encoded), "exact-sized body " + n);
+            encoded[0] ^= 0xff;
+            require(Arrays.equals(expected.toByteArray(),packet.encode()), "queued body cannot mutate future sends");
+        }
     }
 
     private static byte[] originalFixture(byte[] sky) throws Exception {
