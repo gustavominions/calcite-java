@@ -358,19 +358,28 @@ public final class ClimateRouter {
                 &&integer(grid.get(4))==8?integer(grid.get(1)):-1;
     }
 
-    /** Unit-step, chunk-aligned End terrain; leave the public generic density volume path untouched. */
-    float[] stockEndChunkDensity(Context c,TerrainNoise.Volume v) {
+    /** Stock End's 3×Y×3 corner grid for one exact, unblended dense chunk. */
+    float[] stockEndChunkCorners(Context c,TerrainNoise.Volume v) {
         if(stockEndCorner<0||c.blendAccess!=null||v.width()!=16||v.depth()!=16
                 ||v.stepX()!=1||v.stepY()!=1||v.stepZ()!=1||v.height()<16||v.height()>128
                 ||(v.x()&15)!=0||(v.z()&15)!=0||(v.y()&15)!=0||(v.height()&15)!=0
                 ||v.x()< -30_000_000||v.z()< -30_000_000||v.x()>29_999_984||v.z()>29_999_984
                 ||v.y()<0||v.y()+v.height()>128) return null;
         int planes=(v.height()>>2)+1;
-        float[] grid=new float[9*planes], out=new float[v.size()];
+        float[] grid=new float[9*planes];
         for(int x=0;x<3;x++) for(int z=0;z<3;z++) for(int y=0;y<planes;y++) {
             begin(c);
             grid[(x*3+z)*planes+y]=c.asVolume(stockEndCorner,v.x()+(x<<3),v.y()+(y<<2),v.z()+(z<<3));
         }
+        return grid;
+    }
+
+    /** Unit-step End density export, with raw floats rather than block classifications. */
+    float[] stockEndChunkDensity(Context c,TerrainNoise.Volume v) {
+        float[] grid=stockEndChunkCorners(c,v);
+        if(grid==null)return null;
+        int planes=(v.height()>>2)+1;
+        float[] out=new float[v.size()];
         int at=0;
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int p00=((x>>3)*3+(z>>3))*planes,p01=p00+planes,p10=p00+3*planes,p11=p10+planes;

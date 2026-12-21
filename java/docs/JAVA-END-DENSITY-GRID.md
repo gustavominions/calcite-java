@@ -65,3 +65,41 @@ slow modes on equal data. CPU6 ABBA, 32 timed sweeps per mode: clustered
 The separate starts-end_city reference case matched exactly and improved
 20.61 → 9.51 ms in four paired Java forks. The native adapter was still
 faster (0.112 ms); this is only that one case, not full structure throughput.
+
+## Fused base-block materialization
+
+For the same pinned aligned chunks and only without blending or a density
+adjustment callback, the base fill now consumes the 3 × 3 × Y corner array
+directly. It no longer writes and scans an intermediate float per voxel.
+The interpolation retains the previous arithmetic order. Since the aligned
+stock End band has no fluids, it writes only positive solid blocks and
+updates both heightmaps together. Float density export, adjusted terrain,
+out-of-range inputs, and other settings keep their existing paths.
+
+On this pinned graph the output material depends only on whether SQUEEZE
+is positive. Clamping makes positive inputs at most 1; the cubic term
+cannot cancel half of a positive normal input. For subnormals the cubic
+term rounds to zero and only the smallest positive input rounds to zero
+when halved. Raw NaN and both signed zeros remain nonsolid.
+`EndFusedGridMaterialTest` verifies both signs of every subnormal and
+zero, deterministic raw-bit samples and edge values, and 5,308,416 blocks
+plus heights and marks against the unfused path. The separate float export
+test still matches 2,359,296 raw float samples. A focused comparison
+matched 48 reference fixtures: four terrain, five surface, four carvers,
+three structures and 32 features.
+
+With the existing `EndChunkWarm` harness (fixed 512 MiB heap, OpenJDK
+21.0.13.1, CPU 2, two fresh forks per variant in ABBA order, 11 warmup
+and 12 timed sweeps per fork), median owner-thread CPU per generated
+chunk was 492.45 → 292.60 µs for central End and 467.58 → 317.33 µs for
+outer End. Blocks, heightmaps, and fluid-mark digests matched.
+
+In a separate same-host process-pipe comparison (CPU 1, 512 MiB, six
+rotated-order forks per version, 36 warmup and 16 timed sweeps), all four
+fixed End terrain cases matched the goldens before and after timing.
+Median sweep: 12.86 ms prior Java, 10.73 ms fused Java, 4.35 ms release
+Calcite (source `faf2c24c`). Wall time varied across forks; this is not a
+native win. The 25-center non-batch Java component benchmark (CPU 2,
+768 MiB, ABBA) measured 5.56 → 5.16 s with the same canonical packet/save
+witness. It includes generation, lighting and object construction, not
+external clients or disk I/O, and has no native counterpart in this run.

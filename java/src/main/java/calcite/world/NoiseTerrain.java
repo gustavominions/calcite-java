@@ -176,6 +176,13 @@ public final class NoiseTerrain {
         Arrays.fill(floor,level.minY); Arrays.fill(surface,level.minY);
         int low=Math.max(level.minY,settings.minY);
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
+        if(settings==Setting.END&&adjustment==null&&blend==null&&high>low) {
+            var corners=density.stockEndChunkCorners(new TerrainNoise.Volume(16,high-low,16,bx,low,bz,1,1,1));
+            if(corners!=null) {
+                fillEndFromCorners(level,low,high,defaultSolid,corners,blocks,floor,surface);
+                return new Chunk(level,blocks,floor,surface,java.util.Collections.nCopies(level.height>>4,List.of()));
+            }
+        }
         List<List<Integer>> marks=new ArrayList<>();
         for(int i=0;i<level.height>>4;i++) marks.add(new ArrayList<>());
         if (high>low) {
@@ -206,6 +213,39 @@ public final class NoiseTerrain {
             }
         }
         return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
+    }
+
+    // End's output is air or the supplied solid from y=0 onwards. Do not allocate
+    // and reread a full density array just to classify it and retain two equal heightmaps.
+    private static void fillEndFromCorners(Level level,int low,int high,int solid,float[] grid,
+                                           int[] blocks,int[] floor,int[] surface) {
+        int planes=((high-low)>>2)+1, base=low-level.minY;
+        for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
+            int p00=((x>>3)*3+(z>>3))*planes,p01=p00+planes,p10=p00+3*planes,p11=p10+planes;
+            float fx=(x&7)*0.125f,fz=(z&7)*0.125f,ix=1f-fx,iz=1f-fz;
+            float y0=iz*(ix*grid[p00]+fx*grid[p10])+fz*(ix*grid[p01]+fx*grid[p11]);
+            int horizontal=(z<<4)|x;
+            int highest=level.minY, offset=(base<<8)|horizontal;
+            for(int y=1;y<planes;y++) {
+                float y1=iz*(ix*grid[p00+y]+fx*grid[p10+y])+fz*(ix*grid[p01+y]+fx*grid[p11+y]);
+                float step=(y1-y0)*0.25f;
+                for(int i=0;i<4;i++,offset+=256) {
+                    if(endSolid(y0+step*i)) {
+                        blocks[offset]=solid;
+                        highest=low+((y-1)<<2)+i+1;
+                    }
+                }
+                y0=y1;
+            }
+            floor[horizontal]=surface[horizontal]=highest;
+        }
+    }
+
+    static boolean endSolid(float raw) {
+        // SQUEEZE clamps to [-1,1] and subtracts at most c/24 from c/2
+        // at positive c. Only the smallest positive subnormal rounds c/2 to 0.
+        // Comparisons also retain the original decisions for both zeros and NaN.
+        return raw>Float.MIN_VALUE;
     }
 
     public Column column(int blockX,int blockZ,Level level) {
