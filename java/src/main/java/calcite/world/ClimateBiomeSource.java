@@ -64,6 +64,8 @@ public final class ClimateBiomeSource {
     public final class Resolver {
         private final ClimateRouter climate;
         private final ClimateRouter.Context context;
+        private final long[] target=new long[6];
+        private final Closest closest=new Closest(null,Long.MAX_VALUE);
         private Node last;
         private int endX,endZ;
         private String endBiome;
@@ -84,18 +86,29 @@ public final class ClimateBiomeSource {
                 case FIXED -> names.getFirst();
                 case CHECKERBOARD -> names.get(Math.floorMod((qx>>shift)+(qz>>shift),names.size()));
                 case END -> end(qx,qy,qz);
-                case MULTI_NOISE -> find(climate.stockBiomeTargetAtQuart(context,qx,qy,qz));
+                case MULTI_NOISE -> {
+                    climate.stockBiomeTargetAtQuart(context,qx,qy,qz,target);
+                    yield findTarget();
+                }
             };
         }
 
         public ClimateRouter.Target climateAtQuart(int x,int y,int z) { return climate.atQuart(context,x,y,z); }
 
         public String find(ClimateRouter.Target target) {
+            this.target[0]=target.temperature(); this.target[1]=target.humidity();
+            this.target[2]=target.continentalness(); this.target[3]=target.erosion();
+            this.target[4]=target.depth(); this.target[5]=target.weirdness();
+            return findTarget();
+        }
+
+        private String findTarget() {
             if (tree==null) throw new IllegalStateException("not a multi-noise biome source");
             if (tree.children.length==0) { last=tree; return tree.biome; }
-            var search=new Closest(last,last==null?Long.MAX_VALUE:last.distance(target));
-            tree.search(target,search);
-            last=search.node;
+            closest.node=last;
+            closest.distance=last==null?Long.MAX_VALUE:last.distance(target);
+            tree.search(target,closest);
+            last=closest.node;
             if (last==null) throw new NullPointerException("Cannot read field \"value\" because \"leaf\" is null");
             return last.biome;
         }
@@ -315,13 +328,13 @@ public final class ClimateBiomeSource {
             long away=above>0?above:below>0?below:0;
             return away*away;
         }
-        long distance(ClimateRouter.Target t) {
-            return distanceAxis(0,t.temperature()) + distanceAxis(1,t.humidity())
-                    + distanceAxis(2,t.continentalness()) + distanceAxis(3,t.erosion())
-                    + distanceAxis(4,t.depth()) + distanceAxis(5,t.weirdness())
+        long distance(long[] t) {
+            return distanceAxis(0,t[0]) + distanceAxis(1,t[1])
+                    + distanceAxis(2,t[2]) + distanceAxis(3,t[3])
+                    + distanceAxis(4,t[4]) + distanceAxis(5,t[5])
                     + distanceAxis(6,0L);
         }
-        void search(ClimateRouter.Target target,Closest best) {
+        void search(long[] target,Closest best) {
             for(var child:children) {
                 long dist=child.distance(target);
                 if(dist>=best.distance) continue;

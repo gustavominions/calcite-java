@@ -414,9 +414,22 @@ public final class ClimateRouter {
     }
 
     Target stockBiomeTargetAtQuart(Context c,int qx,int qy,int qz) {
+        long[] out=new long[6];
+        stockBiomeTargetAtQuart(c,qx,qy,qz,out);
+        return new Target(out[0],out[1],out[2],out[3],out[4],out[5]);
+    }
+
+    // The biome resolver owns this buffer and reuses it across quart samples.
+    void stockBiomeTargetAtQuart(Context c,int qx,int qy,int qz,long[] out) {
+        if(out.length<6) throw new IllegalArgumentException("six climate coordinates required");
         var plan=stockXzBiomes;
         // Keep single-height carver probes and all blended or bulk contexts unchanged.
-        if(plan==null||qy==0||c.blendAccess!=null||c.mode!=0)return atQuart(c,qx,qy,qz);
+        if(plan==null||qy==0||c.blendAccess!=null||c.mode!=0) {
+            begin(c);
+            int x=qx<<2,y=qy<<2,z=qz<<2;
+            for(int i=0;i<6;i++) out[i]=quantize(c.call(fields[i],x,y,z));
+            return;
+        }
         begin(c);
         int x=qx<<2,y=qy<<2,z=qz<<2;
         var memo=c.xzBiomeTargets;
@@ -435,8 +448,8 @@ public final class ClimateRouter {
         }
         // Preserve the graph's left-to-right float add and one final quantization.
         long depth=quantize(c.call(plan.gradient(),x,y,z)+memo.offsets[at]);
-        return new Target(memo.quantized[index],memo.quantized[index+1],memo.quantized[index+2],
-                memo.quantized[index+3],depth,memo.quantized[index+4]);
+        out[0]=memo.quantized[index]; out[1]=memo.quantized[index+1]; out[2]=memo.quantized[index+2];
+        out[3]=memo.quantized[index+3]; out[4]=depth; out[5]=memo.quantized[index+4];
     }
 
     // Do not route a different or custom density graph through the exact End kernel.
