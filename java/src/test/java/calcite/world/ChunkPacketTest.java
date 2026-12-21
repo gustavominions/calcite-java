@@ -64,7 +64,41 @@ public final class ChunkPacketTest {
         require(r.i64() == 0x0706050403020100L, "widened words preserve the per-entry index");
         require(local.wire()[0] == 5, "alignment does not mutate the source palette");
         exactBody();
+        ownedInputsStayIsolated();
         System.out.println("ChunkPacketTest: upstream virtual_objects chunk bytes, global/8-bit palettes, masks, entities and light update");
+    }
+
+    private static void ownedInputsStayIsolated() throws Exception {
+        var world = new WorldChunk(0, 1, ChunkProperties.vanilla26_4_1(), 0);
+        var pos = new ChunkPos(0, 0);
+        var blockBytes = new byte[NibbleLayer.BYTE_SIZE];
+        blockBytes[0] = 6;
+        var layer = NibbleLayer.fromBytes(blockBytes);
+        blockBytes[0] = 0;
+        require(layer.get(0) == 6, "public layer constructor copies caller input");
+        var disk = ChunkSectionNbt.create(0).withLight(false, layer);
+        var readLayer = disk.light(false).orElseThrow();
+        readLayer.set(0,3);
+        require(disk.light(false).orElseThrow().get(0) == 6, "mutating loaded layer cannot edit saved NBT");
+
+        var light = ChunkPacket.Light.fromLayers(List.of(), List.of(layer));
+        var selected = new java.util.BitSet();
+        selected.set(0);
+        var part = light.sections(new java.util.BitSet(), selected);
+        var snapshot = ChunkPacket.fromWorld(pos, world, light, List.of());
+        byte[] expected = snapshot.encode();
+        layer.set(0,9);
+        world.setBlock(0,0,0,1);
+        snapshot.sections()[0] ^= 0xff;
+        light.blockMask()[0] ^= 0xff;
+        light.block().getFirst()[0] = 0;
+        part.block().getFirst()[0] = 0;
+        require(part.block().getFirst()[0] == 6 && light.block().getFirst()[0] == 6, "filtered light stays detached");
+        require(Arrays.equals(expected, snapshot.encode()), "mutating source data does not alter the packet");
+        byte[] onWire = expected.clone();
+        var decoded = ChunkPacket.decode(onWire);
+        Arrays.fill(onWire,(byte)0);
+        require(Arrays.equals(expected, decoded.encode()), "decoding cannot retain caller-owned packet input");
     }
 
     private static void exactBody() throws Exception {

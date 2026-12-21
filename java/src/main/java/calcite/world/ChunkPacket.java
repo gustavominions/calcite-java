@@ -32,9 +32,14 @@ public final class ChunkPacket {
     private final Light light;
 
     public ChunkPacket(ChunkPos pos, List<Heightmap> heightmaps, byte[] sections, List<BlockEntity> blockEntities, Light light) {
+        this(pos, heightmaps, sections, blockEntities, light, false);
+    }
+
+    private ChunkPacket(ChunkPos pos, List<Heightmap> heightmaps, byte[] sections,
+                        List<BlockEntity> blockEntities, Light light, boolean ownedSections) {
         this.pos = Objects.requireNonNull(pos, "position");
         this.heightmaps = List.copyOf(heightmaps);
-        this.sections = sections.clone();
+        this.sections = ownedSections ? sections : sections.clone();
         this.blockEntities = List.copyOf(blockEntities);
         this.light = Objects.requireNonNull(light, "light");
         if (sections.length > MAX_SECTIONS_BYTES || this.heightmaps.size() > MAX_MAPS
@@ -47,7 +52,7 @@ public final class ChunkPacket {
                 of(chunk, WorldChunk.Heightmap.WORLD_SURFACE),
                 of(chunk, WorldChunk.Heightmap.MOTION_BLOCKING),
                 of(chunk, WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES)),
-                chunk.writePacketSections(), entities, light);
+                chunk.writePacketSections(), entities, light, true);
     }
 
     private static Heightmap of(WorldChunk chunk, WorldChunk.Heightmap kind) {
@@ -94,12 +99,18 @@ public final class ChunkPacket {
          */
         public Light(byte[] skyMask, byte[] blockMask, byte[] emptySkyMask, byte[] emptyBlockMask,
                      List<byte[]> sky, List<byte[]> block) {
-            this.skyMask = mask(skyMask);
-            this.blockMask = mask(blockMask);
-            this.emptySkyMask = mask(emptySkyMask);
-            this.emptyBlockMask = mask(emptyBlockMask);
-            this.sky = layers(sky);
-            this.block = layers(block);
+            this(skyMask, blockMask, emptySkyMask, emptyBlockMask, sky, block, false);
+        }
+
+        // Internal construction only: callers pass fresh arrays or reuse immutable snapshot data.
+        private Light(byte[] skyMask, byte[] blockMask, byte[] emptySkyMask, byte[] emptyBlockMask,
+                      List<byte[]> sky, List<byte[]> block, boolean owned) {
+            this.skyMask = mask(skyMask, owned);
+            this.blockMask = mask(blockMask, owned);
+            this.emptySkyMask = mask(emptySkyMask, owned);
+            this.emptyBlockMask = mask(emptyBlockMask, owned);
+            this.sky = layers(sky, owned);
+            this.block = layers(block, owned);
         }
 
         /** index 0 represents one section below min_y; a null element represents an absent section. */
@@ -107,22 +118,22 @@ public final class ChunkPacket {
             if (sky.size() != block.size() && !sky.isEmpty()) throw new IllegalArgumentException("light span differs");
             var s = pack(sky); var b = pack(block);
             return new Light(s.present.toByteArray(), b.present.toByteArray(), s.empty.toByteArray(),
-                    b.empty.toByteArray(), s.data, b.data);
+                    b.empty.toByteArray(), s.data, b.data, true);
         }
 
         public byte[] skyMask() { return skyMask.clone(); }
         public byte[] blockMask() { return blockMask.clone(); }
         public byte[] emptySkyMask() { return emptySkyMask.clone(); }
         public byte[] emptyBlockMask() { return emptyBlockMask.clone(); }
-        public List<byte[]> sky() { return layers(sky); }
-        public List<byte[]> block() { return layers(block); }
+        public List<byte[]> sky() { return layers(sky, false); }
+        public List<byte[]> block() { return layers(block, false); }
 
         /** Filter the owner's full snapshot to the marked sky and block sections independently. */
         public Light sections(BitSet wantedSky, BitSet wantedBlock) {
             var s = part(skyMask, emptySkyMask, sky, wantedSky);
             var b = part(blockMask, emptyBlockMask, block, wantedBlock);
             return new Light(s.present.toByteArray(), b.present.toByteArray(), s.empty.toByteArray(),
-                    b.empty.toByteArray(), s.data, b.data);
+                    b.empty.toByteArray(), s.data, b.data, true);
         }
 
         private static Packed part(byte[] present, byte[] empty, List<byte[]> layers, BitSet wanted) {
@@ -143,13 +154,18 @@ public final class ChunkPacket {
             return new Packed(selected, dark, data);
         }
 
-        private static byte[] mask(byte[] value) {
+        private static byte[] mask(byte[] value, boolean owned) {
             if (value.length > MAX_LIGHT_SECTIONS / 8) throw new IllegalArgumentException("light mask too wide");
-            return value.clone();
+            return owned ? value : value.clone();
         }
 
-        private static List<byte[]> layers(List<byte[]> value) {
+        private static List<byte[]> layers(List<byte[]> value, boolean owned) {
             if (value.size() > MAX_LIGHT_SECTIONS) throw new IllegalArgumentException("too many light layers");
+            if (owned) {
+                for (byte[] layer : value)
+                    if (layer.length > MAX_LIGHT_LAYER) throw new IllegalArgumentException("light layer too long");
+                return List.copyOf(value);
+            }
             return value.stream().map(layer -> {
                 if (layer.length > MAX_LIGHT_LAYER) throw new IllegalArgumentException("light layer too long");
                 return layer.clone();
@@ -207,7 +223,7 @@ public final class ChunkPacket {
         private static Light read(PacketReader r) throws ProtocolException {
             byte[] sky = r.byteArray(MAX_LIGHT_SECTIONS / 8), block = r.byteArray(MAX_LIGHT_SECTIONS / 8);
             byte[] emptySky = r.byteArray(MAX_LIGHT_SECTIONS / 8), emptyBlock = r.byteArray(MAX_LIGHT_SECTIONS / 8);
-            return new Light(sky, block, emptySky, emptyBlock, readLayers(r), readLayers(r));
+            return new Light(sky, block, emptySky, emptyBlock, readLayers(r), readLayers(r), true);
         }
 
         private static List<byte[]> readLayers(PacketReader r) throws ProtocolException {
@@ -220,26 +236,48 @@ public final class ChunkPacket {
 
     public byte[] encode() throws IOException {
         if (blockEntities.isEmpty()) return encodeWithoutEntities();
-        var w = new PacketWriter(sections.length + 256).varInt(CHUNK).i32(pos.x()).i32(pos.z());
-        w.varInt(heightmaps.size());
+        int bytes = varIntSize(CHUNK) + 2 * Integer.BYTES + varIntSize(heightmaps.size())
+                + byteArraySize(sections) + varIntSize(blockEntities.size());
         for (Heightmap map : heightmaps) {
-            w.varInt(map.kind).varInt(map.words.length);
-            for (long word : map.words) w.i64(word);
+            bytes += varIntSize(map.kind) + varIntSize(map.words.length) + Long.BYTES * map.words.length;
         }
-        w.byteArray(sections, MAX_SECTIONS_BYTES).varInt(blockEntities.size());
+
+        // Encode NBT once and enforce the original per-entity/body limits as we go.
+        // The mostly-light packet is usually far larger than those tags; sizing the
+        // final buffer avoids growing a stream then duplicating the whole body.
+        var tags = new ArrayList<byte[]>(Math.min(blockEntities.size(), 64));
         for (BlockEntity entity : blockEntities) {
-            w.u8(entity.packedXz).i16(entity.y).varInt(entity.kind);
-            if (entity.data == null) w.u8(0);
-            else {
-                byte[] bytes = NbtCodec.writeNetwork(entity.data);
-                if (bytes.length > BLOCK_ENTITY_BUDGET.bytes()) throw new ProtocolException("block entity NBT exceeds packet quota");
-                w.raw(bytes);
-            }
-            checkBody(w);
+            byte[] nbt = entity.data == null ? null : NbtCodec.writeNetwork(entity.data);
+            if (nbt != null && nbt.length > BLOCK_ENTITY_BUDGET.bytes())
+                throw new ProtocolException("block entity NBT exceeds packet quota");
+            bytes += 3 + varIntSize(entity.kind) + (nbt == null ? 1 : nbt.length);
+            if (bytes > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("oversized chunk packet");
+            tags.add(nbt);
         }
-        light.write(w);
-        checkBody(w);
-        return w.toByteArray();
+        bytes += light.encodedSize();
+        var body = new ChunkBody(bytes);
+        body.varInt(CHUNK);
+        body.i32(pos.x());
+        body.i32(pos.z());
+        body.varInt(heightmaps.size());
+        for (Heightmap map : heightmaps) {
+            body.varInt(map.kind);
+            body.varInt(map.words.length);
+            for (long word : map.words) body.i64(word);
+        }
+        body.byteArray(sections);
+        body.varInt(blockEntities.size());
+        for (int i = 0; i < blockEntities.size(); i++) {
+            var entity = blockEntities.get(i);
+            body.u8(entity.packedXz);
+            body.i16(entity.y);
+            body.varInt(entity.kind);
+            byte[] nbt = tags.get(i);
+            if (nbt == null) body.u8(0);
+            else body.raw(nbt);
+        }
+        light.write(body);
+        return body.finish();
     }
 
     // The common terrain packet has no block entities. Its exact length is already
@@ -283,6 +321,8 @@ public final class ChunkPacket {
             if (size > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("oversized chunk packet");
             bytes = new byte[size];
         }
+        void u8(int value) { bytes[at++] = (byte)value; }
+        void i16(int value) { u8(value >>> 8); u8(value); }
         void i32(int value) { INT.set(bytes, at, value); at += Integer.BYTES; }
         void i64(long value) { LONG.set(bytes, at, value); at += Long.BYTES; }
         void varInt(int value) {
@@ -294,6 +334,10 @@ public final class ChunkPacket {
         }
         void byteArray(byte[] value) {
             varInt(value.length);
+            System.arraycopy(value, 0, bytes, at, value.length);
+            at += value.length;
+        }
+        void raw(byte[] value) {
             System.arraycopy(value, 0, bytes, at, value.length);
             at += value.length;
         }
@@ -325,7 +369,7 @@ public final class ChunkPacket {
         }
         Light light = Light.read(r);
         r.finish();
-        return new ChunkPacket(position, maps, sections, entities, light);
+        return new ChunkPacket(position, maps, sections, entities, light, true);
     }
 
     public record LightUpdate(ChunkPos position, Light light) {
@@ -345,10 +389,6 @@ public final class ChunkPacket {
             r.finish();
             return value;
         }
-    }
-
-    private static void checkBody(PacketWriter writer) throws ProtocolException {
-        if (writer.size() > TcpFrameCodec.MAX_INFLATED_BYTES) throw new ProtocolException("oversized chunk packet");
     }
 
     private static PacketReader from(byte[] bytes, int id) throws ProtocolException {

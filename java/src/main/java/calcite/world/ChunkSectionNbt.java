@@ -91,7 +91,7 @@ public final class ChunkSectionNbt {
         Tag tag = original.children().get(sky ? "SkyLight" : "BlockLight");
         if (tag == null) return Optional.empty();
         if (!(tag instanceof ByteArrayTag bytes)) throw new IllegalArgumentException("section light must be a byte array");
-        return Optional.of(NibbleLayer.fromBytes(bytes.value()));
+        return Optional.of(NibbleLayer.fromOwnedBytes(bytes.value()));
     }
 
     public ChunkSectionNbt withLight(boolean sky, NibbleLayer layer) {

@@ -13,10 +13,15 @@ public final class NibbleLayer {
     private boolean explicitZero;
 
     public NibbleLayer(int value) { fillWith(value); }
-    public static NibbleLayer fromBytes(byte[] bytes) {
+    public static NibbleLayer fromBytes(byte[] bytes) { return make(bytes, false); }
+
+    /** Requires a freshly allocated layer owned exclusively by the caller. */
+    static NibbleLayer fromOwnedBytes(byte[] bytes) { return make(bytes, true); }
+
+    private static NibbleLayer make(byte[] bytes, boolean owned) {
         if (bytes.length != BYTE_SIZE) throw new IllegalArgumentException("light data must have 2048 bytes");
         NibbleLayer layer = new NibbleLayer(0);
-        layer.bytes = bytes.clone();
+        layer.bytes = owned ? bytes : bytes.clone();
         layer.compact();
         return layer;
     }
@@ -68,7 +73,7 @@ public final class NibbleLayer {
         if (bytes == null) return copy();
         byte[] repeated = new byte[BYTE_SIZE];
         for (int i = 0; i < BYTE_SIZE; i += 128) System.arraycopy(bytes, 0, repeated, i, 128);
-        return fromBytes(repeated);
+        return fromOwnedBytes(repeated);
     }
     private void materialize() {
         if (bytes != null) return;
