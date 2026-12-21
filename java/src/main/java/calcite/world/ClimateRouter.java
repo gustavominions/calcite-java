@@ -920,10 +920,21 @@ public final class ClimateRouter {
     private static double decimal(List<?> n,int i) { return ((Number)n.get(i)).doubleValue(); }
     static String qualified(String string) {
         int p=string.indexOf(':');
-        String namespace=p<=0?"minecraft":string.substring(0,p);
-        String value=p<0?string:string.substring(p+1);
-        if (namespace.equals("..") || !namespace.matches("[a-z0-9_.-]*") || !value.matches("[a-z0-9/._-]*"))
+        int start=p<0?0:p+1;
+        if ((p==2&&string.charAt(0)=='.'&&string.charAt(1)=='.')
+                ||(p>0&&!resourceChars(string,0,p,false))
+                ||!resourceChars(string,start,string.length(),true))
             throw new IllegalArgumentException("invalid resource location "+string);
-        return namespace+":"+value;
+        if(p>0) return string;
+        return "minecraft:"+(p<0?string:string.substring(1));
+    }
+
+    private static boolean resourceChars(String value,int start,int end,boolean path) {
+        for(int i=start;i<end;i++) {
+            char c=value.charAt(i);
+            if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='.'||c=='-'||(path&&c=='/')))
+                return false;
+        }
+        return true;
     }
 }
