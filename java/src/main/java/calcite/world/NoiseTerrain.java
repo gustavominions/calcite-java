@@ -328,12 +328,20 @@ public final class NoiseTerrain {
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
         int floor=low, surface=low;
         int[] blocks=new int[Math.max(0,high-low)];
-        if (high>low) {
+        int materialHigh=high;
+        if(settings==Setting.END&&high>96&&density.provenEndMaterialCeiling()
+                &&blockX>=-30_000_000&&blockZ>=-30_000_000&&blockX<=29_999_984&&blockZ<=29_999_984)
+            materialHigh=96;
+        if (materialHigh>low) {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
-            float[] samples=end==null?null:end.density(blockX,blockZ,low,high-low);
-            if(samples==null)samples=density.densityForBaseTerrain(density.context(),
-                    new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
-            for(int y=low;y<high;y++) {
+            float[] samples=end==null?null:end.density(blockX,blockZ,low,materialHigh-low);
+            if(samples==null) {
+                var volume=new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1);
+                var context=density.context();
+                samples=materialHigh==high?density.densityForBaseTerrain(context,volume)
+                        :density.endMaterialColumnPrefix(context,volume,materialHigh-low);
+            }
+            for(int y=low;y<materialHigh;y++) {
                 int id=aquatic==null?material(y,samples[y-low],defaultSolid):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
                 if(id!=AIR) surface=y+1;

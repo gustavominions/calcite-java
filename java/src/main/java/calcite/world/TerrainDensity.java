@@ -72,6 +72,18 @@ public final class TerrainDensity {
         return end!=null?end:volumeUnchecked(context,v,FINAL);
     }
 
+    // Keep the original box and corner cache threshold: only stop querying
+    // after the proved stock End material prefix. Raw density still visits all Y.
+    float[] endMaterialColumnPrefix(ClimateRouter.Context context,TerrainNoise.Volume column,int height) {
+        var result=new float[height];
+        if(column.height()>=128)context.beginBulkCorners(column);
+        try {
+            for(int dy=0;dy<height;dy++)
+                result[dy]=graph.terrainBulkValue(context,FINAL,column.x(),column.y()+dy,column.z(),column);
+            return result;
+        } finally { context.endBulkCorners(); }
+    }
+
     private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
         int at=0;

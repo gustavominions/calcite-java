@@ -97,3 +97,22 @@ all timed sweeps for the four fixed End terrain cases was 13.32 ms
 before, 12.18 ms after, and 4.43 ms with the release Calcite adapter.
 Individual fork medians varied, so this is not a stable global speedup
 or a native win. Golden output checks passed before and after timing.
+
+## Materialized columns
+
+The same proof shortens material sampling for normal, oracle, and
+worker-owned End columns. The output retains its full shape and its
+air suffix. The scalar route preserves the original volume and corner
+cache threshold; raw density and structure-height queries are unchanged.
+`EndMaterialColumnCeilingTest` checks 17,280 positions and both heightmaps
+against uncapped density, including five seeds, ten world-height intervals,
+bounds and 5,760 expected air states at Y>=96. In a changed-graph control
+the code allows solid blocks above that ceiling. 83 terrain and 1,001 noise
+cases matched against the pinned references.
+
+Same-JVM, two-fork CPU crossover (CPU 0, JDK 21, 160 warmup sweeps per
+variant) measured 8.99/8.18 → 7.21/6.85 ms for the four fixed End cases.
+In separate process-pipe ABBA (48 warmups, 24 timed, four JVMs each), the
+48-column frame was 6.35 → 4.37 ms, versus 2.65 ms for native. The four-case
+process-pipe median was 10.57 → 9.98 ms versus 4.30 ms native. Results
+matched byte for byte. These are not server-wide timings.
