@@ -241,8 +241,11 @@ public final class ClimateRouter {
     private static final class TerrainTables {
         static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
         static final int[] END_PLAN = endPlan(DATA);
-        static final OverworldDenseGrid.Plan OVERWORLD_GRID=OverworldDenseGrid.plan(DATA.nodes,
-                integer(list(DATA.settings.get("minecraft:overworld")).get(7)));
+        static final OverworldDenseGrid.Plan OVERWORLD_GRID=grid("minecraft:overworld");
+        static final OverworldDenseGrid.Plan AMPLIFIED_GRID=grid("minecraft:amplified");
+        private static OverworldDenseGrid.Plan grid(String key) {
+            return OverworldDenseGrid.plan(DATA.nodes,integer(list(DATA.settings.get(key)).get(7)));
+        }
     }
 
     /** Traverse only the End's pinned roots, retaining original node IDs and compile order.
@@ -617,9 +620,11 @@ public final class ClimateRouter {
     }
 
     float[] stockOverworldChunkDensity(Context context,TerrainNoise.Volume v) {
+        if(data!=TerrainTables.DATA||context.blendAccess!=null||context.mode!=0||!OverworldDenseGrid.eligible(v))
+            return null;
         var plan=TerrainTables.OVERWORLD_GRID;
-        if(plan==null||data!=TerrainTables.DATA||fields[6]!=plan.root()||context.blendAccess!=null
-                ||context.mode!=0||!OverworldDenseGrid.eligible(v))return null;
+        if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
+        if(plan==null||fields[6]!=plan.root())return null;
         return OverworldDenseGrid.sample(plan,v,(node,x,y,z)->{
             begin(context);
             return context.asVolume(node,x,y,z);

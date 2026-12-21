@@ -5,7 +5,7 @@ import java.util.List;
 import static calcite.world.ClimateRouter.integer;
 import static calcite.world.ClimateRouter.list;
 
-/** Exact fast route for the pinned regular Overworld's final dense-volume graph. */
+/** Exact fast route for the pinned Overworld and Amplified final dense-volume graphs. */
 final class OverworldDenseGrid {
     record Plan(int root,int main,int trigger,int gap,int a,int b,float min,float max,float inside,float gain) {}
     @FunctionalInterface interface Corner { float sample(int node,int x,int y,int z); }

@@ -9,7 +9,8 @@ public final class TerrainDensity {
 
     public TerrainDensity(String settings,long seed) {
         graph=new ClimateRouter(settings,seed,true);
-        stockOverworld="minecraft:overworld".equals(ClimateRouter.qualified(settings));
+        String key=ClimateRouter.qualified(settings);
+        stockOverworld=key.equals("minecraft:overworld")||key.equals("minecraft:amplified");
     }
     TerrainDensity(String settings,long seed,boolean legacyOverride) {
         graph=new ClimateRouter(settings,seed,true,legacyOverride);
