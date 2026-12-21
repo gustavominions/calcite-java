@@ -1,10 +1,10 @@
 package calcite.wire;
 
-import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
@@ -65,29 +65,57 @@ public final class TcpFrameCodec {
         }
         byte[] envelope = encodeEnvelope(packet);
         if (envelope.length > maxFrameBytes) throw new ProtocolException("frame exceeds configured budget");
-        out.write(new PacketWriter(3).varInt(envelope.length).toByteArray());
+        out.write(lengthBytes(envelope.length));
         out.write(envelope);
     }
 
     private byte[] encodeEnvelope(byte[] packet) throws ProtocolException {
         if (threshold == DISABLED) return packet;
-        if (packet.length < threshold) return new PacketWriter(packet.length + 1).varInt(0).raw(packet).toByteArray();
+        if (packet.length < threshold) {
+            byte[] raw = new byte[packet.length + 1]; // VarInt zero then the packet.
+            System.arraycopy(packet, 0, raw, 1, packet.length);
+            return raw;
+        }
         Deflater zlib = new Deflater();
         try {
             zlib.setInput(packet);
             zlib.finish();
-            var compressed = new ByteArrayOutputStream(Math.min(packet.length, 8192));
-            byte[] block = new byte[8192];
+            int header = varIntBytes(packet.length);
+            // One sentinel byte distinguishes a stream filling its budget exactly from
+            // one whose zlib payload itself exceeds it. The caller checks the full
+            // envelope length separately once the stream has finished.
+            int limit = header + maxFrameBytes + 1;
+            byte[] envelope = new byte[Math.min(limit, header + Math.max(64, Math.min(packet.length, 8192)))];
+            putLength(envelope, packet.length, header);
+            int written = header;
             while (!zlib.finished()) {
-                int n = zlib.deflate(block);
+                if (written == envelope.length)
+                    envelope = Arrays.copyOf(envelope, Math.min(limit, envelope.length * 2));
+                int n = zlib.deflate(envelope, written, envelope.length - written);
                 if (n == 0 && !zlib.finished()) throw new ProtocolException("zlib compressor stalled");
-                if ((long) compressed.size() + n > maxFrameBytes) throw new ProtocolException("compressed frame exceeds budget");
-                compressed.write(block, 0, n);
+                written += n;
+                if (written - header > maxFrameBytes) throw new ProtocolException("compressed frame exceeds budget");
             }
-            return new PacketWriter(compressed.size() + 5).varInt(packet.length).raw(compressed.toByteArray()).toByteArray();
+            return written == envelope.length ? envelope : Arrays.copyOf(envelope, written);
         } finally {
             zlib.end();
         }
+    }
+
+    /** Minecraft lengths are positive; the 8 MiB inflated limit can use four bytes. */
+    private static int varIntBytes(int length) {
+        return (38 - Integer.numberOfLeadingZeros(length | 1)) / 7;
+    }
+
+    private static byte[] lengthBytes(int length) {
+        byte[] out = new byte[varIntBytes(length)];
+        putLength(out, length, out.length);
+        return out;
+    }
+
+    private static void putLength(byte[] out, int length, int bytes) {
+        for (int i = 0; i < bytes - 1; i++, length >>>= 7) out[i] = (byte)(length | 0x80);
+        out[bytes - 1] = (byte)length;
     }
 
     private byte[] decodeEnvelope(byte[] frame) throws ProtocolException {

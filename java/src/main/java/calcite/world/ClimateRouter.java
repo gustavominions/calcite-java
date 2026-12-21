@@ -50,6 +50,7 @@ public final class ClimateRouter {
         private StockCorners stockCorners;
         private DensePlanes stockPlanes;
         private EndIslandHeights.Memo endHeights;
+        private XzBiomeTargets xzBiomeTargets;
         private boolean reuseCorners;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
@@ -208,6 +209,7 @@ public final class ClimateRouter {
     private static final class BuiltIn {
         static final Tables DATA = load("climate-router-26.4.1.json.gz");
         static final int[] END_PLAN = endPlan(DATA);
+        static final XzBiomePlan OVERWORLD_BIOMES=xzBiomePlan(DATA);
         private static Tables load(String filename) {
             try (var resource = ClimateRouter.class.getResourceAsStream(filename);
                  var zip = new GZIPInputStream(Objects.requireNonNull(resource,"26.4.1 climate data"))) {
@@ -272,11 +274,60 @@ public final class ClimateRouter {
         for(int index:indexes) mark(reachable,row.get(index),parent);
     }
 
+    private record XzBiomePlan(int gradient,int offset) {}
+
+    // Validate only the operations used by the shipped Overworld scalar router.
+    // Unknown or vertically dependent nodes never qualify for this cache.
+    private static XzBiomePlan xzBiomePlan(Tables table) {
+        var roots=list(table.settings.get("minecraft:overworld"));
+        int d=integer(roots.get(5));
+        var add=list(table.nodes.get(d));
+        if(!"add".equals(add.getFirst()))return null;
+        int gradient=integer(add.get(1)),offset=integer(add.get(2));
+        var y=list(table.nodes.get(gradient));
+        if(!"g".equals(y.getFirst())||integer(y.get(1))!=1)return null;
+        boolean[] pure=new boolean[table.nodes.size()];
+        for(int i=0;i<pure.length;i++) {
+            var n=list(table.nodes.get(i));
+            pure[i]=switch((String)n.getFirst()) {
+                case "v","a","b" -> true;
+                case "n" -> Double.doubleToRawLongBits(decimal(n,3))==0L
+                        &&positiveZero(table,integer(n.get(5)))&&pure[integer(n.get(4))]&&pure[integer(n.get(6))];
+                case "abs" -> pure[integer(n.get(1))];
+                case "add","sub","mul","min","max" -> pure[integer(n.get(1))]&&pure[integer(n.get(2))];
+                case "l" -> pure[integer(n.get(1))]&&pure[integer(n.get(2))]&&pure[integer(n.get(3))];
+                case "s" -> {
+                    boolean ok=pure[integer(n.get(1))];
+                    for(var knot:list(n.get(2)))ok &= pure[integer(list(knot).get(2))];
+                    yield ok;
+                }
+                default -> false;
+            };
+        }
+        if(!pure[offset])return null;
+        for(int i=1;i<=6;i++) if(i!=5&&!pure[integer(roots.get(i))])return null;
+        return new XzBiomePlan(gradient,offset);
+    }
+
+    private static boolean positiveZero(Tables table,int id) {
+        var n=list(table.nodes.get(id));
+        return "v".equals(n.getFirst())&&Float.floatToRawIntBits(floating(n,1))==0;
+    }
+
+    /** Bounded owner-context reuse: cache scalar numeric X/Z inputs, never a tree leaf. */
+    private static final class XzBiomeTargets {
+        private static final int SIDE=16,SLOTS=SIDE*SIDE,FIELDS=5;
+        private final long[] keys=new long[SLOTS], quantized=new long[SLOTS*FIELDS];
+        private final float[] offsets=new float[SLOTS];
+        private final boolean[] present=new boolean[SLOTS];
+    }
+
     private final Tables data;
     private final Sampler[] functions;
     private final TerrainNoise[] noises;
     private final int[] fields;
     private final int stockEndCorner;
+    private final XzBiomePlan stockXzBiomes;
     private final long seed;
     private final boolean legacy, stockEndErosion;
     private final WorldgenRandom.LegacyPositions previous;
@@ -304,6 +355,7 @@ public final class ClimateRouter {
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         stockEndCorner=terrain&&stockEndErosion&&fields.length>6?stockEndCorner(data,fields[6]):-1;
+        stockXzBiomes=!terrain&&legacyOverride==null&&key.equals("minecraft:overworld")?BuiltIn.OVERWORLD_BIOMES:null;
         // The End uses no other dimensions' normal-noise lattices.
         int[] plan=stockEndErosion?(terrain?TerrainTables.END_PLAN:BuiltIn.END_PLAN):null;
         if(plan==null) {
@@ -343,6 +395,32 @@ public final class ClimateRouter {
         return new Target(quantize(context.call(fields[0],x,y,z)),quantize(context.call(fields[1],x,y,z)),
                 quantize(context.call(fields[2],x,y,z)),quantize(context.call(fields[3],x,y,z)),
                 quantize(context.call(fields[4],x,y,z)),quantize(context.call(fields[5],x,y,z)));
+    }
+
+    Target stockBiomeTargetAtQuart(Context c,int qx,int qy,int qz) {
+        var plan=stockXzBiomes;
+        // Keep single-height carver probes and all blended or bulk contexts unchanged.
+        if(plan==null||qy==0||c.blendAccess!=null||c.mode!=0)return atQuart(c,qx,qy,qz);
+        begin(c);
+        int x=qx<<2,y=qy<<2,z=qz<<2;
+        var memo=c.xzBiomeTargets;
+        if(memo==null)c.xzBiomeTargets=memo=new XzBiomeTargets();
+        int at=(qx&15)+((qz&15)<<4), index=at*XzBiomeTargets.FIELDS;
+        long key=((long)x<<32)|Integer.toUnsignedLong(z);
+        if(!memo.present[at]||memo.keys[at]!=key) {
+            memo.quantized[index]=quantize(c.call(fields[0],x,y,z));
+            memo.quantized[index+1]=quantize(c.call(fields[1],x,y,z));
+            memo.quantized[index+2]=quantize(c.call(fields[2],x,y,z));
+            memo.quantized[index+3]=quantize(c.call(fields[3],x,y,z));
+            memo.quantized[index+4]=quantize(c.call(fields[5],x,y,z));
+            memo.offsets[at]=c.call(plan.offset(),x,y,z);
+            memo.keys[at]=key;
+            memo.present[at]=true;
+        }
+        // Preserve the graph's left-to-right float add and one final quantization.
+        long depth=quantize(c.call(plan.gradient(),x,y,z)+memo.offsets[at]);
+        return new Target(memo.quantized[index],memo.quantized[index+1],memo.quantized[index+2],
+                memo.quantized[index+3],depth,memo.quantized[index+4]);
     }
 
     // Do not route a different or custom density graph through the exact End kernel.

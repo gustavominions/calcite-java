@@ -84,7 +84,7 @@ public final class ClimateBiomeSource {
                 case FIXED -> names.getFirst();
                 case CHECKERBOARD -> names.get(Math.floorMod((qx>>shift)+(qz>>shift),names.size()));
                 case END -> end(qx,qy,qz);
-                case MULTI_NOISE -> find(climate.atQuart(context,qx,qy,qz));
+                case MULTI_NOISE -> find(climate.stockBiomeTargetAtQuart(context,qx,qy,qz));
             };
         }
 
