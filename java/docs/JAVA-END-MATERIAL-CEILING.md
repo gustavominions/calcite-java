@@ -116,3 +116,17 @@ In separate process-pipe ABBA (48 warmups, 24 timed, four JVMs each), the
 48-column frame was 6.35 → 4.37 ms, versus 2.65 ms for native. The four-case
 process-pipe median was 10.57 → 9.98 ms versus 4.30 ms native. Results
 matched byte for byte. These are not server-wide timings.
+
+## Height-only limit
+
+The height-only End sampler now starts at the same proved ceiling,
+keeping the actual Y=96 endpoint. The graph fingerprint and existing
+coordinate and height gates still apply. Full material and raw density
+entry points do not change. The height-ceiling test verifies 5,650
+columns and 56,500 cutoff decisions against unclipped density.
+
+CPU 7, JDK 21, six rotated forks (24 warmup and 16 timed sweeps):
+the fixed End City frame was 7.93 → 5.59 ms, with a matching result.
+The 25-candidate central-void frame was 2.31 → 1.52 ms. Release Calcite
+took about 0.11 and 0.075 ms respectively; this helps rejection and
+height sampling, not a claim of native or server-wide parity.

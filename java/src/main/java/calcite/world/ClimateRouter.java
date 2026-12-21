@@ -540,6 +540,8 @@ public final class ClimateRouter {
             if(!supported(x,z,low,height)) return Integer.MIN_VALUE;
             int lowest=Math.max(low,minimum);
             int top=low+height;
+            // Keep the actual plane at Y=96 to interpolate the band immediately below it.
+            if(provenEndMaterialCeiling()) top=Math.min(top,96);
             if(lowest>=top) return low-1;
             int dx=x&7,dz=z&7,x0=x-dx,z0=z-dz;
             float fx=dx*0.125f,fz=dz*0.125f,ix=1f-fx,iz=1f-fz;
