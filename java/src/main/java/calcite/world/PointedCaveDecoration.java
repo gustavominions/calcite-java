@@ -129,8 +129,7 @@ final class PointedCaveDecoration {
         }
         private boolean beside(FeatureRegion w,int s) {
             String tag="minecraft:base_stone_overworld";
-            return w.facts().fluid(s)==1||facts.hasTag("block",tag)
-                    &&facts.resolve("block","#"+tag).contains(FeatureFacts.block(s));
+            return w.facts().fluid(s)==1||facts.inBlockTag(s,tag);
         }
         private void replace(FeatureRegion w,Pos p,int d,int n) {
             for(int i=0;i<n&&shape.putBase(w,p);i++,p=step(p,d)) {}

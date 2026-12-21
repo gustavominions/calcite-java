@@ -49,6 +49,12 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
                 Objects.requireNonNull(structures),structures.templates());
     }
 
+    static FreshFlatDecoration open(ChunkPos center,long seed,NoiseTerrain.Level level,FlatWorldSettings settings,
+            SurfaceAssets surfaces,FeatureFacts facts,StockWorldGeneration.Structures structures,boolean placeStructures) {
+        return new FreshFlatDecoration(center,seed,level,settings,surfaces,facts,
+                placeStructures?Objects.requireNonNull(structures):null,structures==null?null:structures.templates());
+    }
+
     private FreshFlatDecoration(ChunkPos center,long seed,NoiseTerrain.Level level,FlatWorldSettings settings,
                                 SurfaceAssets surfaces,FeatureFacts facts,StockWorldGeneration.Structures structures,
                                 StockStructureTemplates featureTemplates) {

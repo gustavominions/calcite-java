@@ -10,7 +10,7 @@ final class StockSnowyPostProcess {
 
     static int after(FeatureFacts facts, int state, int above) {
         if (!supports(facts, state)) return -1;
-        boolean snowy = facts.resolve("block", "#minecraft:snow").contains(FeatureFacts.block(above));
+        boolean snowy = facts.inBlockTag(above,"minecraft:snow");
         return FeatureFacts.property(state, "snowy", Boolean.toString(snowy));
     }
 }

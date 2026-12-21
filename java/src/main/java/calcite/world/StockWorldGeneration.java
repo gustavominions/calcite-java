@@ -37,9 +37,20 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     private final SurfaceAssets surfaces;
     private final CarverAssets carvers;
     private final Path facts;
+    private volatile FeatureFacts loadedFacts;
     private final Structures structureAssets;
     private final StockTerrainMemo stockTerrainMemo;
     private final StockNoiseMemo stockNoiseMemo;
+
+    /** Verify the immutable pinned facts once per world owner, on first use. */
+    private FeatureFacts featureFacts() throws IOException {
+        FeatureFacts value=loadedFacts;
+        if(value==null) synchronized(this) {
+            value=loadedFacts;
+            if(value==null) loadedFacts=value=FeatureFacts.open(facts);
+        }
+        return value;
+    }
 
     /** Read the unwrapped data compound from world_gen_settings.dat. */
     public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
@@ -140,7 +151,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public Cohort begin(ChunkPos pos,Collection<ChunkNbtDocument> neighbors) throws IOException {
         Objects.requireNonNull(pos);
         if(kind==Kind.NOISE&&!neighbors.isEmpty())
-            return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
+            return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,featureFacts(),
                     structureAssets,structures,neighbors).withStockNoiseMemo(stockNoiseMemo);
         return begin(pos);
     }
@@ -155,14 +166,12 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         Objects.requireNonNull(pos);
         return switch(kind) {
             case NOISE -> structures
-                    ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
+                    ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,featureFacts(),
                             structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
                             .withStockNoiseMemo(stockNoiseMemo)
-                    :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
+                    :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,featureFacts(),
                             structureAssets==null?null:structureAssets.templates()).withStockTerrainMemo(stockTerrainMemo);
-            case FLAT -> structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
-                    :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts,
-                            structureAssets==null?null:structureAssets.templates());
+            case FLAT -> FreshFlatDecoration.open(pos,seed,level,flat,surfaces,featureFacts(),structureAssets,structures);
             case DEBUG -> new DebugCohort(pos,seed,level);
         };
     }

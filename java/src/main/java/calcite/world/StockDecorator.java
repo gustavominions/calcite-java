@@ -35,7 +35,7 @@ final class StockDecorator {
     private StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
                            Supplier<StockStructureTemplates> templates) {
         this.facts=facts; this.bounds=bounds; this.templates=templates;
-        schedule=FeatureSchedule.stock(facts,source.possibleBiomes());
+        schedule=facts.schedule(source.possibleBiomes());
         this.biomes=source.resolver(router);
     }
 

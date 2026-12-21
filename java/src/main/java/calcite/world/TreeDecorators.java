@@ -146,7 +146,7 @@ final class TreeDecorators {
                 if(logs.isEmpty()||r.nextFloat()>=chance(m,"probability"))return;
                 for(Pos p:shuffled(logs,r)) {
                     boolean surrounded=true;
-                    for(Direction d:ALL)if(!facts.resolve("block","#minecraft:logs").contains(FeatureFacts.block(w.state(d.move(p,1))))) {
+                    for(Direction d:ALL)if(!facts.inBlockTag(w.state(d.move(p,1)),"minecraft:logs")) {
                         surrounded=false;break;
                     }
                     if(surrounded) {

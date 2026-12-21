@@ -101,12 +101,25 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     static FreshStockDecoration open(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
-            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             StockWorldGeneration.Structures structures,boolean placeStructures,Collection<ChunkNbtDocument> documents) throws IOException {
         var world=placeStructures?FreshWorldTerrain.withStructures(name,seed,level,source,surfaces,carvers,
                 structures.assets(),structures.pools()):null;
-        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,facts,
                 world,structures==null?null:structures.templates(),documents);
+    }
+
+    static FreshStockDecoration withoutStructures(ChunkPos center,String settings,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            FeatureFacts facts,StockStructureTemplates templates) {
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,facts,null,templates);
+    }
+
+    static FreshStockDecoration withStructures(ChunkPos center,String settings,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            FeatureFacts facts,StructureAssets structures,JigsawPools pools,StockStructureTemplates templates) {
+        var world=FreshWorldTerrain.withStructures(settings,seed,level,source,surfaces,carvers,structures,pools);
+        return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,facts,world,templates);
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,

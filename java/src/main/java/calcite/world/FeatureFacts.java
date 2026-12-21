@@ -30,6 +30,17 @@ final class FeatureFacts {
     private final Map<?,?> tags;
     private final Set<String> keepsLeaves;
     private final java.util.BitSet flammable=new java.util.BitSet();
+    // The registry and tag graph are immutable after loading. Expand each block tag
+    // once and test state IDs directly during feature placement.
+    private final java.util.concurrent.ConcurrentHashMap<String,java.util.BitSet> blockTags=new java.util.concurrent.ConcurrentHashMap<>();
+
+    // A schedule depends on the ordered set of possible biomes, not on a chunk.
+    // Retain the immutable graph for all decorators using this verified facts file.
+    private final java.util.concurrent.ConcurrentHashMap<List<String>,FeatureSchedule> schedules=new java.util.concurrent.ConcurrentHashMap<>();
+
+    FeatureSchedule schedule(List<String> biomes) {
+        return schedules.computeIfAbsent(List.copyOf(biomes),key->FeatureSchedule.stock(this,key));
+    }
 
     private FeatureFacts(byte[] payload) throws IOException {
         var input=new DataInputStream(new ByteArrayInputStream(payload));
@@ -152,6 +163,23 @@ final class FeatureFacts {
 
     boolean hasTag(String registry,String name) {
         return SurfaceAssets.map(tags.get(registry)).containsKey(ClimateRouter.qualified(name));
+    }
+
+    boolean inBlockTag(int state,String name) {
+        var members=blockTags.computeIfAbsent(name,key->{
+            String tag=ClimateRouter.qualified(key);
+            var bits=new java.util.BitSet(STATE_COUNT);
+            if(!hasTag("block",tag)) return bits;
+            for(String block:resolve("block","#"+tag)) {
+                var definition=REGISTRY.definedBlock(block);
+                if(definition==null) continue;
+                int index=blockId(definition.first());
+                int end=index+1<REGISTRY.blockTypeCount()?REGISTRY.definitionAt(index+1).first():STATE_COUNT;
+                bits.set(definition.first(),end);
+            }
+            return bits;
+        });
+        return members.get(state);
     }
 
     private static void descend(Map<?,?> table,Object holder,Set<String> stack,LinkedHashSet<String> out,int depth) {

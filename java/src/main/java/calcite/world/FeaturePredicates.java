@@ -413,7 +413,7 @@ final class FeaturePredicates {
     }
 
     boolean member(int state,String tag) {
-        return facts.hasTag("block",tag)&&facts.resolve("block","#"+tag).contains(FeatureFacts.block(state));
+        return facts.inBlockTag(state,tag);
     }
 
     static Offset vec(Object raw) {

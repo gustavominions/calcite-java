@@ -117,7 +117,7 @@ public final class StockChunkPipelineBench {
         return tag;
     }
 
-    private static byte[] canonicalPacket(byte[] bytes) throws Exception {
+    static byte[] canonicalPacket(byte[] bytes) throws Exception {
         var packet = ChunkPacket.decode(bytes);
         var entities = packet.blockEntities().stream().map(entity -> new ChunkPacket.BlockEntity(
                 entity.packedXz(), entity.y(), entity.kind(), canonicalTag(entity.data()))).toList();
@@ -129,7 +129,7 @@ public final class StockChunkPipelineBench {
     private static CompoundTag layer(int height, String block) {
         return new CompoundTag(Map.of("height", new IntTag(height), "block", text(block)));
     }
-    private static CompoundTag settings(String type) {
+    static CompoundTag settings(String type) {
         var off = new ByteTag((byte)0);
         CompoundTag generator;
         if (type.equals("flat")) {
@@ -147,7 +147,7 @@ public final class StockChunkPipelineBench {
                 "dimensions", new CompoundTag(Map.of(WORLD, stem))));
     }
 
-    private static SavedChunkTicks tickCodec() {
+    static SavedChunkTicks tickCodec() {
         var blocks = VanillaWorldRegistries.v26_4_1();
         return new SavedChunkTicks(new SavedChunkTicks.Names() {
             public String name(int id) {
