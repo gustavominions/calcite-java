@@ -281,6 +281,19 @@ public final class NoiseTerrain {
         }
         Column at(int x,int z) { return column(x,z,level,solid,sampler()); }
 
+        /** End City can reject a column without distinguishing heights below its threshold. */
+        int firstAtLeast(int x,int z,int minimum) {
+            int low=Math.max(level.minY,settings.minY);
+            int high=Math.min(level.topExclusive(),settings.minY+settings.height);
+            if(high<=low) return level.minY-1;
+            var end=sampler();
+            if(end!=null) {
+                int y=end.firstSolidAtLeast(x,z,low,high-low,minimum);
+                if(y!=Integer.MIN_VALUE) return y;
+            }
+            return first(x,z,false);
+        }
+
         int first(int x,int z,boolean oceanFloor) {
             int low=Math.max(level.minY,settings.minY);
             int high=Math.min(level.topExclusive(),settings.minY+settings.height);

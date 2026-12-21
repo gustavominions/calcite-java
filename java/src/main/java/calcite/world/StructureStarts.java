@@ -402,6 +402,23 @@ final class StructureStarts {
                 Math.min(first(x+width,z,false),first(x+width,z+depth,false)));
     }
 
+    /** End City discards the entire site if any of its four corners is below the cutoff. */
+    int lowestForEndCity(int x,int z,int width,int depth,int minimum) {
+        int x1=x+width,z1=z+depth;
+        if(endColumns==null||!ClimateRouter.EndColumnSampler.supportsCoordinate(x)
+                ||!ClimateRouter.EndColumnSampler.supportsCoordinate(x1)
+                ||!ClimateRouter.EndColumnSampler.supportsCoordinate(z)
+                ||!ClimateRouter.EndColumnSampler.supportsCoordinate(z1)) return lowest(x,z,width,depth);
+        int a=endColumns.firstAtLeast(x,z,minimum);
+        if(a<minimum) return a;
+        int b=endColumns.firstAtLeast(x,z1,minimum);
+        if(b<minimum) return b;
+        int c=endColumns.firstAtLeast(x1,z,minimum);
+        if(c<minimum) return c;
+        int d=endColumns.firstAtLeast(x1,z1,minimum);
+        return Math.min(Math.min(a,b),Math.min(c,d));
+    }
+
     private static int state(NoiseTerrain.Column column,int y) {
         return y>=column.minY()&&y<column.minY()+column.height()?column.state(y):AIR;
     }

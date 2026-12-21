@@ -486,9 +486,11 @@ public final class ClimateRouter {
         private final long[] present=new long[SIDE*SIDE];
         private final float[] values=new float[SIDE*SIDE*Y];
 
+        static boolean supportsCoordinate(int pos) { return pos>= -30_000_000&&pos<=29_999_984; }
+
         private static boolean supported(int x,int z,int low,int height) {
             return (low&15)==0&&(height&15)==0&&height>=16&&height<=128&&low>=0&&low<=128-height
-                    &&x>= -30_000_000&&z>= -30_000_000&&x<=29_999_984&&z<=29_999_984;
+                    &&supportsCoordinate(x)&&supportsCoordinate(z);
         }
 
         float[] density(int x,int z,int low,int height) {
@@ -513,17 +515,25 @@ public final class ClimateRouter {
 
         /** Highest solid block Y; the value below the range for an empty supported column. */
         int firstSolid(int x,int z,int low,int height) {
+            return firstSolidAtLeast(x,z,low,height,low);
+        }
+
+        int firstSolidAtLeast(int x,int z,int low,int height,int minimum) {
             if(!supported(x,z,low,height)) return Integer.MIN_VALUE;
+            int lowest=Math.max(low,minimum);
+            int top=low+height;
+            if(lowest>=top) return low-1;
             int dx=x&7,dz=z&7,x0=x-dx,z0=z-dz;
             float fx=dx*0.125f,fz=dz*0.125f,ix=1f-fx,iz=1f-fz;
             int at00=slot(x0,z0),at01=dz==0?-1:slot(x0,z0+8);
             int at10=dx==0?-1:slot(x0+8,z0),at11=dx==0||dz==0?-1:slot(x0+8,z0+8);
-            int top=low+height;
             float y1=plane(at00,at01,at10,at11,top>>2,fx,fz,ix,iz);
-            for(int y=top-4;y>=low;y-=4) {
+            int bottomCell=lowest&~3;
+            for(int y=top-4;y>=bottomCell;y-=4) {
                 float y0=plane(at00,at01,at10,at11,y>>2,fx,fz,ix,iz);
                 float step=(y1-y0)*0.25f;
                 // Reverse visitation only: reconstruct the same float as the full column.
+                // Include the rest of the bottom cell: any height below the cutoff still rejects.
                 for(int i=3;i>=0;i--)
                     if(DensityUnary.SQUEEZE.sample(y0+step*i)+0f>0f) return y+i;
                 y1=y0;

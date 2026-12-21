@@ -124,3 +124,21 @@ and goldens for 11 structure and four terrain cases. The framed End City
 case measured 9.90 → 9.20 ms versus 0.114 ms for release Calcite on CPU 6
 (six rotating forks, 24 warmup sweeps, 12 timed sweeps). The framed
 change was small and varied across forks; the native gap remains.
+
+## End City rejection
+
+End City uses the height of the lowest of four corners only if all of
+them reach Y=60. The stock End resolver now stops once a corner fails
+that test, and does not visit height cells below the cutoff to distinguish
+two equally rejected sites. For accepted sites it still obtains the
+same four exact heights and returns the minimum. The general structure
+height query is unchanged, and unsupported coordinates follow it.
+The standalone test checks 1,536 exact accept/reject decisions and
+41 rejected layouts with unchanged subsequent RNG output.
+
+Four Java 21 forks on CPU 7 (ten warmup and ten timed sweeps) measured
+11.04 → 9.27 ms on the pinned End City reference; release Calcite took
+0.113 ms. A separate fixed sample of 25 placement candidates in the
+central void measured 7.88 → 3.71 ms (native 0.075 ms), with exact empty
+structure results. The latter is a rejection-path workload, not a
+claim about production throughput.

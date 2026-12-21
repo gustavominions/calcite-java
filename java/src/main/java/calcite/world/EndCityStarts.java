@@ -15,6 +15,7 @@ final class EndCityStarts {
     private enum Section { HOUSE,TOWER,BRIDGE,FAT }
     private static final int[][] TOWER_BRIDGES={{0,1,-1,0},{1,6,-1,1},{3,0,-1,5},{2,5,-1,6}};
     private static final int[][] FAT_BRIDGES={{0,4,-1,0},{1,12,-1,4},{3,0,-1,8},{2,8,-1,12}};
+    private static final int MIN_HEIGHT=60;
     private static final String[] TURNS={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
 
     private record Positioned(String name,int x,int y,int z,int rotation,boolean overwrites,Piece piece) {}
@@ -40,8 +41,8 @@ final class EndCityStarts {
         x+=7; z+=7;
         if(!world.potential(x,z,allowed)) return List.of();
         int rotation=random.nextInt(4),ox=(rotation==1||rotation==2)?-5:5,oz=(rotation==2||rotation==3)?-5:5;
-        int y=world.lowest(x,z,ox,oz);
-        if(y<60||!world.valid(x,y,z,allowed)) return List.of();
+        int y=world.lowestForEndCity(x,z,ox,oz,MIN_HEIGHT);
+        if(y<MIN_HEIGHT||!world.valid(x,y,z,allowed)) return List.of();
         var city=new EndCityStarts(world,random);
         var accepted=new ArrayList<Placed>();
         var b=city.make("base_floor",x,y,z,rotation,true); accepted.add(b);
