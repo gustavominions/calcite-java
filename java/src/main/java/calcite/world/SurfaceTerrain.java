@@ -129,12 +129,11 @@ public final class SurfaceTerrain {
                 int y=(section<<4)+(off>>4&15);
                 needsFluid[((y-level.minY())<<8)|((off>>8&15)<<4)|(off&15)]=true;
             }
-        Map<BiomeZoom.Quart,String> biomes=new HashMap<>();
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
         context.blendAccess(blender);
         var preliminaryVolume=new TerrainNoise.Volume(16,1,16,cx<<4,0,cz<<4,1,1,1);
-        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume,
+        var c=new Cursor(context,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume,
                 zoom.new ColumnCorners(cx<<4,lo,cz<<4,hi));
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
@@ -273,7 +272,8 @@ public final class SurfaceTerrain {
 
     private final class Cursor {
         final ClimateRouter.Context densityScratch;
-        final Map<BiomeZoom.Quart,String> biomeCache;
+        final String[] biomeCache;
+        Map<BiomeZoom.Quart,String> wrappedBiomes;
         final int lowQuart,highQuart;
         final QuartLookup quartLookup;
         final TerrainNoise.Volume preliminaryVolume;
@@ -283,11 +283,12 @@ public final class SurfaceTerrain {
         int biomeY;
         String blockBiome;
         boolean steep;
-        Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
+        Cursor(ClimateRouter.Context densityScratch,int lowQuart,int highQuart,
                QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,BiomeZoom.ColumnCorners corners) {
             this.corners=corners;
             this.preliminaryVolume=preliminaryVolume;
-            this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
+            this.densityScratch=densityScratch; this.lowQuart=lowQuart; this.highQuart=highQuart;
+            this.biomeCache=new String[Math.multiplyExact(highQuart-lowQuart+1,36)];
             this.quartLookup=quartLookup;
         }
         void reset(int x,int z,int slopeX,int slopeZ) {
@@ -303,10 +304,28 @@ public final class SurfaceTerrain {
         String biome() {
             // Several predicates query the same block before material selection completes.
             if(blockBiome!=null&&biomeY==y) return blockBiome;
-            BiomeZoom.Quart corner=corners.corner(x,y,z);
-            // Persisted noise biome palettes clamp Y to the neighbor chunk's vertical range.
-            var key=new BiomeZoom.Quart(corner.x(),Math.clamp(corner.y(),lowQuart,highQuart),corner.z());
-            blockBiome=biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
+            int corner=corners.cornerIndex(x,y,z);
+            if(corner>=0) {
+                // Cache by the clamped quart, exactly as the original map did.
+                int qy=Math.clamp(corners.quartY(corner),lowQuart,highQuart);
+                int at=corners.cacheIndex(corner,qy,lowQuart);
+                blockBiome=biomeCache[at];
+                if(blockBiome==null)
+                    biomeCache[at]=blockBiome=quartLookup.at(corners.quartX(corner),qy,corners.quartZ(corner));
+            } else {
+                // Wrapped block coordinates can fall outside the local lattice.
+                var q=corners.corner(x,y,z);
+                int qy=Math.clamp(q.y(),lowQuart,highQuart);
+                int at=corners.cacheIndex(q.x(),qy,q.z(),lowQuart,highQuart);
+                if(at>=0) {
+                    blockBiome=biomeCache[at];
+                    if(blockBiome==null) biomeCache[at]=blockBiome=quartLookup.at(q.x(),qy,q.z());
+                } else {
+                    var key=new BiomeZoom.Quart(q.x(),qy,q.z());
+                    if(wrappedBiomes==null) wrappedBiomes=new HashMap<>();
+                    blockBiome=wrappedBiomes.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
+                }
+            }
             biomeY=y;
             return blockBiome;
         }

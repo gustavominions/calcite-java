@@ -63,11 +63,13 @@ public final class BiomeZoom {
             jitter=new double[populated.length*3];
         }
 
-        Quart corner(int x,int y,int z) {
+        // Return the selected corner's index in the local quart lattice.
+        // A negative result means the caller must use the wrapped-coordinate path.
+        int cornerIndex(int x,int y,int z) {
             int ax=x-2, ay=y-2, az=z-2, px=ax>>2, py=ay>>2, pz=az>>2;
             int lx=px-qx0, lz=pz-qz0;
             if(lx<0||lx>=SPAN-1||lz<0||lz>=SPAN-1||py<qy0||py>=qyEnd)
-                return BiomeZoom.this.corner(x,y,z); // includes wrapped extreme coordinates
+                return -1;
             int base=(py-qy0)*PLANE+lz*SPAN+lx;
             double fx=(ax&3)*0.25, fy=(ay&3)*0.25, fz=(az&3)*0.25;
             int best=0;
@@ -90,7 +92,22 @@ public final class BiomeZoom {
                 double distance=dx*dx+dy*dy+dz*dz;
                 if(distance<minimum) { best=i; minimum=distance; }
             }
-            return new Quart(px+((best>>2)&1),py+((best>>1)&1),pz+(best&1));
+            return base+((best>>2)&1)+((best>>1)&1)*PLANE+(best&1)*SPAN;
+        }
+
+        int quartX(int index) { return qx0+index%SPAN; }
+        int quartY(int index) { return qy0+index/PLANE; }
+        int quartZ(int index) { return qz0+(index%PLANE)/SPAN; }
+        int cacheIndex(int index,int clampedY,int lowY) { return (clampedY-lowY)*PLANE+index%PLANE; }
+        int cacheIndex(int x,int y,int z,int lowY,int highY) {
+            int dx=x-qx0,dz=z-qz0;
+            return dx<0||dx>=SPAN||dz<0||dz>=SPAN||y<lowY||y>highY
+                    ?-1:(y-lowY)*PLANE+dz*SPAN+dx;
+        }
+
+        Quart corner(int x,int y,int z) {
+            int index=cornerIndex(x,y,z);
+            return index<0?BiomeZoom.this.corner(x,y,z):new Quart(quartX(index),quartY(index),quartZ(index));
         }
     }
 
