@@ -64,9 +64,14 @@ public final class NoiseTerrain {
         }
 
         /** Compact an immutable stock snapshot. IDs outside unsigned 16-bit are not cached. */
-        Compact compactStock() {
-            char[] packed = new char[states.length];
-            for (int i = 0; i < states.length; i++) {
+        Compact compactStock() { return compactStock(false); }
+
+        Compact compactStock(boolean trimZeroTail) {
+            // The omitted suffix is exactly state ID zero, not every air-like ID.
+            int length = states.length;
+            if (trimZeroTail) while (length > 0 && states[length-1] == 0) length--;
+            char[] packed = new char[length];
+            for (int i = 0; i < length; i++) {
                 int v = states[i];
                 if ((v & ~0xffff) != 0) return null;
                 packed[i] = (char) v;
@@ -96,8 +101,12 @@ public final class NoiseTerrain {
                 return bytes;
             }
 
+            FeatureRegion.Chunk featureChunk() {
+                return new FeatureRegion.Chunk(level,states,oceanFloor,worldSurface,marks);
+            }
+
             Chunk expand() {
-                int[] blocks = new int[states.length];
+                int[] blocks = new int[level.height()*256];
                 for (int i = 0; i < states.length; i++) blocks[i] = states[i];
                 return new Chunk(level, blocks, oceanFloor.clone(), worldSurface.clone(), marks);
             }

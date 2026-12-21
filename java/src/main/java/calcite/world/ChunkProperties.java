@@ -76,6 +76,16 @@ public final class ChunkProperties {
         for(int end=offset+4096;offset<end;offset++) air += states[blocks[offset]]&AIR;
         return 4096-air;
     }
+    int expandAndCountNonAir(char[] from,int[] blocks,int offset) {
+        int end=Math.min(offset+4096,from.length);
+        int air=(offset+4096-end)*(states[0]&AIR);
+        for(;offset<end;offset++) {
+            int state=from[offset];
+            blocks[offset]=state;
+            air += states[state]&AIR;
+        }
+        return 4096-air;
+    }
     public boolean ticking(int state) { return (states[state]&TICKING)!=0; }
     public boolean fluid(int state) { return (states[state]&FLUID)!=0; }
     public boolean tickingFluid(int state) { return (states[state]&TICKING_FLUID)!=0; }

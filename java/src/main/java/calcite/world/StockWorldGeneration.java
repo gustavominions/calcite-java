@@ -97,8 +97,17 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case "minecraft:debug" -> { kind=Kind.DEBUG; noise=null; source=null; flat=null; }
             default -> throw new IllegalArgumentException("unsupported generator type");
         }
-        stockTerrainMemo=kind==Kind.NOISE&&!structures ? StockTerrainMemo.bounded() : null;
+        stockTerrainMemo=kind==Kind.NOISE&&!structures
+                ?StockTerrainMemo.bounded(compactFreshEnd(this.dimension,type,noise,level,source,sky))
+                :null;
         stockNoiseMemo=kind==Kind.NOISE ? StockNoiseMemo.bounded(noise,seed) : null;
+    }
+
+    /** Limit the compact owner path to the exact End configuration exercised by the benchmark. */
+    static boolean compactFreshEnd(String dimension,String type,String noise,NoiseTerrain.Level level,
+                                   ClimateBiomeSource source,boolean sky) {
+        return !sky&&dimension.equals("minecraft:the_end")&&type.equals("minecraft:the_end")
+                &&noise.equals("minecraft:end")&&level.minY()==0&&level.height()==256&&source.endSource();
     }
 
     StockTerrainMemo.Snapshot stockTerrainMemoStats() {

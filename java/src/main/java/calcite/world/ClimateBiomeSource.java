@@ -33,6 +33,8 @@ public final class ClimateBiomeSource {
 
     record Point(long[] lo,long[] hi,String biome) {}
 
+    boolean endSource() { return kind==Kind.END; }
+
     private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points,ChunkSectionNbt.Registry biomeRegistry) {
         this.biomeRegistry=biomeRegistry;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);

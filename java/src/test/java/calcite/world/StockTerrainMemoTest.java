@@ -49,7 +49,38 @@ public final class StockTerrainMemoTest {
         int prior = hit.state(1,level.minY(),2);
         target.store(new FeatureRegion.Pos(-15,level.minY(),2),prior==0?1:0);
         if (hit.state(1,level.minY(),2)!=prior) throw new AssertionError("decoration mutated the cached base");
+        var restored = memo.featureChunk(worker(surfaces,carvers,biomes),a,level);
+        var again = new FeatureRegion.Chunk(hit);
+        sameFeature(restored,again);
+        restored.store(new FeatureRegion.Pos(-15,level.minY(),2),prior==0?1:0);
+        restored.post.getFirst().add(123);
+        restored.baseFloor[0] ^= 1;
+        var fresh = memo.featureChunk(worker(surfaces,carvers,biomes),a,level);
+        sameFeature(fresh,again);
+
+        var coldMemo = new StockTerrainMemo(2 << 20);
+        sameFeature(coldMemo.featureChunk(worker(surfaces,carvers,biomes),a,level),again);
+        sameFeature(bypass.featureChunk(worker(surfaces,carvers,biomes),a,level),again);
+        var blank = new int[256*level.height()];
+        blank[11] = SurfaceAssets.state("minecraft:cave_air"); // not interchangeable with ID zero
+        var emptyMarks = java.util.stream.IntStream.range(0,level.height()/16)
+                .mapToObj(i->java.util.List.of(i)).toList();
+        var sparse = new NoiseTerrain.Chunk(level,blank,new int[256],new int[256],emptyMarks);
+        var compact = sparse.compactStock(true);
+        if (compact.retainedBytes() >= sparse.compactStock().retainedBytes())
+            throw new AssertionError("zero tail was not omitted");
+        same(sparse,compact.expand());
+        sameFeature(new FeatureRegion.Chunk(sparse),compact.featureChunk());
+        blank[blank.length-1] = 65536;
+        if (sparse.compactStock(true)!=null) throw new AssertionError("wide state truncated");
         System.out.println("StockTerrainMemoTest: exact terrain, transition history, byte cap and mutation isolation");
+    }
+
+    private static void sameFeature(FeatureRegion.Chunk a, FeatureRegion.Chunk b) {
+        if (!a.level.equals(b.level)||!java.util.Arrays.equals(a.blocks,b.blocks)
+                ||!java.util.Arrays.equals(a.nonAir,b.nonAir)||!java.util.Arrays.equals(a.baseFloor,b.baseFloor)
+                ||!java.util.Arrays.equals(a.baseSurface,b.baseSurface)||!a.post.equals(b.post))
+            throw new AssertionError("different decoration owner");
     }
 
     private static CarverTerrain worker(SurfaceAssets assets, CarverAssets carvers, ClimateBiomeSource biomes) {

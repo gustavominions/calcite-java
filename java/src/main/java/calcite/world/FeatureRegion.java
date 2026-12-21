@@ -92,6 +92,19 @@ final class FeatureRegion {
             base.copyGenerationHeights(baseFloor,baseSurface);
             for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
         }
+        /** Decode a read-only memo entry directly into one private mutable column. */
+        Chunk(NoiseTerrain.Level level,char[] compact,int[] floor,int[] surface,List<List<Integer>> marks) {
+            this.level=level;
+            blocks=new int[level.height()*256];
+            nonAir=new int[level.height()/16];
+            int packedSections=(compact.length+4095)>>12;
+            for(int section=0;section<packedSections;section++)
+                nonAir[section]=PROPERTIES.expandAndCountNonAir(compact,blocks,section<<12);
+            if(!PROPERTIES.air(0)) Arrays.fill(nonAir,packedSections,nonAir.length,4096);
+            System.arraycopy(floor,0,baseFloor,0,256);
+            System.arraycopy(surface,0,baseSurface,0,256);
+            for(int i=0;i<nonAir.length;i++) post.add(new ArrayList<>(marks.get(i)));
+        }
         /** Fresh adjusted flat layers span the entire horizontal plane and have no carving marks. */
         Chunk(NoiseTerrain.Level level,NoiseTerrain.Column flat) {
             if(flat.minY()!=level.minY()||flat.height()!=level.height())

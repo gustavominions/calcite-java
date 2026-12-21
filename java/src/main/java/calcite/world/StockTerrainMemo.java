@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.util.LinkedHashMap;
+import java.util.function.Function;
 
 /**
  * Per generator, fresh stock pre-decoration transitions. The input resolver leaves
@@ -16,34 +17,53 @@ final class StockTerrainMemo {
 
     private final LinkedHashMap<Key, Entry> entries = new LinkedHashMap<>(256, .75f, true);
     private final long limit;
+    private final boolean compactFeatures;
     private long bytes, hits, misses;
 
-    StockTerrainMemo(long limit) {
+    StockTerrainMemo(long limit) { this(limit,true); }
+
+    private StockTerrainMemo(long limit,boolean compactFeatures) {
         if (limit < 0) throw new IllegalArgumentException("negative terrain memo budget");
         this.limit = limit;
+        this.compactFeatures = compactFeatures;
     }
 
     static StockTerrainMemo bounded() {
-        return new StockTerrainMemo(Math.min(128L << 20, Runtime.getRuntime().maxMemory() / 8));
+        return bounded(true);
     }
 
+    static StockTerrainMemo bounded(boolean compactFeatures) {
+        return new StockTerrainMemo(Math.min(128L << 20, Runtime.getRuntime().maxMemory() / 8),compactFeatures);
+    }
+
+    boolean compactFeatures() { return compactFeatures; }
+
     NoiseTerrain.Chunk terrain(CarverTerrain generator, ChunkPos position, NoiseTerrain.Level level) {
-        if (limit == 0) return generator.chunk(position.x(), position.z(), level);
+        return restore(generator,position,level,NoiseTerrain.Chunk.Compact::expand,Function.identity());
+    }
+
+    FeatureRegion.Chunk featureChunk(CarverTerrain generator, ChunkPos position, NoiseTerrain.Level level) {
+        return restore(generator,position,level,NoiseTerrain.Chunk.Compact::featureChunk,FeatureRegion.Chunk::new);
+    }
+
+    private <T> T restore(CarverTerrain generator,ChunkPos position,NoiseTerrain.Level level,
+                          Function<NoiseTerrain.Chunk.Compact,T> hitValue, Function<NoiseTerrain.Chunk,T> missValue) {
+        if (limit == 0) return missValue.apply(generator.chunk(position.x(), position.z(), level));
         var key = new Key(position, level, generator.history());
         var hit = get(key);
         if (hit != null) {
             generator.restoreHistory(hit.after());
-            return hit.terrain().expand();
+            return hitValue.apply(hit.terrain());
         }
         // No locks during generation. Independent owners may compute the same immutable
         // transition concurrently; either exact result can be retained.
         var made = generator.chunk(position.x(), position.z(), level);
-        var packed = made.compactStock();
+        var packed = made.compactStock(compactFeatures);
         if (packed != null) {
             long retained = packed.retainedBytes() + 256; // entry/key/leaf wrappers and map overhead
             if (retained <= limit) put(key, new Entry(packed, generator.history(), retained));
         }
-        return made;
+        return missValue.apply(made);
     }
 
     private synchronized Entry get(Key key) {

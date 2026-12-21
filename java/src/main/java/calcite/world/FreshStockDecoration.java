@@ -177,6 +177,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
                 var document=saved.get(pos);
                 requireSupportedSaved(document);
+                if(saved.isEmpty()&&!placesStructures()&&terrainMemo!=null&&terrainMemo.compactFeatures()) {
+                    chunks.put(pos,terrainMemo.featureChunk(terrain,pos,level));
+                    terrainNext++;
+                    return true;
+                }
                 NoiseTerrain.Chunk base;
                 if(document!=null&&SavedTerrainColumns.full(document)) {
                     base=SavedTerrainColumns.terrain(document,level);
