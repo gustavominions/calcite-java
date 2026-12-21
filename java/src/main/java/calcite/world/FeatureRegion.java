@@ -73,6 +73,9 @@ final class FeatureRegion {
     private String placementName;
 
     static final class Chunk {
+        private static final WorldChunk.Heightmap[] FINAL_HEIGHTS = {
+                WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES};
+
         final NoiseTerrain.Level level;
         final int[] blocks,baseFloor=new int[256],baseSurface=new int[256],nonAir;
         final List<List<Integer>> post=new ArrayList<>();
@@ -83,15 +86,10 @@ final class FeatureRegion {
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
             level=base.level();
-            blocks=new int[level.height()*256]; nonAir=new int[level.height()/16];
-            for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
-                int state=base.state(x,y,z);
-                blocks[((y-level.minY())<<8)|(z<<4)|x]=state;
-                if(!PROPERTIES.air(state)) nonAir[(y-level.minY())>>4]++;
-            }
-            for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
-                baseFloor[(z<<4)|x]=base.oceanFloor(x,z); baseSurface[(z<<4)|x]=base.worldSurface(x,z);
-            }
+            blocks=base.copyStates(); nonAir=new int[level.height()/16];
+            for(int section=0;section<nonAir.length;section++)
+                nonAir[section]=PROPERTIES.countNonAir(blocks,section<<12);
+            base.copyGenerationHeights(baseFloor,baseSurface);
             for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
         }
         /** Fresh adjusted flat layers span the entire horizontal plane and have no carving marks. */
@@ -149,24 +147,47 @@ final class FeatureRegion {
             return measure(kind,at);
         }
         private int measure(WorldChunk.Heightmap kind,int at) {
-            for(int y=level.height()-1;y>=0;y--) if(PROPERTIES.height(blocks[(y<<8)|at],kind.mask()))
-                return level.minY()+y+1;
+            for(int y=level.height()-1;y>=0;) {
+                if(nonAir[y>>4]==0) { y=(y&~15)-1; continue; }
+                if(PROPERTIES.height(blocks[(y<<8)|at],kind.mask())) return level.minY()+y+1;
+                y--;
+            }
             return level.minY();
         }
         private int[] prime(WorldChunk.Heightmap kind) {
             int i=kind.ordinal();
-            if(finalHeights[i]==null) {
-                int[] result=new int[256];
-                for(int at=0;at<256;at++) result[at]=measure(kind,at);
-                finalHeights[i]=result;
-            }
+            if(finalHeights[i]==null) primeMask(kind.mask());
             return finalHeights[i];
+        }
+        private void primeMask(int missing) {
+            for(int bits=missing;bits!=0;bits &= bits-1) {
+                var map=new int[256];
+                if(level.minY()!=0) Arrays.fill(map,level.minY());
+                finalHeights[Integer.numberOfTrailingZeros(bits)]=map;
+            }
+            int highest=nonAir.length-1;
+            while(highest>=0&&nonAir[highest]==0) highest--;
+            // Air states have no stock heightmap flags. Check all missing maps
+            // in the same descent instead of loading the same state four times.
+            int top=((highest+1)<<4)-1;
+            for(int column=0;column<256;column++) {
+                int remaining=missing;
+                for(int y=top;y>=0&&remaining!=0;) {
+                    if(nonAir[y>>4]==0) { y=(y&~15)-1; continue; }
+                    int hits=PROPERTIES.heightMask(blocks[(y<<8)|column])&remaining;
+                    remaining&=~hits;
+                    for(;hits!=0;hits&=hits-1)
+                        finalHeights[Integer.numberOfTrailingZeros(hits)][column]=level.minY()+y+1;
+                    y--;
+                }
+            }
         }
         void update(Pos p,int state) {
             int column=((p.z&15)<<4)|(p.x&15);
-            for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}) {
+            int missing=0;
+            for(var kind:FINAL_HEIGHTS) {
                 var prior=finalHeights[kind.ordinal()];
-                if(prior==null) { prime(kind);continue; }
+                if(prior==null) { missing|=kind.mask(); continue; }
                 int first=prior[column];
                 if(p.y<first-1)continue;
                 if(PROPERTIES.height(state,kind.mask())) {
@@ -177,6 +198,7 @@ final class FeatureRegion {
                     prior[column]=y+1;
                 }
             }
+            if(missing!=0) primeMask(missing);
         }
         void emit(DataOutputStream out,boolean structured) throws IOException {
             int[] states=blocks.clone();

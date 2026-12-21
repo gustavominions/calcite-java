@@ -18,7 +18,33 @@ final class EndIslandHeights {
 
     static float sample(TerrainNoise noise,int x,int z) {
         // Section and chunk divisions truncate toward zero, not toward -infinity.
-        int sectionX=x/8,sectionZ=z/8;
+        return sampleSections(noise,x/8,z/8);
+    }
+
+    /** Owner-context memo. Multiple vertical corners and neighboring block
+     * coordinates use the exact same seeded eight-block section sample. */
+    static final class Memo {
+        private final TerrainNoise noise;
+        private final long[] keys=new long[64];
+        private final float[] heights=new float[keys.length];
+
+        Memo(TerrainNoise noise) { this.noise=noise; }
+
+        float sample(int x,int z) {
+            int sx=x/8,sz=z/8;
+            int slot=(sx&7)|((sz&7)<<3);
+            // A signed block coordinate divided by eight cannot reach MIN_VALUE,
+            // so toggling its top bit reserves the empty key without a flag array.
+            long key=((long)(sx^Integer.MIN_VALUE)<<32)|Integer.toUnsignedLong(sz);
+            if(keys[slot]==key) return heights[slot];
+            float height=sampleSections(noise,sx,sz);
+            heights[slot]=height;
+            keys[slot]=key;
+            return height;
+        }
+    }
+
+    private static float sampleSections(TerrainNoise noise,int sectionX,int sectionZ) {
         int cx=sectionX/2,cz=sectionZ/2;
         long farX=Math.abs((long)cx)+RADIUS,farZ=Math.abs((long)cz)+RADIUS;
         if(farX*farX+farZ*farZ<=INNER_SQUARED) return normalize(MIN);

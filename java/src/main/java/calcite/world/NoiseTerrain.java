@@ -56,6 +56,13 @@ public final class NoiseTerrain {
             this.marks=marks;
         }
 
+        int[] copyStates() { return states.clone(); }
+
+        void copyGenerationHeights(int[] floor, int[] surface) {
+            System.arraycopy(oceanFloor, 0, floor, 0, 256);
+            System.arraycopy(worldSurface, 0, surface, 0, 256);
+        }
+
         /** Compact an immutable stock snapshot. IDs outside unsigned 16-bit are not cached. */
         Compact compactStock() {
             char[] packed = new char[states.length];

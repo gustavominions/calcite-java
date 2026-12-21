@@ -49,6 +49,7 @@ public final class ClimateRouter {
         private int epoch;
         private StockCorners stockCorners;
         private DensePlanes stockPlanes;
+        private EndIslandHeights.Memo endHeights;
         private boolean reuseCorners;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
@@ -92,6 +93,11 @@ public final class ClimateRouter {
 
         float bulkCorner(int node, int x, int y, int z) {
             return reuseCorners ? stockCorners.get(this, node, x, y, z) : asVolume(node, x, y, z);
+        }
+
+        private float endHeight(int x,int z) {
+            if(endHeights==null) endHeights=new EndIslandHeights.Memo(router.endNoise);
+            return endHeights.sample(x,z);
         }
 
         float call(int node, int a, int b, int c) {
@@ -439,7 +445,7 @@ public final class ClimateRouter {
                     r.consume(17292);
                     endNoise=TerrainNoise.simplex(r,true);
                 }
-                yield (c,x,y,z)->EndIslandHeights.sample(endNoise,x,z);
+                yield (c,x,y,z)->c.endHeight(x,z);
             }
             case "abs","squeeze","cube","square","half_negative","quarter_negative" -> {
                 int src=integer(n.get(1));

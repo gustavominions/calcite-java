@@ -24,8 +24,8 @@ public final class BitStorage {
         this.mask = (1L << bits) - 1;
         // Round up with enough fractional bits that the error is strictly less than
         // 1/perWord for any nonnegative int. The product fits in a signed long.
-        divisionShift = 32 + (31 - Integer.numberOfLeadingZeros(perWord));
-        divisionMultiplier = ((1L << divisionShift) + perWord - 1) / perWord;
+        divisionShift = divisionShift(perWord);
+        divisionMultiplier = divisionMultiplier(perWord, divisionShift);
         int length = (int) ((capacity + (long) perWord - 1) / perWord);
         if (data != null && data.length != length)
             throw new IllegalArgumentException("Invalid length given for storage, got: " + data.length + " but expected: " + length);
@@ -63,6 +63,65 @@ public final class BitStorage {
         }
         return result;
     }
+    void tally(int[] tally) {
+        int at = 0;
+        for (long word : words) {
+            int count = Math.min(perWord, capacity - at);
+            for (int slot = 0; slot < count; slot++, word >>>= bits) tally[(int) (word & mask)]++;
+            at += count;
+        }
+    }
+
+    int firstOutsidePalette(int paletteSize) {
+        return firstOutsidePalette(bits, perWord, mask, capacity, words, paletteSize);
+    }
+
+    static int firstOutsidePalette(int bits, int perWord, long mask, int size, long[] words, int paletteSize) {
+        if (paletteSize > mask) return -1;
+        int at = 0;
+        for (long word : words) {
+            int end = at + Math.min(perWord, size - at);
+            for (; at < end; at++, word >>>= bits) if ((word & mask) >= paletteSize) return at;
+        }
+        return -1;
+    }
+
+    /** Inputs are validated palette ordinals or registry IDs known to fit the destination. */
+    void copyRemappedFrom(BitStorage source, int[] remap) {
+        copyRemappedFrom(source.bits, source.perWord, source.mask, source.words, remap);
+    }
+
+    void copyRemappedFrom(int sourceBits, int sourcePerWord, long sourceMask, long[] source, int[] remap) {
+        int remaining = capacity, sourceSlot = sourcePerWord, sourceAt = 0;
+        long input = 0;
+        for (int out = 0; out < words.length; out++) {
+            int count = Math.min(perWord, remaining);
+            long packed = 0;
+            for (int slot = 0, shift = 0; slot < count; slot++, shift += bits) {
+                if (sourceSlot == sourcePerWord) {
+                    input = source[sourceAt++];
+                    sourceSlot = 0;
+                }
+                packed |= Integer.toUnsignedLong(remap[(int) (input & sourceMask)]) << shift;
+                input >>>= sourceBits;
+                sourceSlot++;
+            }
+            words[out] = packed;
+            remaining -= count;
+        }
+    }
+
+    /** Inputs are validated palette ordinals known to fit the destination. */
+    void copyOrdinalsFrom(int[] ordinals) {
+        int at = 0;
+        for (int word = 0; word < words.length; word++) {
+            int end = at + Math.min(perWord, capacity - at);
+            long packed = 0;
+            for (int shift = 0; at < end; shift += bits) packed |= Integer.toUnsignedLong(ordinals[at++]) << shift;
+            words[word] = packed;
+        }
+    }
+
     int wireBytes() { return words.length * Long.BYTES; }
 
     int writeWords(byte[] out, int offset) {
@@ -91,6 +150,12 @@ public final class BitStorage {
             }
         }
         return offset;
+    }
+    static int divisionShift(int perWord) {
+        return 32 + (31 - Integer.numberOfLeadingZeros(perWord));
+    }
+    static long divisionMultiplier(int perWord, int shift) {
+        return ((1L << shift) + perWord - 1) / perWord;
     }
     int wordIndex(int index) {
         return (int) ((index * divisionMultiplier) >>> divisionShift);

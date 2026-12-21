@@ -246,12 +246,10 @@ public final class RuntimePalette {
             result.values = raw;
             for (int i = 1; i < keys.length; i++) result.add(keys[i]);
         }
-        for (int i = 0; i < result.entries; i++) {
-            int id = raw.get(i);
-            if (id < 0 || id >= keys.length)
-                throw new IllegalArgumentException("value " + i + " is palette index " + id + ", past the palette's end");
-            if (result.global) result.values.set(i, keys[id]);
-        }
+        int invalid = raw.firstOutsidePalette(keys.length);
+        if (invalid >= 0) throw new IllegalArgumentException("value " + invalid + " is palette index "
+                + raw.get(invalid) + ", past the palette's end");
+        if (result.global) result.values.copyRemappedFrom(raw, keys);
         return result;
     }
 
@@ -269,7 +267,7 @@ public final class RuntimePalette {
             for (int i = 0; i < ids.size; i++) counts.add(new Count(ids.keys[i], tally[i]));
         } else {
             int[] tally = new int[palette.size];
-            for (int i = 0; i < entries; i++) tally[values.get(i)]++;
+            values.tally(tally);
             for (int i = 0; i < tally.length; i++) if (tally[i] > 0) counts.add(new Count(palette.keys[i], tally[i]));
         }
         counts.sort(Comparator.comparingInt(Count::value).thenComparingInt(Count::count));
@@ -295,17 +293,19 @@ public final class RuntimePalette {
         }
         var fresh = new BitStorage(intoGlobal ? bitsFor(registry) : nextWidth, entries);
         if (intoGlobal) {
-            for (int i = 0; i < entries; i++) fresh.set(i, palette.keys[values.get(i)]);
+            fresh.copyRemappedFrom(values, palette.keys);
             palette = null;
         } else {
             var ids = new OrderedIds(palette.size);
             int[] remap = new int[palette.size];
+            int[] indices = values.values();
             for (int i = 0; i < entries; i++) {
-                int raw = values.get(i);
+                int raw = indices[i];
                 int mapped = remap[raw];
                 if (mapped == 0) remap[raw] = mapped = ids.id(palette.keys[raw]) + 1;
-                fresh.set(i, mapped - 1);
+                indices[i] = mapped - 1;
             }
+            fresh.copyOrdinalsFrom(indices);
             palette = ids;
         }
         global = intoGlobal;

@@ -69,6 +69,13 @@ public final class ChunkProperties {
     public int biomeCount() { return biomeCount; }
     public int plainsBiome() { return plainsBiome; }
     public boolean air(int state) { return (states[state]&AIR)!=0; }
+
+    /** Count directly from the AIR bit; the caller owns a complete fixed-size section. */
+    int countNonAir(int[] blocks,int offset) {
+        int air=0;
+        for(int end=offset+4096;offset<end;offset++) air += states[blocks[offset]]&AIR;
+        return 4096-air;
+    }
     public boolean ticking(int state) { return (states[state]&TICKING)!=0; }
     public boolean fluid(int state) { return (states[state]&FLUID)!=0; }
     public boolean tickingFluid(int state) { return (states[state]&TICKING_FLUID)!=0; }

@@ -5,12 +5,17 @@ import java.util.Objects;
 
 /** Standalone vanilla no-straddle words used in disk block-state and biome section palettes. */
 public final class PackedPalette {
-    private final int size, bits;
+    private final int size, bits, perWord, divisionShift;
+    private final long mask, divisionMultiplier;
     private final int[] palette;
     private final long[] words;
 
     private PackedPalette(int size, int bits, int[] palette, long[] words) {
         this.size = size; this.bits = bits; this.palette = palette; this.words = words;
+        perWord = bits > 0 && bits <= 31 ? Long.SIZE / bits : 1; // read validates width below
+        mask = (1L << bits) - 1;
+        divisionShift = BitStorage.divisionShift(perWord);
+        divisionMultiplier = BitStorage.divisionMultiplier(perWord, divisionShift);
     }
     private void validate() {
         if (size < 1 || palette.length < 1 || palette.length > size || bits < 0 || bits > 31)
@@ -20,11 +25,10 @@ public final class PackedPalette {
         for (int value : palette) if (value < 0) throw new IllegalArgumentException("negative registry ID");
         if (palette.length > 1 && Arrays.stream(palette).distinct().count() != palette.length)
             throw new IllegalArgumentException("repeated palette entry");
-        int entriesPerWord = bits == 0 ? 1 : 64 / bits;
-        if (words.length != (bits == 0 ? 0 : (int) ((size + (long) entriesPerWord - 1) / entriesPerWord)))
+        if (words.length != (bits == 0 ? 0 : (int) ((size + (long) perWord - 1) / perWord)))
             throw new IllegalArgumentException("wrong packed word count");
-        for (int i = 0; bits != 0 && i < size; i++)
-            if (indexAt(i) >= palette.length) throw new IllegalArgumentException("packed index is not in palette");
+        if (bits != 0 && BitStorage.firstOutsidePalette(bits, perWord, mask, size, words, palette.length) >= 0)
+            throw new IllegalArgumentException("packed index is not in palette");
     }
     public static PackedPalette read(int size, int bits, int[] palette, long[] words) {
         var result = new PackedPalette(size, bits, palette.clone(), words.clone());
@@ -83,20 +87,15 @@ public final class PackedPalette {
     }
     /** Copy a generated block section by source ordinal, never resolving IDs per voxel. */
     void copyOrdinalsTo(BitStorage target, int[] remap) {
-        int perWord = Long.SIZE / bits, at = 0;
-        long mask = (1L << bits) - 1;
-        for (long word : words) {
-            int end = at + Math.min(perWord, size-at);
-            for (; at < end; at++, word >>>= bits) target.set(at, remap[(int) (word & mask)]);
-        }
+        target.copyRemappedFrom(bits, perWord, mask, words, remap);
     }
 
     BitStorage copyStorage() { return new BitStorage(bits, size, words); }
 
     private int indexAt(int index) {
         if (bits == 0) return 0;
-        int group = 64 / bits;
-        return (int) ((words[index / group] >>> ((index % group) * bits)) & ((1L << bits) - 1));
+        int word = (int) ((index * divisionMultiplier) >>> divisionShift);
+        return (int) ((words[word] >>> ((index - word * perWord) * bits)) & mask);
     }
     public int get(int index) { return palette[indexAt(Objects.checkIndex(index, size))]; }
     public int size() { return size; }
