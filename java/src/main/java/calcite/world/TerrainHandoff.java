@@ -12,6 +12,8 @@ import static calcite.world.WorldChunk.Heightmap.*;
 public final class TerrainHandoff {
     private static final int WORLD_CHUNKS = 30_000_000 >> 4;
     private static final int AIR = 0;
+    private static final int MAX_HORIZONTAL_PLAN_SECTIONS = 24;
+    private static final int[] UNIFORM_BIOMES = new int[0];
     private TerrainHandoff() {}
 
     /** This is unlit terrain, not a saved or sendable full chunk. */
@@ -85,13 +87,16 @@ public final class TerrainHandoff {
             ordered.add(List.copyOf(chunk));
         }
 
-        var zoom = BiomeZoom.forSeed(seed);
         int minY = level.minY(), lo = minY >> 2, hi = (level.topExclusive() >> 2) - 1;
         int minX = center.x() << 4, minZ = center.z() << 4;
-        BiomeZoom.QuartSource source = (qx, qy, qz) -> {
-            int cy = Math.clamp(qy, lo, hi);
-            int col = ((qz >> 2) - center.z() + 1) * 3 + (qx >> 2) - center.x() + 1;
-            return ordered.get(col).get((cy - lo) >> 2).get(qx & 3, cy & 3, qz & 3);
+        int[] horizontalIds=sections<=MAX_HORIZONTAL_PLAN_SECTIONS?verticalUniformIds(ordered):null;
+        boolean uniform=horizontalIds==UNIFORM_BIOMES;
+        var zoom=uniform?null:BiomeZoom.forSeed(seed);
+        var horizontal=horizontalIds==null||uniform?null:zoom.new HorizontalColumn(minX,minZ,horizontalIds);
+        BiomeZoom.QuartSource source=horizontalIds!=null?null:(qx,qy,qz)->{
+            int cy=Math.clamp(qy,lo,hi);
+            int col=((qz>>2)-center.z()+1)*3+(qx>>2)-center.x()+1;
+            return ordered.get(col).get((cy-lo)>>2).get(qx&3,cy&3,qz&3);
         };
         var owner = new WorldChunk(minY, sections, props);
         var pending = new ArrayList<List<Integer>>(sections);
@@ -104,7 +109,10 @@ public final class TerrainHandoff {
             // which can differ from the Voronoi biome at the section's first block.
             var biomes = new RuntimePalette(RuntimePalette.Kind.BIOMES, props.biomeCount(),
                     ordered.get(4).get(section).get(0));
-            zoom.fillSection(source, minX, y, minZ, biomes);
+            if(!uniform) {
+                if(horizontal==null)zoom.fillSection(source,minX,y,minZ,biomes);
+                else horizontal.fillSection(y,biomes);
+            }
             owner.restoreSection(y, blocks, biomes);
             var marks = terrain.fluidUpdates(sy);
             for (int off : marks) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid post-processing offset");
@@ -123,6 +131,26 @@ public final class TerrainHandoff {
         owner.setHeightWords(OCEAN_FLOOR_WG, floor.words());
         owner.primeHeightmaps(Set.of(WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES));
         return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending);
+    }
+
+    /** Match the actual source rather than inferring uniformity from the preset name. */
+    private static int[] verticalUniformIds(List<List<RuntimePalette>> ordered) {
+        int first=-1;
+        boolean uniform=true;
+        for(int col=0;col<9;col++){
+            var sections=ordered.get(col);
+            int id=sections.getFirst().get(0);
+            if(col==0)first=id;
+            for(int i=0;i<sections.size();i++) {
+                var palette=sections.get(i);
+                if(palette.bits()!=0||palette.get(0)!=id)return null;
+            }
+            uniform&=id==first;
+        }
+        if(uniform)return UNIFORM_BIOMES;
+        int[] ids=new int[9];
+        for(int col=0;col<ids.length;col++)ids[col]=ordered.get(col).getFirst().get(0);
+        return ids;
     }
 
     private static RuntimePalette generatedBlocks(PackedPalette raw, int registry, boolean wide) {

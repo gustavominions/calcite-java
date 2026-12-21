@@ -94,6 +94,87 @@ public final class BiomeZoom {
         }
     }
 
+    /** The supplied nine chunk IDs are uniform across all their quart coordinates. */
+    final class HorizontalColumn {
+        private static final int SPAN=6, PLANE=SPAN*SPAN;
+        private final int qx0,qz0,middle;
+        private final int[] active=new int[256], fixed=new int[256], baseXZ=new int[256];
+        private final int[] ids=new int[PLANE];
+        private final double[] jitter;
+        private final long used;
+        private int count,firstY=Integer.MIN_VALUE;
+
+        HorizontalColumn(int x0,int z0,int[] columns) {
+            middle=columns[4];
+            qx0=(x0-2)>>2;qz0=(z0-2)>>2;
+            int cx=x0>>4,cz=z0>>4;
+            for(int z=0;z<SPAN;z++)for(int x=0;x<SPAN;x++)
+                ids[z*SPAN+x]=columns[(((qz0+z)>>2)-cz+1)*3+((qx0+x)>>2)-cx+1];
+            long anyMixed=0;
+            long neighborhood=1L|2L|(1L<<SPAN)|(1L<<(SPAN+1));
+            for(int i=0;i<256;i++){
+                int q=((i>>4)+2)/4*SPAN+((i&15)+2)/4,v=ids[q];
+                boolean same=v==ids[q+1]&&v==ids[q+SPAN]&&v==ids[q+SPAN+1];
+                if(same&&v==middle)continue;
+                active[count]=i;fixed[count]=same?v:-1;baseXZ[count++]=q;
+                if(!same)anyMixed|=neighborhood<<q;
+            }
+            used=anyMixed;
+            jitter=used==0?null:new double[2*PLANE*3];
+        }
+
+        /** Keep both adjacent planes contiguous for the inner corner loop. */
+        private void prepare(int qy){
+            if(jitter==null||firstY==qy)return;
+            if(firstY+1==qy)System.arraycopy(jitter,PLANE*3,jitter,0,PLANE*3);
+            else writePlane(qy,0);
+            writePlane(qy+1,PLANE*3);
+            firstY=qy;
+        }
+
+        private void writePlane(int qy,int offset) {
+            for(long remaining=used;remaining!=0;remaining&=remaining-1){
+                int i=Long.numberOfTrailingZeros(remaining),qx=qx0+i%SPAN,qz=qz0+i/SPAN;
+                long state=mix(seed,qx);
+                state=mix(state,qy);state=mix(state,qz);
+                state=mix(state,qx);state=mix(state,qy);state=mix(state,qz);
+                int at=offset+i*3;
+                jitter[at]=fiddle(state);
+                state=mix(state,seed);jitter[at+1]=fiddle(state);
+                state=mix(state,seed);jitter[at+2]=fiddle(state);
+            }
+        }
+
+        void fillSection(int y0,RuntimePalette dest) {
+            // Keep the full loop's Y/Z/X order on all writes. Unvisited cells already
+            // hold the first palette entry, including across a local-to-global resize.
+            if(count==0)return;
+            for(int y=0;y<16;y++){
+                int ay=y0+y-2;
+                prepare(ay>>2);
+                double fy=(ay&3)*0.25;
+                for(int i=0;i<count;i++){
+                    int cell=active[i],biome=fixed[i];
+                    if(biome<0){
+                        int q=baseXZ[i],best=q;
+                        double fx=(((cell&15)+2)&3)*0.25,fz=(((cell>>4)+2)&3)*0.25;
+                        double minimum=Double.POSITIVE_INFINITY;
+                        for(int corner=0;corner<8;corner++){
+                            int rx=(corner>>2)&1,ry=(corner>>1)&1,rz=corner&1;
+                            int col=q+rx+rz*SPAN;
+                            int at=(col+ry*PLANE)*3;
+                            double dx=fx-rx+jitter[at],dy2=fy-ry+jitter[at+1],dz=fz-rz+jitter[at+2];
+                            double distance=dx*dx+dy2*dy2+dz*dz;
+                            if(distance<minimum){best=col;minimum=distance;}
+                        }
+                        biome=ids[best];
+                    }
+                    if(biome!=middle)dest.set((y<<8)|cell,biome);
+                }
+            }
+        }
+    }
+
     public int biome(QuartSource source,int x,int y,int z) {
         Quart q=corner(x,y,z);
         return source.biome(q.x,q.y,q.z);
