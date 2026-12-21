@@ -45,7 +45,7 @@ public final class PersistentSkyLight {
     public Set<Section> visibleSections() { return store.visibleSections(); }
 
     public boolean hasLightWork() {
-        return !checks.isEmpty() || !decreases.isEmpty() || !increases.isEmpty() || store.hasInconsistencies();
+        return !checks.isEmpty() || !decreases.isEmpty() || !increases.isEmpty() || store.needsPublication();
     }
 
     /** Turning an enabled column on pre-fills originally empty sections above all source heights. */
@@ -181,18 +181,35 @@ public final class PersistentSkyLight {
     private void increase(long position, int work) {
         BlockPos p = BlockPos.unpack(position);
         int queued = work & 15, ways = (work >>> 4) & ALL;
-        int level = store.storedLevel(p);
+        NibbleLayer local = store.borrowedLayerAt(p);
+        if (local == null) return;
+        int x = p.x() & 15, y = p.y() & 15, z = p.z() & 15;
+        int index = (y << 8) | (z << 4) | x;
+        int level = local.get(index);
         if (level != queued || level <= 1) return;
         int gap = countGapBelowEdge(p);
-        int sender = (work & 1 << 10) != 0 ? 0 : state(p);
+        int sender = (work & 1 << 10) != 0 ? 0 : -1;
         for (int dir = 0; dir < 6; dir++) {
             if ((ways & 1 << dir) == 0) continue;
-            BlockPos to = step(p, dir);
-            int previous = store.storedLevelIfPresent(to);
+            // Each direction reads a distinct voxel, before this entry can write it.
+            // Across a face, use the ordinary lookup (including packed-coordinate wrapping).
+            int neighbor = switch (dir) {
+                case DOWN -> y > 0 ? index - 256 : -1;
+                case UP -> y < 15 ? index + 256 : -1;
+                case NORTH -> z > 0 ? index - 16 : -1;
+                case SOUTH -> z < 15 ? index + 16 : -1;
+                case WEST -> x > 0 ? index - 1 : -1;
+                default -> x < 15 ? index + 1 : -1;
+            };
+            BlockPos to = null;
+            int previous = neighbor >= 0 ? local.get(neighbor) : store.storedLevelIfPresent(to = step(p, dir));
             if (previous < 0 || level - 1 <= previous) continue;
+            if (to == null) to = step(p, dir);
             int receiver = state(to);
             int next = level - Math.max(1, states.dampening(receiver));
-            if (next <= previous || states.occluded(sender, receiver, dir)) continue;
+            if (next <= previous) continue;
+            if (sender < 0) sender = state(p);
+            if (states.occluded(sender, receiver, dir)) continue;
             store.setStoredLevel(to, next);
             if (next > 1) enqueue(increases, to, next, ALL ^ (1 << (dir ^ 1)), false);
             propagateFromGap(to, dir, next, true, gap);

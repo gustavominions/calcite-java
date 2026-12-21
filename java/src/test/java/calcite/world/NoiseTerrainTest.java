@@ -6,7 +6,8 @@ import java.util.HexFormat;
 
 public final class NoiseTerrainTest {
     public static void main(String[] args) throws Exception {
-        // Exact expanded first chunk and both heightmaps of each original *-origin vector.
+        // These native *-origin fixtures use the detached stone-only rule, not terrain's
+        // preset material. Check the real chunk against the same geometry with its own solid.
         check("caves",Long.MIN_VALUE,-64,384,"1407d020bbd700ea7c2712f0a9fe74917cfeb6400ad9d1cfb489addb7d6bd6f2");
         check("floating_islands",Long.MIN_VALUE,-64,384,"e743a821d793a1743a50bc7c26b02218c8cda31bd8945ce1e2d35382fc21d61a");
         check("nether",-4958278579644911341L,0,256,"e88e1f0a4257343f78e55a696c87d1db8dac5f40d10186dec3a4f61fbcd95696");
@@ -28,10 +29,23 @@ public final class NoiseTerrainTest {
         var model=new NoiseTerrain(settings,seed);
         var level=new NoiseTerrain.Level(minY,height);
         var chunk=model.chunk(0,0,level);
+        var reference=model.stoneChunk(0,0,level,null);
+        var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+        int stone=registry.decode(new calcite.wire.NbtCodec.StringTag("minecraft:stone"));
+        String material=switch(settings) {
+            case "nether" -> "netherrack";
+            case "end" -> "end_stone";
+            default -> "stone";
+        };
+        int solid=registry.decode(new calcite.wire.NbtCodec.StringTag("minecraft:"+material));
         var digest=MessageDigest.getInstance("SHA-256");
         var bytes=ByteBuffer.allocate(Integer.BYTES);
-        for(int y=minY;y<minY+height;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++)
-            append(digest,bytes,chunk.state(x,y,z));
+        for(int y=minY;y<minY+height;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
+            int rule=reference.state(x,y,z);
+            append(digest,bytes,rule);
+            if (chunk.state(x,y,z) != (rule==stone ? solid : rule))
+                throw new AssertionError(settings+": wrong public preset material at "+x+","+y+","+z);
+        }
         for(int z=0;z<16;z++) for(int x=0;x<16;x++) append(digest,bytes,chunk.oceanFloor(x,z));
         for(int z=0;z<16;z++) for(int x=0;x<16;x++) append(digest,bytes,chunk.worldSurface(x,z));
         String got=HexFormat.of().formatHex(digest.digest());

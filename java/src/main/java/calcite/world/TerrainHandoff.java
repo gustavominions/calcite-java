@@ -1,7 +1,6 @@
 package calcite.world;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -127,26 +126,15 @@ public final class TerrainHandoff {
     }
 
     private static RuntimePalette generatedBlocks(PackedPalette raw, int registry, boolean wide) {
+        if (!wide) return RuntimePalette.generatedBlocks(raw, registry);
+        // to_chunk_wide uses Section.from. Its small palettes repack in first-cell order.
         var kind = RuntimePalette.Kind.BLOCK_STATES;
         int[] keys = raw.palette();
         if (keys.length == 1) return new RuntimePalette(kind, registry, keys[0]);
-        if (wide) {
-            // to_chunk_wide uses Section.from. Its small palettes repack in first-cell order.
-            if (keys.length <= 8) return RuntimePalette.unpack(kind, registry,
-                    new RuntimePalette.DiskData(keys, raw.words()));
-            var palette = new RuntimePalette(kind, registry, AIR);
-            for (int i = 0; i < raw.size(); i++) palette.set(i, raw.get(i));
-            return palette;
-        }
-
-        // The generator keeps air at index zero even when a mixed section contains no air.
-        var indices = new LinkedHashMap<Integer, Integer>();
-        indices.put(AIR, 0);
-        for (int key : keys) indices.putIfAbsent(key, indices.size());
-        int width = Math.max(4, Integer.SIZE - Integer.numberOfLeadingZeros(indices.size() - 1));
-        var packed = new BitStorage(width, raw.size());
-        for (int i = 0; i < raw.size(); i++) packed.set(i, indices.get(raw.get(i)));
-        int[] palette = indices.keySet().stream().mapToInt(Integer::intValue).toArray();
-        return RuntimePalette.unpack(kind, registry, new RuntimePalette.DiskData(palette, packed.words()));
+        if (keys.length <= 8) return RuntimePalette.unpack(kind, registry,
+                new RuntimePalette.DiskData(keys, raw.words()));
+        var palette = new RuntimePalette(kind, registry, AIR);
+        for (int i = 0; i < raw.size(); i++) palette.set(i, raw.get(i));
+        return palette;
     }
 }

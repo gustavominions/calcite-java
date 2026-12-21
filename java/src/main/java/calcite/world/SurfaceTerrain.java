@@ -266,6 +266,8 @@ public final class SurfaceTerrain {
         final TerrainNoise.Volume preliminaryVolume;
         final Map<TerrainNoise,Double> noise2=new HashMap<>();
         int x,y,z,above,below,water,surfaceDepth,minSurface;
+        int biomeY;
+        String blockBiome;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
                QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume) {
@@ -277,16 +279,21 @@ public final class SurfaceTerrain {
             this.x=x; this.z=z; steep=slopeX<=-4||slopeZ>=4;
             surfaceDepth=(int)((double)primary.sample(x,0,z)*2.75+3.0+position.at(x,0,z).nextDouble()*0.25);
             minSurface=Integer.MIN_VALUE;
+            blockBiome=null;
             noise2.clear();
         }
         double noise(TerrainNoise n,boolean threeD) {
             return threeD?n.volumePoint(x,y,z,1.0,1.0,1f):noise2.computeIfAbsent(n,k->(double)k.sample(x,0,z));
         }
         String biome() {
+            // Several predicates query the same block before material selection completes.
+            if(blockBiome!=null&&biomeY==y) return blockBiome;
             BiomeZoom.Quart corner=zoom.corner(x,y,z);
             // Persisted noise biome palettes clamp Y to the neighbor chunk's vertical range.
             var key=new BiomeZoom.Quart(corner.x(),Math.clamp(corner.y(),lowQuart,highQuart),corner.z());
-            return biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
+            blockBiome=biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
+            biomeY=y;
+            return blockBiome;
         }
         int preliminary() {
             if(minSurface==Integer.MIN_VALUE) {

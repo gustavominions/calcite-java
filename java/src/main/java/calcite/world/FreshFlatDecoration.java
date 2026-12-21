@@ -30,6 +30,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
     private final List<ChunkPos> passes,terrainPlan;
     private final List<RuntimePalette> biomeSections;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
+    private NoiseTerrain.Column initial;
     private int terrainNext,next;
     private boolean closed;
 
@@ -86,7 +87,8 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         if(closed||next==passes.size()) return false;
         try {
             if(terrainNext<terrainPlan.size()) {
-                chunks.put(terrainPlan.get(terrainNext++),new FeatureRegion.Chunk(settings.terrain(level,true)));
+                if(initial==null) initial=settings.column(level,true);
+                chunks.put(terrainPlan.get(terrainNext++),new FeatureRegion.Chunk(level,initial));
                 return true;
             }
             var pos=passes.get(next);

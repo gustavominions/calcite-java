@@ -83,6 +83,7 @@ public final class SkyLightLayerStore {
     public Set<Section> visibleSections() { return layers.visibleSections(); }
     public Set<Section> queuedSections() { return layers.queuedSections(); }
     public boolean hasInconsistencies() { return layers.hasInconsistencies(); }
+    boolean needsPublication() { return layers.needsPublication(); }
     public BlockLightLayerStore.Publication publish() { return layers.publish(); }
 
     // Used by the owning propagation service, which performs bulk source initialization
@@ -90,6 +91,7 @@ public final class SkyLightLayerStore {
     NibbleLayer borrowedUpdatingLayerForWrite(Section section) { return layers.borrowedUpdatingLayerForWrite(section); }
     void fillStoredLayer(Section section, int level) { layers.fillStoredLayer(section, level); }
     void fillEmptyLayer(Section section, int level) { layers.fillEmptyLayer(section, level); }
+    NibbleLayer borrowedLayerAt(BlockPos pos) { return layers.updatingAt(pos.x(), pos.y(), pos.z()); }
     int storedLevelIfPresent(BlockPos pos) { return layers.storedLevelIfPresent(pos); }
     int storedLevel(BlockPos pos) { return layers.storedLevel(pos); }
 

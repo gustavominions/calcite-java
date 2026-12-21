@@ -94,6 +94,21 @@ final class FeatureRegion {
             }
             for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
         }
+        /** Fresh adjusted flat layers span the entire horizontal plane and have no carving marks. */
+        Chunk(NoiseTerrain.Level level,NoiseTerrain.Column flat) {
+            if(flat.minY()!=level.minY()||flat.height()!=level.height())
+                throw new IllegalArgumentException("flat column bounds differ from the level");
+            this.level=level;
+            blocks=new int[level.height()*256]; nonAir=new int[level.height()/16];
+            for(int dy=0;dy<level.height();dy++) {
+                int id=flat.state(level.minY()+dy);
+                if(id!=0) Arrays.fill(blocks,dy<<8,(dy+1)<<8,id);
+                if(!PROPERTIES.air(id)) nonAir[dy>>4]+=256;
+            }
+            Arrays.fill(baseFloor,flat.oceanFloor());
+            Arrays.fill(baseSurface,flat.worldSurface());
+            for(int i=0;i<nonAir.length;i++) post.add(new ArrayList<>());
+        }
         int state(Pos at) {
             int sy=at.y-level.minY();
             return nonAir[sy>>4]==0?AIR:blocks[(sy<<8)|((at.z&15)<<4)|(at.x&15)];

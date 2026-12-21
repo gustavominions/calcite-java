@@ -91,12 +91,35 @@ final class OreDensity {
                 };
             }
             case "minecraft:upscale" -> {
-                var source=read(f.get("input"),depth+1);
+                var source=new Corners(read(f.get("input"),depth+1));
                 int sx=cell(map(f.get("x"))),sy=cell(map(f.get("y"))),sz=cell(map(f.get("z")));
                 yield (x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk);
             }
             default -> throw new IllegalArgumentException("unsupported density: "+f.get("type"));
         };
+    }
+
+    // An ore expression belongs to one seeded surface worker. Adjacent blocks evaluate
+    // the same bulk corner repeatedly. Keep only exact hits; distinct coordinates or
+    // scalar evaluations still visit the original expression, with no reordered draws.
+    private static final class Corners implements Field {
+        private static final int SIZE=256;
+        private final Field input;
+        private final int[] xs=new int[SIZE], ys=new int[SIZE], zs=new int[SIZE];
+        private final float[] value=new float[SIZE];
+        private final boolean[] present=new boolean[SIZE];
+
+        Corners(Field input) { this.input=input; }
+
+        @Override public float at(int x,int y,int z,boolean volume) {
+            if(!volume) return input.at(x,y,z,false);
+            int hash=x*0x1f1f1f1f+y*0x9e3779b9+z*0x85ebca6b;
+            int i=(hash^(hash>>>16))&(SIZE-1);
+            if(present[i]&&xs[i]==x&&ys[i]==y&&zs[i]==z) return value[i];
+            float v=input.at(x,y,z,true);
+            xs[i]=x; ys[i]=y; zs[i]=z; value[i]=v; present[i]=true;
+            return v;
+        }
     }
 
     private static int cell(Map<?,?> f) {

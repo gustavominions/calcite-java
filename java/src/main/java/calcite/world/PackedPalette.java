@@ -1,7 +1,6 @@
 package calcite.world;
 
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.Objects;
 
 /** Standalone vanilla no-straddle words used in disk block-state and biome section palettes. */
@@ -11,7 +10,9 @@ public final class PackedPalette {
     private final long[] words;
 
     private PackedPalette(int size, int bits, int[] palette, long[] words) {
-        this.size = size; this.bits = bits; this.palette = palette.clone(); this.words = words.clone();
+        this.size = size; this.bits = bits; this.palette = palette; this.words = words;
+    }
+    private void validate() {
         if (size < 1 || palette.length < 1 || palette.length > size || bits < 0 || bits > 31)
             throw new IllegalArgumentException("invalid palette dimensions");
         if ((bits == 0) != (palette.length == 1) || (long) palette.length > (1L << bits))
@@ -26,7 +27,9 @@ public final class PackedPalette {
             if (indexAt(i) >= palette.length) throw new IllegalArgumentException("packed index is not in palette");
     }
     public static PackedPalette read(int size, int bits, int[] palette, long[] words) {
-        return new PackedPalette(size, bits, palette, words);
+        var result = new PackedPalette(size, bits, palette.clone(), words.clone());
+        result.validate();
+        return result;
     }
     public static PackedPalette blocks(int[] stateIds) {
         if (stateIds.length != 4096) throw new IllegalArgumentException("block section must have 4096 entries");
@@ -47,22 +50,25 @@ public final class PackedPalette {
         if (length == 0 || minimumBits < 1 || minimumBits > 31)
             throw new IllegalArgumentException("invalid size or minimum width");
         int first = entries[start], i = 1;
+        if (first < 0) throw new IllegalArgumentException("negative registry ID");
         while (i < length && entries[start + i] == first) i++;
         if (i == length) return new PackedPalette(length, 0, new int[]{first}, new long[0]);
 
-        var index = new LinkedHashMap<Integer, Integer>();
-        index.put(first, 0);
+        // A generated section owns its palette and words. Assign ordinals in scan
+        // order; consecutive equal cells commonly share an ID in terrain layers.
+        var index = new RuntimePalette.OrderedIds(8);
+        int previous = first, ordinal = index.id(first);
         int[] values = new int[length];
         for (; i < length; i++) {
-            Integer value = entries[start + i];
-            Integer entry = index.get(value);
-            if (entry == null) {
-                entry = index.size();
-                index.put(value, entry);
+            int value = entries[start + i];
+            if (value != previous) {
+                if (value < 0) throw new IllegalArgumentException("negative registry ID");
+                ordinal = index.id(value);
+                previous = value;
             }
-            values[i] = entry;
+            values[i] = ordinal;
         }
-        int[] palette = index.keySet().stream().mapToInt(Integer::intValue).toArray();
+        int[] palette = index.toArray();
         int bits = Math.max(minimumBits, Integer.SIZE - Integer.numberOfLeadingZeros(palette.length - 1));
         int group = 64 / bits;
         long[] words = new long[(int) ((length + (long) group - 1) / group)];
@@ -75,6 +81,18 @@ public final class PackedPalette {
         }
         return new PackedPalette(length, bits, palette, words);
     }
+    /** Copy a generated block section by source ordinal, never resolving IDs per voxel. */
+    void copyOrdinalsTo(BitStorage target, int[] remap) {
+        int perWord = Long.SIZE / bits, at = 0;
+        long mask = (1L << bits) - 1;
+        for (long word : words) {
+            int end = at + Math.min(perWord, size-at);
+            for (; at < end; at++, word >>>= bits) target.set(at, remap[(int) (word & mask)]);
+        }
+    }
+
+    BitStorage copyStorage() { return new BitStorage(bits, size, words); }
+
     private int indexAt(int index) {
         if (bits == 0) return 0;
         int group = 64 / bits;

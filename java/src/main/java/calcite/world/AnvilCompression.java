@@ -50,11 +50,18 @@ public enum AnvilCompression {
         return bytes.toByteArray();
     }
     public byte[] decompress(byte[] data) throws IOException {
+        return decode(data, false);
+    }
+    /** Decodes a newly allocated, exclusively owned disk record. Never pass caller-owned bytes. */
+    byte[] decompressOwned(byte[] data) throws IOException {
+        return decode(data, true);
+    }
+    private byte[] decode(byte[] data, boolean owned) throws IOException {
         Objects.requireNonNull(data, "data");
         if (data.length > MAX_COMPRESSED_BYTES) throw new IOException("chunk exceeds compressed size limit");
         if (this == STORED) {
             if (data.length > MAX_INFLATED_BYTES) throw new IOException("stored chunk exceeds size limit");
-            return data.clone();
+            return owned ? data : data.clone();
         }
         if (this == LZ4) return Lz4RegionBlocks.readBlocks(data, MAX_INFLATED_BYTES);
         ByteArrayInputStream bytes = new ByteArrayInputStream(data);

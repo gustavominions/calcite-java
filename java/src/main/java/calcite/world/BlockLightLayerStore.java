@@ -103,7 +103,12 @@ public final class BlockLightLayerStore {
     public Set<Section> updatingSections() { return Set.copyOf(updating.keySet()); }
     public LightSectionTopology.Pending topology() { return topology.pending(); }
     public boolean hasInconsistencies() {
-        return topology.hasWork() || queuedWork || !payloadChanged.isEmpty() || !touched.isEmpty();
+        return topology.hasWork() || queuedWork;
+    }
+
+    /** Owner-side work additionally includes unpublished writes and notification targets. */
+    boolean needsPublication() {
+        return hasInconsistencies() || !payloadChanged.isEmpty() || !touched.isEmpty();
     }
 
     boolean stores(BlockPos pos) { return updatingAt(pos.x(), pos.y(), pos.z()) != null; }
@@ -123,7 +128,7 @@ public final class BlockLightLayerStore {
         return layer == null ? -1 : layer.get(x & 15, y & 15, z & 15);
     }
 
-    private NibbleLayer updatingAt(int x, int y, int z) {
+    NibbleLayer updatingAt(int x, int y, int z) {
         int sx = x >> 4, sy = y >> 4, sz = z >> 4;
         if (!at(cachedSection, sx, sy, sz)) {
             cachedSection = new Section(sx, sy, sz);
@@ -215,10 +220,10 @@ public final class BlockLightLayerStore {
     public Publication publish() {
         writingSection = null;
         writingLayer = null;
-        var before = topology.pending();
-        if (before.inconsistent() || queuedWork) {
+        if (topology.hasWork() || queuedWork) {
             queuedWork = false;
-            for (Section section : before.pendingRemoval()) {
+            var pendingRemoval = topology.pendingRemoval();
+            for (Section section : pendingRemoval) {
                 NibbleLayer saved = queued.remove(section);
                 NibbleLayer removed = updating.remove(section);
                 if (section.equals(cachedSection)) cachedLayer = null;
@@ -229,7 +234,7 @@ public final class BlockLightLayerStore {
             }
             if (rules != null) {
                 // Top-section recalculation must run after every obsolete layer was detached.
-                for (Section section : before.pendingRemoval()) rules.removed(section);
+                for (Section section : pendingRemoval) rules.removed(section);
             }
             var pending = queued.entrySet().iterator();
             while (pending.hasNext()) {

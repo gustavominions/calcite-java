@@ -63,7 +63,12 @@ final class Lz4RegionBlocks {
                 }
                 for (;;) {
                     int match = MATCH;
-                    while (at + match < matchEnd && src[at + match] == src[ref + match]) match++;
+                    // Both ranges reference the original input; overlap is valid in an LZ4 match.
+                    int extra = matchEnd - at - MATCH;
+                    if (extra > 0 && src[at + MATCH] == src[ref + MATCH]) {
+                        int diff = Arrays.mismatch(src, at + MATCH, matchEnd, src, ref + MATCH, ref + MATCH + extra);
+                        match += diff < 0 ? extra : diff;
+                    }
                     dst = putSequence(out, dst, src, anchor, at - anchor, at - ref, match);
                     at += match;
                     anchor = at;
@@ -115,8 +120,8 @@ final class Lz4RegionBlocks {
         out.write(n); out.write(n >>> 8); out.write(n >>> 16); out.write(n >>> 24);
     }
     static byte[] readBlocks(byte[] encoded, int limit) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int at = 0;
+        byte[] out = new byte[0];
+        int at = 0, written = 0;
         while (true) {
             if (encoded.length - at < 21) throw new EOFException("truncated LZ4 block header");
             if (!Arrays.equals(MAGIC, 0, MAGIC.length, encoded, at, at + MAGIC.length))
@@ -132,23 +137,30 @@ final class Lz4RegionBlocks {
             if (packed > encoded.length - at) throw new EOFException("truncated LZ4 block payload");
             if (size == 0) {
                 if (hash != 0) throw new IOException("invalid LZ4 terminator");
-                return out.toByteArray();
+                return written == out.length ? out : Arrays.copyOf(out, written);
             }
-            if (size > limit - out.size()) throw new IOException("LZ4 stream exceeds size limit");
+            if (size > limit - written) throw new IOException("LZ4 stream exceeds size limit");
+            int next = at + packed, needed = written + size;
+            if (needed > out.length) {
+                // A terminator follows normal final blocks. This is only a sizing hint;
+                // the next iteration still validates its full framing and checksum.
+                boolean last = encoded.length - next >= 21 && read32(encoded, next + 13) == 0;
+                int capacity = last ? needed : Math.max(needed, Math.min(limit, out.length * 2));
+                out = Arrays.copyOf(out, capacity);
+            }
             if (method == RAW) {
                 if (checksum(encoded, at, size) != hash) throw new IOException("LZ4 block checksum mismatch");
-                out.write(encoded, at, size);
+                System.arraycopy(encoded, at, out, written, size);
             } else {
-                byte[] block = decompressBlock(encoded, at, packed, size);
-                if (checksum(block, 0, size) != hash) throw new IOException("LZ4 block checksum mismatch");
-                out.writeBytes(block);
+                decompressBlock(encoded, at, packed, out, written, needed);
+                if (checksum(out, written, size) != hash) throw new IOException("LZ4 block checksum mismatch");
             }
-            at += packed;
+            written = needed;
+            at = next;
         }
     }
-    private static byte[] decompressBlock(byte[] in, int at, int packed, int size) throws IOException {
-        byte[] out = new byte[size];
-        int pos = 0, end = at + packed;
+    private static void decompressBlock(byte[] in, int at, int packed, byte[] out, int start, int endOut) throws IOException {
+        int pos = start, end = at + packed;
         while (at < end) {
             int code = in[at++] & 255;
             int literal = code >>> 4;
@@ -158,17 +170,17 @@ final class Lz4RegionBlocks {
                     if (at == end) throw new IOException("truncated LZ4 literal length");
                     extension = in[at++] & 255;
                     literal += extension;
-                    if (literal > size - pos) throw new IOException("LZ4 literals exceed block length");
+                    if (literal > endOut - pos) throw new IOException("LZ4 literals exceed block length");
                 } while (extension == 255);
             }
-            if (literal > end - at || literal > size - pos) throw new IOException("truncated LZ4 literals");
+            if (literal > end - at || literal > endOut - pos) throw new IOException("truncated LZ4 literals");
             System.arraycopy(in, at, out, pos, literal);
             at += literal; pos += literal;
-            if (at == end && pos == size) return out;
+            if (at == end && pos == endOut) return;
             if (end - at < 2) throw new IOException("truncated LZ4 offset");
             int offset = (in[at] & 255) | ((in[at + 1] & 255) << 8);
             at += 2;
-            if (offset < 1 || offset > pos) throw new IOException("invalid LZ4 offset");
+            if (offset < 1 || offset > pos - start) throw new IOException("invalid LZ4 offset");
             int match = (code & 15) + 4;
             if (match == 19) {
                 int extension;
@@ -176,14 +188,27 @@ final class Lz4RegionBlocks {
                     if (at == end) throw new IOException("truncated LZ4 match length");
                     extension = in[at++] & 255;
                     match += extension;
-                    if (match > size - pos) throw new IOException("LZ4 match exceeds block length");
+                    if (match > endOut - pos) throw new IOException("LZ4 match exceeds block length");
                 } while (extension == 255);
             }
-            if (match > size - pos) throw new IOException("LZ4 match exceeds block length");
-            for (int i = 0; i < match; i++, pos++) out[pos] = out[pos - offset];
+            if (match > endOut - pos) throw new IOException("LZ4 match exceeds block length");
+            // Unlike memmove, an overlapping LZ4 back-reference repeats its prefix.
+            if (match <= offset) {
+                System.arraycopy(out, pos - offset, out, pos, match);
+            } else if (offset == 1) {
+                Arrays.fill(out, pos, pos + match, out[pos - 1]);
+            } else {
+                int copied = offset;
+                System.arraycopy(out, pos - offset, out, pos, copied);
+                while (copied < match) {
+                    int copy = Math.min(copied, match - copied);
+                    System.arraycopy(out, pos, out, pos + copied, copy);
+                    copied += copy;
+                }
+            }
+            pos += match;
         }
-        if (pos != size) throw new IOException("LZ4 block length mismatch");
-        return out;
+        if (pos != endOut) throw new IOException("LZ4 block length mismatch");
     }
     private static int read32(byte[] b, int i) {
         return (b[i] & 255) | ((b[i + 1] & 255) << 8) | ((b[i + 2] & 255) << 16) | (b[i + 3] << 24);

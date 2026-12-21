@@ -165,7 +165,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             readFully(file, buffer, start + 5);
             body = buffer.array();
         }
-        return Optional.of(compression.decompress(body));
+        return Optional.of(compression.decompressOwned(body));
     }
     /** Exact inline Anvil framing, for the detached stock recovery preflight and readback. */
     synchronized Optional<byte[]> readInlineRecord(ChunkPos pos) throws IOException {
@@ -277,7 +277,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             note(2, "Chunk " + shown(pos) + " has invalid chunk stream version " + id);
             return Optional.empty();
         }
-        return Optional.of(AnvilCompression.fromId(id).decompress(compressed));
+        return Optional.of(AnvilCompression.fromId(id).decompressOwned(compressed));
     }
 
     synchronized void writeFixture(ChunkPos pos, byte[] data) throws IOException {

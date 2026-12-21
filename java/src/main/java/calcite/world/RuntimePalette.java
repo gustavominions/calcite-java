@@ -142,7 +142,7 @@ public final class RuntimePalette {
     }
 
     /** Slots contain insertion indices plus one, so every registry ID is representable. */
-    private static final class OrderedIds {
+    static final class OrderedIds {
         private int[] keys, slots;
         private int size;
 
@@ -151,6 +151,8 @@ public final class RuntimePalette {
             keys = new int[capacity];
             slots = new int[capacity * 2];
         }
+
+        int[] toArray() { return Arrays.copyOf(keys, size); }
 
         int find(int value) { return slots[slot(value)] - 1; }
 
@@ -193,6 +195,34 @@ public final class RuntimePalette {
             while (slots[slot] != 0 && keys[slots[slot] - 1] != key) slot = (slot + 1) & mask;
             return slot;
         }
+    }
+
+    /** Ordinary generator sections keep air at ordinal zero, even if no voxel uses it. */
+    static RuntimePalette generatedBlocks(PackedPalette source, int registry) {
+        Kind kind = Kind.BLOCK_STATES;
+        if (source.size() != kind.entries()) throw new IllegalArgumentException("expected a block section");
+        int[] keys = source.palette();
+        if (keys.length == 1) return new RuntimePalette(kind, registry, keys[0]);
+        var result = new RuntimePalette(kind, registry, 0);
+        int[] mapped = new int[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            result.checkValue(keys[i]);
+            if (keys[i] != 0) mapped[i] = result.add(keys[i]);
+        }
+        int width = diskBits(kind, result.palette.size);
+        result.global = width > kind.localMaxBits;
+        if (!result.global && keys[0] == 0 && width == source.bits()) {
+            result.values = source.copyStorage();
+        } else {
+            if (result.global) {
+                mapped = keys;
+                result.palette = null;
+                width = bitsFor(registry);
+            }
+            result.values = new BitStorage(width, result.entries);
+            source.copyOrdinalsTo(result.values, mapped);
+        }
+        return result;
     }
 
     public static RuntimePalette unpack(Kind kind, int registry, DiskData packed) {

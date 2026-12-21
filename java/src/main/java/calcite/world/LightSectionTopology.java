@@ -111,6 +111,9 @@ public final class LightSectionTopology {
         return publication;
     }
 
+    /** Owner-side publication needs the removal set, not a copy of every tracked section. */
+    Set<Section> pendingRemoval() { return Set.copyOf(removing); }
+
     public Pending pending() { return new Pending(states, updating, removing, changed, affected, inconsistent); }
 
     private void put(Section section, int state) {

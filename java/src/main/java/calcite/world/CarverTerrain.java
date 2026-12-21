@@ -21,6 +21,30 @@ public final class CarverTerrain {
     private final CarverProviders.Bounds bounds;
     private final ClimateBiomeSource.Resolver climate;
     private final List<CarvingGeometry.Carver> fixed;
+    private final boolean cacheClimate;
+    private CarverTargets targets;
+    private boolean hasOrigin;
+    private int lastOriginX, lastOriginZ;
+
+    /** Owner-local grid for the overlapping 17x17 source windows. Memoize the
+     * climate, not the chosen biome: multi-noise ties depend on the last leaf. */
+    static final class CarverTargets {
+        private static final int SIDE = 32;
+        private final long[] keys = new long[SIDE*SIDE];
+        private final ClimateRouter.Target[] values = new ClimateRouter.Target[keys.length];
+
+        ClimateRouter.Target get(int x, int z, ClimateBiomeSource.Resolver resolver) {
+            int slot = (x & (SIDE-1)) + (z & (SIDE-1))*SIDE;
+            long key = ((long)x << 32) | Integer.toUnsignedLong(z);
+            ClimateRouter.Target target = values[slot];
+            if (target == null || keys[slot] != key) {
+                target = resolver.climateAtQuart((x<<4)>>2,0,(z<<4)>>2);
+                keys[slot] = key;
+                values[slot] = target;
+            }
+            return target;
+        }
+    }
     private final Map<String,CarvingGeometry.Carver> references=new HashMap<>();
     private final Map<String,List<CarvingGeometry.Carver>> biomeLists=new HashMap<>();
     private record MaskKey(int x,int z,NoiseTerrain.Level level,boolean upgrading) {}
@@ -38,6 +62,7 @@ public final class CarverTerrain {
         var shape=surfaces.readSettings(settings);
         bounds=new CarverProviders.Bounds(shape.minY(),shape.height(),shape.sea());
         climate=source.resolver(new ClimateRouter(settings,seed));
+        cacheClimate=custom==null && source.multiNoise();
         try { surface=new SurfaceTerrain(surfaces,settings,seed,source,rule); }
         catch(IllegalArgumentException bad) { throw new Invalid("rule",bad); }
         try { fixed=custom==null?null:assets.list(custom,references); }
@@ -136,13 +161,31 @@ public final class CarverTerrain {
 
     private CarvingGeometry.Mask mask(int x,int z,NoiseTerrain.Level level,boolean upgrading) {
         var key=new MaskKey(x,z,level,upgrading);
-        return masks.computeIfAbsent(key,k->CarvingGeometry.generate(seed,k.x(),k.z(),k.level(),bounds,
-                k.upgrading(),this::carvers));
+        return masks.computeIfAbsent(key,k->{
+            CarvingGeometry.Nearby lookup=this::carvers;
+            if (cacheClimate) {
+                // One-off and scattered requests pay no grid allocation or per-source cache checks.
+                if (hasOrigin && Math.abs((long)x-lastOriginX)<=16 && Math.abs((long)z-lastOriginZ)<=16) {
+                    if (targets==null) targets=new CarverTargets();
+                    lookup=this::nearbyCarvers;
+                }
+                hasOrigin=true; lastOriginX=x; lastOriginZ=z;
+            }
+            return CarvingGeometry.generate(seed,x,z,k.level(),bounds,k.upgrading(),lookup);
+        });
     }
 
     private List<CarvingGeometry.Carver> carvers(int x,int z) {
         if(fixed!=null) return fixed;
         String biome=climate.biomeAtQuart((x<<4)>>2,0,(z<<4)>>2);
+        return forBiome(biome);
+    }
+
+    private List<CarvingGeometry.Carver> nearbyCarvers(int x,int z) {
+        return forBiome(climate.find(targets.get(x,z,climate)));
+    }
+
+    private List<CarvingGeometry.Carver> forBiome(String biome) {
         return biomeLists.computeIfAbsent(biome,key->assets.forBiome(key,references));
     }
 }
