@@ -408,9 +408,13 @@ public final class ClimateRouter {
         private final long[] present=new long[SIDE*SIDE];
         private final float[] values=new float[SIDE*SIDE*Y];
 
+        private static boolean supported(int x,int z,int low,int height) {
+            return (low&15)==0&&(height&15)==0&&height>=16&&height<=128&&low>=0&&low<=128-height
+                    &&x>= -30_000_000&&z>= -30_000_000&&x<=29_999_984&&z<=29_999_984;
+        }
+
         float[] density(int x,int z,int low,int height) {
-            if((low&15)!=0||(height&15)!=0||height<16||height>128||low<0||low+height>128
-                    ||x< -30_000_000||z< -30_000_000||x>29_999_984||z>29_999_984) return null;
+            if(!supported(x,z,low,height)) return null;
             int dx=x&7,dz=z&7,x0=x-dx,z0=z-dz;
             float fx=dx*0.125f,fz=dz*0.125f,ix=1f-fx,iz=1f-fz;
             float[] out=new float[height];
@@ -419,15 +423,7 @@ public final class ClimateRouter {
             float y0=0f;
             for(int dy=0;dy<=height;dy+=4) {
                 int yi=(low+dy)>>2;
-                float front=corner(at00,yi);
-                // Aligned axes in a one-column volume take only the nearest corner.
-                if(at10>=0) front=ix*front+fx*corner(at10,yi);
-                float y1=front;
-                if(at01>=0) {
-                    float back=corner(at01,yi);
-                    if(at11>=0) back=ix*back+fx*corner(at11,yi);
-                    y1=iz*front+fz*back;
-                }
+                float y1=plane(at00,at01,at10,at11,yi,fx,fz,ix,iz);
                 if(dy!=0) {
                     float step=(y1-y0)*0.25f;
                     for(int i=0;i<4;i++)out[dy-4+i]=DensityUnary.SQUEEZE.sample(y0+step*i)+0f;
@@ -435,6 +431,36 @@ public final class ClimateRouter {
                 y0=y1;
             }
             return out;
+        }
+
+        /** Highest solid block Y; the value below the range for an empty supported column. */
+        int firstSolid(int x,int z,int low,int height) {
+            if(!supported(x,z,low,height)) return Integer.MIN_VALUE;
+            int dx=x&7,dz=z&7,x0=x-dx,z0=z-dz;
+            float fx=dx*0.125f,fz=dz*0.125f,ix=1f-fx,iz=1f-fz;
+            int at00=slot(x0,z0),at01=dz==0?-1:slot(x0,z0+8);
+            int at10=dx==0?-1:slot(x0+8,z0),at11=dx==0||dz==0?-1:slot(x0+8,z0+8);
+            int top=low+height;
+            float y1=plane(at00,at01,at10,at11,top>>2,fx,fz,ix,iz);
+            for(int y=top-4;y>=low;y-=4) {
+                float y0=plane(at00,at01,at10,at11,y>>2,fx,fz,ix,iz);
+                float step=(y1-y0)*0.25f;
+                // Reverse visitation only: reconstruct the same float as the full column.
+                for(int i=3;i>=0;i--)
+                    if(DensityUnary.SQUEEZE.sample(y0+step*i)+0f>0f) return y+i;
+                y1=y0;
+            }
+            return low-1;
+        }
+
+        private float plane(int at00,int at01,int at10,int at11,int yi,float fx,float fz,float ix,float iz) {
+            float front=corner(at00,yi);
+            // Aligned axes in a one-column volume take only the nearest corner.
+            if(at10>=0) front=ix*front+fx*corner(at10,yi);
+            if(at01<0) return front;
+            float back=corner(at01,yi);
+            if(at11>=0) back=ix*back+fx*corner(at11,yi);
+            return iz*front+fz*back;
         }
 
         private int slot(int x,int z) {

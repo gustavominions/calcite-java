@@ -485,6 +485,7 @@ final class StructureStarts {
     int seaLevel() { return sea; }
 
     int first(int x,int z,boolean oceanFloor) {
+        if(endColumns!=null) return endColumns.first(x,z,oceanFloor);
         var column=column(x,z);
         return (column.height()==0?level.minY():oceanFloor?column.oceanFloor():column.worldSurface())-1;
     }

@@ -266,9 +266,24 @@ public final class NoiseTerrain {
         private final Level level;
         private ClimateRouter.EndColumnSampler sampler;
         private EndColumns(Level level) { this.level=Objects.requireNonNull(level); }
-        Column at(int x,int z) {
+        private ClimateRouter.EndColumnSampler sampler() {
             if(sampler==null)sampler=density.stockEndColumnSampler();
-            return column(x,z,level,solid,sampler);
+            return sampler;
+        }
+        Column at(int x,int z) { return column(x,z,level,solid,sampler()); }
+
+        int first(int x,int z,boolean oceanFloor) {
+            int low=Math.max(level.minY,settings.minY);
+            int high=Math.min(level.topExclusive(),settings.minY+settings.height);
+            if(high<=low) return level.minY-1;
+            var end=sampler();
+            if(end!=null) {
+                // Stock End has only air and End Stone in this range, so both heightmaps agree.
+                int y=end.firstSolid(x,z,low,high-low);
+                if(y!=Integer.MIN_VALUE) return y;
+            }
+            var full=column(x,z,level,solid,end);
+            return (oceanFloor?full.oceanFloor():full.worldSurface())-1;
         }
     }
 

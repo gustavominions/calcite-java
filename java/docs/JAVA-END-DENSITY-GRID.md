@@ -103,3 +103,24 @@ native win. The 25-center non-batch Java component benchmark (CPU 2,
 768 MiB, ABBA) measured 5.56 → 5.16 s with the same canonical packet/save
 witness. It includes generation, lighting and object construction, not
 external clients or disk I/O, and has no native counterpart in this run.
+
+## Height-only structure queries
+
+When a structure needs the highest occupied Y rather than the entire
+stock End column, walk the same cached density planes from the top and
+stop at the first solid block. Corner interpolation and the SQUEEZE
+test retain the old float operations. Out-of-range coordinates use
+the full-column path; structures that actually read blocks still get
+their full columns. `EndFirstSolidTest` matches 3,360 columns across five
+seeds, with empty/clipped levels, both heightmaps, and grid boundaries.
+
+`EndFirstBench` (CPU 7, four paired JVMs) measured 7.081 → 3.676 µs near
+the center, 36.613 → 32.034 µs on scattered outer inputs, and 18.500 →
+16.747 µs on void inputs. Ordered digests matched in all groups. Thread
+allocation fell from 1,056 to 0 bytes/query after sampler warmup. These
+are calls to the structure-height route, not whole structure generation.
+An independently compiled integrated build matched the release Calcite
+and goldens for 11 structure and four terrain cases. The framed End City
+case measured 9.90 → 9.20 ms versus 0.114 ms for release Calcite on CPU 6
+(six rotating forks, 24 warmup sweeps, 12 timed sweeps). The framed
+change was small and varied across forks; the native gap remains.
