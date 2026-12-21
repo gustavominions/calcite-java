@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import platform
 import statistics
+import struct
 import subprocess
 import time
 
@@ -52,6 +53,44 @@ def sample(command, upstream, versions, records, warmup, rounds):
                 'peak_rss_kib': bench.linux_peak_kib(proc.pid), 'about': hello.get('about', {})}
 
 
+def case_breakdown(command, upstream, versions, records, warmup, rounds, java_profile=False):
+    """Measure individual frames. Java reports time inside the feature entry point."""
+    if java_profile:
+        command = [command[0], '-Dcalcite.profile.features=true', *command[1:]]
+    rows = {f'{probe}/{ident}': [] for _, probe, ident, _, _, _ in records}
+    with bench.adapter(command, upstream) as (proc, hello, _):
+        require(all(hello['probes'].get(k) == v for k, v in versions.items()), 'probe versions differ')
+        for rid, probe, ident, golden, frame, _ in records:
+            output, blobs = bench.run_frame(proc, frame, rid)
+            require(bench.digest(output, blobs) == golden, f'{probe}/{ident}: output differs')
+        for _ in range(warmup):
+            for rid, _, _, _, frame, _ in records:
+                bench.run_frame(proc, frame, rid)
+        for _ in range(rounds):
+            for rid, probe, ident, _, frame, _ in records:
+                start = time.perf_counter_ns()
+                proc.stdin.write(frame)
+                proc.stdin.flush()
+                size, = struct.unpack('>I', bench.exact(proc.stdout, 4))
+                require(0 < size <= 64 << 20, 'invalid response header size')
+                header = __import__('json').loads(bench.exact(proc.stdout, size))
+                require(header.get('status') == 'ok' and header.get('id') == rid, 'invalid response')
+                for length in header.get('blobs', []):
+                    bench.exact(proc.stdout, length)
+                elapsed = time.perf_counter_ns() - start
+                profile = header.get('profile', {}) if java_profile else {}
+                engine = profile.get('feature_ns')
+                require(not java_profile or isinstance(engine, int), 'missing Java feature timing')
+                rows[f'{probe}/{ident}'].append({'round_trip_ms': elapsed / 1e6,
+                    'feature_entry_ms': engine / 1e6 if engine is not None else None,
+                    'outside_entry_ms': (elapsed-engine) / 1e6 if engine is not None else None,
+                    'feature_cpu_ms': profile.get('feature_cpu_ns', 0) / 1e6 if java_profile else None,
+                    'feature_allocated_mb': profile.get('feature_allocated_bytes', 0) / 1e6 if java_profile else None})
+    return {key: {metric: statistics.median(row[metric] for row in values)
+                  for metric in values[0] if values[0][metric] is not None}
+            for key, values in rows.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upstream', required=True, type=Path)
@@ -65,6 +104,8 @@ def main():
     parser.add_argument('--warmup', type=int, default=6)
     parser.add_argument('--rounds', type=int, default=12)
     parser.add_argument('--forks', type=int, default=4)
+    parser.add_argument('--case-breakdown', action='store_true',
+                        help='also run separately instrumented per-case frame timings')
     parser.add_argument('--report', required=True, type=Path)
     args = parser.parse_args()
     require(min(args.warmup, args.rounds, args.forks) > 0, 'timing counts must be positive')
@@ -131,6 +172,13 @@ def main():
     if args.baseline_classes:
         result['candidate_baseline_ratio'] = (result['measurements']['candidate']['cases_per_second']
                                               / result['measurements']['baseline']['cases_per_second'])
+    if args.case_breakdown:
+        require(set(versions) == {'features'}, 'case breakdown currently requires the features probe')
+        result['case_breakdown'] = {
+            label: [case_breakdown(commands[label], upstream, versions, records, args.warmup,
+                                   args.rounds, label != 'native')
+                    for _ in range(args.forks)]
+            for label in commands}
     print(f"candidate/native: {result['candidate_native_ratio']:.3f}x (adapter round trips)")
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

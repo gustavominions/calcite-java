@@ -60,6 +60,15 @@ import java.util.Map;
 
 /** Upstream rig v1's binary-framed stdin/stdout contract. */
 public final class Main {
+    private static final boolean PROFILE_FEATURES = Boolean.getBoolean("calcite.profile.features");
+    private static final class FeatureProfile {
+        static final com.sun.management.ThreadMXBean THREADS =
+                (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+        static {
+            THREADS.setThreadAllocatedMemoryEnabled(true);
+            THREADS.setThreadCpuTimeEnabled(true);
+        }
+    }
     private static final int HEADER_LIMIT = 64 << 20;
     private static final int BLOB_TOTAL_LIMIT = 128 << 20;
     private static final Map<String, Integer> PROBES = Map.ofEntries(
@@ -375,7 +384,14 @@ public final class Main {
                         yield new Frame(h,List.of());
                     }
                     try {
+                        long allocated=PROFILE_FEATURES?FeatureProfile.THREADS.getCurrentThreadAllocatedBytes():0;
+                        long cpu=PROFILE_FEATURES?FeatureProfile.THREADS.getCurrentThreadCpuTime():0;
+                        long started=PROFILE_FEATURES?System.nanoTime():0;
                         var result=features.run(input,f.blobs);
+                        if(PROFILE_FEATURES) h.put("profile",Map.of(
+                                "feature_ns",System.nanoTime()-started,
+                                "feature_cpu_ns",FeatureProfile.THREADS.getCurrentThreadCpuTime()-cpu,
+                                "feature_allocated_bytes",FeatureProfile.THREADS.getCurrentThreadAllocatedBytes()-allocated));
                         h.put("output",result.output());
                         yield new Frame(h,result.blobs());
                     } catch (UnsupportedOperationException missing) {
