@@ -276,6 +276,7 @@ public final class ClimateRouter {
     private final Sampler[] functions;
     private final TerrainNoise[] noises;
     private final int[] fields;
+    private final int stockEndCorner;
     private final long seed;
     private final boolean legacy, stockEndErosion;
     private final WorldgenRandom.LegacyPositions previous;
@@ -302,6 +303,7 @@ public final class ClimateRouter {
         functions = new Sampler[data.nodes.size()];
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
+        stockEndCorner=terrain&&stockEndErosion&&fields.length>6?stockEndCorner(data,fields[6]):-1;
         // The End uses no other dimensions' normal-noise lattices.
         int[] plan=stockEndErosion?(terrain?TerrainTables.END_PLAN:BuiltIn.END_PLAN):null;
         if(plan==null) {
@@ -341,6 +343,48 @@ public final class ClimateRouter {
         return new Target(quantize(context.call(fields[0],x,y,z)),quantize(context.call(fields[1],x,y,z)),
                 quantize(context.call(fields[2],x,y,z)),quantize(context.call(fields[3],x,y,z)),
                 quantize(context.call(fields[4],x,y,z)),quantize(context.call(fields[5],x,y,z)));
+    }
+
+    // Do not route a different or custom density graph through the exact End kernel.
+    private static int stockEndCorner(Tables data,int root) {
+        var add=list(data.nodes.get(root));
+        if (!"add".equals(add.getFirst())) return -1;
+        var zero=list(data.nodes.get(integer(add.get(2))));
+        if (!"v".equals(zero.getFirst()) || Float.floatToRawIntBits(floating(zero,1))!=0) return -1;
+        var squeeze=list(data.nodes.get(integer(add.get(1))));
+        if (!"squeeze".equals(squeeze.getFirst())) return -1;
+        var grid=list(data.nodes.get(integer(squeeze.get(1))));
+        return "grid".equals(grid.getFirst())&&integer(grid.get(2))==8&&integer(grid.get(3))==4
+                &&integer(grid.get(4))==8?integer(grid.get(1)):-1;
+    }
+
+    /** Unit-step, chunk-aligned End terrain; leave the public generic density volume path untouched. */
+    float[] stockEndChunkDensity(Context c,TerrainNoise.Volume v) {
+        if(stockEndCorner<0||c.blendAccess!=null||v.width()!=16||v.depth()!=16
+                ||v.stepX()!=1||v.stepY()!=1||v.stepZ()!=1||v.height()<16||v.height()>128
+                ||(v.x()&15)!=0||(v.z()&15)!=0||(v.y()&15)!=0||(v.height()&15)!=0
+                ||v.x()< -30_000_000||v.z()< -30_000_000||v.x()>29_999_984||v.z()>29_999_984
+                ||v.y()<0||v.y()+v.height()>128) return null;
+        int planes=(v.height()>>2)+1;
+        float[] grid=new float[9*planes], out=new float[v.size()];
+        for(int x=0;x<3;x++) for(int z=0;z<3;z++) for(int y=0;y<planes;y++) {
+            begin(c);
+            grid[(x*3+z)*planes+y]=c.asVolume(stockEndCorner,v.x()+(x<<3),v.y()+(y<<2),v.z()+(z<<3));
+        }
+        int at=0;
+        for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
+            int p00=((x>>3)*3+(z>>3))*planes,p01=p00+planes,p10=p00+3*planes,p11=p10+planes;
+            float fx=(x&7)*0.125f, fz=(z&7)*0.125f, ix=1f-fx, iz=1f-fz;
+            float low=iz*(ix*grid[p00]+fx*grid[p10])+fz*(ix*grid[p01]+fx*grid[p11]);
+            for(int y=1;y<planes;y++) {
+                float high=iz*(ix*grid[p00+y]+fx*grid[p10+y])+fz*(ix*grid[p01+y]+fx*grid[p11+y]);
+                float step=(high-low)*0.25f;
+                // Multiplying by zero and adding +0 are intentional (signed zero, NaN).
+                for(int dy=0;dy<4;dy++) out[at++]=DensityUnary.SQUEEZE.sample(low+step*dy)+0f;
+                low=high;
+            }
+        }
+        return out;
     }
 
     boolean stockEndErosion() { return stockEndErosion; }
