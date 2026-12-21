@@ -35,6 +35,8 @@ public final class SurfaceTerrain {
     private final NoiseTerrain terrain;
     private final ClimateRouter density;
     private final ClimateBiomeSource.Resolver climate;
+    private final QuartLookup ownQuarts;
+    private final String fixedBiome;
     private final long seed;
     private final BiomeZoom zoom;
     private final Positional position;
@@ -64,6 +66,8 @@ public final class SurfaceTerrain {
         terrain=new NoiseTerrain(name,seed);
         density=new ClimateRouter(name,seed,true);
         climate=source.resolver(new ClimateRouter(name,seed));
+        ownQuarts=climate::biomeAtQuart;
+        fixedBiome=source.fixedBiome()?climate.biomeAtQuart(0,0,0):null;
         zoom=BiomeZoom.forSeed(seed);
         legacy=settings.legacy()?new WorldgenRandom.Legacy(seed).forkPositional():null;
         modern=settings.legacy()?null:new WorldgenRandom.Xoroshiro(seed).forkPositional();
@@ -94,7 +98,7 @@ public final class SurfaceTerrain {
 
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment) {
-        return chunk(cx,cz,level,biomeLevel,carve,adjustment,climate::biomeAtQuart);
+        return chunk(cx,cz,level,biomeLevel,carve,adjustment,ownQuarts);
     }
 
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
@@ -133,7 +137,7 @@ public final class SurfaceTerrain {
         context.blendAccess(blender);
         var tile=density.new SurfaceTile(context,cx<<4,cz<<4);
         var c=new Cursor(biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,tile,
-                zoom.new ColumnCorners(cx<<4,lo,cz<<4,hi));
+                fixedBiome!=null&&quartLookup==ownQuarts?null:zoom.new ColumnCorners(cx<<4,lo,cz<<4,hi));
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
@@ -286,7 +290,7 @@ public final class SurfaceTerrain {
             this.corners=corners;
             this.tile=tile;
             this.lowQuart=lowQuart; this.highQuart=highQuart;
-            this.biomeCache=new String[Math.multiplyExact(highQuart-lowQuart+1,36)];
+            this.biomeCache=corners==null?null:new String[Math.multiplyExact(highQuart-lowQuart+1,36)];
             this.quartLookup=quartLookup;
         }
         void reset(int x,int z,int slopeX,int slopeZ) {
@@ -300,6 +304,8 @@ public final class SurfaceTerrain {
             return threeD?n.volumePoint(x,y,z,1.0,1.0,1f):noise2.computeIfAbsent(n,k->(double)k.sample(x,0,z));
         }
         String biome() {
+            // An external or blended lookup can override even a fixed source.
+            if(corners==null) return fixedBiome;
             // Several predicates query the same block before material selection completes.
             if(blockBiome!=null&&biomeY==y) return blockBiome;
             int corner=corners.cornerIndex(x,y,z);
