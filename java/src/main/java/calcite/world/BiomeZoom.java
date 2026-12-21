@@ -137,8 +137,21 @@ public final class BiomeZoom {
             jitter[at + 2] = fiddle(state);
         }
 
+        // A mixed section still contains many uniform eight-corner cells.
+        // Skip geometric selection only where all eight outcomes are identical.
+        boolean[] same = new boolean[values.length];
+        for (int y = 0; y < span-1; y++) for (int z = 0; z < span-1; z++) for (int x = 0; x < span-1; x++) {
+            int p = y*plane+z*span+x, v = values[p];
+            same[p] = v==values[p+1] && v==values[p+span] && v==values[p+span+1]
+                    && v==values[p+plane] && v==values[p+plane+1]
+                    && v==values[p+plane+span] && v==values[p+plane+span+1];
+        }
         for (int y = 0, cell = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++, cell++) {
             int base = ((y + 2) >> 2) * plane + ((z + 2) >> 2) * span + ((x + 2) >> 2);
+            if (same[base]) {
+                destination.set(cell, values[base]);
+                continue;
+            }
             double fx = ((x + 2) & 3) * 0.25, fy = ((y + 2) & 3) * 0.25, fz = ((z + 2) & 3) * 0.25;
             int best = base;
             double minimum = Double.POSITIVE_INFINITY;

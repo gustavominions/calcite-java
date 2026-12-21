@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -41,8 +42,8 @@ public final class ClimateRouter {
         private final ClimateRouter router;
         private final int[] generation, x, y, z;
         private final float[] results;
-        private final boolean[] volumeValues, bulkValues;
-        private boolean isVolume;
+        private static final int VOLUME = 1, BULK = 2;
+        private int mode;
         private TerrainNoise.Volume bulk;
         private BlendAccess blendAccess;
         private int epoch;
@@ -52,14 +53,22 @@ public final class ClimateRouter {
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
             generation = new int[nodes]; x = new int[nodes]; y = new int[nodes]; z = new int[nodes];
-            results = new float[nodes]; volumeValues = new boolean[nodes]; bulkValues = new boolean[nodes];
+            results = new float[nodes];
         }
         private void begin() {
-            if (++epoch == 0) {
+            epoch += 4;
+            if (epoch == 0) {
                 Arrays.fill(generation, 0);
-                epoch = 1;
+                epoch = 4;
             }
         }
+        private boolean isVolume() { return (mode & VOLUME) != 0; }
+
+        private void bulk(TerrainNoise.Volume value) {
+            bulk = value;
+            mode = value == null ? mode & ~BULK : mode | BULK;
+        }
+
         /** Install the blending data for subsequent samples, or null for stock defaults. */
         public void blendAccess(BlendAccess access) {
             blendAccess=access;
@@ -86,17 +95,20 @@ public final class ClimateRouter {
         }
 
         float call(int node, int a, int b, int c) {
-            if (generation[node] == epoch && x[node] == a && y[node] == b && z[node] == c && volumeValues[node] == isVolume && bulkValues[node] == (bulk != null))
+            // Each epoch keeps two low bits free for the current sampler mode.
+            // The mode can change temporarily for nested grid/corner calls.
+            int stamp = epoch | mode;
+            if (generation[node] == stamp && x[node] == a && y[node] == b && z[node] == c)
                 return results[node];
             float v = router.functions[node].sample(this, a, b, c);
-            generation[node]=epoch; x[node]=a; y[node]=b; z[node]=c; results[node]=v; volumeValues[node]=isVolume; bulkValues[node]=bulk!=null;
+            generation[node]=epoch | mode; x[node]=a; y[node]=b; z[node]=c; results[node]=v;
             return v;
         }
         float asVolume(int node,int x,int y,int z) {
-            boolean before=isVolume;
-            isVolume=true;
+            int before=mode & VOLUME;
+            mode |= VOLUME;
             try { return call(node,x,y,z); }
-            finally { isVolume=before; }
+            finally { mode=(mode & ~VOLUME) | before; }
         }
     }
 
@@ -189,6 +201,7 @@ public final class ClimateRouter {
     private record Tables(Map<?,?> settings, List<?> nodes, List<?> noise, Map<?,?> tags) {}
     private static final class BuiltIn {
         static final Tables DATA = load("climate-router-26.4.1.json.gz");
+        static final int[] END_PLAN = endPlan(DATA);
         private static Tables load(String filename) {
             try (var resource = ClimateRouter.class.getResourceAsStream(filename);
                  var zip = new GZIPInputStream(Objects.requireNonNull(resource,"26.4.1 climate data"))) {
@@ -205,6 +218,52 @@ public final class ClimateRouter {
 
     private static final class TerrainTables {
         static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
+        static final int[] END_PLAN = endPlan(DATA);
+    }
+
+    /** Traverse only the End's pinned roots, retaining original node IDs and compile order.
+     * A table with an unknown dependency layout leaves the ordinary eager path in place. */
+    private static int[] endPlan(Tables table) {
+        try {
+            var roots=list(table.settings.get("minecraft:end"));
+            var reachable=new BitSet(table.nodes.size());
+            for(int i=1;i<roots.size();i++) mark(reachable,roots.get(i),table.nodes.size());
+            for(int node=reachable.length()-1;node>=0;node=reachable.previousSetBit(node-1)) {
+                var row=list(table.nodes.get(node));
+                switch((String)row.getFirst()) {
+                    case "v","n0","a","b","g","d","end","old","ba","bo" -> {}
+                    case "n" -> mark(reachable,row,node,4,5,6);
+                    case "l" -> mark(reachable,row,node,1,2,3);
+                    case "add","sub","mul","div","min","max","top" -> mark(reachable,row,node,1,2);
+                    case "abs","squeeze","cube","square","half_negative","quarter_negative","clamp","grid","bd" ->
+                            mark(reachable,row,node,1);
+                    case "slice" -> mark(reachable,row,node,3);
+                    case "range" -> mark(reachable,row,node,1,4,5);
+                    case "s" -> {
+                        mark(reachable,row,node,1);
+                        for(var knot:list(row.get(2))) mark(reachable,list(knot).get(2),node);
+                    }
+                    case "select" -> {
+                        mark(reachable,row,node,1);
+                        for(var choice:list(row.get(3))) mark(reachable,choice,node);
+                    }
+                    default -> { return null; }
+                }
+            }
+            return reachable.stream().toArray();
+        } catch(IllegalArgumentException|IndexOutOfBoundsException|ClassCastException invalid) {
+            return null;
+        }
+    }
+
+    private static void mark(BitSet reachable,Object value,int parent) {
+        int dependency=integer(value);
+        if(dependency<0||dependency>=parent) throw new IllegalArgumentException("not a topological dependency");
+        reachable.set(dependency);
+    }
+
+    private static void mark(BitSet reachable,List<?> row,int parent,int... indexes) {
+        for(int index:indexes) mark(reachable,row.get(index),parent);
     }
 
     private final Tables data;
@@ -237,8 +296,13 @@ public final class ClimateRouter {
         functions = new Sampler[data.nodes.size()];
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
-        // A topological table, so even a spline dependency can only reach an earlier node.
-        for (int i=0;i<functions.length;i++) functions[i]=compile(list(data.nodes.get(i)));
+        // The End uses no other dimensions' normal-noise lattices.
+        int[] plan=stockEndErosion?(terrain?TerrainTables.END_PLAN:BuiltIn.END_PLAN):null;
+        if(plan==null) {
+            for(int i=0;i<functions.length;i++) functions[i]=compile(list(data.nodes.get(i)));
+        } else {
+            for(int i:plan) functions[i]=compile(list(data.nodes.get(i)));
+        }
     }
 
     public Context context() { return new Context(this,functions.length); }
@@ -287,9 +351,9 @@ public final class ClimateRouter {
 
     float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
         begin(context);
-        context.bulk=v;
+        context.bulk(v);
         try { return context.asVolume(fields[field],x,y,z); }
-        finally { context.bulk=null; }
+        finally { context.bulk(null); }
     }
 
     private void begin(Context context) {
@@ -313,7 +377,7 @@ public final class ClimateRouter {
                 var noise=noise(integer(n.get(1)));
                 double xz=decimal(n,2), ys=decimal(n,3);
                 yield (c,x,y,z)->{
-                    if (!c.isVolume) return noise.sample(x*xz,y*ys,z*xz);
+                    if (!c.isVolume()) return noise.sample(x*xz,y*ys,z*xz);
                     if (ys!=0.0 && c.bulk!=null && c.bulk.height()>1)
                         return noise.volumePoint3d(x,y,z,xz,ys,1f);
                     return noise.volumePoint(x,y,z,xz,ys,1f);
@@ -328,7 +392,7 @@ public final class ClimateRouter {
             case "a","b" -> {
                 var noise=noise(integer(n.get(1)));
                 var shift = op.equals("a") ? DensityNoise.Shift.A : DensityNoise.Shift.B;
-                yield (c,x,y,z)->c.isVolume?shift.volume(noise,x,y,z):shift.point(noise,x,y,z);
+                yield (c,x,y,z)->c.isVolume()?shift.volume(noise,x,y,z):shift.point(noise,x,y,z);
             }
             case "g" -> {
                 var gradient = DensityGradient.resolved(integer(n.get(1)), integer(n.get(6)),
@@ -464,13 +528,13 @@ public final class ClimateRouter {
         var parameters = new DensityBlended.Parameters(decimal(n,1), decimal(n,2), decimal(n,3), decimal(n,4), decimal(n,5));
         WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(seed):modern.fromHashOf("minecraft:terrain");
         var sampler = new DensityBlended(random, parameters);
-        return (c,x,y,z)->c.isVolume ? sampler.inVolume(x,y,z) : sampler.sample(x,y,z);
+        return (c,x,y,z)->c.isVolume() ? sampler.inVolume(x,y,z) : sampler.sample(x,y,z);
     }
 
     private static float linearGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z) {
         if (c.bulk!=null) return bulkGrid(c,src,sx,sy,sz,x,y,z,c.bulk);
         int dx=Math.floorMod(x,sx),dy=Math.floorMod(y,sy),dz=Math.floorMod(z,sz);
-        if ((dx|dy|dz)==0 && !c.isVolume) return c.call(src,x,y,z);
+        if ((dx|dy|dz)==0 && !c.isVolume()) return c.call(src,x,y,z);
         int a=x-dx,b=y-dy,e=z-dz;
         float u=(float)dx/sx,v=(float)dy/sy,w=(float)dz/sz;
         float x0=1f-u,y0=1f-v,z0=1f-w;
@@ -493,7 +557,7 @@ public final class ClimateRouter {
 
     private static float bulkGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z,TerrainNoise.Volume box) {
         boolean dense=dense(box);
-        c.bulk=null;
+        c.bulk(null);
         try {
             // A unit-step, multi-sample Y axis cannot be aligned when sy > 1.
             if (dense && sy > 1 && c.reuseCorners)
@@ -526,7 +590,7 @@ public final class ClimateRouter {
             float c10=blendX(c,src,x0,x1,y1,z0,u,ax), c11=blendX(c,src,x0,x1,y1,z1,u,ax);
             float w0=az?c00:(1f-w)*c00+w*c01, w1=az?c10:(1f-w)*c10+w*c11;
             return w0+(w1-w0)*(1f/(sy/py))*(dy/py);
-        } finally { c.bulk=box; }
+        } finally { c.bulk(box); }
     }
 
     private static float blendX(Context c,int src,int x0,int x1,int y,int z,float a,boolean aligned) {
