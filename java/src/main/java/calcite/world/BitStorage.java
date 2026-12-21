@@ -15,7 +15,14 @@ public final class BitStorage {
     private final long[] words;
 
     public BitStorage(int bits, int capacity) { this(bits, capacity, null); }
-    public BitStorage(int bits, int capacity, long[] data) {
+    public BitStorage(int bits, int capacity, long[] data) { this(bits, capacity, data, false); }
+
+    /** Retains a freshly allocated input array; all ordinary constructors still copy. */
+    static BitStorage fromOwnedWords(int bits, int capacity, long[] data) {
+        return new BitStorage(bits, capacity, data, true);
+    }
+
+    private BitStorage(int bits, int capacity, long[] data, boolean owned) {
         if (bits < 1 || bits > 32) throw new IllegalArgumentException("bits must be from 1 to 32");
         if (capacity < 0) throw new IllegalArgumentException("negative storage capacity");
         this.bits = bits;
@@ -29,7 +36,7 @@ public final class BitStorage {
         int length = (int) ((capacity + (long) perWord - 1) / perWord);
         if (data != null && data.length != length)
             throw new IllegalArgumentException("Invalid length given for storage, got: " + data.length + " but expected: " + length);
-        words = data == null ? new long[length] : data.clone();
+        words = data == null ? new long[length] : owned ? data : data.clone();
     }
     public int capacity() { return capacity; }
     public int bits() { return bits; }

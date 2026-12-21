@@ -253,6 +253,28 @@ public final class RuntimePalette {
         return result;
     }
 
+    /** Call only with newly decoded arrays; the local storage may retain the words. */
+    static RuntimePalette unpackLocalOwned(Kind kind, int registry, int[] keys, long[] words) {
+        if (keys.length > (1 << kind.localMaxBits))
+            return unpack(kind, registry, new DiskData(keys, words));
+        if (keys.length == 0) throw new IllegalArgumentException("the palette is empty");
+        var result = new RuntimePalette(kind, registry, keys[0]);
+        for (int key : keys) result.checkValue(key);
+        if (keys.length == 1) return result;
+        if (words == null) throw new IllegalArgumentException("Missing values for non-zero storage");
+        BitStorage raw;
+        try { raw = BitStorage.fromOwnedWords(diskBits(kind, keys.length), result.entries, words); }
+        catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Failed to read PalettedContainer: " + e.getMessage(), e);
+        }
+        result.values = raw;
+        for (int i = 1; i < keys.length; i++) result.add(keys[i]);
+        int invalid = raw.firstOutsidePalette(keys.length);
+        if (invalid >= 0) throw new IllegalArgumentException("value " + invalid + " is palette index "
+                + raw.get(invalid) + ", past the palette's end");
+        return result;
+    }
+
     public List<Count> counts() {
         if (values == null) return List.of(new Count(palette.keys[0], entries));
         List<Count> counts = new ArrayList<>();

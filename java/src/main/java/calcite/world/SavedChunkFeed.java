@@ -154,7 +154,9 @@ public final class SavedChunkFeed {
             var sky = new ArrayList<>(Collections.<NibbleLayer>nCopies(dimension.hasSky ? dimension.sections + 2 : 0, null));
             var block = new ArrayList<>(Collections.<NibbleLayer>nCopies(dimension.sections + 2, null));
             var seen = new HashSet<Integer>();
-            for (ChunkSectionNbt section : document.sections()) {
+            var sections = document.sections();
+            boolean localOwned = usesOnlyLocalPalettes(sections);
+            for (ChunkSectionNbt section : sections) {
                 int relative = section.y() - dimension.minSection();
                 if (!seen.add(relative)) throw new IOException("duplicate saved chunk section y=" + section.y());
                 if (relative >= -1 && relative <= dimension.sections) {
@@ -162,8 +164,8 @@ public final class SavedChunkFeed {
                     if (dimension.hasSky) sky.set(relative + 1, section.light(true).orElse(null));
                 }
                 if (relative >= 0 && relative < dimension.sections) {
-                    RuntimePalette states = section.palette(RuntimePalette.Kind.BLOCK_STATES, blocks).orElse(null);
-                    RuntimePalette bi = section.palette(RuntimePalette.Kind.BIOMES, biomes).orElse(null);
+                    RuntimePalette states = section.palette(RuntimePalette.Kind.BLOCK_STATES, blocks, localOwned).orElse(null);
+                    RuntimePalette bi = section.palette(RuntimePalette.Kind.BIOMES, biomes, localOwned).orElse(null);
                     world.restoreSection(section.y() * 16, states, bi);
                 }
             }
@@ -173,7 +175,8 @@ public final class SavedChunkFeed {
                 for (WorldChunk.Heightmap kind : List.copyOf(required)) {
                     if (saved.children().get(kind.name()) instanceof LongArrayTag data) {
                         try {
-                            world.setHeightWords(kind, data.value());
+                            if (localOwned) world.setOwnedHeightWords(kind, data.value());
+                            else world.setHeightWords(kind, data.value());
                             required.remove(kind);
                         } catch (IllegalArgumentException invalid) {
                             // As ChunkAccess.setHeightmap, malformed heightmaps are not retained.
@@ -189,6 +192,18 @@ public final class SavedChunkFeed {
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid 26.4.1 chunk data", malformed);
         }
+    }
+
+    /** Stay on the original load path for columns using global state or biome IDs. */
+    private boolean usesOnlyLocalPalettes(List<ChunkSectionNbt> sections) {
+        for (var section : sections) {
+            int relative = section.y() - dimension.minSection();
+            if (relative >= 0 && relative < dimension.sections
+                    && (section.usesGlobalDiskPalette(RuntimePalette.Kind.BLOCK_STATES)
+                        || section.usesGlobalDiskPalette(RuntimePalette.Kind.BIOMES)))
+                return false;
+        }
+        return true;
     }
 
     private List<ChunkPacket.BlockEntity> entities(ChunkPos pos, Tag blockEntities, Set<BlockPos> positions) throws IOException {

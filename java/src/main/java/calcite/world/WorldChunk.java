@@ -82,6 +82,15 @@ public final class WorldChunk {
         heights[index] = stored;
     }
 
+    /** Takes the private copy returned from the named NBT tag. */
+    void setOwnedHeightWords(Heightmap kind, long[] words) {
+        int index = kind.ordinal();
+        var stored = BitStorage.fromOwnedWords(heights[index].bits(), 256, words);
+        if (stored.firstOutsidePalette(maxY - minY + 1) >= 0)
+            throw new IllegalArgumentException("heightmap entry outside dimension");
+        heights[index] = stored;
+    }
+
     /** Replaces a section from an already parsed document, retaining its packet palette order. */
     void restoreSection(int y, RuntimePalette blocks, RuntimePalette biomes) {
         Section target = checkedSectionFor(y);

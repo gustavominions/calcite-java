@@ -42,6 +42,17 @@ public final class ChunkSectionNbt {
     public CompoundTag tag() { return original; }
 
     public Optional<RuntimePalette> palette(RuntimePalette.Kind kind, Registry registry) {
+        return palette(kind, registry, false);
+    }
+
+    /** Read-only sizing hint; wrong or missing tag types still reach the original decoder. */
+    boolean usesGlobalDiskPalette(RuntimePalette.Kind kind) {
+        return original.children().get(name(kind)) instanceof CompoundTag container
+                && container.children().get("palette") instanceof ListTag palette
+                && palette.elements().size() > (1 << kind.localMaxBits);
+    }
+
+    Optional<RuntimePalette> palette(RuntimePalette.Kind kind, Registry registry, boolean localOwned) {
         Tag encoded = original.children().get(name(kind));
         if (encoded == null) return Optional.empty();
         if (!(encoded instanceof CompoundTag container))
@@ -58,7 +69,9 @@ public final class ChunkSectionNbt {
         if (storage != null && !(storage instanceof LongArrayTag))
             throw new IllegalArgumentException("section palette data must be a long array");
         long[] words = storage == null ? null : ((LongArrayTag) storage).value();
-        return Optional.of(RuntimePalette.unpack(kind, registry.size(), new RuntimePalette.DiskData(ids, words)));
+        return Optional.of(localOwned
+                ? RuntimePalette.unpackLocalOwned(kind, registry.size(), ids, words)
+                : RuntimePalette.unpack(kind, registry.size(), new RuntimePalette.DiskData(ids, words)));
     }
 
     public ChunkSectionNbt withPalette(RuntimePalette.Kind kind, Registry registry, RuntimePalette value) {
