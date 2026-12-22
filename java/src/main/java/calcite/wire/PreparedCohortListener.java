@@ -114,6 +114,8 @@ public final class PreparedCohortListener implements AutoCloseable {
     public final class Connection implements AutoCloseable {
         private final Socket socket;
         private boolean used,loginAdmitted;
+        private volatile MinecraftProtocol.HandshakeInfo handshakeInfo;
+        public Optional<MinecraftProtocol.HandshakeInfo> handshakeInfo(){return Optional.ofNullable(handshakeInfo);}
         private Connection(Socket socket){this.socket=socket;}
 
         /** Returns null for a status-only connection, which never enters login. */
@@ -134,6 +136,7 @@ public final class PreparedCohortListener implements AutoCloseable {
                 if(!session.usesDirectVerifier())throw new IOException("cohort requires a direct verifier");
                 var handshake=readHandshake();
                 if(handshake==null)return null;
+                handshakeInfo=handshake.info();
                 if(handshake.intent()==MinecraftProtocol.Intent.STATUS&&status.isPresent()){
                     WireServer.serveStatus(socket.getInputStream(),socket.getOutputStream(),status.orElseThrow());
                     return null;

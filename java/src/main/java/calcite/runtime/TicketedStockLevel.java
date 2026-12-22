@@ -128,38 +128,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         try {
             var column=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
             if(column.isEmpty())return false;
-            var root=column.orElseThrow().originalDocument().tag().children();
-            if(!(root.get("structures") instanceof calcite.wire.NbtCodec.CompoundTag structures)
-                    || !(structures.children().get("References") instanceof calcite.wire.NbtCodec.CompoundTag refs)
-                    || !(refs.children().get(name) instanceof calcite.wire.NbtCodec.LongArrayTag keys))return false;
-            for(long key:keys.value()){
-                var startColumn=chunks.editable(new ChunkPos((int)key,(int)(key>>32)));
-                if(startColumn.isEmpty())continue;
-                var fields=startColumn.orElseThrow().originalDocument().tag().children();
-                if(!(fields.get("structures") instanceof calcite.wire.NbtCodec.CompoundTag saved)
-                        || !(saved.children().get("starts") instanceof calcite.wire.NbtCodec.CompoundTag starts)
-                        || !(starts.children().get(name) instanceof calcite.wire.NbtCodec.CompoundTag start)
-                        || !(start.children().get("Children") instanceof calcite.wire.NbtCodec.ListTag children))continue;
-                int[] bounds={Integer.MAX_VALUE,Integer.MAX_VALUE,Integer.MAX_VALUE,
-                        Integer.MIN_VALUE,Integer.MIN_VALUE,Integer.MIN_VALUE};
-                for(var child:children.elements()){
-                    if(!(child instanceof calcite.wire.NbtCodec.CompoundTag part)
-                            || !(part.children().get("BB") instanceof calcite.wire.NbtCodec.IntArrayTag bb))continue;
-                    int[] b=bb.value();if(b.length!=6)continue;
-                    if(piece&&insideStructureBox(at,b))return true;
-                    for(int axis=0;axis<3;axis++){
-                        bounds[axis]=Math.min(bounds[axis],b[axis]);
-                        bounds[axis+3]=Math.max(bounds[axis+3],b[axis+3]);
-                    }
-                }
-                if(!piece&&insideStructureBox(at,bounds))return true;
+            var index=column.orElseThrow().originalDocument().stockStructures();
+            for(long key:index.references(name)) {
+                var start=chunks.editable(ChunkPos.unpack(key));
+                if(start.isPresent()&&start.orElseThrow().originalDocument().stockStructures().contains(name,at.x(),at.y(),at.z(),piece))return true;
             }
             return false;
         } catch(IOException invalid){throw new IllegalStateException("could not read structure references",invalid);}
-    }
-    private static boolean insideStructureBox(BlockPos at,int[] b){
-        return at.x()>=b[0]&&at.y()>=b[1]&&at.z()>=b[2]
-                &&at.x()<=b[3]&&at.y()<=b[4]&&at.z()<=b[5];
     }
 
     Optional<String> biome(BlockPos at){

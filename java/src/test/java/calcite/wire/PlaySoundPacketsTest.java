@@ -80,7 +80,15 @@ public final class PlaySoundPacketsTest {
         var edge = new FromEntity(new Registered(Integer.MAX_VALUE-1), MASTER, 1, 1, 1, 0);
         check(decode(edge.encode()).equals(edge), "last positive wire discriminator retains original registry ID");
         check(decode(stop(null, "bell").encode()).equals(stop(null, "minecraft:bell")), "identifier normalization");
-        refuse(() -> stop(null, "malformed:Upper").encode());
+        String pathError = "Non [a-z0-9/._-] character in path of location: minecraft:A";
+        PlayScoreboardPacketsTest.denied(pathError, () -> stop(null, "minecraft:A").encode());
+        PlayScoreboardPacketsTest.denied(pathError, () -> decode(new PacketWriter().varInt(STOP).u8(2).string("minecraft:A",32).toByteArray()));
+        PlayScoreboardPacketsTest.denied(pathError, () -> decode(new PacketWriter().varInt(ENTITY).varInt(0).string("minecraft:A",32).bool(false).toByteArray()));
+        PlayScoreboardPacketsTest.denied(pathError, () -> new FromEntity(direct("minecraft:A",null), UI,1,1,1,0).encode());
+        PlayScoreboardPacketsTest.denied("Non [a-z0-9_.-] character in namespace of identifier: ..:x",
+                () -> stop(null, "..:x").encode());
+        PlayScoreboardPacketsTest.denied("Non [a-z0-9/._-] character in path of location: minecraft:\\n\\uD83D\\uDE00",
+                () -> stop(null, "\n😀").encode());
         refuse(() -> decode(new PacketWriter().varInt(SOUND).varInt(-1).toByteArray()));
         refuse(() -> decode(new PacketWriter().varInt(ENTITY).varInt(1).varInt(11).toByteArray()));
         refuse(() -> decode(new PacketWriter().varInt(STOP).u8(4).toByteArray()));

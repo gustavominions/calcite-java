@@ -4,4 +4,4 @@ negative 1135575040 3266576384
 missing 0 0
 short 0 0
 zero 0 0
-nonfinite refused
+nonfinite 1095761920 0

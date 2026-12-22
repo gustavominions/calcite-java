@@ -16,6 +16,7 @@ import java.util.UUID;
 public final class WireSelfTest {
     public static void main(String[] args) throws Exception {
         primitives();
+        handshakeHosts();
         frame();
         login();
         crypto();
@@ -23,6 +24,29 @@ public final class WireSelfTest {
         nbt();
         tcp();
         System.out.println("WireSelfTest: primitives, frame, login codec, session primitives, configuration codecs, NBT and TCP checks passed");
+    }
+
+    private static void handshakeHosts() throws Exception {
+        for (String[] v : new String[][]{
+                {"play.example.com", "play.example.com"}, {"play.example.com?_id=lobby", "play.example.com"},
+                {"node1.example.com?_o=play.example.com%3A25565", "play.example.com"},
+                {"node1.example.com.?_id=a&_o=play.example.com%3A25565", "play.example.com"},
+                {"host.example?_o=2001%3Adb8%3A%3A1%3A25565", "2001:db8::1"},
+                {"node1.example.com?_o=play.example.com", "play.example.com"},
+                {"node1.example.com?_o=", "node1.example.com"}, {"node1.example.com?_o=%3A25565", "node1.example.com"},
+                {"node1.example.com?_o=a%", "node1.example.com"}}) {
+            var h = new MinecraftProtocol.Handshake(779, v[0], 25565, MinecraftProtocol.Intent.LOGIN);
+            check(MinecraftProtocol.Handshake.decode(h.encode()).info().details().typedHost().equals(v[1]), v[0]);
+        }
+        String raw = "node1.example.com?_o=play.example.com%3A25565\0FML3\0\0FORGE\0";
+        var h = new MinecraftProtocol.Handshake(779, raw, 25565, MinecraftProtocol.Intent.TRANSFER);
+        var bytes = h.encode();
+        var copy = MinecraftProtocol.Handshake.decode(bytes);
+        var info = copy.info();
+        check(info.markers().equals(List.of("FML3","FORGE")) && info.details().host().equals("node1.example.com")
+                && info.details().typedHost().equals("play.example.com") && info.details().port() == 25565
+                && info.protocolVersion() == 779 && info.intent() == MinecraftProtocol.Intent.TRANSFER, "host and markers");
+        check(raw.equals(copy.hostName()) && Arrays.equals(bytes,copy.encode()), "observing must preserve the raw handshake");
     }
 
     private static void primitives() throws Exception {

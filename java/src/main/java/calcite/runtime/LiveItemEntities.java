@@ -904,41 +904,9 @@ public final class LiveItemEntities {
         return pos != null && finite(pos) ? pos : null;
     }
 
-    /** Saved body velocity is independent of world position limits. */
     static Vec3 savedMotion(Tag tag) {
-        if(tag instanceof ListTag list){
-            var components=new double[3];
-            int count=0;
-            for(var element:list.elements()){
-                Double value=switch(element){
-                    case ByteTag n -> (double)n.value();
-                    case ShortTag n -> (double)n.value();
-                    case IntTag n -> (double)n.value();
-                    case LongTag n -> (double)n.value();
-                    case FloatTag n -> (double)n.value();
-                    case DoubleTag n -> n.value();
-                    default -> null;
-                };
-                if(value!=null)components[count++]=value;
-                if(count==3)return savedMotion(components[0],components[1],components[2]);
-            }
-        }else if(tag instanceof ByteArrayTag array){
-            var a=array.value();
-            if(a.length>=3)return savedMotion(a[0],a[1],a[2]);
-        }else if(tag instanceof IntArrayTag array){
-            var a=array.value();
-            if(a.length>=3)return savedMotion(a[0],a[1],a[2]);
-        }else if(tag instanceof LongArrayTag array){
-            var a=array.value();
-            if(a.length>=3)return savedMotion(a[0],a[1],a[2]);
-        }
-        return new Vec3(0,0,0);
+        return SavedBodyMotion.load(tag,SavedBodyMotion.REST);
     }
-    private static Vec3 savedMotion(double x,double y,double z) {
-        if(Double.isNaN(x)||Double.isNaN(y)||Double.isNaN(z))return null;
-        return new Vec3(savedAxis(x),savedAxis(y),savedAxis(z));
-    }
-    private static double savedAxis(double value){return value==0||Math.abs(value)>10?0:value;}
 
     static IntArrayTag uuidTag(UUID id) {
         long a=id.getMostSignificantBits(), b=id.getLeastSignificantBits();

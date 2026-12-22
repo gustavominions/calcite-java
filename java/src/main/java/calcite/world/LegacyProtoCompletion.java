@@ -36,7 +36,9 @@ final class LegacyProtoCompletion {
                 ||!(Set.of("empty","noise_biomes").contains(path(fields.get("status"))))
                 ||!(fields.get("retrogen") instanceof CompoundTag retro)
                 ||!emptyList(fields.get("entities"))||!emptyStructures(fields.get("structures")))return false;
-        var r=retro.children();
+        var decoded=ChunkNbtSnapshot.savedRetrogen(retro);
+        if(decoded==null)return false;
+        var r=decoded.children();
         if(!(r.get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0
                 ||!path(r.get("target_status")).equals("full")
                 ||!(r.get("statuses_to_rerun") instanceof ListTag stages))return false;
@@ -77,6 +79,12 @@ final class LegacyProtoCompletion {
         try {
             var level=new NoiseTerrain.Level(dimension.minY(),dimension.sections()*16);
             int[] before=SavedTerrainColumns.blocks(source,level),after=SavedTerrainColumns.blocks(generated,level);
+            var registry=VanillaWorldRegistries.v26_4_1().biomes();
+            for(var section:source.sections()) {
+                if(section.y()<(dimension.minY()>>4)||section.y()>=(dimension.maxY()>>4))continue;
+                section.validatePalette(RuntimePalette.Kind.BIOMES,registry);
+                section.validatePalette(RuntimePalette.Kind.NOISE_BIOMES,registry);
+            }
             var oldEntities=compounds(source.tag().children().get("block_entities"));
             var newEntities=compounds(generated.tag().children().get("block_entities"));
             var positions=new HashSet<calcite.game.BlockPos>();

@@ -86,6 +86,8 @@ public final class NbtCodec {
     public record LongArrayTag(long[] value) implements Tag {
         public LongArrayTag { value = value.clone(); }
         @Override public long[] value() { return value.clone(); }
+        public int length() { return value.length; }
+        public long get(int index) { return value[index]; }
         public int type() { return 12; }
         @Override public boolean equals(Object o) { return o instanceof LongArrayTag a && java.util.Arrays.equals(value, a.value); }
         @Override public int hashCode() { return java.util.Arrays.hashCode(value); }

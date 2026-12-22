@@ -2,7 +2,9 @@ package calcite.wire;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class MinecraftProtocol {
@@ -40,7 +42,38 @@ public final class MinecraftProtocol {
             return new PacketWriter().varInt(0).varInt(protocolVersion).string(hostName, 1024)
                     .u16(port).varInt(intent.id()).toByteArray();
         }
-        public Details details() {
+        public Details details() { return Details.parse(hostName, port); }
+
+        public HandshakeInfo info() {
+            int nul = hostName.indexOf(0);
+            if (nul < 0) return new HandshakeInfo(protocolVersion, intent, details(), List.of());
+            var markers = new ArrayList<String>();
+            int start = nul + 1;
+            while (start < hostName.length()) {
+                int end = hostName.indexOf(0, start);
+                if (end < 0) end = hostName.length();
+                if (end > start) markers.add(hostName.substring(start, end));
+                start = end + 1;
+            }
+            return new HandshakeInfo(protocolVersion, intent, Details.parse(hostName.substring(0, nul), port), markers);
+        }
+    }
+
+    public record HandshakeInfo(int protocolVersion, Intent intent, Details details, List<String> markers) {
+        public HandshakeInfo { markers = List.copyOf(markers); }
+    }
+
+    public record Details(String host, int port, Map<String, String> properties) {
+        public Details { properties = Map.copyOf(properties); }
+
+        public String typedHost() {
+            String origin = properties.get("_o");
+            if (origin == null || origin.isEmpty()) return host;
+            int colon = origin.lastIndexOf(':');
+            return colon < 0 ? origin : colon == 0 ? host : origin.substring(0, colon);
+        }
+
+        private static Details parse(String hostName, int port) {
             int i = hostName.indexOf('?');
             if (i < 0) return new Details(hostName, port, Map.of());
             Map<String, String> properties = new LinkedHashMap<>();
@@ -57,11 +90,10 @@ public final class MinecraftProtocol {
                     properties.clear();
                 }
             }
-            return new Details(hostName.substring(0, i), port, Map.copyOf(properties));
+            return new Details(hostName.substring(0, i), port, properties);
         }
     }
 
-    public record Details(String host, int port, Map<String, String> properties) {}
 
     static String jsonQuoted(String value) {
         StringBuilder s = new StringBuilder(value.length() + 2).append('"');

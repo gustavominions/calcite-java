@@ -409,7 +409,7 @@ public final class BlockEntitySaveOracle {
                 String error=name.error==null ? null : BlockSavedItems.identifierError(e.getKey(),name);
                 if(count==null) error=error==null ? "Not a number" : "Not a number; "+error;
                 if(error==null && result.putIfAbsent(name.id,new IntTag(count.intValue()))!=null)
-                    error="Duplicate entry for key: '"+name.id+"'";
+                    error="Duplicate entry for key: 'ResourceKey[minecraft:recipe / "+name.id+"]'";
                 if(error!=null) {
                     errors.add(error);
                     missed.put(e.getKey(),e.getValue());

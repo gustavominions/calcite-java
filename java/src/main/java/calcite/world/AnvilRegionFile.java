@@ -296,6 +296,7 @@ public final class AnvilRegionFile implements AutoCloseable {
     }
     public void write(ChunkPos pos, byte[] nbt, AnvilCompression compression, int timestamp) throws IOException {
         int slot = checkedSlot(pos);
+        if (nbt.length == 0) throw new IOException("refusing empty Anvil save at " + pos);
         // Compress outside the region lock so independently queued writes can encode in parallel.
         byte[] packed = Objects.requireNonNull(compression, "compression").compress(nbt);
         writeEncoded(pos, slot, packed, compression, timestamp);
@@ -313,7 +314,12 @@ public final class AnvilRegionFile implements AutoCloseable {
 
     synchronized void writePreflightCompressed(ChunkPos pos, byte[] packed, AnvilCompression compression, int timestamp)
             throws IOException {
+        rejectEmptySave(pos, packed, compression);
         writeEncoded(pos, checkedSlot(pos), packed, compression, timestamp);
+    }
+
+    private static void rejectEmptySave(ChunkPos pos, byte[] packed, AnvilCompression codec) throws IOException {
+        if (codec.emptySave(packed)) throw new IOException("refusing empty Anvil save at " + pos);
     }
 
     record EncodedChunk(ChunkPos position, byte[] packed) {}
@@ -329,6 +335,7 @@ public final class AnvilRegionFile implements AutoCloseable {
         var writes = new ArrayList<Placement>(chunks.size());
         for (var chunk : chunks) {
             int slot = checkedSlot(chunk.position());
+            rejectEmptySave(chunk.position(), chunk.packed(), compression);
             if (slots.get(slot)) throw new IllegalArgumentException("duplicate chunk in region write batch");
             slots.set(slot);
             int needed = sectorsFor(chunk.packed().length);

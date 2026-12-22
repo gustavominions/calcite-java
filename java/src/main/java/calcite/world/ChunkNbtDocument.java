@@ -25,6 +25,13 @@ public final class ChunkNbtDocument {
     public static final int DATA_VERSION_26_4_1 = 5141;
     private final String name;
     private final CompoundTag root;
+    private volatile SavedStructureIndex stockStructures;
+
+    public SavedStructureIndex stockStructures() {
+        var cached=stockStructures;
+        if(cached==null)stockStructures=cached=SavedStructureIndex.read(position(),root.children().get("structures"));
+        return cached;
+    }
 
     private ChunkNbtDocument(String name, CompoundTag root) {
         this.name = name;

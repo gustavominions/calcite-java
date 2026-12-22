@@ -46,11 +46,7 @@ public record SavedPlayerPosition(Optional<String> dimension, Optional<Position>
             AuthoritativeMovement.Angles facing, CompoundTag saved,calcite.wire.PlayJoinPackets.GameMode mode,
             calcite.wire.PlayJoinPackets.Abilities abilities) {
         var fields = saved == null ? Map.<String,Tag>of() : saved.children();
-        Vec3 velocity = new Vec3(0,0,0);
-        if (fields.get("Motion") instanceof ListTag list && list.elements().size() == 3) {
-            var axes = list.elements();
-            velocity = new Vec3(motionAxis(axes.get(0)), motionAxis(axes.get(1)), motionAxis(axes.get(2)));
-        }
+        Vec3 velocity = SavedBodyMotion.load(fields.get("Motion"),SavedBodyMotion.REST);
         Tag ground = fields.get("OnGround");
         Number n = number(ground);
         boolean grounded = n != null && (ground instanceof FloatTag || ground instanceof DoubleTag
@@ -63,15 +59,6 @@ public record SavedPlayerPosition(Optional<String> dimension, Optional<Position>
                 new AuthoritativeMovement.Abilities(abilities.flying(),abilities.mayFly(),abilities.flyingSpeed()),
                 AuthoritativeMovement.Posture.ON_FOOT,body);
         return new AuthoritativeMovement(world, physics, facing, profile);
-    }
-
-    private static double motionAxis(Tag tag) {
-        // A heterogeneous list arrives as individually wrapped compounds.
-        if (tag instanceof CompoundTag wrap && wrap.children().size() == 1 && wrap.children().containsKey(""))
-            tag = wrap.children().get("");
-        Number n = number(tag);
-        double v = n == null ? 0.0 : n.doubleValue();
-        return !Double.isFinite(v) || v == 0.0 || Math.abs(v) > 10 ? 0.0 : v;
     }
 
     public Optional<String> logged() {

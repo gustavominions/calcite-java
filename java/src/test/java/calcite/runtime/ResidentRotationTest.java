@@ -4,7 +4,6 @@ import calcite.game.Aabb;
 import calcite.game.BodyKinematics;
 import calcite.game.ExperienceOrb;
 import calcite.game.Vec3;
-import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -30,8 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class ResidentRotationTest {
     private static final Vec3 POSITION=new Vec3(.5,64,.5),ZERO=new Vec3(0,0,0);
     private static final ChunkPos COLUMN=new ChunkPos(0,0);
-    private static final UUID ITEM=new UUID(1,1),MOB=new UUID(1,2),UNSUPPORTED=new UUID(1,3);
-    private static final UUID ORB=new UUID(1,4),BALL=new UUID(1,5),BAD_BALL=new UUID(1,6);
+    private static final UUID ITEM=new UUID(1,1),MOB=new UUID(1,2),ODD_ITEM=new UUID(1,3);
+    private static final UUID ORB=new UUID(1,4),BALL=new UUID(1,5),ODD_BALL=new UUID(1,6);
     private static final Stack APPLE=new Stack(StockItemData.id("minecraft:apple"),3,List.of());
 
     public static void main(String[] args)throws Exception {
@@ -46,12 +45,13 @@ public final class ResidentRotationTest {
         inputs.put("short",floats(13));
         inputs.put("zero",floats(-0.0F,-0.0F));
         inputs.put("nonfinite",nonfinite);
+        // Calx 87e5c913: each nonfinite saved angle is discarded independently.
         var expected=new LinkedHashMap<String,ResidentRotation>();
         try(var r=new BufferedReader(new InputStreamReader(Objects.requireNonNull(
                 ResidentRotationTest.class.getResourceAsStream("/world/resident-rotation.txt")),StandardCharsets.US_ASCII))){
             for(String line:r.lines().toList()){
                 var fields=line.split(" ");
-                expected.put(fields[0],fields.length==2?null:new ResidentRotation(
+                expected.put(fields[0],new ResidentRotation(
                         Float.intBitsToFloat(Integer.parseUnsignedInt(fields[1])),
                         Float.intBitsToFloat(Integer.parseUnsignedInt(fields[2]))));
             }
@@ -64,13 +64,13 @@ public final class ResidentRotationTest {
         var directory=Files.createTempDirectory("calcite-resident-rotation");
         try{
             var store=new ItemEntityAnvil(directory);
-            var malformed=row("minecraft:item",UNSUPPORTED,nonfinite,vector(ZERO));
-            var malformedBall=row("minecraft:snowball",BAD_BALL,nonfinite,vector(ZERO));
+            var oddItem=row("minecraft:item",ODD_ITEM,nonfinite,vector(ZERO));
+            var oddBall=row("minecraft:snowball",ODD_BALL,nonfinite,vector(ZERO));
             store.initializeIfAbsent(COLUMN,List.of(row("minecraft:item",ITEM,angled,outlier),
-                    row("minecraft:cow",MOB,clamped,null),malformed,
+                    row("minecraft:cow",MOB,clamped,null),oddItem,
                     row("minecraft:experience_orb",ORB,clamped,null),
                     row("minecraft:snowball",BALL,angled,new LongArrayTag(new long[]{12,-6,5,3})),
-                    malformedBall),1,()->{});
+                    oddBall),1,()->{});
             var owner=owner(store);
             owner.activate(COLUMN);
             persistedFacts(owner,expected,motion);
@@ -82,8 +82,8 @@ public final class ResidentRotationTest {
             equal(byId.get(MOB).children().get("Rotation"),expected.get("clamped").save());
             equal(byId.get(ITEM).children().get("Motion"),vector(motion));
             equal(byId.get(MOB).children().get("Motion"),vector(ZERO));
-            equal(byId.get(UNSUPPORTED),malformed);
-            equal(byId.get(BAD_BALL),malformedBall);
+            equal(byId.get(ODD_ITEM).children().get("Rotation"),expected.get("nonfinite").save());
+            equal(byId.get(ODD_BALL).children().get("Rotation"),expected.get("nonfinite").save());
             equal(byId.get(ORB).children().get("Rotation"),expected.get("clamped").save());
             equal(byId.get(ORB).children().get("Motion"),vector(ZERO));
             equal(byId.get(ORB).children().get("OnGround"),new ByteTag((byte)1));
@@ -99,7 +99,7 @@ public final class ResidentRotationTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("Resident body: 7 rotation and 6 motion native cases, item/mob/orb/snowball/rocket Anvil save and reopen");
+        System.out.println("resident motion and rotation: saved fields, prior state, Anvil save and reopen");
     }
 
     private static void savedRocketRotation(Path directory)throws Exception {
@@ -119,9 +119,9 @@ public final class ResidentRotationTest {
         var mounted = new LinkedHashMap<>(fields);
         mounted.put("UUID",LiveItemEntities.uuidTag(attached));
         mounted.put("AttachedToEntity",new IntTag(3));
-        var rejected = new CompoundTag(bad);
+        var badAngle = new CompoundTag(bad);
         var notOwned = new CompoundTag(mounted);
-        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields),rejected,notOwned),20,()->{});
+        store.initializeIfAbsent(COLUMN,List.of(new CompoundTag(fields),badAngle,notOwned),20,()->{});
         byte[] original = Files.readAllBytes(directory.resolve("r.0.0.mca"));
 
         var expected = new ResidentRotation(5.25F,-44.5F);
@@ -129,7 +129,7 @@ public final class ResidentRotationTest {
         live.activate(COLUMN);
         var rocket = live.fireworkViews().stream().filter(r->r.uuid().equals(id)).findFirst().orElseThrow();
         equal(new ResidentRotation(rocket.yaw(),rocket.pitch()),expected);
-        equal(live.fireworkViews().size(),1);
+        equal(live.fireworkViews().size(),2);
         var frames = new LiveFireworkTracker(1).refresh(live.fireworkViews(),List.of(),POSITION,c->true);
         var paired = (PlayEntityPackets.Spawn)PlayEntityPackets.read(frames.getFirst());
         equal(paired.yaw(),(byte)3);
@@ -143,13 +143,12 @@ public final class ResidentRotationTest {
         for(var item:store.read(COLUMN).entities())saved.put(LiveItemEntities.uuid(item.children().get("UUID")),item);
         equal(saved.get(id).children().get("Rotation"),expected.save());
         equal(saved.get(id).children().get("Life"),new IntTag(7));
-        equal(ByteBuffer.wrap(NbtCodec.writeNamed(new Named("",saved.get(invalid)))),
-                ByteBuffer.wrap(NbtCodec.writeNamed(new Named("",rejected))));
+        equal(saved.get(invalid).children().get("Rotation"),new ResidentRotation(13,0).save());
         equal(saved.get(attached),notOwned);
         var reopened = owner(store);
         reopened.activate(COLUMN);
-        equal(reopened.fireworkViews().size(),1);
-        var full = reopened.fireworkViews().getFirst();
+        equal(reopened.fireworkViews().size(),2);
+        var full = reopened.fireworkViews().stream().filter(r->r.uuid().equals(id)).findFirst().orElseThrow();
         equal(new ResidentRotation(full.yaw(),full.pitch()),expected);
     }
 
@@ -261,7 +260,17 @@ public final class ResidentRotationTest {
         }
         equal(expected.keySet(),inputs.keySet());
         for(var entry:inputs.entrySet())equal(LiveItemEntities.savedMotion(entry.getValue()),expected.get(entry.getKey()));
-        equal(LiveItemEntities.savedMotion(vector(new Vec3(Double.NaN,0,0))),null);
+        equal(LiveItemEntities.savedMotion(vector(new Vec3(Double.NaN,0.5,0.25))),ZERO);
+        var prior=new Vec3(0.1,-0.2,0.3);
+        equal(SavedBodyMotion.load(vector(new Vec3(0.5,Double.NaN,0.25)),prior),prior);
+        equal(SavedBodyMotion.load(vector(new Vec3(Double.POSITIVE_INFINITY,-12,0.25)),prior),new Vec3(0,0,0.25));
+        equal(SavedBodyMotion.load(null,prior),ZERO);
+        equal(SavedBodyMotion.load(vector(new Vec3(Double.NaN,0.5,Double.POSITIVE_INFINITY)),prior),prior);
+        equal(SavedBodyMotion.load(new IntArrayTag(new int[]{1,2,3,4}),prior),new Vec3(1,2,3));
+        equal(ResidentRotation.load(floats(Float.NaN,45),new ResidentRotation(33,10)),new ResidentRotation(33,45));
+        equal(ResidentRotation.load(floats(400,Float.NaN),new ResidentRotation(33,10)),new ResidentRotation(40,10));
+        equal(ResidentRotation.load(floats(Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY),
+                new ResidentRotation(-12,-5)),new ResidentRotation(-12,-5));
         return expected.get("outlier");
     }
 
@@ -282,11 +291,13 @@ public final class ResidentRotationTest {
         var packets=new LiveOrbTracker(1).refresh(owner.orbViews(),owner.orbCollections(),POSITION,c->true);
         var spawn=(PlayEntityPackets.Spawn)PlayEntityPackets.read(packets.getFirst());
         equal(spawn.pitch(),(byte)Math.floor(expected.get("clamped").pitch()*256/360));
-        var ball=owner.snowballViews().getFirst();
-        equal(owner.snowballViews().size(),1);
+        var ball=owner.snowballViews().stream().filter(v->v.uuid().equals(BALL)).findFirst().orElseThrow();
+        equal(owner.snowballViews().size(),2);
         equal(new ResidentRotation(ball.yaw(),ball.pitch()),expected.get("angled"));
         equal(ball.velocity(),new Vec3(0,-6,5));
-        equal(owner.views().stream().noneMatch(v->v.uuid().equals(UNSUPPORTED)),true);
+        var odd=owner.views().stream().filter(v->v.uuid().equals(ODD_ITEM)).findFirst().orElseThrow();
+        var pose=owner.entityState(odd.entity()).orElseThrow();
+        equal(new ResidentRotation(pose.yaw(),pose.pitch()),expected.get("nonfinite"));
     }
 
     private static CompoundTag row(String kind,UUID uuid,Tag rotation,Tag motion)throws Exception{

@@ -102,11 +102,11 @@ public final class LiveStockPlayerSaveTest {
         var coerced = SavedPlayerPosition.stockJoinMotion(COLLISION,feet,facing,new CompoundTag(Map.of(
                 "OnGround",new FloatTag(-.5F),"Motion",vector(-10,10.0001,Double.NaN)))).snapshot().physics();
         equal(true, coerced.onGround());
-        equal(new Vec3(-10,0,0), coerced.velocity());
+        equal(new Vec3(0,0,0), coerced.velocity());
         var notGrounded = SavedPlayerPosition.stockJoinMotion(COLLISION,feet,facing,new CompoundTag(Map.of(
                 "OnGround",new IntTag(256),"Motion",new IntArrayTag(new int[]{1,2,3})))).snapshot().physics();
         equal(false, notGrounded.onGround());
-        equal(new Vec3(0,0,0), notGrounded.velocity());
+        equal(new Vec3(1,2,3), notGrounded.velocity());
     }
 
     private static final AuthoritativeMovement.World COLLISION = new AuthoritativeMovement.World() {

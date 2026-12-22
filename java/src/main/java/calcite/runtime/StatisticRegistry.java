@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import static calcite.data.JavaEscapes.escape;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -144,33 +146,9 @@ public final class StatisticRegistry {
         String path = i < 0 ? text : text.substring(i + 1);
         String joined = namespace + ":" + path;
         if (namespace.equals("..") || !NAMESPACE.matcher(namespace).matches())
-            throw new IllegalArgumentException(escaped("Non [a-z0-9_.-] character in namespace of identifier: " + joined));
+            throw new IllegalArgumentException(escape("Non [a-z0-9_.-] character in namespace of identifier: " + joined));
         if (!PATH.matcher(path).matches())
-            throw new IllegalArgumentException(escaped("Non [a-z0-9/._-] character in path of location: " + joined));
+            throw new IllegalArgumentException(escape("Non [a-z0-9/._-] character in path of location: " + joined));
         return joined;
-    }
-
-    private static String escaped(String value) {
-        var out = new StringBuilder();
-        String hex = "0123456789ABCDEF";
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> out.append("\\\"");
-                case '\\' -> out.append("\\\\");
-                case '\n' -> out.append("\\n");
-                case '\r' -> out.append("\\r");
-                case '\t' -> out.append("\\t");
-                case '\b' -> out.append("\\b");
-                case '\f' -> out.append("\\f");
-                default -> {
-                    if (c < 32 || c > 127) {
-                        out.append("\\u");
-                        for (int j = 12; j >= 0; j -= 4) out.append(hex.charAt((c >> j) & 15));
-                    } else out.append(c);
-                }
-            }
-        }
-        return out.toString();
     }
 }

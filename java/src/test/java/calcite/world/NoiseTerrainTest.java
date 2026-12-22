@@ -27,20 +27,39 @@ public final class NoiseTerrainTest {
     private static void check(String settings,long seed,int minY,int height,String expected) throws Exception {
         var model=new NoiseTerrain(settings,seed);
         var level=new NoiseTerrain.Level(minY,height);
-        var chunk=model.chunk(0,0,level);
+        var live=model.chunk(0,0,level);
+        var chunk=switch(settings) {
+            case "nether","end" -> model.stoneChunk(0,0,level,null);
+            default -> live;
+        };
+        int stone=id("stone"), material=id(switch(settings) {
+            case "nether" -> "netherrack";
+            case "end" -> "end_stone";
+            default -> "stone";
+        });
         var digest=MessageDigest.getInstance("SHA-256");
         var bytes=ByteBuffer.allocate(Integer.BYTES);
-        for(int y=minY;y<minY+height;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++)
-            append(digest,bytes,chunk.state(x,y,z));
+        for(int y=minY;y<minY+height;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
+            int probe=chunk.state(x,y,z);
+            if(live.state(x,y,z)!=(probe==stone?material:probe)) throw new AssertionError(settings+" live block");
+            append(digest,bytes,probe);
+        }
+        for(int z=0;z<16;z++) for(int x=0;x<16;x++)
+            if(live.oceanFloor(x,z)!=chunk.oceanFloor(x,z) || live.worldSurface(x,z)!=chunk.worldSurface(x,z))
+                throw new AssertionError(settings+" live heightmap");
         for(int z=0;z<16;z++) for(int x=0;x<16;x++) append(digest,bytes,chunk.oceanFloor(x,z));
         for(int z=0;z<16;z++) for(int x=0;x<16;x++) append(digest,bytes,chunk.worldSurface(x,z));
         String got=HexFormat.of().formatHex(digest.digest());
         if (!expected.equals(got)) throw new AssertionError(settings+": "+got);
-        var section=chunk.section((minY+64)>>4);
+        var section=live.section((minY+64)>>4);
         for(int y=0;y<16;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
-            if (section.get((y<<8)|(z<<4)|x)!=chunk.state(x,minY+64+y,z))
+            if (section.get((y<<8)|(z<<4)|x)!=live.state(x,minY+64+y,z))
                 throw new AssertionError("section palette is not vertical Y/Z/X data");
         }
+    }
+
+    private static int id(String name) {
+        return VanillaWorldRegistries.v26_4_1().blockStates().decode(new calcite.wire.NbtCodec.StringTag("minecraft:"+name));
     }
 
     private static void append(MessageDigest digest,ByteBuffer bytes,int value) {

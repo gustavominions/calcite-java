@@ -142,6 +142,7 @@ public final class SavedChunkFeed {
                 throw new IOException("chunk requires relighting");
             if (!(root.get("yPos") instanceof IntTag bottom) || bottom.value() != dimension.minSection())
                 throw new IOException("chunk dimension bottom differs");
+            if(usesVanillaRegistries())document.stockStructures();
             var world = new WorldChunk(dimension.minY, dimension.sections, properties);
             var sky = new ArrayList<>(Collections.<NibbleLayer>nCopies(dimension.hasSky ? dimension.sections + 2 : 0, null));
             var block = new ArrayList<>(Collections.<NibbleLayer>nCopies(dimension.sections + 2, null));
@@ -156,6 +157,7 @@ public final class SavedChunkFeed {
                 if (relative >= 0 && relative < dimension.sections) {
                     RuntimePalette states = section.palette(RuntimePalette.Kind.BLOCK_STATES, blocks).orElse(null);
                     RuntimePalette bi = section.palette(RuntimePalette.Kind.BIOMES, biomes).orElse(null);
+                    section.validatePalette(RuntimePalette.Kind.NOISE_BIOMES, biomes);
                     world.restoreSection(section.y() * 16, states, bi);
                 }
             }

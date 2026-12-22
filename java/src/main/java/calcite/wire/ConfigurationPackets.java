@@ -71,9 +71,10 @@ public final class ConfigurationPackets {
         String namespace = colon < 0 ? "" : value.substring(0, colon);
         String path = colon < 0 ? value : value.substring(colon + 1);
         if (namespace.isEmpty()) namespace = "minecraft";
-        if (namespace.equals("..") || !validPart(namespace, false) || !validPart(path, true)) {
-            throw new ProtocolException("Invalid resource identifier");
-        }
+        if (namespace.equals("..") || !validPart(namespace, false))
+            throw new ProtocolException(calcite.data.JavaEscapes.escape("Non [a-z0-9_.-] character in namespace of identifier: " + namespace + ':' + path));
+        if (!validPart(path, true))
+            throw new ProtocolException(calcite.data.JavaEscapes.escape("Non [a-z0-9/._-] character in path of location: " + namespace + ':' + path));
         return colon > 0 ? value : namespace + ':' + path;
     }
 

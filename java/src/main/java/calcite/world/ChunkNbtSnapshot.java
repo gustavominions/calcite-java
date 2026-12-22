@@ -246,6 +246,11 @@ final class ChunkNbtSnapshot {
         return new CompoundTag(out);
     }
 
+    static CompoundTag savedRetrogen(CompoundTag input) {
+        return retrogen(input, message -> System.getLogger("calcite.world.retrogen")
+                .log(System.Logger.Level.WARNING, message));
+    }
+
     private static CompoundTag retrogen(Tag input, Consumer<String> log) {
         if (input == null) return null;
         if (!(input instanceof CompoundTag tag)) {

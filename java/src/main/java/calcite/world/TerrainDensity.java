@@ -5,6 +5,16 @@ public final class TerrainDensity {
     private static final int FINAL=6, SURFACE=7;
     static final int BARRIER=8, FLOODEDNESS=9, SPREAD=10, LAVA=11, EXCLUSION=12, AQUIFER_SURFACE=13;
     private final ClimateRouter graph;
+    private volatile SharedSurfaceLevels sharedBulkLevels;
+
+    SharedSurfaceLevels sharedBulkLevels() {
+        var levels=sharedBulkLevels;
+        if(levels!=null) return levels;
+        synchronized(this) {
+            if(sharedBulkLevels==null) sharedBulkLevels=new SharedSurfaceLevels();
+            return sharedBulkLevels;
+        }
+    }
 
     public TerrainDensity(String settings,long seed) { graph=new ClimateRouter(settings,seed,true); }
     TerrainDensity(String settings,long seed,boolean legacyOverride) { graph=new ClimateRouter(settings,seed,true,legacyOverride); }

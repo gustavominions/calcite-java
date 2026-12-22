@@ -125,7 +125,8 @@ final class BlockSavedItems {
             String savedKey=remove ? "!"+key : key;
             Decoded value=remove ? unit(e.getValue()) : component(key,e.getValue(),depth,names);
             if(value.value!=null && out.putIfAbsent(savedKey,value.value)!=null) {
-                errors.add("Duplicate entry for key: '"+savedKey+"'");
+                String shown=patch ? "PatchKey[type="+key+", removed="+remove+"]" : key;
+                errors.add("Duplicate entry for key: '"+shown+"'");
                 missed.put(name,e.getValue());
                 continue;
             }

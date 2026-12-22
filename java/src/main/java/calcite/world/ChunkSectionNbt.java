@@ -41,24 +41,66 @@ public final class ChunkSectionNbt {
     public int y() { return y; }
     public CompoundTag tag() { return original; }
 
-    public Optional<RuntimePalette> palette(RuntimePalette.Kind kind, Registry registry) {
+    private CompoundTag container(RuntimePalette.Kind kind) {
         Tag encoded = original.children().get(name(kind));
-        if (encoded == null) return Optional.empty();
+        if (encoded == null) return null;
         if (!(encoded instanceof CompoundTag container))
             throw new IllegalArgumentException("section " + name(kind) + " must be a compound");
-        Tag paletteValue = container.children().get("palette");
-        if (!(paletteValue instanceof ListTag palette))
+        return container;
+    }
+
+    private static List<Tag> entries(CompoundTag container, RuntimePalette.Kind kind) {
+        if (!(container.children().get("palette") instanceof ListTag palette))
             throw new IllegalArgumentException("section " + name(kind) + " has wrong palette type");
-        int[] ids = palette.elements().stream().mapToInt(item -> {
-            Tag value = unwrappedPaletteEntry(item);
-            if (!validEntry(kind, value)) throw new IllegalArgumentException("wrong NBT tag in section palette");
-            return registry.decode(value);
-        }).toArray();
+        return palette.elements();
+    }
+
+    private static int decode(RuntimePalette.Kind kind, Registry registry, Tag item) {
+        Tag value = unwrappedPaletteEntry(item);
+        if (!validEntry(kind, value)) throw new IllegalArgumentException("wrong NBT tag in section palette");
+        return registry.decode(value);
+    }
+
+    private static LongArrayTag storage(CompoundTag container) {
         Tag storage = container.children().get("data");
         if (storage != null && !(storage instanceof LongArrayTag))
             throw new IllegalArgumentException("section palette data must be a long array");
-        long[] words = storage == null ? null : ((LongArrayTag) storage).value();
+        return (LongArrayTag) storage;
+    }
+
+    public Optional<RuntimePalette> palette(RuntimePalette.Kind kind, Registry registry) {
+        var container = container(kind);
+        if (container == null) return Optional.empty();
+        int[] ids = entries(container,kind).stream().mapToInt(item -> decode(kind,registry,item)).toArray();
+        var storage = storage(container);
+        long[] words = storage == null ? null : storage.value();
         return Optional.of(RuntimePalette.unpack(kind, registry.size(), new RuntimePalette.DiskData(ids, words)));
+    }
+
+    // Even an unused container must be sound before a fast load may accept the section.
+    void validatePalette(RuntimePalette.Kind kind, Registry registry) {
+        var container = container(kind);
+        if (container == null) return;
+        var keys = entries(container,kind);
+        int count = keys.size();
+        if (count == 0) throw new IllegalArgumentException("the palette is empty");
+        for (Tag item : keys) {
+            int id = decode(kind,registry,item);
+            if (id < 0 || id >= registry.size()) throw new IllegalArgumentException("palette value outside registry");
+        }
+        var words = storage(container);
+        if (count == 1) return;
+        int bits = Math.max(kind.minBits, Integer.SIZE - Integer.numberOfLeadingZeros(count - 1));
+        int perWord = Long.SIZE / bits, entries = kind.entries();
+        if (words == null || words.length() != (entries + perWord - 1) / perWord)
+            throw new IllegalArgumentException("wrong packed section palette length");
+        long mask = (1L << bits) - 1;
+        if (count == mask + 1) return;
+        for (int i = 0, left = entries; left > 0; i++, left -= perWord) {
+            long word = words.get(i);
+            for (int j = 0; j < Math.min(perWord,left); j++, word >>>= bits)
+                if ((word & mask) >= count) throw new IllegalArgumentException("packed index outside section palette");
+        }
     }
 
     public ChunkSectionNbt withPalette(RuntimePalette.Kind kind, Registry registry, RuntimePalette value) {

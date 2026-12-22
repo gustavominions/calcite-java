@@ -31,7 +31,9 @@ final class TerrainAquifer {
     private final int sea,air,water,lava,solid,skipAbove;
     private final Status globalWater, globalLava;
     private final Map<Grid,Cell> cells=new HashMap<>();
-    private final Map<Long,Integer> surfaces=new HashMap<>();
+    private final Map<Long,Integer> pointSurfaces=new HashMap<>();
+    private final int surfaceX,surfaceZ,surfaceWidth,surfaceDepth;
+    private final int[] bulkSurfaces;
     private final Cell[] nearby=new Cell[12], top=new Cell[4];
     private final int[] keys=new int[4];
     private int gridX=Integer.MIN_VALUE,gridY,gridZ;
@@ -63,9 +65,21 @@ final class TerrainAquifer {
         int qx=maxQX-minQX+1, qz=maxQZ-minQZ+1;
         if(qx<=0 || qz<=0) throw new Limit("IllegalArgumentException","Size must be positive, was: "+qx+"x1x"+qz);
         if(qx>64 || qz>64) throw new Limit("OutOfMemoryError","Java heap space");
+        surfaceX=minQX; surfaceZ=minQZ; surfaceWidth=qx; surfaceDepth=qz;
+        bulkSurfaces=new int[qx*qz];
+        // Only stock, unblended bulk samples are shareable across these aquifers.
+        var shared=blend==null ? fields.sharedBulkLevels() : null;
         int maxSurface=Integer.MIN_VALUE;
-        for(int iz=0;iz<qz;iz++) for(int ix=0;ix<qx;ix++)
-            maxSurface=Math.max(maxSurface,surface((minQX+ix)<<2,(minQZ+iz)<<2,true));
+        for(int iz=0;iz<qz;iz++) for(int ix=0;ix<qx;ix++) {
+            int x=minQX+ix,z=minQZ+iz;
+            int level=shared==null?SharedSurfaceLevels.MISS:shared.get(x,z);
+            if(level==SharedSurfaceLevels.MISS) {
+                level=(int)Math.floor(fields.aquiferVolumePoint(context,TerrainDensity.AQUIFER_SURFACE,x<<2,z<<2));
+                if(shared!=null) shared.put(x,z,level);
+            }
+            bulkSurfaces[iz*qx+ix]=level;
+            maxSurface=Math.max(maxSurface,level);
+        }
         skipAbove=(Math.floorDiv(maxSurface+20,12)+1)*12+10;
     }
 
@@ -172,7 +186,7 @@ final class TerrainAquifer {
         int lowest=Integer.MAX_VALUE;
         boolean centerUnder=false;
         for(int i=0;i<SURFACE_OFFSETS.length;i+=2) {
-            int level=surface(x+16*SURFACE_OFFSETS[i],z+16*SURFACE_OFFSETS[i+1],false);
+            int level=surface(x+16*SURFACE_OFFSETS[i],z+16*SURFACE_OFFSETS[i+1]);
             int adjusted=level+8;
             if(i==0 && y-12>adjusted) return global;
             boolean pokes=y+12>adjusted;
@@ -204,15 +218,14 @@ final class TerrainAquifer {
         return new Status(level,block);
     }
 
-    private int surface(int x,int z,boolean bulk) {
-        int qx=(x>>2)<<2, qz=(z>>2)<<2;
+    private int surface(int x,int z) {
+        int qx=x>>2, qz=z>>2, ix=qx-surfaceX, iz=qz-surfaceZ;
+        if(ix>=0 && ix<surfaceWidth && iz>=0 && iz<surfaceDepth) return bulkSurfaces[iz*surfaceWidth+ix];
         long key=((long)qx<<32)|Integer.toUnsignedLong(qz);
-        Integer known=surfaces.get(key);
+        Integer known=pointSurfaces.get(key);
         if(known!=null) return known;
-        float value=bulk?fields.aquiferVolumePoint(context,TerrainDensity.AQUIFER_SURFACE,qx,qz)
-                :sample(TerrainDensity.AQUIFER_SURFACE,qx,0,qz);
-        int level=(int)Math.floor(value);
-        surfaces.put(key,level);
+        int level=(int)Math.floor(sample(TerrainDensity.AQUIFER_SURFACE,qx<<2,0,qz<<2));
+        pointSurfaces.put(key,level);
         return level;
     }
 

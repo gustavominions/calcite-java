@@ -123,7 +123,13 @@ final class StructureReferences {
 
     /** Default fastutil open-address shape with zero slot and reverse table traversal. */
     static final class OrderedKeys {
-        private long[] table=new long[32];
+        private long[] table;
+        OrderedKeys() { table=new long[32]; }
+        OrderedKeys(int expected) {
+            int size=2;
+            while(size*0.75 < expected)size<<=1;
+            table=new long[size];
+        }
         private int count;
         private boolean zero;
         void add(long key) {

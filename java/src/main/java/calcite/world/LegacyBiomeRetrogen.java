@@ -19,7 +19,9 @@ final class LegacyBiomeRetrogen {
                 ||!(fields.get("retrogen") instanceof CompoundTag retro)
                 ||!(fields.get("isLightOn") instanceof ByteTag lit)||lit.value()==0)
             return Optional.empty();
-        var r=retro.children();
+        var decoded=ChunkNbtSnapshot.savedRetrogen(retro);
+        if(decoded==null)return Optional.empty();
+        var r=decoded.children();
         if(!(r.get("target_status") instanceof StringTag target)||!full(target.value())
                 ||r.get("has_below_zero_retrogen") instanceof ByteTag flag&&flag.value()!=0
                 ||r.containsKey("has_below_zero_retrogen")&&!(r.get("has_below_zero_retrogen") instanceof ByteTag)
@@ -42,8 +44,12 @@ final class LegacyBiomeRetrogen {
                 int i=section.y()-(min>>4);
                 if(sections.putIfAbsent(section.y(),section)!=null)throw new IllegalArgumentException("duplicate section");
                 if(i<0||i>=count)continue;
+                section.validatePalette(RuntimePalette.Kind.BLOCK_STATES,VanillaWorldRegistries.v26_4_1().blockStates());
                 var noise=section.palette(RuntimePalette.Kind.NOISE_BIOMES,registry);
-                if(noise.isPresent())quart[i]=noise.orElseThrow();
+                if(noise.isPresent()) {
+                    section.validatePalette(RuntimePalette.Kind.BIOMES,registry);
+                    quart[i]=noise.orElseThrow();
+                }
                 else {
                     var coarse=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),plains);
                     var biomes=section.palette(RuntimePalette.Kind.BIOMES,registry);

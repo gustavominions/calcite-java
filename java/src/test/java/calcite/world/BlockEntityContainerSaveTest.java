@@ -23,7 +23,7 @@ public final class BlockEntityContainerSaveTest {
 
         var stove=load("smoker","{cooking_total_time:-2.25d,RecipesUsed:{\"b:bad\":5L,dirt:3.95f,\"minecraft:dirt\":9}}");
         assert snbt(stove).contains("RecipesUsed:{\"b:bad\":5,\"minecraft:dirt\":3}") && snbt(stove).contains("cooking_total_time:-3");
-        assert problems(stove).getFirst().toString().contains("Duplicate entry for key: 'minecraft:dirt'");
+        assert problems(stove).getFirst().toString().contains("Duplicate entry for key: 'ResourceKey[minecraft:recipe / minecraft:dirt]'");
 
         var errors=load("hopper","{LootTable:\"B:wrong!\",Items:[{Slot:\"x\",id:air,count:0,components:5}],components:{max_stack_size:0}}");
         assert problems(errors).size()==3;

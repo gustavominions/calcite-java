@@ -49,6 +49,40 @@ public enum AnvilCompression {
         }
         return bytes.toByteArray();
     }
+    // The store refuses a decodable empty stream, not an arbitrary malformed record.
+    boolean emptySave(byte[] data) {
+        if (data.length == 0) return true;
+        int n = data.length;
+        if (this == STORED) return false;
+        if (this == LZ4) {
+            if (n >= 21 && (data[13] | data[14] | data[15] | data[16]) != 0) return false;
+            try { return Lz4RegionBlocks.readBlocks(data, 0).length == 0; }
+            catch (IOException invalid) { return false; }
+        }
+        // Usually the checksum/size rules out an empty stream without invoking the inflater.
+        boolean zlib = this == DEFLATE;
+        if (n >= (zlib ? 8 : 20)) {
+            int start = zlib ? 2 : 10;
+            boolean emptyTail = data[n-4] == 0 && data[n-3] == 0 && data[n-2] == 0 && data[n-1] == (zlib ? 1 : 0);
+            boolean extra = zlib ? (data[1] & 32) != 0 : (data[3] & 30) != 0;
+            int block = data[start] & 6;
+            boolean emptyPrefix = block == 2 && (data[start+1] & 3) == 0
+                    || block == 0 && data[start+1] == 0 && data[start+2] == 0
+                    && data[start+3] == -1 && data[start+4] == -1;
+            if (!emptyTail && !extra && !emptyPrefix) return false;
+        }
+        if (zlib) {
+            var inflater = new java.util.zip.Inflater();
+            try {
+                inflater.setInput(data);
+                return inflater.inflate(new byte[1]) == 0 && inflater.finished();
+            } catch (java.util.zip.DataFormatException invalid) { return false; }
+            finally { inflater.end(); }
+        }
+        try (var in = new GZIPInputStream(new ByteArrayInputStream(data))) { return in.read() == -1; }
+        catch (IOException invalid) { return false; }
+    }
+
     public byte[] decompress(byte[] data) throws IOException {
         Objects.requireNonNull(data, "data");
         if (data.length > MAX_COMPRESSED_BYTES) throw new IOException("chunk exceeds compressed size limit");

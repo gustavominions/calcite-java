@@ -46,6 +46,14 @@ class ReferenceProfilesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "report reference differs"):
             report_profile({"schema_version": 1, "reference": old_ref}, new_ref)
 
+    def test_current_reference_pins_distinct_source_and_compiler(self):
+        old, old_id = load_manifest("faf2c24c")
+        new, new_id = load_manifest("1644c95e")
+        self.assertEqual(new, {**old, "source_commit": "1644c95eee1d00e37f5a1442c961dde3dc5e6620",
+                               "calx_commit": "ebb0c2e661e7ae21bfbaeb844eab03fb7779d007"})
+        self.assertNotEqual(old_id, new_id)
+        self.assertEqual(new["recorded_cases"], 85_976)
+
     def test_profile_refuses_changed_corpus_and_wrong_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             altered = Path(tmp) / "manifest.json"

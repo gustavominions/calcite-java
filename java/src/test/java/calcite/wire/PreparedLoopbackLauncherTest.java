@@ -34,9 +34,32 @@ public final class PreparedLoopbackLauncherTest {
         rejectsForwarding(config);
         exercise(PreparedLoopbackLauncher.Family.IPV4,fixture);
         cancelled(fixture);
+        cohortHandshakeInfo(fixture);
         boolean ipv6=ipv6Available();
         if(ipv6)exercise(PreparedLoopbackLauncher.Family.IPV6,fixture);
         System.out.println("Prepared loopback launcher: exact LOGIN handshake, one accept and socket cleanup; IPv6 "+(ipv6?"verified":"unavailable"));
+    }
+
+    private static void cohortHandshakeInfo(LoginConfigurationSession fixture)throws Exception {
+        try (var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,TIMEOUT,TIMEOUT,2);
+             var peer=new Socket()) {
+            peer.connect(listener.boundAddress(),TIMEOUT);
+            try (var con=listener.accept()) {
+                expect(true,con.handshakeInfo().isEmpty());
+                FRAMES.write(peer.getOutputStream(),new MinecraftProtocol.Handshake(779,
+                        "node.example?_o=play.example%3A25565\0FML3\0",25565,MinecraftProtocol.Intent.LOGIN).encode());
+                try {
+                    con.run(fixture,UNUSED,()->{
+                        var info=con.handshakeInfo().orElseThrow();
+                        expect("node.example",info.details().host());
+                        expect("play.example",info.details().typedHost());
+                        expect(List.of("FML3"),info.markers());
+                        return false;
+                    });
+                    throw new AssertionError("expected admission refusal");
+                } catch(ProtocolException refused){expect("server is full",refused.getMessage());}
+            }
+        }
     }
 
     private static void preservesNextFrame()throws IOException {

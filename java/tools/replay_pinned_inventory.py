@@ -13,7 +13,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 from parity_inventory import FEATURE_SHARD, feature_shard_cases
-from reference_profiles import load_reference, require
+from reference_profiles import PROFILES, load_reference, require
 
 HERE = Path(__file__).resolve().parent
 REF = "faf2c24c"
@@ -115,7 +115,7 @@ def replay(a, expected, manifest):
         verify_classes(a.classes, a.java_build)
     bundle = a.upstream / manifest["optional_game_data"]["path"]
     require(sha(bundle) == manifest["optional_game_data"]["sha256"], "official game bundle differs")
-    cmd = [sys.executable, str(HERE / "parity_inventory.py"), "--reference", REF,
+    cmd = [sys.executable, str(HERE / "parity_inventory.py"), "--reference", a.reference,
            "--upstream", str(a.upstream.resolve()), "--java", str(a.java.resolve()),
            "--classes", str(a.classes.resolve()), "--vanilla-bundle", str(bundle.resolve()),
            "--native-adapter", str(a.native_adapter.resolve()), "--native-receipt", str(a.native_receipt.resolve()),
@@ -146,7 +146,7 @@ def merge_host(a):
     inputs = [str((a.output / f"{name}.json").resolve()) for name in names]
     output = a.output / "inventory.json"
     raw = subprocess.check_output([sys.executable, str(HERE / "merge_parity_inventory.py"),
-                                   "--reference", REF, "--upstream", str(a.upstream.resolve()),
+                                   "--reference", a.reference, "--upstream", str(a.upstream.resolve()),
                                    "--single-platform-inventory", "--gate", "observe", *inputs])
     report = json.loads(raw)
     host = a.host or platform.system().lower()
@@ -165,6 +165,8 @@ def merge_host(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("shard", choices=(*SHARDS, "merge", "archive"))
+    p.add_argument("--reference", choices=tuple(PROFILES), default=REF,
+                   help="Pinned source and corpus profile (default: faf2c24c)")
     p.add_argument("--upstream", type=Path)
     p.add_argument("--classes", type=Path)
     p.add_argument("--assets", type=Path)
@@ -192,7 +194,7 @@ def main():
             return 0
         require(a.upstream is not None, "an exact pinned upstream checkout is required")
         a.output.mkdir(parents=True, exist_ok=True)
-        manifest, expected, _, _ = load_reference(a.upstream, REF)
+        manifest, expected, _, _ = load_reference(a.upstream, a.reference)
         require(manifest["recorded_cases"] == DENOMINATOR, "sealed denominator differs")
         if a.shard == "merge":
             if a.shard_count is not None:

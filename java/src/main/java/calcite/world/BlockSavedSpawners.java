@@ -62,10 +62,12 @@ final class BlockSavedSpawners {
         if(f.containsKey("spawn_data")) add(out,"spawn_data",spawn(f.get("spawn_data"),true).value());
         add(out,"ejecting_loot_table",id(f.get("ejecting_loot_table")).value());
         var errors=new ArrayList<String>();
-        for(String key:List.of("ominous_config","normal_config")) {
+        for(String key:List.of("normal_config","ominous_config")) {
             Tag raw=f.get(key);
             if(raw instanceof CompoundTag full) {
-                var codec=trialConfig(full);
+                var configErrors=new ArrayList<String>();
+                var codec=trialConfig(full,configErrors);
+                if(!configErrors.isEmpty()) errors.add(join(configErrors));
                 if(!codec.children().isEmpty()) out.put(key,codec);
             } else if(raw instanceof StringTag) {
                 var name=id(raw);
@@ -75,7 +77,9 @@ final class BlockSavedSpawners {
                 } else errors.add(notMap(raw));
             } else if(raw!=null) errors.add(notMap(raw));
         }
-        if(!errors.isEmpty()) data.problems.add("Failed to decode from map: "+String.join("; ",errors));
+        addRangeError(f,errors,"target_cooldown_length",0,Integer.MAX_VALUE,true);
+        addRangeError(f,errors,"required_player_range",1,128,false);
+        if(!errors.isEmpty()) data.problems.add("Failed to decode from map: "+join(errors));
         keepInt(out,f,"target_cooldown_length",36000,0,Integer.MAX_VALUE);
         keepInt(out,f,"required_player_range",14,1,128);
     }
@@ -88,25 +92,38 @@ final class BlockSavedSpawners {
                 && TRIAL_BASES.contains(name.substring(prefix.length(),end));
     }
 
-    private static CompoundTag trialConfig(CompoundTag raw) {
+    private static CompoundTag trialConfig(CompoundTag raw,List<String> errors) {
         var f=raw.children(); var out=new HashMap<String,Tag>();
+        addRangeError(f,errors,"spawn_range",1,128,false);
         keepInt(out,f,"spawn_range",4,1,128);
         keepInt(out,f,"ticks_between_spawn",40,0,Integer.MAX_VALUE);
         for(var field:List.of(new IntField("total_mobs",6),new IntField("simultaneous_mobs",2),
                 new IntField("total_mobs_added_per_player",2),new IntField("simultaneous_mobs_added_per_player",1))) {
             Number d=number(f.get(field.name));
-            if(d!=null && d.floatValue()>=0 && d.floatValue()!=field.fallback)
+            if(f.containsKey(field.name)) {
+                if(d==null) errors.add("Not a number");
+                else if(!(d.floatValue()>=0 && d.floatValue()<=Float.MAX_VALUE))
+                    errors.add("Value "+d.floatValue()+" outside of range [0.0:3.4028235E38]");
+            }
+            if(d!=null && d.floatValue()>=0 && d.floatValue()<=Float.MAX_VALUE && d.floatValue()!=field.fallback)
                 out.put(field.name,new FloatTag(d.floatValue()));
         }
+        addRangeError(f,errors,"ticks_between_spawn",0,Integer.MAX_VALUE,false);
         Tag spawns=f.get("spawn_potentials");
-        if(spawns instanceof ListTag && weighted(spawns,false).value() instanceof ListTag value && !value.elements().isEmpty())
+        var spawnList=spawns==null?new Decoded(null,null):weighted(spawns,false);
+        if(spawnList.error()!=null) errors.add(spawnList.error());
+        if(spawns instanceof ListTag && spawnList.value() instanceof ListTag value && !value.elements().isEmpty())
             out.put("spawn_potentials",value);
         Tag loot=f.get("loot_tables_to_eject");
-        if(loot instanceof ListTag && weighted(loot,true).value() instanceof ListTag value) {
+        var lootList=loot==null?new Decoded(null,null):weighted(loot,true);
+        if(lootList.error()!=null) errors.add(lootList.error());
+        if(loot instanceof ListTag && lootList.value() instanceof ListTag value) {
             var defaults=List.of(weightedEntry(new StringTag(TRIAL_LOOT+"consumables"),1),weightedEntry(new StringTag(TRIAL_LOOT+"key"),1));
             if(!value.elements().equals(defaults)) out.put("loot_tables_to_eject",value);
         }
-        if(id(f.get("items_to_drop_when_ominous")).value() instanceof StringTag choice
+        var drop=id(f.get("items_to_drop_when_ominous"));
+        if(f.containsKey("items_to_drop_when_ominous")&&drop.error()!=null) errors.add(drop.error());
+        if(drop.value() instanceof StringTag choice
                 && !choice.value().equals(TRIAL_LOOT+"items_to_drop_when_ominous"))
             out.put("items_to_drop_when_ominous",choice);
         return new CompoundTag(out);
@@ -201,7 +218,7 @@ final class BlockSavedSpawners {
                 if(why!=null) { bad.add(why);missed.put(e.getKey(),e.getValue()); }
                 else kept.put(e.getKey(),new FloatTag(n.floatValue()));
             }
-            if(!bad.isEmpty()) errors.add(either("Not a number",mapError(bad,missed)));
+            if(!bad.isEmpty()) errors.add(mapError(bad,missed));
             if(!kept.isEmpty()) out.put("slot_drop_chances",kept.size()==8 && kept.values().stream().distinct().count()==1
                     ? kept.values().iterator().next():new CompoundTag(kept));
         } else if(chance!=null) {
@@ -302,6 +319,13 @@ final class BlockSavedSpawners {
 
     private static ListTag tags(List<Tag> entries) { return new ListTag(entries.isEmpty()?0:10,entries); }
     private static void add(Map<String,Tag> out,String key,Tag tag) { if(tag!=null) out.put(key,tag); }
+    private static void addRangeError(Map<String,Tag> fields,List<String> errors,String name,int min,int max,boolean nonNegative) {
+        if(!fields.containsKey(name)) return;
+        Number n=number(fields.get(name));
+        if(n==null) errors.add("Not a number");
+        else if(n.intValue()<min || n.intValue()>max)
+            errors.add(nonNegative?"Value must be non-negative: "+n.intValue():"Value "+n.intValue()+" outside of range ["+min+":"+max+"]");
+    }
     private static void keepInt(Map<String,Tag> out,Map<String,Tag> in,String key,int fallback,int min,int max) {
         int v=integer(in,key,fallback);
         if(v!=fallback && v>=min && v<=max) out.put(key,new IntTag(v));
