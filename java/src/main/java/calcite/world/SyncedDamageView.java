@@ -1,0 +1,126 @@
+package calcite.world;
+
+import calcite.wire.*;
+import calcite.wire.MinecraftProtocol.State;
+import java.io.IOException;
+import java.util.*;
+
+/** The damage_type layout sent to one client. No stock or shared configuration implicitly selects it. */
+public final class SyncedDamageView {
+    private final SyncedRegistryIds ids;
+    private static final int DAMAGE_COMPONENT=component(ScalarItemStacks.Component.DAMAGE_TYPE),
+            RESISTANCE=component(ScalarItemStacks.Component.DAMAGE_RESISTANT);
+    private static int component(ScalarItemStacks.Component c){return ScalarItemStacks.builtin().componentId(c);}
+
+    public SyncedDamageView(byte[] original,Map<Integer,Integer> server,SyncedRegistryIds.Connection mode,
+                            Map<Integer,Integer> connection)throws IOException {
+        ids=new SyncedRegistryIds("minecraft:damage_type",original,server,mode,connection);
+    }
+    public byte[] registryPacket(byte[] source)throws IOException{return ids.registryPacket(source);}
+    public byte[] tagPacket(State phase,byte[] source)throws ProtocolException{return ids.tagPacket(phase,source);}
+
+    /** Only known embedded ID boundaries may cross a non-identity layout. Never scan opaque component payloads. */
+    public byte[] play(byte[] body)throws IOException {
+        if(!ids.remapped())return body;
+        var r=new PacketReader(body);int id=r.varInt();
+        String kind=PacketRegistry.name(State.PLAY,PacketRegistry.Direction.CLIENTBOUND,id);
+        switch(kind) {
+            case "update_tags" -> {return tagPacket(State.PLAY,body);}
+            case "damage_event" -> {
+                r.varInt();
+                var patch=new Edits(body);patch.damage(r);return patch.finish();
+            }
+            case "set_cursor_item","set_player_inventory","set_equipment","container_set_content","container_set_slot" -> {
+                var patch=new Edits(body);
+                switch(kind) {
+                    case "set_player_inventory" -> {r.varInt();patch.stack(r);}
+                    case "set_equipment" -> {
+                        r.varInt();int part;
+                        do{part=r.u8();patch.stack(r);}while(part>=128);
+                    }
+                    case "container_set_content","container_set_slot" -> {
+                        r.varInt();r.varInt();
+                        if(kind.equals("container_set_content")){int n=r.count(r.remaining());for(int i=0;i<n;i++)patch.stack(r);}
+                        else r.i16();
+                        patch.stack(r);
+                    }
+                    default -> patch.stack(r);
+                }
+                r.finish();return patch.finish();
+            }
+            case "level_particles" -> requireSafe(PlayParticlePackets.decode(body).particle());
+            case "explode" -> {
+                var blast=PlayExplosionPackets.decode(body);
+                if(blast.particle().isPresent())requireSafe(blast.particle().get());
+                for(var row:blast.blockParticles())requireSafe(row.particle());
+            }
+            case "set_entity_data" -> {
+                for(var field:PlayEntityMetadata.read(body).fields())
+                    if(field.value() instanceof PlayEntityMetadata.ItemStack item&&item.value()!=null)throw components();
+            }
+            case "recipe_book_add" -> {if(r.varInt()!=0)throw components();}
+            case "merchant_offers" -> {r.varInt();if(r.varInt()!=0)throw components();}
+            case "update_advancements" -> {r.bool();if(r.varInt()!=0)throw components();}
+            case "update_recipes" -> {
+                int count=r.count(r.remaining());
+                for(int i=0;i<count;i++){r.string(32767);int n=r.count(r.remaining());for(int j=0;j<n;j++)r.varInt();}
+                if(r.varInt()!=0)throw components();
+            }
+            case "place_ghost_recipe" -> throw components();
+        }
+        return body;
+    }
+    private static void requireSafe(PlayParticlePackets.Particle p)throws ProtocolException {
+        if(p.options() instanceof PlayParticlePackets.ItemTemplate)throw components();
+    }
+    private static ProtocolException components(){return new ProtocolException("unsupported embedded item stream for damage type projection");}
+
+    private final class Edits {
+        private final byte[] input;
+        private java.io.ByteArrayOutputStream out;
+        private int copied;
+        Edits(byte[] input){this.input=input;}
+        void damage(PacketReader r)throws ProtocolException {
+            int at=r.position(),value=r.varInt(),next=ids.client(value);
+            if(value==next)return;
+            replace(at,r.position(),new PacketWriter(5).varInt(next).toByteArray());
+        }
+        private void replace(int start,int end,byte[] bytes) {
+            if(out==null)out=new java.io.ByteArrayOutputStream(input.length);
+            out.write(input,copied,start-copied);out.writeBytes(bytes);copied=end;
+        }
+        private void resistance(PacketReader r)throws ProtocolException {
+            int at=r.position(),n=r.varInt();
+            if(n==0){ConfigurationPackets.id(r.string(32767));return;}
+            if(n<0||n-1>65536||n-1>r.remaining())throw new ProtocolException("invalid damage type holder set count");
+            if(!ids.fallback()){for(int i=1;i<n;i++)damage(r);return;}
+            var kept=new LinkedHashSet<Integer>();boolean changed=false;
+            for(int i=1;i<n;i++){
+                int original=r.varInt(),mapped=ids.client(original);
+                boolean first=kept.add(mapped);changed|=!first||original!=mapped;
+            }
+            if(changed){
+                var w=new PacketWriter().varInt(1+kept.size());
+                for(int value:kept)w.varInt(value);
+                replace(at,r.position(),w.toByteArray());
+            }
+        }
+        void stack(PacketReader r)throws ProtocolException {
+            if(r.varInt()<=0)return;
+            r.varInt();
+            int add=r.count(Math.min(65536,r.remaining())),remove=r.count(Math.min(65536,r.remaining()));
+            for(int i=0;i<add;i++) {
+                int component=r.varInt();
+                if(component==DAMAGE_COMPONENT)damage(r);
+                else if(component==RESISTANCE)resistance(r);
+                else throw components();
+            }
+            for(int i=0;i<remove;i++)r.varInt(); // removed component IDs carry no registry value
+        }
+        byte[] finish()throws ProtocolException {
+            if(out==null)return input;
+            if(out.size()>TcpFrameCodec.MAX_INFLATED_BYTES-(input.length-copied))throw new ProtocolException("remapped Play packet exceeds wire budget");
+            out.write(input,copied,input.length-copied);return out.toByteArray();
+        }
+    }
+}

@@ -66,6 +66,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final ServerDimensionTypes dimensionTypes;
     private final CompoundTag rules;
     private final PlayerSaveFiles players;
+    private final calcite.runtime.RegionCounters.Seeds playerEntitySeeds=new calcite.runtime.RegionCounters.Seeds(null,0);
     private final boolean poseContinuity,editableContinuity;
     private volatile boolean ticketedBootstrap;
     // Separate from the world I/O monitor: an occupied UUID can be refused even while a write blocks.
@@ -2345,7 +2346,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(continuity!=null)continuity.starting();
             if(!coordinator.compareAndSet(null,Thread.currentThread()))throw new IOException("player bootstrap already used");
             return placement=PlayerPlacement.begin(owner.id(),new PlayerPlacement.Settings(PlayJoinPackets.GameMode.values()[level.gameType()],
-                    false,searchRadius),this,id->{check();if(!id.equals(owner.id()))throw new IOException("other player save");return data;},random);
+                    false,searchRadius),this,id->{check();if(!id.equals(owner.id()))throw new IOException("other player save");return data;},random,playerEntitySeeds);
         }
         public PlayJoinPackets.Prefix prefix(PinnedVanillaRegistrySnapshot registry,Result verified,PlayerPlacement.Join joined,
                                           int maxPlayers,int viewDistance,int simulationDistance,boolean secureChat)throws ProtocolException{

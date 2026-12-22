@@ -290,8 +290,12 @@ public final class LiveItemEntities {
         return Optional.of(new BlockDrops(column,staged));
     }
 
-    /** Stage command-spawned items at the requested position. */
+    /** Stage ordinary physical drops at the exact supplied position. */
     Optional<BlockDrops> prepareCommandDrops(Vec3 position,List<Stack> stacks,java.util.random.RandomGenerator random)
+            throws IOException {
+        return prepareDropsAt(position,stacks,random);
+    }
+    private Optional<BlockDrops> prepareDropsAt(Vec3 position,List<Stack> stacks,java.util.random.RandomGenerator random)
             throws IOException {
         check();
         if(!finite(position))return Optional.empty();
@@ -595,7 +599,7 @@ public final class LiveItemEntities {
         var target=strike.target();
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=strike.dealt()>=target.health();
-        BlockDrops drops=null;Runnable xp=()->{};
+        BlockDrops drops=null;Runnable xp=()->{};ResidentDeathEquipment.Plan gear=null;
         if(lethal&&(!target.baby()||target.type().equals("minecraft:zombie"))&&world.mobDrops()){
             boolean playerKill=player||strike.recentPlayer();
             var loot=new ArrayList<Stack>();
@@ -616,21 +620,19 @@ public final class LiveItemEntities {
                 case "minecraft:blaze" -> {if(playerKill)add.accept("blaze_rod",random.nextInt(2));}
                 default -> throw new IllegalArgumentException("unsupported resident");
             }
-            int experience=!playerKill?0:switch(target.type()){
-                case "minecraft:zombie" -> target.baby()?12:5;
-                case "minecraft:blaze" -> 10;
-                default -> strike.jockey()?10:1+random.nextInt(3);
-            };
-            var block=new calcite.game.BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
-            drops=prepareBlockDrops(block,loot,random).orElse(null);
+            gear=mobs.deathEquipment(strike,source,playerKill);
+            for(var slot:gear.dropped())loot.add(slot.stack());
+            int experience=gear.reward();
+            drops=prepareDropsAt(at,loot,random).orElse(null);
             if(drops==null)return null;
             if(experience>0)xp=prepareExperience(at,experience);
         }
-        var reserved=drops;var award=xp;
+        var reserved=drops;var award=xp;var worn=gear;
         return ()->{
-            check();float health=mobs.damage(strike,source);
+            check();if(worn!=null)mobs.checkEquipmentDeath(target,worn);
+            float health=mobs.damage(strike,source);
             if(attacker!=null)mobs.hurtBy(target.uuid(),attacker,player);
-            if(health<=0&&reserved!=null){reserved.commit();award.run();}
+            if(health<=0&&reserved!=null){reserved.commit();mobs.applyEquipmentDeath(target,worn);award.run();}
             pendingTransfers=true;
         };
     }
@@ -687,7 +689,10 @@ public final class LiveItemEntities {
         followSnowballs(id,entity,player,-1,-1);
     }
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand){
-        check();projectilePlayers.follow(id,entity,player);mobs.follow(id,entity,player,mainHand,offHand);
+        followSnowballs(id,entity,player,mainHand,offHand,ResidentHostileSight.PLAIN);
+    }
+    void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,ResidentHostileSight sight){
+        check();projectilePlayers.follow(id,entity,player);mobs.follow(id,entity,player,mainHand,offHand,sight);
     }
     void forgetPlayer(int entity){
         check();

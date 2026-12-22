@@ -1,0 +1,100 @@
+// Copy to src/test/ in the pinned Calx checkout; stdout is the Java fixture (without its header).
+module test.resident_equipment_death
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing,slot_names}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts}
+import world.mob.{COW, ZOMBIE, BLAZE, Mob}
+import random.legacy.{LegacyRandom}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+struct Bare {}
+impl Wearing for Bare {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        let Tag.Compound(m)=stack else return none
+        let Tag.Compound(c)=m["components"] else return none
+        if c.contains(name.copy()){return some(c[name.copy()].copy())}
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        let Tag.Compound(m)=stack else return []
+        let Tag.Compound(c)=m["components"] else return []
+        if not c.contains("minecraft:enchantments"){return []}
+        var def=JavaHashMap<String,Tag>()
+        var effect=JavaHashMap<String,Tag>()
+        effect.insert(String("minecraft:prevent_equipment_drop"),Tag.Compound(JavaHashMap<String,Tag>()))
+        def.insert(String("effects"),Tag.Compound(effect))
+        return [(1,def)]
+    }
+}
+
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7)
+    let keys=slot_names()
+    let variants=MobFacts.vanilla(4,[1],[2])
+    for species in [0,1,2,3]{
+        let name=if species==0{"cow"}else if species==3{"blaze"}else{"zombie"}
+        let ty=if species==0{COW}else if species==3{BLAZE}else{ZOMBIE}
+        var kind=0u32
+        for i in 0..kinds.len(){if kinds[i]==name{kind=u32.wrap(i)}}
+        var base=Mob.made(lf,variants,ty,kind,9,155,0.5,5.0,0.5)
+        if species==2{base.set_age(-24000)}
+        for credited in [0,1]{
+            for variant in 0..3{
+                for seed in [0i64,1i64,3i64,9i64,41i64,127i64,1024i64,91734i64]{
+                    var mob=base.copy()
+                    mob.living.body.random=LegacyRandom.new(seed)
+                    var chances=JavaHashMap<String,Tag>()
+                    for n in 0usize..8{
+                        var loot=JavaHashMap<String,Tag>()
+                        var c=JavaHashMap<String,Tag>()
+                        if n<=4{c.insert(String("minecraft:max_damage"),Tag.Int(40));c.insert(String("minecraft:damage"),Tag.Int(7))}
+                        if n==3{c.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+                        if n==4{c.insert(String("minecraft:enchantments"),Tag.Compound(JavaHashMap<String,Tag>()))}
+                        loot.insert(String("id"),Tag.Str(String(if n<=4{"minecraft:wooden_sword"}else{"minecraft:stone"})))
+                        loot.insert(String("count"),Tag.Int(1));loot.insert(String("components"),Tag.Compound(c))
+                        mob.living.equipment[n]=some(Tag.Compound(loot))
+                        if variant==0{chances.insert(keys[n].copy(),Tag.Float([0.0f32,0.5f32,2.0f32,1.0f32,2.0f32,0.75f32,1.0f32,0.0f32][n]))}
+                        if variant==1{chances.insert(keys[n].copy(),Tag.Float(1.0f32))}
+                    }
+                    mob.kept.insert(String("drop_chances"),Tag.Compound(chances))
+                    let lost=mob.equipment_drops(Bare(),credited==1,List<f32>())
+                    var flags=0;var amounts=List<i32>()
+                    for i in 0usize..8{if mob.living.equipment[i]==none{flags+=1i32<<i}}
+                    for v in lost{amounts.push((Bare().worn_component(v,String("minecraft:damage")) ?? Tag.Int(-1)).number_int() ?? -1)}
+                    let reward=if credited==1{mob.experience_reward()}else{0}
+                    var damages=String()
+                    for n in amounts{damages="{damages} {n}"}
+                    println("{species} {credited} {variant} {seed} {flags} {reward} {mob.living.body.random.raw_seed()}{damages}")
+                }
+            }
+        }
+    }
+}

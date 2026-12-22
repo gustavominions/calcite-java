@@ -102,6 +102,11 @@ public final class NbtCodec {
         private final Limits limits;
         private final int start;
         private int tags;
+        private long heap=Long.MAX_VALUE;
+        private void account(long bytes) throws ProtocolException {
+            if(bytes>heap)throw new ProtocolException("NBT heap quota exceeded");
+            heap-=bytes;
+        }
         private ReadBudget(PacketReader reader, Limits limits) {
             this.reader = reader;
             this.limits = limits;
@@ -150,6 +155,17 @@ public final class NbtCodec {
         return result;
     }
 
+    /** Reads a single unnamed tag, charging the native tag allocation quota as well as wire limits. */
+    public static Tag readNetwork(byte[] payload,Limits limits,long heapQuota)throws IOException {
+        if(heapQuota<0)throw new IllegalArgumentException("negative NBT heap quota");
+        var reader=new PacketReader(payload);
+        var budget=new ReadBudget(reader,limits);
+        budget.heap=heapQuota;
+        Tag value=readPayload(budget,reader.u8(),0);
+        budget.checkBytes(0);reader.finish();
+        return value;
+    }
+
     public static Named readNamed(byte[] payload, Limits limits) throws IOException {
         var reader = new PacketReader(payload);
         Named result = readNamedPrefix(reader,limits);
@@ -169,6 +185,10 @@ public final class NbtCodec {
 
     private static Tag readPayload(ReadBudget b, int type, int depth) throws IOException {
         b.tag(depth);
+        if(b.heap!=Long.MAX_VALUE)b.account(switch(type){
+            case 0->0;case 1->9;case 2->10;case 3,5->12;case 4,6->16;
+            case 7,11,12->24;case 8,9->36;case 10->48;default->0;
+        });
         PacketReader r = b.reader;
         return switch (type) {
             case 0 -> End.INSTANCE;
@@ -178,11 +198,12 @@ public final class NbtCodec {
             case 4 -> new LongTag(r.i64());
             case 5 -> new FloatTag(r.f32());
             case 6 -> new DoubleTag(r.f64());
-            case 7 -> new ByteArrayTag(r.bytes(b.count(1)));
-            case 8 -> new StringTag(b.utf());
+            case 7 -> {int n=b.count(1);if(b.heap!=Long.MAX_VALUE)b.account(n);yield new ByteArrayTag(r.bytes(n));}
+            case 8 -> {String s=b.utf();if(b.heap!=Long.MAX_VALUE)b.account(2L*s.length());yield new StringTag(s);}
             case 9 -> {
                 int element = r.u8();
                 int count = b.count(0);
+                if(b.heap!=Long.MAX_VALUE)b.account(4L*count);
                 if (element > 12 || (element == 0 && count != 0) || count > b.limits.tags() - b.tags) {
                     throw new ProtocolException("invalid NBT list type or count");
                 }
@@ -197,17 +218,20 @@ public final class NbtCodec {
                 while ((next = r.u8()) != 0) {
                     if (++entries > b.limits.collectionLength()) throw new ProtocolException("too many NBT compound entries");
                     String name = b.utf();
+                    if(b.heap!=Long.MAX_VALUE)b.account(28+2L*name.length()+(children.containsKey(name)?0:36));
                     children.put(name, readPayload(b, next, depth + 1));
                 }
                 yield new CompoundTag(children);
             }
             case 11 -> {
-                int[] data = new int[b.count(4)];
+                int n=b.count(4);if(b.heap!=Long.MAX_VALUE)b.account(4L*n);
+                int[] data = new int[n];
                 for (int i = 0; i < data.length; i++) data[i] = r.i32();
                 yield new IntArrayTag(data);
             }
             case 12 -> {
-                long[] data = new long[b.count(8)];
+                int n=b.count(8);if(b.heap!=Long.MAX_VALUE)b.account(8L*n);
+                long[] data = new long[n];
                 for (int i = 0; i < data.length; i++) data[i] = r.i64();
                 yield new LongArrayTag(data);
             }

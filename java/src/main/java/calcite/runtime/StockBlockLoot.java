@@ -32,6 +32,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.function.IntPredicate;
 import java.util.Set;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -156,7 +158,12 @@ public final class StockBlockLoot {
         return new StockBlockLoot(tables,predicates,items,blocks,enchantments);
     }
 
-    private record Context(int state,Stack tool,RandomGenerator random) {}
+    @FunctionalInterface public interface NeighborState { OptionalInt state(int dx,int dy,int dz); }
+    public record BlockContext(boolean entity,NeighborState neighbors) {
+        public BlockContext { java.util.Objects.requireNonNull(neighbors); }
+    }
+    private static final BlockContext DETACHED=new BlockContext(false,(dx,dy,dz)->OptionalInt.empty());
+    private record Context(int state,Stack tool,RandomGenerator random,BlockContext block) {}
     private record Loot(int item,int count) {}
     @FunctionalInterface private interface Condition { boolean test(Context c); }
     @FunctionalInterface private interface IntValue { int get(Context c); }
@@ -169,12 +176,15 @@ public final class StockBlockLoot {
 
     /** Returns immutable stacks. An unsupported or absent table throws before any world mutation. */
     public List<Stack> drops(int state,Stack tool,RandomGenerator random){
+        return drops(state,tool,random,DETACHED);
+    }
+    public List<Stack> drops(int state,Stack tool,RandomGenerator random,BlockContext context){
         int type=blocks.blockType(state);
         String key=blockKeys[type];
         if(key==null)return List.of();
         var table=blockTables[type];
         if(table==null)throw new UnsupportedLoot("unsupported block loot "+blocks.blockName(type)+": "+rejected.getOrDefault(key,"missing table"));
-        return roll(key,table,state,tool,random);
+        return roll(key,table,state,tool,random,context);
     }
 
     /** Roll a named stock table using the context supplied by a loot command. */
@@ -182,14 +192,14 @@ public final class StockBlockLoot {
         String key=local(name);
         if(!documents.containsKey(key))throw bad("unknown loot table "+name);
         var table=table(key,new HashSet<>());
-        return roll(key,table,-1,tool,random);
+        return roll(key,table,-1,tool,random,DETACHED);
     }
 
-    private List<Stack> roll(String key,Table table,int state,Stack tool,RandomGenerator fallback) {
+    private List<Stack> roll(String key,Table table,int state,Stack tool,RandomGenerator fallback,BlockContext context) {
         String sequence=sequenceNames.get(key);
         if(sequences!=null&&sequence!=null)
-            return sequences.get().withSequence(sequence,random->stacks(table.generate(new Context(state,tool,random))));
-        return stacks(table.generate(new Context(state,tool,java.util.Objects.requireNonNull(fallback))));
+            return sequences.get().withSequence(sequence,random->stacks(table.generate(new Context(state,tool,random,context))));
+        return stacks(table.generate(new Context(state,tool,java.util.Objects.requireNonNull(fallback),context)));
     }
     private static List<Stack> stacks(List<Loot> loot) {
         var out=new ArrayList<Stack>();
@@ -367,10 +377,34 @@ public final class StockBlockLoot {
                 yield c->c.random.nextFloat()<chance;
             }
             case "minecraft:match_tool" -> toolPredicate(f.get("predicate"));
-            case "minecraft:block_state_property" -> blockCondition(f.get("block"),f.get("properties"));
+            case "minecraft:block_state_property" -> {
+                var states=blockCondition(f.get("block"),f.get("properties"));
+                yield c->states.test(c.state);
+            }
             case "minecraft:match_block" -> {
                 checkKeys(f,Set.of("type","condition","blocks","state"));
-                yield blockCondition(f.get("blocks"),f.get("state"));
+                var states=blockCondition(f.get("blocks"),f.get("state"));
+                yield c->states.test(c.state);
+            }
+            case "minecraft:entity_properties" -> {
+                checkKeys(f,Set.of("type","condition","entity","predicate"));
+                if(!"this".equals(string(f.get("entity")))||!map(f.get("predicate")).isEmpty())
+                    throw bad("unsupported entity predicate");
+                yield c->c.block.entity;
+            }
+            case "minecraft:location_check" -> {
+                checkKeys(f,Set.of("type","condition","offsetX","offsetY","offsetZ","predicate"));
+                int x=integer(f.getOrDefault("offsetX",new JsonReader.NumberToken("0")));
+                int y=integer(f.getOrDefault("offsetY",new JsonReader.NumberToken("0")));
+                int z=integer(f.getOrDefault("offsetZ",new JsonReader.NumberToken("0")));
+                if(Math.abs((long)x)>16||Math.abs((long)y)>16||Math.abs((long)z)>16)throw bad("loot location offset");
+                var predicate=map(f.get("predicate"));checkKeys(predicate,Set.of("block"));
+                var block=map(predicate.get("block"));checkKeys(block,Set.of("blocks","state"));
+                var states=blockCondition(block.get("blocks"),block.get("state"));
+                yield c->{
+                    var found=c.block.neighbors.state(x,y,z);
+                    return found.isPresent()&&states.test(found.getAsInt());
+                };
             }
             case "minecraft:table_bonus" -> {
                 String enchant=string(f.get("enchantment"));
@@ -382,7 +416,7 @@ public final class StockBlockLoot {
             default -> throw bad("condition "+type);
         };
     }
-    private Condition blockCondition(Object holders,Object rawProperties) {
+    private IntPredicate blockCondition(Object holders,Object rawProperties) {
         var allowed=new HashSet<Integer>();
         if(holders==null){for(int i=0;i<blocks.blockTypeCount();i++)allowed.add(i);}
         else addBlockTypes(holders,allowed);
@@ -401,7 +435,7 @@ public final class StockBlockLoot {
                 if(matches)states.set(id);
             }
         }
-        return c->c.state>=0&&states.get(c.state);
+        return state->state>=0&&states.get(state);
     }
     private int firstState(int type){
         int low=0,high=blocks.blockStates().size();

@@ -662,6 +662,10 @@ public final class BoundedPlayTranscript {
     }
 
     boolean hasActivePreparedPlay(){return activePreparedPlay()!=null;}
+    boolean residentShift(){
+        var e=activePreparedPlay();
+        return e!=null&&e.session.motion.onFootInput().map(PlayMotionBinding.OnFootInput::shift).orElse(false);
+    }
 
     // A placed player stays on the tab list while changing dimension or returning to Configuration.
     java.util.OptionalInt listedLatency(){

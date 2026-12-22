@@ -101,6 +101,7 @@ public final class PlayerPlacement {
     private final LevelAccess level;
     private final SavedData saves;
     private final LongSupplier nextSeed;
+    private final RegionCounters.Seeds entitySeeds;
     private final CompoundTag firstData;
     private final SavedPlayerPosition saved;
     private State state;
@@ -116,13 +117,18 @@ public final class PlayerPlacement {
     /** Start after configuration's registry tasks. Read errors must disconnect configuration. */
     public static PlayerPlacement begin(UUID authenticatedPlayer, Settings settings, LevelAccess level,
                                         SavedData saves, LongSupplier recordedSpawnSeed) throws IOException {
-        return new PlayerPlacement(authenticatedPlayer, settings, level, saves, recordedSpawnSeed);
+        return begin(authenticatedPlayer,settings,level,saves,recordedSpawnSeed,new RegionCounters.Seeds(null,0));
+    }
+    public static PlayerPlacement begin(UUID authenticatedPlayer,Settings settings,LevelAccess level,
+            SavedData saves,LongSupplier recordedSpawnSeed,RegionCounters.Seeds entitySeeds)throws IOException{
+        return new PlayerPlacement(authenticatedPlayer,settings,level,saves,recordedSpawnSeed,entitySeeds);
     }
     private PlayerPlacement(UUID player, Settings settings, LevelAccess level, SavedData saves,
-                            LongSupplier recordedSpawnSeed) throws IOException {
+                            LongSupplier recordedSpawnSeed,RegionCounters.Seeds entitySeeds) throws IOException {
         this.player = Objects.requireNonNull(player); this.settings = Objects.requireNonNull(settings);
         this.level = Objects.requireNonNull(level); this.saves = Objects.requireNonNull(saves);
         nextSeed = Objects.requireNonNull(recordedSpawnSeed);
+        this.entitySeeds=Objects.requireNonNull(entitySeeds);
         firstData = saves.load(player);
         saved = SavedPlayerPosition.read(firstData);
         initialize();
@@ -210,15 +216,28 @@ public final class PlayerPlacement {
     public Join commit(IntSupplier entityIds) { return commit(entityIds, OptionalInt.empty()); }
     /** Hot-restart adoption retains the carried entity ID. */
     public Join commit(IntSupplier entityIds, OptionalInt carriedEntity) {
+        return commit(entityIds,carriedEntity,System.nanoTime()/1_000_000L);
+    }
+    Join commit(IntSupplier entityIds,OptionalInt carriedEntity,long ownerMillis) {
         owner();
         if (state != State.READY) throw new IllegalStateException("spawn is not ready");
         int entityId = carriedEntity.orElseGet(Objects.requireNonNull(entityIds));
         // Consume the ready transition once, even if the load/caller unexpectedly throws.
         state = State.COMMITTED;
+        long seed;
+        synchronized(entitySeeds){seed=entitySeeds.take(entityId,ownerMillis);}
+        var constructor=new WorldgenRandom.Legacy(seed);
+        constructor.nextLong();constructor.nextLong();
+        var turn=new ResidentRotation(constructor.nextFloat()*360f,0);
         CompoundTag data;
         try { data = saves.load(player); }
         catch (IOException failedSecondRead) { data = firstData; }
         var fields = data == null ? Map.<String,calcite.wire.NbtCodec.Tag>of() : data.children();
+        if(data!=null){
+            var loaded=Objects.requireNonNullElse(ResidentRotation.read(fields.get("Rotation")),ResidentRotation.ZERO).setOn(turn);
+            turn=new ResidentRotation(loaded.yaw()%360f,loaded.pitch());
+        }
+        turn=new ResidentRotation(rotation.yaw(),rotation.pitch()).setOn(turn);
         GameMode mode = settings.forceMode ? settings.defaultMode : mode(number(fields.get("playerGameType"))).orElse(settings.defaultMode);
         Optional<GameMode> prior = mode(number(fields.get("previousPlayerGameType")));
         var selected = number(fields.get("SelectedItemSlot"));
@@ -228,7 +247,7 @@ public final class PlayerPlacement {
         Number flying = number(abilities.get("flying")), flySpeed = number(abilities.get("flySpeed")), walkSpeed = number(abilities.get("walkSpeed"));
         var sent = new PlayJoinPackets.Abilities(creative || spectator, spectator || creative && flying != null && flying.doubleValue() != 0,
                 creative || spectator, creative, flySpeed == null ? .05f : flySpeed.floatValue(), walkSpeed == null ? .1f : walkSpeed.floatValue());
-        return committed=new Join(player, entityId, dimension, position, rotation.snapped(), mode, prior, slot >= 0 && slot < 9 ? slot : 0,
+        return committed=new Join(player, entityId, dimension, position, new Rotation(turn.yaw(),turn.pitch()), mode, prior, slot >= 0 && slot < 9 ? slot : 0,
                 sent, !spectator && mode != GameMode.ADVENTURE, data);
     }
     /** The saved-world owner can bind a realm ticket only to this placement's actual ACK commit. */

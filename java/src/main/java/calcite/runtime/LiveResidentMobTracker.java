@@ -75,6 +75,13 @@ final class LiveResidentMobTracker {
                 else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence())
                     out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
+                if(!old.equipment().equals(mob.equipment())){
+                    var changed=new ArrayList<calcite.wire.PlayEquipmentPackets.Slot>();
+                    for(var before:old.equipment())if(mob.equipment().stream().noneMatch(now->now.kind()==before.kind()))
+                        changed.add(new calcite.wire.PlayEquipmentPackets.Slot(before.kind(),null));
+                    for(var now:mob.equipment())if(!old.equipment().contains(now))changed.add(now);
+                    if(!changed.isEmpty())out.add(calcite.wire.PlayEquipmentPackets.write(mob.entity(),changed));
+                }
                 if(old.hearts()!=mob.hearts())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)18)));
                 if(old.grazing()!=mob.grazing())out.add(PlayJoinBootstrap.writeEntityEvent(

@@ -4,6 +4,7 @@ import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.SavedChunkFeed;
 import calcite.world.StockChunkBlockView;
+import calcite.world.SyncedDamageView;
 import java.nio.file.Path;
 import java.io.IOException;
 import java.util.*;
@@ -14,18 +15,23 @@ import java.util.function.UnaryOperator;
 /** Bounded, per-dimension loading from already persisted FULL/readable Anvil chunks. */
 public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoCloseable {
     @FunctionalInterface public interface Reader { Optional<ChunkPacket> read(ChunkPos c)throws IOException; }
-    private record StockReader(SavedChunkFeed.ClientReader feed,StockChunkBlockView view) implements Reader {
+    private record StockReader(SavedChunkFeed.ClientReader feed,StockChunkBlockView view,SyncedDamageView damage) implements Reader {
         @Override public Optional<ChunkPacket> read(ChunkPos pos)throws IOException { return feed.read(pos); }
     }
 
     /** Reuse this bound reader at a realm handoff to keep the same FULL and subsequent-delta view. */
     public static Reader forStockClient(Path folder,SavedChunkFeed.Dimension dimension,StockChunkBlockView view) {
-        return new StockReader(SavedChunkFeed.forStockClient(folder,dimension,view),view);
+        return new StockReader(SavedChunkFeed.forStockClient(folder,dimension,view),view,null);
     }
 
     /** Caller owns the configuration exchange to which the biome view was bound. */
     public static Reader forConfiguredClient(Path folder,SavedChunkFeed.Dimension dimension,StockChunkBlockView view) {
-        return new StockReader(SavedChunkFeed.forConfiguredClient(folder,dimension,view),view);
+        return new StockReader(SavedChunkFeed.forConfiguredClient(folder,dimension,view),view,null);
+    }
+
+    /** Bind the damage layout returned with this connection's configuration. */
+    public static Reader forConfiguredClient(Path folder,SavedChunkFeed.Dimension dimension,StockChunkBlockView view,SyncedDamageView damage) {
+        return new StockReader(SavedChunkFeed.forConfiguredClient(folder,dimension,view),view,Objects.requireNonNull(damage));
     }
 
     List<byte[]> blockDeltas(List<byte[]> bodies)throws IOException {
@@ -33,6 +39,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         ArrayList<byte[]> mapped=null;
         for(int i=0;i<bodies.size();i++) {
             byte[] raw=bodies.get(i),body=source.view().projectDelta(raw);
+            if(body.length!=0&&source.damage()!=null)body=source.damage().play(body);
             if(body!=raw&&mapped==null)mapped=new ArrayList<>(bodies.subList(0,i));
             if(mapped!=null&&body.length>0)mapped.add(body);
         }

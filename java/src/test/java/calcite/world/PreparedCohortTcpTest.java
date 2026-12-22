@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,7 +79,7 @@ public final class PreparedCohortTcpTest {
                         new CompoundTag(Map.of("Slot",new ByteTag((byte)5),"count",new IntTag(3),
                                 "id",new StringTag("minecraft:stone"))))))),
                 "minecraft:overworld",new SavedPlayerPosition.Position(pos.x(),pos.y(),pos.z()),
-                new SavedPlayerPosition.Rotation(0,0)));
+                id.equals(A)?new SavedPlayerPosition.Rotation(Float.NEGATIVE_INFINITY,30):new SavedPlayerPosition.Rotation(0,0)));
     }
 
     private static void checkStored(PlayerSaveFiles saves,UUID id,Vec3 expected,float yaw,float pitch)throws Exception {
@@ -196,7 +197,13 @@ public final class PreparedCohortTcpTest {
                     }
                     observePeer(first,B,second.entity());
                     observePeer(second,A,first.entity());
-                    checkJoin(first,cold?A_MOVED:A_START,cold?16:0,cold?7:0);
+                    float firstYaw=first.initial().yaw();
+                    SavedWorldTcpAdmissionTest.require(firstYaw>=0&&firstYaw<360,"nonfinite saved yaw reached Play");
+                    checkJoin(first,cold?A_MOVED:A_START,cold?16:firstYaw,cold?7:30);
+                    var paired=second.spawned().get(first.entity());
+                    SavedWorldTcpAdmissionTest.equal(paired.yaw(),PlayEntityPackets.packDegrees(firstYaw));
+                    SavedWorldTcpAdmissionTest.equal(paired.headYaw(),paired.yaw());
+                    SavedWorldTcpAdmissionTest.equal(paired.pitch(),PlayEntityPackets.packDegrees(first.initial().pitch()));
                     checkJoin(second,B_START,0,0);
                     var playAck=ConfigurationPackets.writeResourcePackReply(MinecraftProtocol.State.PLAY,
                             new ConfigurationPackets.ResourcePackReply(new UUID(0,7),ConfigurationPackets.ResourcePackAction.ACCEPTED));
@@ -267,7 +274,8 @@ public final class PreparedCohortTcpTest {
                         byte[] packet=first.readAndObserve();
                         if(!name(packet).equals("player_position"))continue;
                         var correction=PlayJoinBootstrap.readPosition(packet);
-                        checkPosition(correction,A_START,0,0);
+                        SavedWorldTcpAdmissionTest.equal(PlayEntityPackets.packDegrees(correction.yaw()),PlayEntityPackets.packDegrees(firstYaw));
+                        checkPosition(correction,A_START,correction.yaw(),30);
                         SavedWorldTcpAdmissionTest.ack(first.client(),correction);
                         break;
                     }
@@ -370,7 +378,7 @@ public final class PreparedCohortTcpTest {
         return players.stream().anyMatch(p->p.id().equals(id)&&p.motion().loaded()&&!p.motion().awaitingTeleport());
     }
 
-    private record Peer(SavedWorldTcpAdmissionTest.Client client,int entity,Set<UUID> tabs,Set<Integer> spawned,
+    private record Peer(SavedWorldTcpAdmissionTest.Client client,int entity,Set<UUID> tabs,Map<Integer,PlayEntityPackets.Spawn> spawned,
                         PlayJoinBootstrap.PlayerPosition initial){
         byte[] readAndObserve()throws Exception {
             var packet=client.read();observe(packet,tabs,spawned);return packet;
@@ -382,19 +390,19 @@ public final class PreparedCohortTcpTest {
                 new PacketReader(packet).varInt());
     }
 
-    private static void observe(byte[] packet,Set<UUID> tabs,Set<Integer> spawned)throws Exception {
+    private static void observe(byte[] packet,Set<UUID> tabs,Map<Integer,PlayEntityPackets.Spawn> spawned)throws Exception {
         switch(name(packet)){
             case "player_info_update" -> PlayPlayerListPacket.readUpdate(packet).entries().forEach(e->tabs.add(e.id()));
             case "add_entity" -> {
-                if(PlayEntityPackets.read(packet) instanceof PlayEntityPackets.Spawn spawn)spawned.add(spawn.entity());
+                if(PlayEntityPackets.read(packet) instanceof PlayEntityPackets.Spawn spawn)spawned.putIfAbsent(spawn.entity(),spawn);
             }
             default -> {}
         }
     }
 
     private static void observePeer(Peer viewer,UUID target,int entity)throws Exception {
-        for(int i=0;i<128&&(!viewer.tabs().contains(target)||!viewer.spawned().contains(entity));i++)viewer.readAndObserve();
-        SavedWorldTcpAdmissionTest.require(viewer.tabs().contains(target)&&viewer.spawned().contains(entity),
+        for(int i=0;i<128&&(!viewer.tabs().contains(target)||!viewer.spawned().containsKey(entity));i++)viewer.readAndObserve();
+        SavedWorldTcpAdmissionTest.require(viewer.tabs().contains(target)&&viewer.spawned().containsKey(entity),
                 "peer tab and entity must be visible");
     }
 
@@ -414,7 +422,7 @@ public final class PreparedCohortTcpTest {
         SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(client.read(),ConfigurationPackets.finish()),"configuration finish");
         client.send(ConfigurationPackets.acceptedFinish());
         int entity=-1;boolean announced=false;PlayJoinBootstrap.PlayerPosition initial=null;
-        var tabs=new HashSet<UUID>();var spawned=new HashSet<Integer>();
+        var tabs=new HashSet<UUID>();var spawned=new HashMap<Integer,PlayEntityPackets.Spawn>();
         for(int i=0;i<128;i++) {
             byte[] packet=client.read();
             String name=name(packet);

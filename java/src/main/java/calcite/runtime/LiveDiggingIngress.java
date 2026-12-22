@@ -137,7 +137,8 @@ final class LiveDiggingIngress {
             boolean harvest=counts&&target.correctTool();
             try{
                 List<calcite.wire.ScalarItemStacks.Stack> drops;
-                try { drops=harvest?loot.drops(cell.state(),held,random):List.of(); }
+                try { drops=harvest?loot.drops(cell.state(),held,random,new StockBlockLoot.BlockContext(true,
+                        (dx,dy,dz)->world.state(new BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz)))):List.of(); }
                 catch(UnsupportedOperationException unsupported){return PlayerDigging.BreakOutcome.NOT_BROKEN;}
                 if(!blockDrops.getAsBoolean()) {
                     // popResource chooses a position even when block_drops suppresses the entity.

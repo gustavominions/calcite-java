@@ -62,7 +62,7 @@ public final class ConfigSpawnBridgeTest {
     }
     private static <T> T pump(Future<T> f,ExecutorService owner,ConfigSpawnBridge bridge)throws Exception {
         long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
-        while(!f.isDone()&&System.nanoTime()-end<0){owner.submit(bridge::tick).get(3,TimeUnit.SECONDS);Thread.sleep(2);}
+        while(!f.isDone()&&System.nanoTime()-end<0){owner.submit((Runnable)bridge::tick).get(3,TimeUnit.SECONDS);Thread.sleep(2);}
         return f.get(3,TimeUnit.SECONDS);
     }
     private static void rejects(Future<?> f,Class<?> error)throws Exception{
@@ -77,11 +77,11 @@ public final class ConfigSpawnBridgeTest {
             until(()->bridge.pending()==1);
             rejects(net.submit(()->bridge.prepare(CLIENT)),IOException.class);
             rejects(net.submit(()->bridge.prepare(OTHER)),IOException.class);
-            owner.submit(bridge::tick).get();
+            owner.submit((Runnable)bridge::tick).get();
             check(!prepare.isDone()&&host.allocations==0,"must not finish configuration before FULL and entities");
             owner.submit(()->{host.world.full=true;host.world.entities=true;}).get();
             var lease=pump(prepare,owner,bridge);
-            owner.submit(bridge::tick).get();
+            owner.submit((Runnable)bridge::tick).get();
             check(host.allocations==0&&host.checks==0,"no commit or permission checks before ack");
             check(host.world.actions.stream().filter("keep 3"::equals).count()>=2,"ready spawn ticket renewed");
             if(ack){
@@ -98,7 +98,7 @@ public final class ConfigSpawnBridgeTest {
                 }
             }
             lease.close();
-            owner.submit(bridge::tick).get();
+            owner.submit((Runnable)bridge::tick).get();
             check(bridge.pending()==0,"closed lease must be removed");
             if(!ack)check(owner.submit(()->host.last.state()).get()==PlayerPlacement.State.CANCELLED,"no ghost spawn");
             owner.submit(bridge::shutdownOnCoordinator).get();
@@ -110,7 +110,7 @@ public final class ConfigSpawnBridgeTest {
         try(var owner=Executors.newSingleThreadExecutor();var net=Executors.newVirtualThreadPerTaskExecutor()){
             var shortWait=new ConfigSpawnBridge(host,1,Duration.ofMillis(100));
             var task=net.submit(()->shortWait.prepare(CLIENT));rejects(task,SocketTimeoutException.class);
-            owner.submit(shortWait::tick).get();
+            owner.submit((Runnable)shortWait::tick).get();
             check(shortWait.pending()==0 && host.allocations==0,"timeout released without allocation");
             var bridge=new ConfigSpawnBridge(host,1,Duration.ofSeconds(3));
             var blocked=net.submit(()->bridge.prepare(CLIENT));until(()->bridge.pending()==1);

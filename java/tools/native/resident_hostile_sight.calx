@@ -1,0 +1,48 @@
+module test.resident_hostile_sight
+import test.support.hostile.{load_vanilla_data}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.experience_orb.{Follower, Mask}
+import world.goals.{Looker, Sensing, nearest_enemy_step}
+import world.movement.{MovementStates, Mover}
+import worldgen.facts.{Facts}
+
+struct Air {}
+impl CollisionBlocks for Air {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32? {_=(x,y,z);return some(0u32)}
+    fn collision_border(self)->(f64,f64,f64,f64)? {return none}
+}
+pub fn main(){
+    let reg=load_vanilla_data().registries.value.copy()
+    let f=Facts.new(reg.builtin[reg.find_builtin(String("block"))!].copy(),
+            reg.builtin[reg.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f)
+    var n=0
+    for (kind,eyes) in [(0,1.74f32),(0,0.775f32),(1,1.53f32)] {
+        let who=Looker{id:1,x:0.0,y:0.0,z:0.0,eye_y:f64(eyes),mover:Mover{y:0.0,fall:0.0},kind:kind}
+        for range in [0.0,2.0,16.0,35.0,48.0,50.125,128.0] {
+            for meters in [0.5,2.0,5.0,16.0,34.0,35.0,39.0,48.0,50.125,128.0,129.0] {
+                for shift in [false,true] {
+                    for invisible in [false,true] {
+                        for armor in [0,1,4] {
+                            for mask in [false,true] {
+                                let masks: List<Mask> = if mask {[Mask{types:[0],visibility:0.5f32}]} else {[]}
+                                var visible=Sensing{}
+                                var best = -1.0
+                                var id: i32?=none
+                                for (player,y) in [(2,0.0),(3,2.0),(4,2.0)] {
+                                    let p=Follower{id:player,x:meters,y:y,z:0.0,eyes:1.62f32,spectator:false,dead:false,enemy:true,
+                                        discrete:shift,invisible:invisible,armor_cover:f32.nearest(armor)/4.0f32,masks:masks.copy()}
+                                    nearest_enemy_step(m,f,Air{},mut visible,who,p,range,false,-1,mut best,mut id)
+                                }
+                                let chosen=id ?? -1
+                                println("{n} {chosen}")
+                                n+=1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

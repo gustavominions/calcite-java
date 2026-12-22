@@ -36,7 +36,7 @@ import java.util.function.Predicate;
 
 public final class LiveMinedStatisticsTest {
     private static final BlockPos GOOD=new BlockPos(3,64,3), WRONG=new BlockPos(4,64,3),
-            VETO=new BlockPos(3,64,4), CREATIVE=new BlockPos(4,64,4), LAST_USE=new BlockPos(5,64,3);
+            VETO=new BlockPos(3,64,4), CREATIVE=new BlockPos(4,64,4), LAST_USE=new BlockPos(5,64,3), SNOW=new BlockPos(5,64,4);
     private static final ChunkPos CENTER=new ChunkPos(0,0), LATE=new ChunkPos(1,1);
     private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
     private static final int STONE=state("minecraft:stone");
@@ -79,7 +79,11 @@ public final class LiveMinedStatisticsTest {
             var use=new LiveBlockUseIngress(world,updates,inventory,()->motion(mode[0]),()->false,0,256,
                     p->true,p->false,box->true,hand->{},null,false,shapes,new UUID(0,1));
             var ingress=new LiveDiggingIngress(world,inventory,use,()->motion(mode[0]),p->true,1,256,tools,loot,null,null);
-            ingress.withBreak((pos,s,drops)->new PreparedCohortService.BreakDecision(pos.equals(VETO),true));
+            var seenDrops=new java.util.ArrayList<ScalarItemStacks.Stack>();
+            ingress.withBreak((pos,s,drops)->{
+                if(pos.equals(SNOW))seenDrops.addAll(drops);
+                return new PreparedCohortService.BreakDecision(pos.equals(VETO),true);
+            });
             mine(ingress,new BlockPos(19,64,19));
             require(world.state(GOOD).orElseThrow()==STONE&&inventory.held().equals(pick)&&statistics.takeDirty().isEmpty(),
                     "an unloaded target commits neither wear nor statistics");
@@ -126,6 +130,11 @@ public final class LiveMinedStatisticsTest {
             mine(ingress,LAST_USE);
             require(statistics.takeDirty().isEmpty()&&statistics.takeScored().isEmpty()&&storage.updates==4,
                     "repeated air produces neither impulse nor world edit");
+            inventory.inventory().setMenuSlot(36,new ScalarItemStacks.Stack(StockItemData.id("minecraft:diamond_shovel"),1,List.of()));
+            mine(ingress,SNOW);
+            require(world.state(SNOW).orElseThrow()==0,"player mined the snow");
+            require(seenDrops.size()==1&&seenDrops.getFirst().item()==StockItemData.id("minecraft:snowball")&&seenDrops.getFirst().count()==1,
+                    "actual player breaker reaches the entity-presence loot predicate");
         }
         System.out.println("Live mining statistics: committed survival mined and broken ledgers, including exact last-use objective order.");
     }
@@ -169,6 +178,9 @@ public final class LiveMinedStatisticsTest {
                     column.setBlock(p.x(),p.y(),p.z(),STONE);
                     palette.set(p.x(),p.y()&15,p.z(),STONE);
                 }
+                int snow=state("minecraft:snow");
+                column.setBlock(SNOW.x(),SNOW.y(),SNOW.z(),snow);
+                palette.set(SNOW.x(),SNOW.y()&15,SNOW.z(),snow);
                 doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(palette.kind(),BLOCKS.blockStates(),palette));
             }
             docs.put(pos,doc);

@@ -13,6 +13,14 @@ record ResidentRotation(float yaw,float pitch) {
     }
 
     static ResidentRotation load(Tag rotation,ResidentRotation prior) {
+        var raw=read(rotation);
+        if(raw==null)return ZERO;
+        var turn=raw.finiteOr(prior);
+        return new ResidentRotation((turn.yaw==0?0:turn.yaw)%360,Math.clamp((turn.pitch==0?0:turn.pitch)%360,-90,90));
+    }
+
+    // The saved pair before load applies its yaw remainder or snapTo clamps pitch.
+    static ResidentRotation read(Tag rotation) {
         if(rotation instanceof ListTag list){
             Float yaw=null;
             for(var element:list.elements()){
@@ -27,25 +35,31 @@ record ResidentRotation(float yaw,float pitch) {
                 };
                 if(value==null)continue;
                 if(yaw==null)yaw=value;
-                else return angles(yaw,value,prior);
+                else return new ResidentRotation(yaw,value);
             }
         }else if(rotation instanceof ByteArrayTag tag){
             var a=tag.value();
-            if(a.length>=2)return angles(a[0],a[1],prior);
+            if(a.length>=2)return new ResidentRotation(a[0],a[1]);
         }else if(rotation instanceof IntArrayTag tag){
             var a=tag.value();
-            if(a.length>=2)return angles(a[0],a[1],prior);
+            if(a.length>=2)return new ResidentRotation(a[0],a[1]);
         }else if(rotation instanceof LongArrayTag tag){
             var a=tag.value();
-            if(a.length>=2)return angles(a[0],a[1],prior);
+            if(a.length>=2)return new ResidentRotation(a[0],a[1]);
         }
-        return ZERO;
+        return null;
     }
 
-    private static ResidentRotation angles(float yaw,float pitch,ResidentRotation prior){
-        if(!Float.isFinite(yaw)){discard(yaw);yaw=prior.yaw;}
-        if(!Float.isFinite(pitch)){discard(pitch);pitch=prior.pitch;}
-        return new ResidentRotation((yaw==0?0:yaw)%360,Math.clamp((pitch==0?0:pitch)%360,-90,90));
+    private ResidentRotation finiteOr(ResidentRotation prior){
+        float y=yaw,p=pitch;
+        if(!Float.isFinite(y)){discard(y);y=prior.yaw;}
+        if(!Float.isFinite(p)){discard(p);p=prior.pitch;}
+        return new ResidentRotation(y,p);
+    }
+
+    ResidentRotation setOn(ResidentRotation prior){
+        var turn=finiteOr(prior);
+        return new ResidentRotation(turn.yaw,Float.isFinite(pitch)?Math.clamp(pitch%360f,-90f,90f):prior.pitch);
     }
 
     private static void discard(float angle){

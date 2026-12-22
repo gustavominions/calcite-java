@@ -1,0 +1,83 @@
+// Capture with the 1644c95e registry, item stream, and packet remappers. Run in an empty directory.
+module test.synced_damage_packets
+import plugin.abi_v1.{REGISTRY_DAMAGE_TYPE}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.common.{ClientboundUpdateTags}
+import protocol.configuration.{ClientboundRegistryData}
+import protocol.play.{ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment}
+import protocol.state.{State}
+import protocol.wire.{Writer}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import registry.registry.{Registry}
+import registry.streams.{Streams}
+import resources.identifier.{Identifier}
+import server.client_ids.{client_packet}
+import std.fs.{write as write_file}
+
+fn save(name:String,state:State,packet:own List<u8>,h:NetHooks,swap:ConnHooks,fb:ConnHooks,codecs:ItemCodecs,streams:Streams) {
+    write_file("{name}-in",packet.copy())!
+    for (label,c) in [("server",ConnHooks()),("swap",swap.copy()),("fallback",fb.copy())] {
+        write_file("{name}-{label}",client_packet(c,h,state,packet.copy(),some(codecs.copy()),some(streams.copy()))!)!
+    }
+}
+fn stack(w:mut Writer,damage:i32) {
+    w.varint(3);w.varint(1);w.varint(1);w.varint(1);w.varint(8);w.varint(damage);w.varint(4)
+}
+pub fn main() {
+    var h=NetHooks()
+    assert(h.server_remap.set(REGISTRY_DAMAGE_TYPE,[0u8,0,0,0,129,0,0,0,129,0,0,0,0,0,0,0])==0)
+    var swap=ConnHooks()
+    assert(swap.remap.set_for_client(h.server_remap,REGISTRY_DAMAGE_TYPE,[1u8,0,0,0,129,0,0,0,129,0,0,0,1,0,0,0])==0)
+    var fb=ConnHooks()
+    assert(fb.remap.set_fallback_for_client(REGISTRY_DAMAGE_TYPE,[1u8,0,0,0,0,0,0,0,129,0,0,0,0,0,0,0])==0)
+    var items=Registry.new(Identifier.parse("item")!,false)
+    items.add(Identifier.parse("air")!,none);items.add(Identifier.parse("stone")!,none)
+    var types=Registry.new(Identifier.parse("data_component_type")!,false)
+    for i in 0..28 {
+        types.add(Identifier.parse(if i==8 {String("damage_type")}else if i==27 {String("damage_resistant")}else{"test:c{i}"})!,none)
+    }
+    let regs=Shared(Registries {synced:[],builtin:[items,types]})
+    var codecs=ItemCodecs.new(regs)
+    codecs.bind_defaults()
+    let streams=Streams.new()
+    for complete in [false,true] {
+        var w=Writer.new();w.varint(ClientboundRegistryData.id(State.Configuration))
+        w.string(String("minecraft:damage_type"),32767);w.varint(130)
+        for i in 0..130 {
+            w.string("test:d{i}",32767);w.bool(complete or i==1 or i==129)
+            if i==1 or i==129 {w.raw([10,1,0,1,122,5,1,0,1,97,5,0])}else if complete{w.raw([10,0])}
+        }
+        save(if complete {String("full")}else{String("compact")},State.Configuration,w.into_bytes(),h,swap,fb,codecs,streams)
+    }
+    for phase in [State.Configuration,State.Play] {
+        var w=Writer.new();w.varint(ClientboundUpdateTags.id(phase));w.count(2)
+        for key in ["minecraft:damage_type","test:damage_type"] {
+            w.string(key,32767);w.count(1);w.string(String("test:group"),32767)
+            w.count(6);for id in [0,129,1,2,129,0]{w.varint(id)}
+        }
+        save(if phase==State.Play{String("play-tags")}else{String("config-tags")},phase,w.into_bytes(),h,swap,fb,codecs,streams)
+    }
+    for t in [0,1,2,129] {
+        var w=Writer.new();w.varint(ClientboundDamageEvent.id(State.Play));w.varint(129);w.varint(t)
+        w.varint(1);w.varint(129);w.bool(t!=2)
+        if t!=2 {w.f64(-0.0);w.f64(129.25);w.f64(-8.125)}
+        save("hit{t}",State.Play,w.into_bytes(),h,swap,fb,codecs,streams)
+    }
+    for (index,kind) in [(0,ClientboundSetCursorItem.id(State.Play)),(1,ClientboundContainerSetContent.id(State.Play)),(2,ClientboundSetEquipment.id(State.Play))] {
+        var w=Writer.new();w.varint(kind)
+        if index==1 {w.varint(17);w.varint(405);w.count(3);w.varint(0);stack(mut w,1);stack(mut w,0)}
+        if index==2 {w.varint(129);w.u8(129);stack(mut w,0);w.u8(2)}
+        stack(mut w,129)
+        save("items{index}",State.Play,w.into_bytes(),h,swap,fb,codecs,streams)
+    }
+    for named in [false,true] {
+        var w=Writer.new();w.varint(ClientboundSetCursorItem.id(State.Play));w.varint(1);w.varint(1);w.varint(2);w.varint(0)
+        w.varint(27)
+        if named {w.varint(0);w.string(String("test:damage"),32767)}
+        else {w.varint(7);for t in [0,129,1,2,129,0] {w.varint(t)}}
+        w.varint(8);w.varint(129)
+        save(if named {String("named")}else{String("holders")},State.Play,w.into_bytes(),h,swap,fb,codecs,streams)
+    }
+
+}

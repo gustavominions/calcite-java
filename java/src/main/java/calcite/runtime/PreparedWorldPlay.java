@@ -41,6 +41,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -332,6 +333,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private Predicate<calcite.game.Aabb> clearOfPlayers = box -> false;
     private MovementShapeCatalog ticketShapes;
     private PinnedVanillaRegistrySnapshot ticketRegistries;
+    private ResidentHostileSight.Masks residentMasks;
     private PlayJoinBootstrap.Bootstrap ticketBootstrap;
     private volatile boolean localPlayDrained;
     private final ConfigSpawnBridge spawn;
@@ -911,7 +913,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     wakeFromSleep();
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
-        spawn.tick();
+        spawn.tick(now);
         if(stockInventory!=null&&vitals!=null&&entry!=null&&play.hasActivePreparedPlay()){
             try{if(vitals.health()<=0&&!deathSettled)settleDeath(true);}
             catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
@@ -1598,6 +1600,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (peerUsed.get() || ticketWorld != null) throw new IllegalStateException("ticket world already bound");
         ticketShapes=MovementShapeCatalog.builtin();
         ticketRegistries=Objects.requireNonNull(registry);
+        residentMasks=ResidentHostileSight.Masks.read(registry);
         ticketWorld = Objects.requireNonNull(world);
     }
 
@@ -1677,10 +1680,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private void followResidents(LiveItemEntities items,AuthoritativeMovement.Snapshot motion){
-        var offhand=stockInventory.equipment().get(calcite.game.PlayerInventory.Equipment.OFFHAND);
-        var mainhand=stockInventory.held();
+        var equipment=stockInventory.equipment();
+        var offhand=equipment.get(calcite.game.PlayerInventory.Equipment.OFFHAND);
+        var mainhand=equipment.get(calcite.game.PlayerInventory.Equipment.MAINHAND);
+        var sight=ResidentHostileSight.worn(play.residentShift(),
+                vitals!=null&&vitals.effects().chain().has(calcite.game.MobEffects.Kind.INVISIBILITY),equipment,residentMasks);
         items.followSnowballs(peerId(),entry.join().entityId(),motion,
-                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item());
+                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item(),sight);
     }
 
     UUID peerId(){return admitted.profile().id();}
@@ -1714,7 +1720,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var state=replayPlacement.tick();
             if(replayFinal==null)return;
             if(state!=PlayerPlacement.State.READY)throw new IOException("recorded spawn is not ready");
-            var joined=replayPlacement.commit(replayEntityIds);
+            var joined=replayPlacement.commit(replayEntityIds,OptionalInt.empty(),now);
             bindPlacement(replayFinal,joined,replayPackets);
             play.startReplay(replayFinal,()->{
                 try{return replayTape.peekPlayPacket(replayConnection);}

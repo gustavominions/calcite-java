@@ -108,7 +108,8 @@ public final class ConfigSpawnBridge implements LoginConfigurationSession.SpawnP
      * Call during the authoritative tick's configuration phase. Each request advances at most
      * once in acceptance order. A READY request refreshes its spawn ticket until the ack arrives.
      */
-    public void tick(){
+    public void tick(){tick(System.nanoTime()/1_000_000L);}
+    public void tick(long ownerMillis){
         bind();
         List<Request> entries;
         synchronized(lock){entries=List.copyOf(waiting.values());}
@@ -124,7 +125,7 @@ public final class ConfigSpawnBridge implements LoginConfigurationSession.SpawnP
                 if(ack!=null&&!request.cancelled){
                     host.recheckAdmission(ack); // no entity ID or Play packets until this passes
                     if(request.cancelled){dispose(request);continue;}
-                    var joined=request.placement.commit(host::nextEntityId);
+                    var joined=request.placement.commit(host::nextEntityId,OptionalInt.empty(),ownerMillis);
                     if(!joined.player().equals(ack.profile().id()))throw new IOException("prepared spawn identity mismatch");
                     var bootstrap=Objects.requireNonNull(host.bootstrap(ack,joined));
                     var login=bootstrap.prefix().login();

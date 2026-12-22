@@ -143,6 +143,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"features-marker");
                     productionSaved(root,world,overworld,"features-loot");
                     productionSaved(root,world,overworld,"features-items");
+                    productionSaved(root,world,overworld,"features-torches");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -159,6 +160,24 @@ public final class DecoratedBorderTest {
     }
     private static CompoundTag finalStack(int slot,String id,int count){
         return new CompoundTag(Map.of("Slot",new ByteTag((byte)slot),"id",new StringTag("minecraft:"+id),"count",new IntTag(count)));
+    }
+
+    private static void assertOnlyLight(byte[] before,byte[] after)throws IOException{
+        if(Arrays.equals(before,after))return;
+        var old=ChunkNbtDocument.read(before);var now=ChunkNbtDocument.read(after);
+        var fields=new HashMap<>(old.tag().children());fields.put("sections",now.tag().children().get("sections"));
+        assert fields.equals(now.tag().children());
+        var seen=new HashSet<Integer>();
+        for(var section:now.sections()){
+            var data=new HashMap<>(section.tag().children());data.remove("SkyLight");data.remove("BlockLight");
+            var original=old.section(section.y());
+            if(original.isEmpty())assert data.keySet().equals(Set.of("Y"));
+            else{
+                var prior=new HashMap<>(original.get().tag().children());prior.remove("SkyLight");prior.remove("BlockLight");
+                assert prior.equals(data);seen.add(section.y());
+            }
+        }
+        assert seen.size()==old.sections().size();
     }
 
     private static void stockMarkerKinds()throws IOException{
@@ -337,7 +356,9 @@ public final class DecoratedBorderTest {
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
-        boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending;
+        boolean torches=stage.endsWith("-torches");
+        boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending||torches;
+        var originalMarks=torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
         var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
                 "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         if(loot||items){
@@ -354,6 +375,11 @@ public final class DecoratedBorderTest {
         int marker=registries.blockStates().decode(new StringTag("minecraft:gold_block"));
         var keep=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates().size(),0);
         keep.set(3,6,5,marker);
+        if(torches){
+            keep.set(6,6,6,registries.blockStates().decode(new StringTag("minecraft:torch")));
+            keep.set(9,6,8,registries.blockStates().decode(new StringTag("minecraft:soul_torch")));
+            keep.set(9,5,8,registries.blockStates().decode(new StringTag("minecraft:stone")));
+        }
         if(pending)keep.set(4,6,5,registries.blockStates().decode(new StringTag("minecraft:chest")));
         if(marks)keep.set(2,3,1,registries.blockStates().decode(new StringTag("minecraft:stone")));
         var section=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),keep);
@@ -378,7 +404,7 @@ public final class DecoratedBorderTest {
             }
             if(marks){
                 // Same two offsets as ProtoChunk.unpackOffsetCoordinates, including a repeated gold marker.
-                fields.put("PostProcessing",p.equals(at)?marks(8,0x563,0x132,0x563):marks(8,0x92f));
+                fields.put("PostProcessing",p.equals(at)?originalMarks:marks(8,0x92f));
             }
             var layers=new ArrayList<NbtCodec.Tag>();
             for(int y=-4;y<20;y++){
@@ -548,17 +574,30 @@ public final class DecoratedBorderTest {
             for(var entry:siblings.entrySet()){
                 var p=entry.getKey();
                 try(var region=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ())){
-                    assert entry.getValue().equals(java.nio.ByteBuffer.wrap(region.read(p).orElseThrow())):"changed FULL imposter "+p;
+                    var now=region.read(p).orElseThrow();
+                    if(torches)assertOnlyLight(entry.getValue().array(),now);
+                    else assert entry.getValue().equals(java.nio.ByteBuffer.wrap(now)):"changed FULL imposter "+p;
                 }
             }
         }
         if(marks){
-            assert result.tag().children().get("PostProcessing").equals(marks(8,0x563,0x132,0x563)):
+            assert result.tag().children().get("PostProcessing").equals(originalMarks):
                     "FULL did not retain the ordered duplicate offsets";
             var tickets=new ArrayList<TicketSavedData.Restored>();
             for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++)tickets.add(new TicketSavedData.Restored(
                     new ChunkPos(at.x()+x,at.z()+z),new Ticket(Type.PREGEN,33)));
-            try(var level=new TicketedStockLevel(1,1,disk,counted,jobs,true,TICKS,()->0L,bounds)){
+            var failClear=new AtomicBoolean(torches);
+            var gated=!torches?disk:new TicketedStockChunks.Storage(){
+                public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{return disk.load(p);}
+                public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated generated,AtomicBoolean permit)
+                        throws IOException{return disk.publishIfAbsent(p,generated,permit);}
+                public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permit)throws IOException{
+                    if(p.equals(at)&&SavedPostProcessing.hasMarks(before)&&!SavedPostProcessing.hasMarks(after)
+                            &&failClear.compareAndSet(true,false))throw new IOException("interrupted before clearing marks");
+                    disk.save(p,before,after,permit);
+                }
+            };
+            try(var level=new TicketedStockLevel(1,1,gated,counted,jobs,true,TICKS,()->0L,bounds)){
                 level.restoreTickets(tickets);
                 for(var ticket:tickets){
                     var pos=ticket.position();assert level.startWork(pos,true);jobs.next();level.startWork(pos,false);
@@ -570,9 +609,25 @@ public final class DecoratedBorderTest {
                     assert rows.size()==1&&rows.getFirst().kind()==registries.blockEntityType("minecraft:chest");
                     assert rows.getFirst().x()==4&&rows.getFirst().y()==70&&rows.getFirst().z()==5&&rows.getFirst().data()==null;
                 }
+                var changes=new ArrayList<LiveChunkEditor.Edit>();
+                level.onLightPublished(changes::add);
+                var floating=new calcite.game.BlockPos(6,70,6);var held=new calcite.game.BlockPos(9,70,8);
+                if(torches){
+                    assert level.light(floating,false)==14;
+                    assert level.block(floating).orElseThrow()==registries.blockStates().decode(new StringTag("minecraft:torch"));
+                    assert level.block(held).orElseThrow()==registries.blockStates().decode(new StringTag("minecraft:soul_torch"));
+                }
                 var side=new ChunkPos(at.x()+1,at.z());
                 var beside=disk.load(side).orElseThrow().document().bytes();
-                level.restoreTickets(List.of(new TicketSavedData.Restored(at,new Ticket(Type.ENDER_PEARL,32))));
+                var promote=List.of(new TicketSavedData.Restored(at,new Ticket(Type.ENDER_PEARL,32)));
+                if(torches){
+                    try{level.restoreTickets(promote);throw new AssertionError("injected mark-save failure did not propagate");}
+                    catch(java.io.UncheckedIOException failure){assert failure.getCause().getMessage().equals("interrupted before clearing marks");}
+                    var interrupted=disk.load(at).orElseThrow().document();
+                    assert SavedPostProcessing.hasMarks(interrupted);
+                    assert SavedChunkFeed.decodeStock(interrupted,bounds).world().block(6,70,6)==0;
+                    int sent=changes.size();level.settleBetweenTicks();assert changes.size()==sent;
+                }else level.restoreTickets(promote);
                 assert level.blocksTicking(at);
                 var consumed=disk.load(at).orElseThrow().document();
                 var expected=new LinkedHashMap<>(result.tag().children());expected.put("PostProcessing",marks(8));
@@ -587,9 +642,29 @@ public final class DecoratedBorderTest {
                     row.put("keepPacked",new ByteTag((byte)0));expected.put("block_entities",new ListTag(10,List.of(new CompoundTag(row))));
                     assert level.view().ready(at).orElseThrow().blockEntities().equals(disk.load(at).orElseThrow().packet().blockEntities());
                 }
+                if(torches){
+                    assert level.block(floating).orElseThrow()==0&&level.light(floating,false)==5;
+                    assert level.block(held).orElseThrow()==registries.blockStates().decode(new StringTag("minecraft:soul_torch"));
+                    var resumed=SavedChunkFeed.decodeStock(consumed,bounds);
+                    assert resumed.world().block(6,70,6)==0&&resumed.world().block(9,70,8)==level.block(held).orElseThrow();
+                    assert resumed.world().height(WorldChunk.Heightmap.WORLD_SURFACE,6,6)==-64;
+                    var live=level.view().ready(at).orElseThrow();var stored=disk.load(at).orElseThrow().packet();
+                    var current=level.editable(at).orElseThrow().world();
+                    // The live palette retains the unused torch ID; the Anvil save compacts it.
+                    assert Arrays.equals(live.sections(),current.writePacketSections());
+                    for(int y=bounds.minY();y<bounds.maxY();y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                        assert current.block(x,y,z)==resumed.world().block(x,y,z);
+                    assert Arrays.equals(new ChunkPacket(at,live.heightmaps(),stored.sections(),live.blockEntities(),live.light()).encode(),
+                            stored.encode());
+                    assert !changes.isEmpty()&&changes.stream().allMatch(e->e.block()==null);
+                    expected.put("sections",consumed.tag().children().get("sections"));
+                    expected.put("Heightmaps",consumed.tag().children().get("Heightmaps"));
+                }
                 assert consumed.tag().equals(new CompoundTag(expected)):"ticking changed unrelated chunk fields";
                 assert level.fullSnapshot(at).orElseThrow().tag().children().get("PostProcessing").equals(marks(8));
-                assert Arrays.equals(beside,disk.load(side).orElseThrow().document().bytes());
+                var besideAfter=disk.load(side).orElseThrow().document().bytes();
+                if(torches)assertOnlyLight(beside,besideAfter);
+                else assert Arrays.equals(beside,besideAfter);
                 var checkpoint=capture(root);level.settleBetweenTicks();assert capture(root).equals(checkpoint);
             }
         }

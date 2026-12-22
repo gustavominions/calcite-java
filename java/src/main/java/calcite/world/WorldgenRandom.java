@@ -41,7 +41,7 @@ public final class WorldgenRandom extends WorldgenRandomBits {
         return (s * s * 42317861L + s * 11) >> 16;
     }
 
-    public static final class Legacy extends WorldgenRandomBits {
+    public static final class Legacy extends WorldgenRandomBits implements java.util.random.RandomGenerator {
         private static final long MULT = 0x5deece66dL, MASK = (1L << 48) - 1;
         private long seed;
         public Legacy(long seed) { setSeed(seed); }

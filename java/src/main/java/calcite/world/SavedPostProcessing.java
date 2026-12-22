@@ -48,34 +48,54 @@ public final class SavedPostProcessing {
         while(rows.size()<count)rows.add(List.of());
         return rows;
     }
+    @FunctionalInterface private interface Read{int state(int x,int y,int z);}
+    public record Pass(List<BlockPos> removals){
+        public Pass{removals=List.copyOf(removals);}
+    }
+    private static Optional<Pass> plan(ChunkNbtDocument doc,int minY,int count,Read source){
+        var rows=offsets(doc,minY,count);
+        var order=new LinkedHashSet<BlockPos>();var cp=doc.position();
+        for(int i=0;i<count;i++)for(int p:rows.get(i)){
+            int x=(cp.x()<<4)+(p&15),y=minY+16*i+((p>>4)&15),z=(cp.z()<<4)+((p>>8)&15);
+            var at=new BlockPos(x,y,z);
+            int state=order.contains(at)?0:source.state(x&15,y,z&15);
+            if(inert(state))continue;
+            String block=FeatureFacts.block(state);
+            if(!block.equals("minecraft:torch")&&!block.equals("minecraft:soul_torch"))return Optional.empty();
+            var under=new BlockPos(x,y-1,z);
+            String support=FeatureFacts.block(y==minY||order.contains(under)?0:source.state(x&15,y-1,z&15));
+            switch(support){
+                case "minecraft:stone","minecraft:deepslate","minecraft:dirt","minecraft:bedrock" -> {}
+                case "minecraft:air","minecraft:cave_air","minecraft:void_air" -> order.add(at);
+                default -> {return Optional.empty();}
+            }
+        }
+        return Optional.of(new Pass(List.copyOf(order)));
+    }
+
     static boolean supported(ChunkNbtDocument doc,int minY,int count){
         if(!hasMarks(doc))return true;
         try{
-            var rows=offsets(doc,minY,count);
             var registry=VanillaWorldRegistries.v26_4_1().blockStates();
-            for(int i=0;i<count;i++){
-                if(rows.get(i).isEmpty())continue;
-                var palette=doc.section((minY>>4)+i).flatMap(s->s.palette(RuntimePalette.Kind.BLOCK_STATES,registry));
-                for(int p:rows.get(i)){
-                    int state=palette.isEmpty()?FeatureRegion.AIR:palette.get().get(p&15,(p>>4)&15,(p>>8)&15);
-                    if(!inert(state))return false;
-                }
-            }
-            return true;
+            var palettes=new HashMap<Integer,Optional<RuntimePalette>>();
+            return plan(doc,minY,count,(x,y,z)->palettes.computeIfAbsent(y>>4,
+                    section->doc.section(section).flatMap(s->s.palette(RuntimePalette.Kind.BLOCK_STATES,registry)))
+                    .map(p->p.get(x,y&15,z)).orElse(0)).isPresent();
         }catch(IllegalArgumentException invalid){return false;}
     }
-    /** Called with the live lit body at ticking admission, never at FULL or decoration. */
-    public static Optional<ChunkNbtDocument> afterInertMarks(ChunkNbtDocument doc,WorldChunk world){
+    /** Recheck the entire list against the live body before the first shape write. */
+    public static Optional<Pass> prepare(ChunkNbtDocument doc,WorldChunk world){
         if(!hasMarks(doc))return Optional.empty();
-        List<List<Integer>> rows;
-        try{rows=offsets(doc,world.minY(),world.sectionCount());}
+        try{return plan(doc,world.minY(),world.sectionCount(),world::block);}
         catch(IllegalArgumentException invalid){return Optional.empty();}
-        for(int i=0;i<rows.size();i++)for(int p:rows.get(i)){
-            int state=world.block(p&15,world.minY()+16*i+((p>>4)&15),(p>>8)&15);
-            if(!inert(state))return Optional.empty();
-        }
+    }
+    /** No-op-only callers must not clear a list that still requires live block writes. */
+    public static Optional<ChunkNbtDocument> afterInertMarks(ChunkNbtDocument doc,WorldChunk world){
+        return prepare(doc,world).filter(pass->pass.removals().isEmpty()).map(pass->clear(doc,world));
+    }
+    public static ChunkNbtDocument clear(ChunkNbtDocument doc,WorldChunk world){
         var fields=new LinkedHashMap<>(doc.tag().children());
         fields.put("PostProcessing",new ListTag(9,Collections.nCopies(world.sectionCount(),new ListTag(0,List.of()))));
-        return Optional.of(doc.withTag(new CompoundTag(fields)));
+        return doc.withTag(new CompoundTag(fields));
     }
 }

@@ -4,6 +4,8 @@ import calcite.runtime.PreparedCohortService;
 import calcite.wire.NbtCodec;
 import calcite.wire.PlayChatPresentation;
 import calcite.wire.PlayParticlePackets;
+import calcite.wire.PlayTitlePackets;
+import java.util.Optional;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -72,6 +74,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
+            if(id==185||id==186)return title(id,args);
             if (id == 166 || id == 56) return sound(id,args);
             if (id == 167 || id == 57) return particles(id,args);
             if (id != 30) return controls == null ? Reply.status(CalciteV1.UNSUPPORTED) : controls.invoke(id, args);
@@ -92,6 +95,39 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             } catch (IOException | IllegalArgumentException invalid) {
                 return Reply.status(-1);
             }
+        }
+
+        private Reply title(int id,List<Argument> args) {
+            int fade=0,stay=0,out=0;
+            if(id==185){
+                fade=(int)args.get(3).bits();stay=(int)args.get(4).bits();out=(int)args.get(5).bits();
+                if(fade<0||stay<0||out<0||(long)fade+stay+out>Integer.MAX_VALUE)return Reply.status(-1);
+            }
+            int scope=invocation.token().scope();
+            var p=players==null?null:players.session(scope,args.getFirst().bits());
+            if(p==null)return Reply.status(-3);
+            if(admission==null||!admission.owns(p))return Reply.status(-11);
+            if(p.departing())return Reply.status(-3);
+            if(delivery.get()==null)return Reply.status(CalciteV1.UNSUPPORTED);
+            try{
+                var packets=new ArrayList<byte[]>(3);int charge=256;
+                if(id==186)packets.add(new PlayTitlePackets.Clear(args.get(1).bits()!=0).encode());
+                else{
+                    var title=CalciteV1Titles.read(args.get(1).bytes());
+                    if(title.status()<0)return Reply.status(title.status());
+                    var sub=CalciteV1Titles.read(args.get(2).bytes());
+                    if(sub.status()<0)return Reply.status(sub.status());
+                    charge+=title.bytes()+sub.bytes();
+                    var sequence=PlayTitlePackets.presentation(new PlayTitlePackets.Times(fade,stay,out),
+                            Optional.ofNullable(sub.tag()).map(PlayTitlePackets.Subtitle::new),
+                            Optional.ofNullable(title.tag()).map(PlayTitlePackets.Title::new));
+                    for(var packet:sequence)packets.add(packet.encode());
+                }
+                if(effectBytes>8*1_048_576-charge)return Reply.status(-15);
+                UUID uuid=p.identity().uuid();
+                pending.add(target->{for(var packet:packets)if(!target.send(uuid,packet))break;});
+                effectBytes+=charge;return Reply.status(0);
+            }catch(IOException invalid){return Reply.status(-1);}
         }
 
         private Reply sound(int id,List<Argument> args) {

@@ -101,6 +101,43 @@ public final class PlayerPlacementTest {
         check(p.abilities().flying()&&p.abilities().instantBuild()&&p.mayBuild());eq(p.abilities().flyingSpeed(),.125f);
         eq(join.tick(),State.COMMITTED);illegal(()->join.commit(()->501));illegal(join::cancel);
     }
+    // Upstream CAL-2619: each pass discards only the nonfinite component it was given.
+    static void playerAngles()throws Exception{
+        var world=new Fixture();world.full=world.entities=true;
+        var seeds=new RegionCounters.Seeds(null,0);
+        var logs=new ArrayList<String>();
+        var logger=java.util.logging.Logger.getLogger(ResidentRotation.class.getName());
+        var capture=new java.util.logging.Handler(){
+            public void publish(java.util.logging.LogRecord record){logs.add(record.getMessage());}
+            public void flush(){}
+            public void close(){}
+        };
+        logger.addHandler(capture);
+        try{
+            float nan=Float.NaN,inf=Float.POSITIVE_INFINITY;
+            float[][] pairs={{nan,nan,nan,nan},{-inf,30,-inf,30},{135,nan,135,nan},
+                    {-135,200,-135,200},{nan,nan,755,420},{725,-90,10,70},{nan,inf,-inf,nan}};
+            String[][] errors={{"NaN","NaN","NaN","NaN"},{"-Infinity","-Infinity"},{"NaN","NaN"},
+                    {},{"NaN","NaN"},{},{"-Infinity","NaN","NaN","Infinity"}};
+            var want=List.of(new Rotation(Float.intBitsToFloat(0x438e395a),0),new Rotation(Float.intBitsToFloat(0x43527dd4),30),
+                    new Rotation(135,0),new Rotation(-135,90),new Rotation(35,60),new Rotation(725,-90),
+                    new Rotation(Float.intBitsToFloat(0x42a13549),0));
+            for(int i=0;i<pairs.length;i++){
+                float[] pair=pairs[i];
+                var reads=new AtomicInteger();
+                var placement=begin(PLAYER,new Settings(GameMode.SURVIVAL,false,0),world,id->{
+                    int k=2*reads.getAndIncrement();
+                    return data(Map.of("Pos",numbers(0,64,0),"Rotation",numbers(pair[k],pair[k+1])));
+                },()->{throw new AssertionError("player constructor consumed spawn search randomness");},seeds);
+                eq(placement.tick(),State.READY);
+                logs.clear();
+                eq(placement.commit(()->700,OptionalInt.empty(),12345L+i*50).rotation(),want.get(i));
+                eq(logs,Arrays.stream(errors[i]).map(v->"Invalid entity rotation: "+v+", discarding.").toList());
+                eq(reads.get(),2);
+            }
+        }finally{logger.removeHandler(capture);}
+    }
+
     static void readinessAndMode() throws Exception {
         var world=new Fixture();world.pending=true;
         var prepared=begin(PLAYER,new Settings(GameMode.SURVIVAL,false,0),world,id->null,()->5);
@@ -132,7 +169,7 @@ public final class PlayerPlacementTest {
         catch(IOException expected){ eq(expected.getMessage(),"bad upgrade"); }
     }
     public static void main(String[] args) throws Exception {
-        savedFields();sourceWalk();savedJoin();readinessAndMode();
+        savedFields();sourceWalk();savedJoin();playerAngles();readinessAndMode();
         System.out.println("Player spawn: pinned saved-position and search vectors, FULL/entity gate, expiry, second-read fallback and one-shot commit passed");
     }
 }

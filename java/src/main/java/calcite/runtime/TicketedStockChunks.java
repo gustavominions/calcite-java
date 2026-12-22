@@ -668,6 +668,30 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
     }
 
+    /** Shape edits use the existing light owner. Clear the marks only after its writes succeed. */
+    void postProcess(ChunkPos at)throws IOException {
+        check();
+        if(!lightWrites.isEmpty())flushLighting();
+        var full=full(at).orElseThrow();var column=editable(at).orElseThrow();
+        var doc=full.document();var world=column.world();
+        if(calcite.world.SavedPostProcessing.hasMarks(doc)){
+            var pass=calcite.world.SavedPostProcessing.prepare(doc,world);
+            if(pass.isEmpty())return;
+            var removals=pass.get().removals();
+            for(var pos:removals)if(!LiveChunkEditor.canReplace(column,pos,0))return;
+            if(!removals.isEmpty()){
+                for(var pos:removals)lighting.editBlock(pos,0);
+                // Flag 276 excludes a client block update and drops, but light still propagates.
+                collectLighting();
+                flushLighting();
+                full=full(at).orElseThrow();
+            }
+            doc=calcite.world.SavedPostProcessing.clear(full.document(),world);
+        }
+        var after=calcite.world.SavedPendingBlockEntity.afterMarks(doc,world).orElse(doc);
+        if(after!=full.document())save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),after));
+    }
+
     /** Publish an edited document and packet after the storage comparison succeeds. */
     void save(ChunkPos position,FreshStockLighting.Full updated)throws IOException {
         check();var current=work.get(position);

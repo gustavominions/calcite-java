@@ -347,7 +347,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(before.isEmpty()||calcite.world.VanillaWorldRegistries.v26_4_1().hasBlockEntity(before.getAsInt()))return false;
         var random=java.util.concurrent.ThreadLocalRandom.current();
         try {
-            var drops=loot.drops(before.getAsInt(),null,random);
+            var drops=loot.drops(before.getAsInt(),null,random,new StockBlockLoot.BlockContext(false,
+                    (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz))));
             var reserved=drops.isEmpty()?null:items.prepareBlockDrops(pos,drops,random).orElse(null);
             if(!drops.isEmpty()&&reserved==null)return false;
             if(world.replace(pos,state).isEmpty())return false;

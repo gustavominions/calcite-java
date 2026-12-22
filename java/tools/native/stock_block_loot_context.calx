@@ -1,0 +1,80 @@
+/// Real stock rolls with a breaker and a held or missing adjacent plant half.
+module stock_block_loot_context
+import rig.registries.{load_vanilla}
+import server.level.{Level,SPAWN_RADIUS}
+import server.chunk_jobs.{ChunkContext,Loaded as ChunkLoaded}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatWorld}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import world.loot.{Loot,LootParams,roll_table}
+import world.random_sequences.{sequence_of}
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+
+pub fn main() {
+    let loaded=load_vanilla()!
+    let r=loaded.registries.copy()
+    let b=r.find_builtin(String("block"))!
+    let fl=r.find_builtin(String("fluid"))!
+    let f=Facts.new(r.builtin[b].copy(),r.builtin[fl].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r.copy()))
+    var level=Level.new(10,10)
+    var flat=FlatWorld.new(FlatBlocks {bedrock:88,dirt:10,grass_block:9,biome:0},BlockStates.new([1],[1],1))
+    level.ground(flat.take_chunk()!)
+    let context=ChunkContext {format:ChunkFormat.new(r.copy())!,table:BlockStates.new([1],[1],1),min_section:-4,sections:24,sky_light:true}
+    level.open(none,context,none)
+    let spawn=ChunkPos{x:0,z:0}
+    level.load_spawn(spawn)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1 {
+        for z in -reach..reach+1 {
+            if not level.read_chunk(ChunkPos{x:x,z:z},[],ChunkLoaded.Generate,[]){panic("chunk")}
+        }
+    }
+    level.set_env(Env{facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384})
+    let shears=loaded.items.value.stack(parse(String("\{id:\"minecraft:shears\",count:1\}"))!,false)
+    let silk=loaded.items.value.stack(parse(String("\{id:\"minecraft:diamond_shovel\",count:1,components:\{\"minecraft:enchantments\":\{\"minecraft:silk_touch\":1\}\}\}"))!,false)
+    for name in [String("snow"),String("chorus_flower"),String("tall_grass"),String("large_fern")] {
+        let table="minecraft:blocks/{name}"
+        let base=f.default_state(f.named_block(name.copy())!)
+        let prop=if name=="snow" {String("layers")} else if name=="chorus_flower"{String("age")} else {String("half")}
+        let vals: List<String>=if name=="snow"{[String("1"),String("5"),String("8")]} else if name=="chorus_flower"{[String("0")]} else {[String("lower"),String("upper")]}
+        for val in vals {
+            let state=f.with_name(base,prop.copy(),val.copy())!
+            let plant=name=="tall_grass" or name=="large_fern"
+            for entity in [false,true] {
+                for paired in [false,true] {
+                    for equipped in [false,true] {
+                        if not plant and paired {continue}
+                        let y=-60
+                        let delta=if val=="upper"{-1}else{1}
+                        let other=if not plant or not paired{f.ids.air_state}else{f.with_name(base,String("half"),if delta==1{String("upper")}else{String("lower")})!}
+                        if plant {
+                            _=level.set_block(4,y+delta,4,other,0)
+                            if level.state(f,4,y+delta,4)! != other{panic("neighbor state")}
+                        }
+                        var random=sequence_of(42i64,some(table.copy()))
+                        for i in 0..8 {
+                            var missing=List<String>()
+                            let params=LootParams {state:some(state),origin:some((4.5,-59.5,4.5)),has_tool:true,tool:if equipped{if plant{shears.copy()}else{silk.copy()}}else{none},this_entity:entity}
+                            var row="{name}\t{prop}\t{val}\t{if entity{1}else{0}}\t{if paired{1}else{0}}\t{if equipped{1}else{0}}\t{i}"
+                            let drops=roll_table(loot,f,level,mut random,params,table.copy(),mut missing)
+                            if not missing.is_empty(){panic("missing {missing[0]}")}
+                            for drop in drops {
+                                let Tag.Compound(m)=drop.copy() ?? Tag.End else continue
+                                let Tag.Str(id)=m["id"] else panic("id")
+                                row.push_str("\t{id}={m["count"].number_int() ?? 1}")
+                            }
+                            let (lo,hi)=random.seeds()
+                            println("{row}\t{lo}\t{hi}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

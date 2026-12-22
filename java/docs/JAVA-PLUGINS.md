@@ -142,6 +142,12 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   Directed sounds require a live player in the same dimension; broadcasts require an owned emitter
   and use a strict distance of `16 × max(1, volume)` from actual player coordinates. Only a
   committed sound draws from the dimension’s gameplay RNG. They do not change the published ABI.
+- `player_send_title` (185) sends timing, then optional subtitle, then optional title.
+  Empty buffers omit text; an encoded empty string is sent. The stock bridge normalizes
+  literal, keybind, translation, sibling and basic style fields. Structured values are
+  bounded to 64 KiB, depth 16 and 512 nodes. Other rich components remain unsupported,
+  not passed to the client unchecked. `player_clear_title` (186)
+  preserves the reset flag. Both are region-owned and commit only on callback success.
 - Stock `player_particles` (167) queues a protocol-779 particle packet for its one live,
   region-owned recipient and publishes only on callback success. Stock `world_particles`
   (57) requires the emitter point to belong to the calling region. On commit it sends

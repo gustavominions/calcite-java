@@ -2,6 +2,8 @@ package calcite.wire;
 
 import calcite.runtime.ConnectionKeepAlive;
 import calcite.world.SyncedBiomeView;
+import calcite.world.SyncedDamageView;
+import calcite.world.SyncedRegistryIds;
 import calcite.world.StockChunkBlockView;
 
 import javax.crypto.CipherInputStream;
@@ -152,7 +154,7 @@ public final class LoginConfigurationSession {
         private final boolean resourcePackRequired;
         private final byte[] resourcePack, resourcePackInPlay;
         private final PinnedVanillaRegistrySnapshot checkedVanilla;
-        private final boolean biomeIdsBound,blockTagsBound;
+        private final boolean biomeIdsBound,blockTagsBound,damageIdsBound;
 
         public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags) throws IOException {
@@ -175,7 +177,7 @@ public final class LoginConfigurationSession {
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags, List<Conduct> conduct,
                              Optional<ConfigurationPackets.ResourcePackOffer> resourcePack, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            this.checkedVanilla=null;biomeIdsBound=false;blockTagsBound=false;
+            this.checkedVanilla=null;biomeIdsBound=false;blockTagsBound=false;damageIdsBound=false;
             this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
             this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
             this.resourcePackInPlay=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,resourcePack.get()):null;
@@ -228,7 +230,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(PinnedVanillaRegistrySnapshot snapshot, String brand, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;blockTagsBound=false;
+            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;blockTagsBound=false;damageIdsBound=false;
             offeredPacks=snapshot.knownPacks();
             var links = List.copyOf(serverLinks);
             opening = opening(brand, List.of("minecraft:vanilla"), snapshot.offerPacket(), links);
@@ -244,7 +246,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(Configuration base,List<Conduct> conduct,
                 Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
-            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;blockTagsBound=base.blockTagsBound;
+            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;blockTagsBound=base.blockTagsBound;damageIdsBound=base.damageIdsBound;
             offeredPacks=base.offeredPacks;
             knownRegistryPackets=base.knownRegistryPackets;
             fullRegistryPackets=base.fullRegistryPackets;
@@ -277,32 +279,49 @@ public final class LoginConfigurationSession {
         public BiomeRecipient withBiomeIds(int packEntries,Map<Integer,Integer> server,
                                           SyncedBiomeView.Connection mode,Map<Integer,Integer> connection)throws IOException {
             if(biomeIdsBound)throw new IllegalStateException("start from the unprojected server configuration");
-            int index=-1;
-            for(int i=0;i<fullRegistryPackets.size();i++) {
-                var r=new PacketReader(fullRegistryPackets.get(i));r.varInt();
-                if(!ConfigurationPackets.id(r.string(32767)).equals("minecraft:worldgen/biome"))continue;
-                if(index!=-1)throw new ProtocolException("duplicate biome registry");
-                index=i;
-            }
-            if(index<0)throw new ProtocolException("missing biome registry");
+            int index=registryIndex("minecraft:worldgen/biome");
             var view=SyncedBiomeView.fromSource(packEntries,fullRegistryPackets.get(index),server,mode,connection);
             var full=new ArrayList<>(fullRegistryPackets);
             var compact=new ArrayList<>(knownRegistryPackets);
             full.set(index,view.registryPacket(full.get(index)));
             compact.set(index,view.registryPacket(compact.get(index)));
             return new BiomeRecipient(new Configuration(this,List.copyOf(compact),List.copyOf(full),
-                    view.tagPacket(CONFIGURATION,tags),true,blockTagsBound),view);
+                    view.tagPacket(CONFIGURATION,tags),true,blockTagsBound,damageIdsBound),view);
+        }
+
+        private int registryIndex(String name)throws IOException {
+            int index=-1;
+            for(int i=0;i<fullRegistryPackets.size();i++) {
+                var r=new PacketReader(fullRegistryPackets.get(i));r.varInt();
+                if(!ConfigurationPackets.id(r.string(32767)).equals(name))continue;
+                if(index!=-1)throw new ProtocolException("duplicate registry "+name);
+                index=i;
+            }
+            if(index<0)throw new ProtocolException("missing registry "+name);
+            return index;
+        }
+
+        public record DamageRecipient(Configuration configuration,SyncedDamageView view) {}
+        public DamageRecipient withDamageTypeIds(Map<Integer,Integer> server,SyncedRegistryIds.Connection mode,
+                                                  Map<Integer,Integer> connection)throws IOException {
+            if(damageIdsBound)throw new IllegalStateException("start from the unprojected damage type registry");
+            int index=registryIndex("minecraft:damage_type");
+            var view=new SyncedDamageView(fullRegistryPackets.get(index),server,mode,connection);
+            var full=new ArrayList<>(fullRegistryPackets);var compact=new ArrayList<>(knownRegistryPackets);
+            full.set(index,view.registryPacket(full.get(index)));compact.set(index,view.registryPacket(compact.get(index)));
+            return new DamageRecipient(new Configuration(this,List.copyOf(compact),List.copyOf(full),
+                    view.tagPacket(CONFIGURATION,tags),biomeIdsBound,blockTagsBound,true),view);
         }
 
         /** Omit custom block types from tag membership for an explicitly selected vanilla representation. */
         public Configuration withStockBlockTags(StockChunkBlockView view)throws ProtocolException {
             if(blockTagsBound)throw new IllegalStateException("block tags already projected");
             byte[] projected=view.configurationBlockTags(tags);
-            return projected==tags?this:new Configuration(this,knownRegistryPackets,fullRegistryPackets,projected,biomeIdsBound,true);
+            return projected==tags?this:new Configuration(this,knownRegistryPackets,fullRegistryPackets,projected,biomeIdsBound,true,damageIdsBound);
         }
 
-        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean biomes,boolean blocks) {
-            biomeIdsBound=biomes;blockTagsBound=blocks;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
+        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean biomes,boolean blocks,boolean damage) {
+            biomeIdsBound=biomes;blockTagsBound=blocks;damageIdsBound=damage;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
             offeredPacks=base.offeredPacks;opening=base.opening;linksInPlay=base.linksInPlay;conduct=base.conduct;
             resourcePackRequired=base.resourcePackRequired;resourcePack=base.resourcePack;resourcePackInPlay=base.resourcePackInPlay;
             knownRegistryPackets=compact;fullRegistryPackets=full;this.tags=tags;
