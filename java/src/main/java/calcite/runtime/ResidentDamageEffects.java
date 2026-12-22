@@ -18,7 +18,7 @@ final class ResidentDamageEffects {
         }
         return out;
     }
-    static boolean handles(Kind k){return k==Kind.FIRE_RESISTANCE||k==Kind.RESISTANCE||pulse(k);}
+    static boolean handles(Kind k){return k==Kind.FIRE_RESISTANCE||k==Kind.RESISTANCE||k==Kind.ABSORPTION||pulse(k);}
     private static boolean pulse(Kind k){
         return k==Kind.POISON||k==Kind.WITHER||k==Kind.REGENERATION||k==Kind.INSTANT_HEALTH||k==Kind.INSTANT_DAMAGE;
     }
@@ -30,15 +30,22 @@ final class ResidentDamageEffects {
     }
     int amplifier(Kind kind){var e=active.get(kind);return e==null?-1:e.amplifier();}
     void tick(int turn,int entity,LiveItemEntities owner)throws IOException{
+        var abs=owner.mobAbsorption(entity);
         for(var it=active.values().iterator();it.hasNext();){
-            var e=it.next();
-            if(e.remaining()){
+            var e=it.next();boolean kept=e.remaining();
+            if(kept){
                 int clock=e.now().infinite()?turn:e.duration();
                 if(pulse(e.kind())&&e.kind().shouldTick(clock,e.amplifier()))
                     owner.mobEffectPulse(entity,e.kind(),e.amplifier());
-                e.tickDown();
+                if(e.kind()==Kind.ABSORPTION&&!(abs.amount>0))kept=false;
+                else if(e.tickDown()){
+                    if(e.kind()==Kind.ABSORPTION)abs.effect(e.amplifier());
+                    if(abs!=null)abs.keep();
+                }
             }
-            if(!e.remaining())it.remove();
+            if(!kept||!e.remaining()){
+                it.remove();if(e.kind()==Kind.ABSORPTION)abs.effect(-1);if(abs!=null)abs.keep();
+            }
         }
     }
     void save(Map<String,Tag> f){

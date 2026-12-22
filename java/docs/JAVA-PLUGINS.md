@@ -430,3 +430,8 @@ schema, including the moderation capability and functions 199 through 204.
 Generate it with `--catalog synced` and the pinned schema. The active runtime
 still uses `CalciteV1Catalog` and its baseline ABI. The additional metadata
 does not enable those calls.
+
+`inventory_set` (#70) stages saved stock stacks or clears for a live player's 41 slots.
+Within the callback `inventory_get` sees these writes. Success flushes the normal inventory
+menu once; a failed callback, stale owner, or unsupported container cannot change it.
+This binding does not grant virtual or open-container mutation.

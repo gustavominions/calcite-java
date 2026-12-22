@@ -18,7 +18,7 @@ public final class SyncedDamageViewTest {
                 e.data()==null?new CompoundTag(Map.of()):e.data(),e.data()==null?packs.getFirst():null)).toList();
         var base=new LoginConfigurationSession.Configuration("calcite",List.of("minecraft:vanilla"),packs,
                 List.of(new LoginConfigurationSession.Registry("minecraft:damage_type",values)),ConfigurationPackets.readTags(f.get("config-tags-in")));
-        var names=List.of("hit0","hit1","hit2","hit129","play-tags","items0","items1","items2","holders","named","stonecut","ghost0","ghost1","ghost2","ghost3","ghost4","book","merchant","particle-empty","particle-item","cloud-empty","cloud-item","meta-items","blast-items");
+        var names=List.of("hit0","hit1","hit2","hit129","play-tags","items0","items1","items2","holders","named","stonecut","ghost0","ghost1","ghost2","ghost3","ghost4","book","merchant","particle-empty","particle-item","cloud-empty","cloud-item","meta-items","blast-items","award-icons","nested0","nested1","nested2");
         var input=names.stream().map(key->f.get(key+"-in").clone()).toList();
         var folder=Files.createTempDirectory("damage-ids");
         try {
@@ -53,6 +53,19 @@ public final class SyncedDamageViewTest {
                 byte[] opaque=new PacketWriter().varInt(st.varInt()).varInt(129).u8(4).varInt(97)
                         .u8(7).varInt(7).varInt(1).varInt(1).varInt(1).varInt(0).varInt(8).varInt(129).u8(255).toByteArray();
                 try{policy.view().play(opaque);throw new AssertionError("looked through unknown serializer");}catch(ProtocolException accepted){}
+                for(int n:List.of(511,512)) {
+                    var r=new PacketReader(f.get("items0-in"));
+                    var chain=new PacketWriter().varInt(r.varInt()).varInt(1).varInt(1);
+                    for(int i=0;i<n;i++)chain.varInt(1).varInt(0).varInt(25).varInt(1).varInt(1);
+                    chain.varInt(0).varInt(0);
+                    if(n==511)check(Arrays.equals(policy.view().play(chain.toByteArray()),chain.toByteArray()),"512-deep registry stack");
+                    else try{policy.view().play(chain.toByteArray());throw new AssertionError("unbounded item recursion");}catch(ProtocolException limit){}
+                }
+                var award=new PacketReader(f.get("award-icons-in"));
+                byte[] truncated=new PacketWriter().varInt(award.varInt()).bool(true).varInt(1).string("demo:a",32767)
+                        .bool(false).bool(true).raw(new byte[]{8,0,0,8,0,0}).varInt(1).varInt(1).varInt(1).varInt(0)
+                        .varInt(53).varInt(1).toByteArray();
+                try{policy.view().play(truncated);throw new AssertionError("truncated nested advancement icon");}catch(ProtocolException accepted){}
                 // A component with no encoded length cannot be skipped to find another damage type.
                 byte[] unknown=f.get("items0-in").clone();unknown[5]=126;
                 try{policy.view().play(unknown);throw new AssertionError("opaque component escaped");}catch(ProtocolException accepted){}
@@ -79,7 +92,7 @@ public final class SyncedDamageViewTest {
         var b=both.withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.FALLBACK,fb).configuration()
                 .withDimensionTypeIds(SERVER,SyncedRegistryIds.Connection.INHERIT,Map.of());
         LoginConfigurationTest.checkDamageWire(a,b,packs,f,dims);
-        System.out.println("synced damage: 72 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer and same-connection reload");
+        System.out.println("synced damage: 84 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer and same-connection reload");
     }
     private static Map<String,byte[]> rows(String file)throws IOException {
         var f=new HashMap<String,byte[]>();

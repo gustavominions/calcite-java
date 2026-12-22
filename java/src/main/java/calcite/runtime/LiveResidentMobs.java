@@ -106,7 +106,7 @@ final class LiveResidentMobs {
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
     }
-    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,HitKind kind,boolean recentPlayer,boolean jockey,int nextFire) {boolean burning(){return nextFire>0;}}
+    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,HitKind kind,boolean recentPlayer,boolean jockey,int nextFire,float absorptionAfter) {boolean burning(){return nextFire>0;}}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
@@ -120,6 +120,7 @@ final class LiveResidentMobs {
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
         int color;boolean sheared;
+        final ResidentCombatAttributes.Absorption absorption;
         int mushroomType;
         int lastLightningBolt=-1;
         Tag mushroomStewEffects;
@@ -141,6 +142,7 @@ final class LiveResidentMobs {
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
         final ResidentDamageEffects wards;
+        final ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;final double burningTime;
         final ResidentCombatAttributes.Defense equippedDefense; ResidentCombatAttributes.Defense defense;
         final double followRange;
@@ -173,6 +175,7 @@ final class LiveResidentMobs {
             growth=AnimalGrowth.readFields(original).orElse(null);
             zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
             equipment=readEquipment(original);
+            protection=ResidentProtection.read(original);
             meleeReach=name.equals("minecraft:zombie")?ResidentMeleeReach.from(original):ResidentMeleeReach.DEFAULT;
             growthRandom=growth==null?null:new Random(uuid.getMostSignificantBits());
             despawnRandom=growthRandom==null?new Random(uuid.getMostSignificantBits()):growthRandom;
@@ -195,6 +198,7 @@ final class LiveResidentMobs {
             impulse=impactAt!=null||impulseGrace!=0?new StockLanding.Impulse(impactAt,impulseGrace):null;
             boolean blazeType=name.equals("minecraft:blaze");
             var attributes=ResidentCombatAttributes.read(original,name,type.health());
+            absorption=attributes.absorption();
             followRange=attributes.follow();attackDamage=(float)attributes.damage();
             equippedDefense=attributes.equipped();defense=attributes.beforeGear();
             landing=ResidentAttributes.fall(original);
@@ -224,7 +228,7 @@ final class LiveResidentMobs {
             if(currentColumn==null||currentColumn.x()!=x||currentColumn.z()!=z)currentColumn=new ChunkPos(x,z);
             return currentColumn;
         }
-        void endTurn(){if(impulse!=null)impulse.endTick();health=Math.min(health,(float)defense.maxHealth());}
+        void endTurn(){if(impulse!=null)impulse.endTick();health=Math.min(health,(float)defense.maxHealth());if(absorption!=null)absorption.keep();}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
         boolean noAi(){return (flags&1)!=0;}
         boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
@@ -295,6 +299,7 @@ final class LiveResidentMobs {
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(wards!=null)wards.save(f);
+            if(absorption!=null)absorption.save(f);
             if(fireTicks>0||f.containsKey("Fire"))f.put("Fire",new ShortTag((short)fireTicks));
             if(lastLivingAttacker!=null){
                 f.put("last_hurt_by_mob",LiveItemEntities.uuidTag(lastLivingAttacker));
@@ -500,7 +505,8 @@ final class LiveResidentMobs {
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         var value=SavedPlayerPosition.number(f.get("Health"));
         float health=value==null?type.health():value.floatValue();
-        if(!Float.isFinite(health)||health<=0&&!plainLifecycle(f))return false;
+        var shield=SavedPlayerPosition.number(f.get("AbsorptionAmount"));
+        if(!Float.isFinite(health)||shield!=null&&!Float.isFinite(shield.floatValue())||health<=0&&!plainLifecycle(f))return false;
         if(health<0)health=0;
         var rotation=ResidentRotation.load(f.get("Rotation"));
         if(rotation==null)return false;
@@ -707,7 +713,7 @@ final class LiveResidentMobs {
                 remove(m);dirty.add(from);continue;
             }
             // detectEquipmentUpdates runs after baseTick effects, before AI and movement.
-            m.defense=m.equippedDefense;
+            m.defense=m.equippedDefense;if(m.absorption!=null)m.absorption.equip();
             if(m.name.equals("minecraft:zombie")){
                 var p=m.pos;
                 var eyes=new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+(m.zombieBaby?.775F:1.74F)),(int)Math.floor(p.z()));
@@ -1118,6 +1124,7 @@ final class LiveResidentMobs {
         mob.fireTicks=Math.max(mob.fireTicks,Math.min(ticks,Short.MAX_VALUE));
         dirty.add(mob.column());
     }
+    ResidentCombatAttributes.Absorption absorption(int entity){return byId.get(entity).absorption;}
     void healEffect(int entity,float amount,boolean regeneration){
         var m=byId.get(entity);
         if(m==null||m.health<=0)return;
@@ -1137,8 +1144,15 @@ final class LiveResidentMobs {
         float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
         if(!kind.environmental())dealt=CombatRules.afterArmor(dealt,(float)Math.floor(m.defense.armor()),(float)m.defense.toughness());
         if(m.wards!=null)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
+        if(m.protection!=null&&dealt>0)dealt=CombatRules.afterProtection(dealt,m.protection.points(kind));
         int fire=kind.fireball()?Math.max(m.fireTicks,(int)Math.ceil(100.0*m.burningTime)):m.fireTicks;
-        return new Strike(target,amount,dealt,timing,kind,m.playerMemory>0,m.jockey,fire);
+        float healthDamage=dealt,left=0;
+        if(m.absorption!=null){
+            healthDamage=Math.max(dealt-m.absorption.amount,0F);
+            left=m.absorption.clamp(m.absorption.amount-(dealt-healthDamage));
+            if(healthDamage!=0)left=m.absorption.clamp(left-healthDamage);
+        }
+        return new Strike(target,amount,healthDamage,timing,kind,m.playerMemory>0,m.jockey,fire,left);
     }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
         for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
@@ -1177,6 +1191,7 @@ final class LiveResidentMobs {
             throw new IllegalStateException("resident strike changed");
         var m=mobs.get(strike.target().uuid());
         m.fireTicks=strike.nextFire();
+        if(m.absorption!=null)m.absorption.amount=strike.absorptionAfter();
         recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),strike.kind()!=HitKind.FALL);
         m.velocity=knocked(m,strike,source,m.aiRandom);
         dirty.add(m.column());return m.health;

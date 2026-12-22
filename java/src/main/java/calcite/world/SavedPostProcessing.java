@@ -86,13 +86,18 @@ public final class SavedPostProcessing {
             int state=reads.get(at);
             if(inert(state))continue;
             if(ChunkProperties.vanilla26_4_1().fluid(state))return Optional.empty();
-            int next=switch(FeatureFacts.block(state)){
+            String block=FeatureFacts.block(state);
+            int next=switch(block){
                 case "minecraft:torch","minecraft:soul_torch" -> mounted(reads,at,state,UP_CENTER);
                 case "minecraft:hanging_roots" -> mounted(reads,at,state,0);
                 case "minecraft:wall_torch","minecraft:soul_wall_torch","minecraft:ladder" -> mounted(reads,at,state,FeaturePredicates.facing(state));
                 case "minecraft:glow_lichen","minecraft:sculk_vein","minecraft:resin_clump" -> multiface(reads,at,state);
                 case "minecraft:brown_mushroom_block","minecraft:red_mushroom_block","minecraft:mushroom_stem" -> mushroom(reads,at,state);
-                default -> StockTemplateJoins.stair(state)?StockTemplateJoins.stairs(state,d->reads.neighbor(at,d)):-1;
+                default -> {
+                    if(block.endsWith("_door"))yield door(reads,at,state);
+                    if(block.endsWith("_fence_gate"))yield gate(reads,at,state);
+                    yield StockTemplateJoins.stair(state)?StockTemplateJoins.stairs(state,d->reads.neighbor(at,d)):-1;
+                }
             };
             if(next<0)return Optional.empty();
             if(next!=state){
@@ -106,6 +111,24 @@ public final class SavedPostProcessing {
         int neighbor=reads.neighbor(at,(face==UP_CENTER?1:face)^1);
         int mask=neighbor<0?-1:supportMask(neighbor);
         return mask<0?-1:(mask&(1<<face))==0?0:state;
+    }
+    private static int door(Reads reads,BlockPos at,int state){
+        boolean lower=FeatureFacts.property(state,"half","lower")==state;
+        if(lower){
+            // Down precedes up: an unsupported lower half is air before its partner is consulted.
+            int floor=reads.neighbor(at,0),mask=floor<0?-1:supportMask(floor);
+            if(mask<0)return -1;
+            if((mask&(1<<1))==0)return 0;
+        }
+        int other=reads.neighbor(at,lower?1:0);
+        return other<0?-1:StockTemplateJoins.doorHalf(lower,other,FeatureFacts.block(other).endsWith("_door"));
+    }
+    private static int gate(Reads reads,BlockPos at,int state){
+        int side=FeaturePredicates.facing(state)<4?4:2;
+        int a=reads.neighbor(at,side),b=reads.neighbor(at,side^1);
+        boolean wall=a>=0&&FeatureFacts.block(a).endsWith("_wall")||b>=0&&FeatureFacts.block(b).endsWith("_wall");
+        if(!wall&&(a<0||b<0))return -1;
+        return FeatureFacts.property(state,"in_wall",Boolean.toString(wall));
     }
     private static int mushroom(Reads reads,BlockPos at,int state){
         int block=FeatureFacts.blockId(state);

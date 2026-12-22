@@ -511,11 +511,13 @@ public final class StockBlockLoot {
                     var include=list(f.get("include")).stream().map(StockBlockLoot::string).toList();
                     boolean banner=include.equals(List.of("minecraft:custom_name","minecraft:item_name","minecraft:tooltip_display",
                             "minecraft:banner_patterns","minecraft:rarity"));
+                    boolean shulker=include.equals(List.of("minecraft:custom_name","minecraft:container",
+                            "minecraft:lock","minecraft:container_loot"));
                     if(!"block_entity".equals(string(f.get("source")))||
-                            (!banner&&!List.of("minecraft:custom_name").equals(include))||
+                            (!banner&&!shulker&&!List.of("minecraft:custom_name").equals(include))||
                             (f.containsKey("exclude")&&!list(f.get("exclude")).isEmpty()))
                         throw bad("unsupported block entity copy components");
-                    yield (in,c)->copyComponents(in,c,include,banner);
+                    yield (in,c)->copyComponents(in,c,include,banner,shulker);
                 }
                 case "minecraft:copy_state" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","block","properties"));
@@ -582,7 +584,7 @@ public final class StockBlockLoot {
             "minecraft:barrel","minecraft:shulker_box","minecraft:dispenser","minecraft:dropper","minecraft:crafter",
             "minecraft:hopper","minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand",
             "minecraft:banner","minecraft:beacon","minecraft:enchanting_table","minecraft:command_block");
-    private static List<Loot> copyComponents(List<Loot> in,Context c,List<String> include,boolean banner) {
+    private static List<Loot> copyComponents(List<Loot> in,Context c,List<String> include,boolean banner,boolean shulker) {
         if(c.block.blockEntity.isEmpty())return in;
         var fields=c.block.blockEntity.orElseThrow().children();
         var id=fields.get("id");
@@ -593,6 +595,24 @@ public final class StockBlockLoot {
         if(banner) {
             if(!type.value().equals("minecraft:banner"))throw bad("wrong banner block entity");
             selected.put("minecraft:banner_patterns",fields.getOrDefault("patterns",new ListTag(0,List.of())));
+        }
+        if(shulker) {
+            if(!type.value().equals("minecraft:shulker_box"))throw bad("wrong shulker block entity");
+            selected.put("minecraft:container",shulkerContents(fields.get("Items")));
+            Tag lock=fields.get("lock");
+            if(lock!=null&&!emptyLock(lock))selected.put("minecraft:lock",lock);
+            Tag table=fields.get("LootTable");
+            if(table!=null){
+                if(!(table instanceof StringTag))throw bad("invalid shulker loot table");
+                var saved=new java.util.LinkedHashMap<String,Tag>();
+                saved.put("loot_table",table);
+                Tag seed=fields.get("LootTableSeed");
+                if(seed!=null){
+                    if(!(seed instanceof LongTag value))throw bad("invalid shulker loot seed");
+                    if(value.value()!=0)saved.put("seed",seed);
+                }
+                selected.put("minecraft:container_loot",new CompoundTag(saved));
+            }
         }
         if(IMPLICIT_NAMES.contains(type.value())||type.value().equals("minecraft:skull")){
             Tag name=fields.get(type.value().equals("minecraft:skull")?"custom_name":"CustomName");
@@ -610,6 +630,42 @@ public final class StockBlockLoot {
             out.add(copied);
         }
         return out;
+    }
+    private static boolean emptyLock(Tag lock) {
+        if(!(lock instanceof CompoundTag fields))throw bad("invalid shulker lock");
+        if(fields.children().containsKey("items"))return false;
+        for(String key:List.of("count","components","predicates")){
+            Tag part=fields.children().get(key);
+            if(part!=null&&(!(part instanceof CompoundTag map)||!map.children().isEmpty()))return false;
+        }
+        return true;
+    }
+    private static ListTag shulkerContents(Tag raw) {
+        var slots=new CompoundTag[27];
+        if(raw!=null) {
+            if(!(raw instanceof ListTag list)||list.elements().size()>256)throw bad("invalid shulker items");
+            for(Tag value:list.elements()){
+                if(!(value instanceof CompoundTag row))throw bad("invalid shulker item row");
+                var fields=new java.util.LinkedHashMap<>(row.children());
+                Tag rawSlot=fields.remove("Slot");
+                int slot=switch(rawSlot){
+                    case ByteTag n->n.value()&255;case ShortTag n->n.value()&255;case IntTag n->n.value()&255;
+                    case null->0;default->throw bad("invalid shulker item slot");
+                };
+                if(slot>=slots.length)continue;
+                int count=switch(fields.get("count")){
+                    case ByteTag n->n.value();case ShortTag n->n.value();case IntTag n->n.value();case null->1;
+                    default->throw bad("invalid shulker item count");
+                };
+                if(count<=0||new StringTag("minecraft:air").equals(fields.get("id"))){slots[slot]=null;continue;}
+                if(count==1)fields.remove("count");else fields.put("count",new IntTag(count));
+                slots[slot]=new CompoundTag(fields);
+            }
+        }
+        var out=new ArrayList<Tag>();
+        for(int index=0;index<slots.length;index++)if(slots[index]!=null)
+            out.add(new CompoundTag(Map.of("slot",new IntTag(index),"item",slots[index])));
+        return new ListTag(out.isEmpty()?0:10,out);
     }
     private static List<Loot> apply(List<Loot> in,List<Function> functions,Context c){
         for(var fn:functions)in=fn.apply(in,c);

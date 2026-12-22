@@ -6,16 +6,16 @@ import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.*;
 import calcite.wire.StockItemAttributes;
 import calcite.world.StockItemData;
-import java.util.HashMap;
+import java.util.*;
 
 /** Saved bases, persistent modifiers and stock equipment in the order Living applies them. */
-record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,Defense equipped) {
+record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,Defense equipped,Absorption absorption) {
     record Defense(double armor,double toughness,double resistance,double maxHealth){}
     double maxHealth(){return equipped.maxHealth();}
     double maxHealthBeforeGear(){return beforeGear.maxHealth();}
     private enum Key {
         FOLLOW("follow_range",0,2048),DAMAGE("attack_damage",0,2048),ARMOR("armor",0,30),
-        TOUGHNESS("armor_toughness",0,20),RESISTANCE("knockback_resistance",-2,1),HEALTH("max_health",1,1024);
+        TOUGHNESS("armor_toughness",0,20),RESISTANCE("knockback_resistance",-2,1),HEALTH("max_health",1,1024),ABSORPTION("max_absorption",0,2048);
         final int id;final double min,max;
         Key(String name,double min,double max){id=StockItemAttributes.typeId("minecraft:"+name);this.min=min;this.max=max;}
     }
@@ -87,6 +87,63 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
         }
     }
 
+    /** Loaded absorption is raw until a hurt or an update to its maximum clamps it. */
+    static final class Absorption {
+        private static final String KEY="minecraft:max_absorption",EFFECT="minecraft:effect.absorption";
+        final Attribute cap=new Attribute(Key.ABSORPTION,0);
+        final LinkedHashMap<String,Modifier> permanent=new LinkedHashMap<>();
+        ArrayList<Modifier> gear;
+        boolean made,dirty,write;
+        float amount;
+        void equip(){
+            if(gear==null)return;
+            for(var m:gear){
+                cap.put(m,true);permanent.remove(m.id());
+            }
+            gear=null;made=dirty=write=true;
+        }
+        void effect(int amp){
+            boolean changed=!made;
+            if(cap.byId!=null){
+                var old=cap.byId.remove(EFFECT);
+                if(old!=null){cap.ops[old.op()].remove(old);permanent.remove(EFFECT);changed=true;}
+            }
+            if(amp>=0){
+                var m=new Modifier(EFFECT,4.0*(amp+1),0);
+                cap.put(m,true);permanent.put(EFFECT,m);changed=true;
+            }
+            made=true;
+            if(changed)dirty=write=true;
+        }
+        void keep(){
+            if(!dirty)return;
+            dirty=false;float most=(float)maximum();
+            if(amount>most)amount=most;
+        }
+        double maximum(){return cap.value();}
+        float clamp(float value){return value<0?0:Math.min(value,(float)maximum());}
+        void save(Map<String,Tag> fields){
+            fields.put("AbsorptionAmount",new FloatTag(amount));
+            if(!write)return;
+            var attr=new LinkedHashMap<String,Tag>();attr.put("id",new StringTag(KEY));attr.put("base",new DoubleTag(cap.base));
+            if(!permanent.isEmpty()){
+                var mods=new ArrayList<Tag>();
+                for(var m:permanent.values())mods.add(new CompoundTag(Map.of("id",new StringTag(m.id()),
+                        "amount",new DoubleTag(m.amount()),"operation",new StringTag(switch(m.op()){
+                            case 0->"add_value";case 1->"add_multiplied_base";default->"add_multiplied_total";}))));
+                attr.put("modifiers",new ListTag(10,mods));
+            }
+            boolean found=false;var out=new ArrayList<Tag>();
+            if(fields.get("attributes") instanceof ListTag rows)for(var raw:rows.elements()){
+                if(raw instanceof CompoundTag row&&row.children().get("id") instanceof StringTag id&&canonical(id.value()).equals(KEY)){
+                    if(!found)out.add(new CompoundTag(attr));found=true;
+                }else out.add(raw);
+            }
+            if(!found)out.add(new CompoundTag(attr));
+            fields.put("attributes",new ListTag(10,out));
+        }
+    }
+
     static ResidentCombatAttributes read(CompoundTag root,boolean blaze){
         return read(root,blaze?"minecraft:blaze":"minecraft:zombie",20);
     }
@@ -96,23 +153,31 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
         var damage=new Attribute(Key.DAMAGE,blaze?6:zombie?3:0);
         var armor=new Attribute(Key.ARMOR,zombie?2:0);var tough=new Attribute(Key.TOUGHNESS,0);
         var resistance=new Attribute(Key.RESISTANCE,0);var health=new Attribute(Key.HEALTH,defaultHealth);
+        var raw=SavedPlayerPosition.number(root.children().get("AbsorptionAmount"));
+        Absorption abs=null;
+        if(raw!=null&&raw.floatValue()!=0||hasAbsorptionEffect(root)){
+            abs=new Absorption();abs.amount=raw==null?0:raw.floatValue();
+        }
         var attrs=new HashMap<Integer,Attribute>();
         for(var attr:new Attribute[]{follow,armor,tough,resistance,health})attrs.put(attr.key.id,attr);
         if(blaze||zombie)attrs.put(damage.key.id,damage);
         if(root.children().get("attributes") instanceof ListTag list)for(var entry:list.elements()){
             if(!(entry instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag id))continue;
-            var attr=attrs.get(StockItemAttributes.typeId(canonical(id.value())));
+            int type=StockItemAttributes.typeId(canonical(id.value()));
+            var attr=attrs.get(type);
+            if(type==Key.ABSORPTION.id){if(abs==null)abs=new Absorption();attr=abs.cap;}
             if(attr==null)continue;
             var fields=row.children();var base=SavedPlayerPosition.number(fields.get("base"));
             if(base==null&&fields.containsKey("base"))continue;
             attr.base=base==null?0:base.doubleValue();
+            if(abs!=null&&attr==abs.cap)abs.made=abs.dirty=true;
             if(fields.get("modifiers") instanceof ListTag mods)for(var obj:mods.elements()){
                 if(!(obj instanceof CompoundTag m)||!(m.children().get("id") instanceof StringTag key)
                         ||!(m.children().get("operation") instanceof StringTag op))continue;
                 var amount=SavedPlayerPosition.number(m.children().get("amount"));
                 String mid=canonical(key.value());if(amount==null||mid.startsWith("..:")||!mid.matches("[a-z0-9_.-]+:[a-z0-9_./-]*"))continue;
                 int k=switch(op.value()){case "add_value"->0;case "add_multiplied_base"->1;case "add_multiplied_total"->2;default->-1;};
-                if(k>=0)attr.put(new Modifier(mid,amount.doubleValue(),k),false);
+                if(k>=0){var mod=new Modifier(mid,amount.doubleValue(),k);attr.put(mod,false);if(abs!=null&&attr==abs.cap)abs.permanent.put(mid,mod);}
             }
         }
         var base=new Defense(armor.value(),tough.value(),resistance.value(),health.value());
@@ -125,14 +190,27 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
                     &&codec.effective(held,Component.UNBREAKABLE)==null)continue;
             if(codec.effective(held,Component.ATTRIBUTE_MODIFIERS) instanceof StockItemAttributes.Modifiers mods)
                 for(var m:mods.entries()){
+                    if(!matches(m.slot(),slot))continue;
                     var attr=attrs.get(m.attribute());
-                    if(attr!=null&&matches(m.slot(),slot))attr.put(new Modifier(m.id(),m.amount(),m.operation().ordinal()),true);
+                    if(m.attribute()==Key.ABSORPTION.id){if(abs==null)abs=new Absorption();attr=abs.cap;}
+                    if(attr==null)continue;
+                    var mod=new Modifier(m.id(),m.amount(),m.operation().ordinal());
+                    if(abs!=null&&attr==abs.cap){
+                        if(abs.gear==null)abs.gear=new ArrayList<>();
+                        abs.gear.add(mod);
+                    }else attr.put(mod,true);
                 }
         }
         return new ResidentCombatAttributes(follow.value(),damage.value(),base,
-                new Defense(armor.value(),tough.value(),resistance.value(),health.value()));
+                new Defense(armor.value(),tough.value(),resistance.value(),health.value()),abs);
     }
 
+    private static boolean hasAbsorptionEffect(CompoundTag root){
+        if(root.children().get("active_effects") instanceof ListTag rows)
+            for(var raw:rows.elements())if(raw instanceof CompoundTag row&&row.children().get("id") instanceof StringTag id
+                    &&canonical(id.value()).equals("minecraft:absorption"))return true;
+        return false;
+    }
     private static String canonical(String id){
         if(id.startsWith(":"))return "minecraft"+id;
         return id.indexOf(':')<0?"minecraft:"+id:id;

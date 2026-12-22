@@ -579,6 +579,7 @@ public final class LiveItemEntities {
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
+    ResidentCombatAttributes.Absorption mobAbsorption(int entity){return mobs.absorption(entity);}
     void mobEffectPulse(int entity,Kind effect,int amp)throws IOException{
         var target=mobs.target(entity).orElse(null);
         if(target==null)return;

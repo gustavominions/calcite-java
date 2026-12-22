@@ -120,7 +120,8 @@ public final class PreparedCohortTcpTest {
             SavedWorldTcpAdmissionTest.require(ip.isLoopbackAddress()&&digest.matches("[0-9A-V]{40}"),"invalid verifier transport");
             return List.of(ALPHA,BETA,GAMMA).stream().filter(p->p.name().equals(name)).findFirst();
         };
-        try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,200,30000,4);
+        var roster=new StockStatusRoster(new WireServer.Status(4,0,"Cohort fixture"),cold);
+        try(var listener=PreparedCohortListener.bind(new java.net.InetSocketAddress("127.0.0.1",0),200,30000,4,roster);
             var service=Executors.newSingleThreadExecutor()) {
             var address=listener.boundAddress();
             var group=List.of(new PlayChatPresentation.SystemMessage(new StringTag("short"),false).encode(),
@@ -209,7 +210,8 @@ public final class PreparedCohortTcpTest {
                     for(int mask:new int[]{64,65,1,64})first.client().send(clientSkin(mask));
                     for(var viewer:List.of(first,second))for(boolean hat:new boolean[]{true,false,true})
                         expectHat(viewer,A,hat);
-                    first.client().send(clientSkin(193,ConfigurationPackets.MainHand.LEFT));
+                    checkStatus(address,2,cold,0);
+                    first.client().send(clientSkin(193,ConfigurationPackets.MainHand.LEFT,true));
                     var changed=List.of(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.IntegerField(42,0)),
                             new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Tiny((byte)193)));
                     for(var viewer:List.of(first,second))expectAppearance(viewer,first.entity(),changed);
@@ -273,7 +275,10 @@ public final class PreparedCohortTcpTest {
                     }
                     System.out.println("Shared Play: two encrypted peers observed one in-range particle and the ordered broadcast");
                     if(cold){
-                        a.shutdownOutput();b.shutdownOutput();
+                        b.shutdownOutput();
+                        SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),B)&&contains(players.get(),A));
+                        checkStatus(address,1,true,0);
+                        a.shutdownOutput();
                         SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),A)&&!contains(players.get(),B));
                         return;
                     }
@@ -296,6 +301,7 @@ public final class PreparedCohortTcpTest {
                     observePeer(other,A,first.entity());
                     SavedWorldTcpAdmissionTest.equal(other.hats().get(A),true);
                     expectAppearance(other,first.entity(),changed);
+                    checkStatus(address,3,false,1);
                     first.client().send(clientSkin(0,ConfigurationPackets.MainHand.RIGHT));
                     var defaults=List.of(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.IntegerField(42,1)),
                             new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Tiny((byte)0)));
@@ -312,6 +318,7 @@ public final class PreparedCohortTcpTest {
                     witness.setSoLinger(true,0);
                     witness.close();
                     SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),C));
+                    checkStatus(address,2,false,0);
                     first.client().send(new PacketWriter().varInt(PacketRegistry.id(MinecraftProtocol.State.PLAY,
                             PacketRegistry.Direction.SERVERBOUND,"attack")).varInt(second.entity()).toByteArray());
                     SavedWorldTcpAdmissionTest.until(()->interaction.get()!=null);
@@ -406,10 +413,34 @@ public final class PreparedCohortTcpTest {
     }
 
     private static byte[] clientSkin(int mask){return clientSkin(mask,ConfigurationPackets.MainHand.RIGHT);}
-    private static byte[] clientSkin(int mask,ConfigurationPackets.MainHand hand){
+    private static byte[] clientSkin(int mask,ConfigurationPackets.MainHand hand){return clientSkin(mask,hand,false);}
+    private static byte[] clientSkin(int mask,ConfigurationPackets.MainHand hand,boolean listed){
         var d=ConfigurationPackets.ClientInformation.defaults();
         return PlayClientInformationPacket.write(new ConfigurationPackets.ClientInformation(d.language(),d.viewDistance(),
-                d.chatVisibility(),d.chatColors(),mask,hand,d.textFiltering(),d.allowsListing(),d.particleStatus()));
+                d.chatVisibility(),d.chatColors(),mask,hand,d.textFiltering(),listed,d.particleStatus()));
+    }
+
+    private static void checkStatus(java.net.InetSocketAddress address,int online,boolean hidden,int alpha)throws Exception{
+        try(var poll=new Socket()){
+            poll.connect(address,3000);poll.setSoTimeout(5000);
+            var frames=TcpFrameCodec.uncompressed();var out=poll.getOutputStream();
+            frames.write(out,new MinecraftProtocol.Handshake(779,"localhost",address.getPort(),MinecraftProtocol.Intent.STATUS).encode());
+            frames.write(out,new byte[]{0});
+            byte[] ping=new PacketWriter().varInt(1).i64(42).toByteArray();frames.write(out,ping);out.flush();
+            var in=new PacketReader(frames.read(poll.getInputStream()));
+            SavedWorldTcpAdmissionTest.equal(in.varInt(),0);
+            var json=in.string(32767);in.finish();
+            SavedWorldTcpAdmissionTest.require(json.contains("\"online\":"+online+",")||json.contains("\"online\":"+online+"}"),json);
+            SavedWorldTcpAdmissionTest.equal(json.contains("\"sample\""),!hidden);
+            SavedWorldTcpAdmissionTest.equal(json.contains(A.toString()),alpha==1);
+            SavedWorldTcpAdmissionTest.equal(json.contains(ALPHA.name()),alpha==1);
+            SavedWorldTcpAdmissionTest.require(!json.contains(B.toString())&&!json.contains(C.toString())&&
+                    !json.contains(BETA.name())&&!json.contains(GAMMA.name()),"unlisted identity escaped into the status response");
+            int anonymous=hidden?0:online-alpha;
+            String redacted="\"id\":\"00000000-0000-0000-0000-000000000000\",\"name\":\"Anonymous Player\"";
+            SavedWorldTcpAdmissionTest.equal(json.split(redacted,-1).length-1,anonymous);
+            SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(frames.read(poll.getInputStream()),ping),"status ping");
+        }
     }
 
     private static void expectAppearance(Peer viewer,int entity,List<PlayEntityMetadata.Field> expected)throws Exception{

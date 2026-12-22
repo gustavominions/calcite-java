@@ -184,7 +184,7 @@ public final class LoginConfigurationTest {
         var book=new PlayRecipePackets.BookAdd(new PlayRecipePackets.RegistryEntries(entries,books.bytes(books.remaining()-1)),books.bool());
         var bootstrap=new PlayJoinBootstrap.Bootstrap(new PlayJoinPackets.Prefix(login,p.difficulty(),p.abilities(),p.heldSlot()),
                 recipe,original.permissions(),original.commands(),original.bookSettings(),book,original.position(),original.data());
-        var keys=List.of("hit129","items0","items1","items2","holders","play-tags","stonecut","book","ghost0","ghost1","ghost2","ghost3","ghost4","merchant","particle-empty","particle-item","cloud-empty","cloud-item","meta-items","blast-items");
+        var keys=List.of("hit129","items0","items1","items2","holders","play-tags","stonecut","book","ghost0","ghost1","ghost2","ghost3","ghost4","merchant","particle-empty","particle-item","cloud-empty","cloud-item","meta-items","blast-items","award-icons","nested0","nested1","nested2");
         var packets=new java.util.ArrayList<byte[]>();for(var key:keys)packets.add(damage.get(key+"-in"));packets.add(dimensions.get("respawn129-3-in"));
         var group=(SharedPlayPackets)SharedPlayPackets.forRecipients(packets,2);
         var unknown=damage.get("items0-in").clone();unknown[5]=126;

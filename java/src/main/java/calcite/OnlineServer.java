@@ -31,6 +31,7 @@ import calcite.wire.PlayerEffectPresentation;
 import calcite.wire.PlayerRecipeBook;
 import calcite.wire.PreparedCohortListener;
 import calcite.wire.ProtocolException;
+import calcite.wire.StockStatusRoster;
 import calcite.wire.WireServer;
 import calcite.world.PreparedOverworldEnvironment;
 import java.io.IOException;
@@ -54,7 +55,6 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.random.RandomGenerator;
 
 /** Online-mode entry point for an existing or explicitly created stock save. */
@@ -280,7 +280,8 @@ final class OnlineServer {
                 throw new IOException("recording already exists: "+opts.recordReplay);
             calcite.runtime.ReplayWorldSnapshot.capture(opts.world,calcite.runtime.ReplayWorldSnapshot.beside(opts.recordReplay));
         }
-        var count = new AtomicInteger();
+        var roster=new StockStatusRoster(status(opts.players,0,chat!=null),
+                Boolean.parseBoolean(properties.get("hide-online-players")));
         var commandFeedback = new AtomicBoolean(true);
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
         var scoreboard = new java.util.concurrent.atomic.AtomicReference<StockScoreboardCommands>();
@@ -308,7 +309,7 @@ final class OnlineServer {
             loaded.rejected().forEach((id, reason) -> System.err.println("Plugin " + id + " rejected: " + reason));
             var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
-                    () -> status(opts.players,count.get(),chat!=null),perAddress,logIps)) {
+                    roster,perAddress,logIps)) {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 var observer = new PreparedCohortService.AfterTick() {
                     private final calcite.runtime.StockFunctionCommands functionCommands =
@@ -384,7 +385,6 @@ final class OnlineServer {
                                 calcite.command.StockCommandTree.withDialogs(stock,permission),permission);
                     }
                     public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
-                        count.set(players.size());
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
                         int interval = rate.autosaveInterval(true);
                         if (interval > 0 && tick % interval == 0) {
@@ -546,7 +546,7 @@ final class OnlineServer {
                     // Retain the existing WebAssembly plugin data location across upgrades.
                     callbacks=new calcite.plugin.CalciteV1CohortRuntime(modules,opts.world.resolve("wasm-plugin-data"),callbacks,null,factory.pluginLanguage());
                 }
-                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
+                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, roster.get().onlinePlayers(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
                         java.util.Objects.requireNonNull(scoreboard.get()).snapshot(),chat!=null);
                 System.out.println("Online server listening on " + listener.boundAddress());

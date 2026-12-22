@@ -147,6 +147,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"features-wall-torches");
                     productionSaved(root,world,overworld,"features-multiface");
                     productionSaved(root,world,overworld,"features-corners");
+                    productionSaved(root,world,overworld,"features-doors");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -366,11 +367,12 @@ public final class DecoratedBorderTest {
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
         boolean faces=stage.equals("features-multiface"),corners=stage.equals("features-corners");
-        boolean torches=stage.endsWith("-torches")||faces||corners,wall=stage.equals("features-wall-torches");
+        boolean doors=stage.equals("features-doors");
+        boolean torches=stage.endsWith("-torches")||faces||corners||doors,wall=stage.equals("features-wall-torches");
         int floatingId=wall?state("wall_torch","facing","west"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:torch"));
         int heldId=wall?state("soul_wall_torch","facing","east"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:soul_torch"));
         boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending||torches;
-        var originalMarks=corners?marks(8,0xd62,0xd67,0xd6c,0x161,0x168,0x16c,0xd62,0x666,0x563,0x132,0x869):faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
+        var originalMarks=doors?marks(8,0xd62,0xd72,0xd64,0xd74,0xd67,0xd77,0x161,0x166,0x16b,0x46f,0x666,0x563,0x132,0x869):corners?marks(8,0xd62,0xd67,0xd6c,0x161,0x168,0x16c,0xd62,0x666,0x563,0x132,0x869):faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
         var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
                 "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         if(loot||items){
@@ -400,6 +402,22 @@ public final class DecoratedBorderTest {
                 keep.set(11,6,3,roots);keep.set(11,7,3,state("oak_slab","type","bottom"));
                 keep.set(12,6,3,roots);keep.set(12,7,3,state("oak_slab","type","top"));
             }else keep.set(9,5,8,stone);
+            if(doors){
+                keep.set(2,5,13,stone);keep.set(2,6,13,state("oak_door","facing","east"));
+                keep.set(2,7,13,state("iron_door","half","upper","facing","south","open","true","hinge","right"));
+                keep.set(4,5,13,state("oak_slab","type","bottom"));
+                keep.set(4,6,13,state("birch_door"));keep.set(4,7,13,state("birch_door","half","upper"));
+                keep.set(7,5,13,state("oak_slab","type","top"));
+                keep.set(7,6,13,state("oxidized_copper_door"));keep.set(7,7,13,state("spruce_door"));
+                keep.set(1,6,1,state("oak_fence_gate","facing","north","open","true"));
+                keep.set(2,6,1,state("cobblestone_wall"));
+                keep.set(6,6,1,state("spruce_fence_gate","facing","south","in_wall","true"));
+                keep.set(6,6,2,state("brick_wall")); // orthogonal to the gate's two attachment faces
+                keep.set(11,6,1,state("bamboo_fence_gate","facing","west"));
+                keep.set(11,6,0,state("sandstone_wall"));
+                keep.set(15,6,4,state("oak_fence_gate","facing","north"));
+                keep.set(14,6,4,state("mossy_cobblestone_wall")); // known wall suffices even at the border
+            }
             if(corners){
                 keep.set(2,6,13,state("oak_stairs","facing","north"));
                 keep.set(2,6,12,state("stone_stairs","facing","west")); // outer wins over the inner candidate
@@ -554,9 +572,9 @@ public final class DecoratedBorderTest {
                 assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED:reason;
                 assert Arrays.equals(invalid.bytes(),file.read(at).orElseThrow()):reason;
             }
-            if(corners){
+            if(corners||doors){
                 var cells=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();
-                cells.set(0,6,6,state("oak_stairs","facing","west"));
+                cells.set(0,6,6,doors?state("oak_fence_gate","facing","north"):state("oak_stairs","facing","west"));
                 layers=new ArrayList<>(((ListTag)original.tag().children().get("sections")).elements());
                 layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),cells).tag());
                 bad=new LinkedHashMap<>(original.tag().children());bad.put("sections",new ListTag(10,layers));
@@ -731,6 +749,16 @@ public final class DecoratedBorderTest {
                         assert resumed.world().block(12,70,12)==0;
                         assert resumed.world().block(11,70,3)==registries.blockStates().decode(new StringTag("minecraft:hanging_roots"));
                         assert resumed.world().block(12,70,3)==0;
+                    }
+                    if(doors){
+                        assert resumed.world().block(2,70,13)==state("iron_door","half","lower","facing","south","open","true","hinge","right");
+                        assert resumed.world().block(2,71,13)==state("iron_door","half","upper","facing","south","open","true","hinge","right");
+                        assert resumed.world().block(4,70,13)==0&&resumed.world().block(4,71,13)==0;
+                        assert resumed.world().block(7,70,13)==0&&resumed.world().block(7,71,13)==0;
+                        assert resumed.world().block(1,70,1)==state("oak_fence_gate","facing","north","open","true","in_wall","true");
+                        assert resumed.world().block(6,70,1)==state("spruce_fence_gate","facing","south");
+                        assert resumed.world().block(11,70,1)==state("bamboo_fence_gate","facing","west","in_wall","true");
+                        assert resumed.world().block(15,70,4)==state("oak_fence_gate","facing","north","in_wall","true");
                     }
                     if(corners){
                         assert resumed.world().block(2,70,13)==state("oak_stairs","facing","north","shape","outer_left");

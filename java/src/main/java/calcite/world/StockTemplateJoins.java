@@ -173,7 +173,11 @@ final class StockTemplateJoins {
     private int door(Pos pos,int state,int direction,int neighbor) {
         boolean lower=is(state,"half","lower");
         if(direction>=2||lower!=(direction==1)) return supported(pos,state,lower&&direction==0);
-        if(facts.shape(neighbor).equals("DoorBlock")&&is(neighbor,"half","lower")!=lower)
+        return doorHalf(lower,neighbor,facts.shape(neighbor).equals("DoorBlock"));
+    }
+
+    static int doorHalf(boolean lower,int neighbor,boolean door){
+        if(door&&is(neighbor,"half","lower")!=lower)
             return FeatureFacts.property(neighbor,"half",lower?"lower":"upper");
         return FeatureRegion.AIR;
     }

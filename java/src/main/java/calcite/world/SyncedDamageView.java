@@ -8,9 +8,17 @@ import java.util.*;
 /** The damage_type layout sent to one client. No stock or shared configuration implicitly selects it. */
 public final class SyncedDamageView {
     private final SyncedRegistryIds ids;
-    private static final int DAMAGE_COMPONENT=component(ScalarItemStacks.Component.DAMAGE_TYPE),
-            RESISTANCE=component(ScalarItemStacks.Component.DAMAGE_RESISTANT);
-    private static int component(ScalarItemStacks.Component c){return ScalarItemStacks.builtin().componentId(c);}
+    private static final Map<Integer,ScalarItemStacks.Component> ITEM_FIELDS;
+    static {
+        var fields=new HashMap<Integer,ScalarItemStacks.Component>();
+        for(var field:java.util.EnumSet.of(ScalarItemStacks.Component.DAMAGE_TYPE,ScalarItemStacks.Component.DAMAGE_RESISTANT,
+                ScalarItemStacks.Component.DAMAGE,ScalarItemStacks.Component.GLINT_OVERRIDE,ScalarItemStacks.Component.CUSTOM_NAME,
+                ScalarItemStacks.Component.LORE,ScalarItemStacks.Component.USE_REMAINDER,ScalarItemStacks.Component.SULFUR_CUBE_CONTENT,
+                ScalarItemStacks.Component.CHARGED_PROJECTILES,ScalarItemStacks.Component.BUNDLE_CONTENTS,
+                ScalarItemStacks.Component.CONTAINER,ScalarItemStacks.Component.POT_DECORATIONS))
+            fields.put(ScalarItemStacks.builtin().componentId(field),field);
+        ITEM_FIELDS=Map.copyOf(fields);
+    }
 
     public SyncedDamageView(byte[] original,Map<Integer,Integer> server,SyncedRegistryIds.Connection mode,
                             Map<Integer,Integer> connection)throws IOException {
@@ -79,7 +87,9 @@ public final class SyncedDamageView {
                 }
                 r.varInt();r.varInt();r.bool();r.bool();r.finish();return patch.finish();
             }
-            case "update_advancements" -> {r.bool();if(r.varInt()!=0)throw components();}
+            case "update_advancements" -> {
+                var patch=new Edits(body);patch.advancementIcons(r);return patch.finish();
+            }
             case "update_recipes" -> {
                 int count=r.count(r.remaining());
                 for(int i=0;i<count;i++){r.string(32767);int n=r.count(r.remaining());for(int j=0;j<n;j++)r.varInt();}
@@ -147,14 +157,13 @@ public final class SyncedDamageView {
                 case 2 -> slotDisplay(r,depth+1);
                 case 3 -> {slotDisplay(r,depth+1);r.varInt();}
                 case 4 -> r.varInt();
-                case 5 -> {r.varInt();r.varInt();componentValues(r,true);}
+                case 5 -> template(r,0);
                 case 6 -> itemHolders(r);
                 case 7,8,9 -> {
                     slotDisplay(r,depth+1);slotDisplay(r,depth+1);
                     if(kind==8&&r.varInt()==0){
                         ConfigurationPackets.id(r.string(32767));
-                        var label=StockItemLabel.project(NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS));
-                        if(label==null||label.error()!=null||label.tag()==null)throw components();
+                        passiveLabel(r);
                         r.bool();
                     }
                 }
@@ -187,13 +196,56 @@ public final class SyncedDamageView {
         void cost(PacketReader r)throws ProtocolException {
             r.varInt();r.varInt();componentValues(r,false);
         }
-        private void componentValues(PacketReader r,boolean patch)throws ProtocolException {
+        void advancementIcons(PacketReader r)throws IOException {
+            r.bool();int n=r.count(r.remaining());
+            for(int i=0;i<n;i++){
+                r.string(32767);if(r.bool())r.string(32767);
+                if(r.bool()){
+                    NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS);NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS);
+                    template(r,0);r.varInt();
+                    if((r.i32()&1)!=0)r.string(32767);
+                }
+                int groups=r.count(r.remaining());
+                for(int j=0;j<groups;j++){
+                    int names=r.count(r.remaining());for(int k=0;k<names;k++)r.string(32767);
+                }
+                r.bool();r.i32();r.i32();
+            }
+            // Removed names, criterion progress and timestamps have no item values. Keep that suffix verbatim.
+        }
+        private void template(PacketReader r,int depth)throws ProtocolException {
+            r.varInt();r.varInt();componentValues(r,true,depth);
+        }
+        private void passiveLabel(PacketReader r)throws ProtocolException {
+            try{
+                var label=StockItemLabel.project(NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS));
+                if(label==null||label.error()!=null||label.tag()==null)throw components();
+            }catch(ProtocolException outside){throw outside;}
+            catch(IOException malformed){throw new ProtocolException("invalid item label",malformed);}
+        }
+        private void componentValues(PacketReader r,boolean patch)throws ProtocolException {componentValues(r,patch,0);}
+        private void componentValues(PacketReader r,boolean patch,int depth)throws ProtocolException {
+            if(depth>=512)throw new ProtocolException("item component nesting exceeds limit");
             int add=r.count(Math.min(65536,r.remaining())),remove=patch?r.count(Math.min(65536,r.remaining())):0;
             for(int i=0;i<add;i++) {
-                int component=r.varInt();
-                if(component==DAMAGE_COMPONENT)damage(r);
-                else if(component==RESISTANCE)resistance(r);
-                else throw components();
+                var kind=ITEM_FIELDS.get(r.varInt());
+                if(kind==null)throw components();
+                switch(kind){
+                    case DAMAGE_TYPE -> damage(r);
+                    case DAMAGE_RESISTANT -> resistance(r);
+                    case DAMAGE -> r.varInt(); // wear is not a damage_type
+                    case GLINT_OVERRIDE -> r.bool();
+                    case CUSTOM_NAME -> passiveLabel(r);
+                    case LORE -> {int n=r.count(Math.min(256,r.remaining()));for(int j=0;j<n;j++)passiveLabel(r);}
+                    case USE_REMAINDER,SULFUR_CUBE_CONTENT -> template(r,depth+1);
+                    case CHARGED_PROJECTILES,BUNDLE_CONTENTS,CONTAINER -> {
+                        int max=kind==ScalarItemStacks.Component.CONTAINER?256:kind==ScalarItemStacks.Component.CHARGED_PROJECTILES?1024:r.remaining();
+                        int n=r.count(Math.min(max,r.remaining()));
+                        for(int j=0;j<n;j++)if(kind!=ScalarItemStacks.Component.CONTAINER||r.u8()!=0)template(r,depth+1);
+                    }
+                    case POT_DECORATIONS -> {for(int j=0;j<4;j++)if(r.bool())template(r,depth+1);}
+                    default -> throw components();
+                }
             }
             for(int i=0;i<remove;i++)r.varInt(); // removed component IDs carry no registry value
         }

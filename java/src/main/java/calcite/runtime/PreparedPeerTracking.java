@@ -70,10 +70,18 @@ final class PreparedPeerTracking {
 
     private final LinkedHashSet<PreparedWorldPlay> joined=new LinkedHashSet<>();
     private int latencyTicks;
+    private boolean statusChanged;
+    void refreshStatus(calcite.wire.PreparedCohortListener listener,long now){
+        listener.refreshStatus(now,statusChanged,joined.size(),()->joined.stream().map(PreparedWorldPlay::statusSample).toList());
+        statusChanged=false;
+    }
 
     void tickPlayerList(List<PreparedWorldPlay> owners)throws IOException {
-        joined.retainAll(owners);
-        for(var owner:owners)if(!joined.contains(owner)&&owner.listedLatency().isPresent())joined.add(owner);
+        statusChanged|=joined.retainAll(owners);
+        for(var owner:owners){
+            if(owner.listedLatency().isPresent())statusChanged|=joined.add(owner);
+            else statusChanged|=joined.remove(owner);
+        }
         if(++latencyTicks<=600)return;
         latencyTicks=0;
         var entries=new ArrayList<PlayPlayerListPacket.Entry>();

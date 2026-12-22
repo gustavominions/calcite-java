@@ -1,0 +1,38 @@
+/// Native shulker loot copies the container, lock, name and pending table, not generated loot.
+module stock_shulker_loot
+import rig.registries.{load_vanilla}
+import server.level.{Level}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,roll_table}
+import world.be_components.{collect_components}
+import world.random_sequences.{sequence_of}
+import nbt.snbt.{parse}
+pub fn main() {
+    let loaded=load_vanilla()!
+    let r=loaded.registries.copy()
+    let b=r.find_builtin(String("block"))!
+    let fl=r.find_builtin(String("fluid"))!
+    let f=Facts.new(r.builtin[b].copy(),r.builtin[fl].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r.copy()))
+    let level=Level.new(10,10)
+    let cases: List<(str,str)>=[
+        ("red_shulker_box","\{id:\"minecraft:shulker_box\",CustomName:\"Box\",Items:[\{Slot:3b,id:\"minecraft:dirt\",count:5\},\{Slot:0b,id:\"minecraft:stone\",count:1\},\{Slot:3b,id:\"minecraft:sand\",count:2\},\{Slot:-1b,id:\"minecraft:diamond\",count:1\}]\}"),
+        ("shulker_box","\{id:\"minecraft:shulker_box\"\}"),
+        ("blue_shulker_box","\{id:\"minecraft:shulker_box\",LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:-9L,lock:\{items:\"minecraft:tripwire_hook\"\}\}"),
+        ("white_shulker_box","\{id:\"minecraft:shulker_box\",LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:0L,lock:\{\},components:\{\"minecraft:custom_name\":\"stale\"\}\}")]
+    for (name,be_text) in cases {
+        let state=f.default_state(f.named_block(String(name))!)
+        let be=parse(String(be_text))!
+        let table="minecraft:blocks/{name}"
+        var random=sequence_of(42i64,some(table.copy()))
+        var missing=List<String>()
+        let params=LootParams{state:some(state),has_tool:true,block_entity:some(collect_components(loaded.items.value,be.copy()))}
+        let drops=roll_table(loot,f,level,mut random,params,table.copy(),mut missing)
+        if not missing.is_empty(){panic("missing {missing[0]}")}
+        if drops.len()!=1{panic("unexpected drops {name}")}
+        let output=drops[0].copy() ?? panic("empty")
+        let (lo,hi)=random.seeds()
+        println("{name}\t{table}\t{be.to_snbt()}\t{output.to_snbt()}\t{lo}\t{hi}")
+    }
+}

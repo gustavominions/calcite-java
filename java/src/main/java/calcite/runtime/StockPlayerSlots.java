@@ -98,7 +98,7 @@ public final class StockPlayerSlots {
         return new CompoundTag(result);
     }
 
-    static void ordinary(Stack stack) throws ProtocolException {
+    public static void ordinary(Stack stack) throws ProtocolException {
         // The stock codec validates nested containers and supported display profiles as well.
         if (StockItemData.toSavedPlay(stack) == null) throw new ProtocolException("empty saved ordinary stock");
         var maximum = REGISTRY.effective(stack, Component.MAX_STACK_SIZE);

@@ -1,0 +1,62 @@
+module test.resident_protection
+
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_only,vanilla_jar}
+import registry.builtin.{builtin_entries}
+import registry.components.{ItemCodecs}
+import registry.load.{load_registries}
+import server.level.{Level}
+import server.log.{Entry}
+import world.body.{EntitySound}
+import world.chunk.{BlockStates}
+import world.damage.{Damage}
+import world.living.{LivingFacts}
+import world.loot.{Loot}
+import world.mob.{Mob,ZOMBIE,COW,stack_of}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+fn item(kit:i32, slot:i32)->Tag{
+    let Tag.Compound(root)=stack_of(String("minecraft:carved_pumpkin")) else panic("stack")
+    var r=root;var c=JavaHashMap<String,Tag>();var ench=JavaHashMap<String,Tag>()
+    let ids=["protection","fire_protection","projectile_protection","feather_falling","blast_protection","sharpness"]
+    if kit<6{ench.insert("minecraft:{ids[usize.wrap(kit)]}",Tag.Int(3))}
+    if kit==6 or kit==7{for i in 0..4{ench.insert("minecraft:{ids[usize.wrap(i)]}",Tag.Int(if kit==7{255}else{1+(slot%3)}))}}
+    if kit==8{c.insert(String("!minecraft:enchantments"),Tag.Compound(JavaHashMap<String,Tag>()))}
+    else{c.insert(String("minecraft:enchantments"),Tag.Compound(ench))}
+    r.insert(String("components"),Tag.Compound(c));return Tag.Compound(r)
+}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let regs=Shared(load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!)
+    var items=ItemCodecs.new(regs.copy());items.bind_defaults()
+    let f=Facts.new(regs.value.builtin[regs.value.find_builtin(String("block"))!].copy(),
+        regs.value.builtin[regs.value.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    var level=Level.new(10,10);level.loot=some(Shared(Loot.new(regs.copy())))
+    level.set_env(Env { facts:f.copy(), ctx:GenContext { min_y:-64, depth:384, sea:63 }, sky_light:true, gen_depth:384 })
+    let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(1,[],[])
+    var n=0
+    let kinds=builtin_entries(7)
+    for (species,key) in [(ZOMBIE,"zombie"),(COW,"cow")]{
+        var kind=0u32;for i in 0..kinds.len(){if kinds[i]==key{kind=u32.wrap(i)}}
+        let initial=Mob.made(lf,mf,species,kind,1,155,0.5,65.0,0.5)
+        for selected in 0..9{for kit in 0..9{
+            var geared=initial.copy()
+            for i in 0..8{if i==selected or selected==8{geared.living.equipment[usize.wrap(i)]=some(item(kit,i))}}
+            for source in ["player_attack","fall","on_fire","magic","wither","thrown","fireball"]{
+                var mob=geared.copy();let d=Damage.of(lf.damage,source)
+                var missing=List<String>();var sounds=List<EntitySound>()
+                for amount in [2.375f32,6.75f32]{
+                    let ward=mob.ward(level,items,lf.damage,d,none,mut missing)
+                    _=mob.hurt(lf,lf.damage,d,amount,0,ward,level,mut sounds,mut missing)
+                    for why in missing{panic("missing {why}")}
+                    println("{n} {mob.living.health().to_bits()}")
+                    n+=1
+                }
+            }
+        }}
+    }
+}

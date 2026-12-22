@@ -4,7 +4,7 @@ import plugin.abi_v1.{REGISTRY_DAMAGE_TYPE}
 import plugin.net_hooks.{ConnHooks,NetHooks}
 import protocol.common.{ClientboundUpdateTags}
 import protocol.configuration.{ClientboundRegistryData}
-import protocol.play.{ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment,ClientboundUpdateRecipes,BlastParticle,ClientboundExplode,ClientboundLevelParticles,ClientboundSetEntityData,Particle,Point,SoundHolder,ClientboundRecipeBookAdd,ClientboundPlaceGhostRecipe,ClientboundMerchantOffers}
+import protocol.play.{ClientboundUpdateAdvancements,ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment,ClientboundUpdateRecipes,BlastParticle,ClientboundExplode,ClientboundLevelParticles,ClientboundSetEntityData,Particle,Point,SoundHolder,ClientboundRecipeBookAdd,ClientboundPlaceGhostRecipe,ClientboundMerchantOffers}
 import protocol.state.{State}
 import protocol.wire.{Writer}
 import registry.components.{ItemCodecs}
@@ -55,6 +55,29 @@ fn particle_item(count:i32,t:i32) -> Particle {
 fn blast_bytes(p:ClientboundExplode) -> List<u8> {
     var w=Writer.new();w.varint(ClientboundExplode.id(State.Play));p.write(mut w);return w.into_bytes()
 }
+fn tag_text(w:mut Writer) {w.raw([8u8,0,5,104,101,108,108,111])}
+fn child(w:mut Writer,t:i32) {
+    w.varint(1);w.varint(2);w.varint(2);w.varint(1)
+    w.varint(27);w.varint(5);for id in [0,1,129,1]{w.varint(id)}
+    w.varint(8);w.varint(t);w.varint(4)
+}
+fn icon(w:mut Writer,mode:i32) {
+    w.varint(1);w.varint(3);w.varint(5);w.varint(1)
+    w.varint(3);w.varint(129);w.varint(6);tag_text(mut w)
+    w.varint(11);w.varint(2);tag_text(mut w);tag_text(mut w)
+    w.varint(21);w.bool(true)
+    if mode==0 {
+        w.varint(53);w.varint(2);child(mut w,129)
+        w.varint(1);w.varint(1);w.varint(1);w.varint(0);w.varint(52);w.varint(1);child(mut w,1)
+    }else if mode==1 {
+        w.varint(78);w.varint(3);w.u8(0);w.u8(1);child(mut w,129);w.u8(1)
+        w.varint(1);w.varint(1);w.varint(1);w.varint(0);w.varint(77)
+        w.bool(true);child(mut w,0);w.bool(false);w.bool(false);w.bool(true);child(mut w,129)
+    }else{
+        w.varint(25);w.varint(1);w.varint(1);w.varint(1);w.varint(0);w.varint(81);child(mut w,1)
+    }
+    w.varint(19)
+}
 pub fn main() {
     var h=NetHooks()
     assert(h.server_remap.set(REGISTRY_DAMAGE_TYPE,[0u8,0,0,0,129,0,0,0,129,0,0,0,0,0,0,0])==0)
@@ -65,8 +88,14 @@ pub fn main() {
     var items=Registry.new(Identifier.parse("item")!,false)
     items.add(Identifier.parse("air")!,none);items.add(Identifier.parse("stone")!,none)
     var types=Registry.new(Identifier.parse("data_component_type")!,false)
-    for i in 0..28 {
-        types.add(Identifier.parse(if i==8 {String("damage_type")}else if i==27 {String("damage_resistant")}else{"test:c{i}"})!,none)
+    for i in 0..82 {
+        let key=match i {
+            3=>String("damage"),6=>String("custom_name"),8=>String("damage_type"),11=>String("lore"),
+            21=>String("enchantment_glint_override"),25=>String("use_remainder"),27=>String("damage_resistant"),
+            52=>String("charged_projectiles"),53=>String("bundle_contents"),77=>String("pot_decorations"),
+            78=>String("container"),81=>String("sulfur_cube_content"),_=>"test:c{i}",
+        }
+        types.add(Identifier.parse(key)!,none)
     }
     let regs=Shared(Registries {synced:[],builtin:[items,types]})
     var codecs=ItemCodecs.new(regs)
@@ -162,5 +191,30 @@ pub fn main() {
     write_file("blast-items-in",blast_bytes(p))!
     for (label,c) in [("server",ConnHooks()),("swap",swap.copy()),("fallback",fb.copy())]{
         write_file("blast-items-{label}",blast_bytes(client_explosion(c,h,p.copy(),some(codecs.copy()),some(streams.copy()))!))!
+    }
+    var awards=Writer.new();awards.varint(ClientboundUpdateAdvancements.id(State.Play));awards.bool(true);awards.varint(4)
+    for i in 0..4 {
+        awards.string("test:a{i}",32767);awards.bool(i!=0)
+        if i!=0 {awards.string(String("test:a0"),32767)}
+        awards.bool(i!=1)
+        if i!=1 {
+            tag_text(mut awards);awards.raw([10u8,8,0,4,116,101,120,116,0,2,111,107,0])
+            icon(mut awards,if i==0{0}else{i-1})
+            awards.varint(if i==3{2}else{0});awards.i32(if i==0{7}else{2})
+            if i==0 {awards.string(String("test:bg"),32767)}
+        }
+        awards.varint(2);awards.varint(1);awards.string(String("first"),32767);awards.varint(1);awards.string(String("second"),32767)
+        awards.bool(i!=1);awards.i32(-2147483648);awards.i32(2143289351)
+    }
+    awards.varint(1);awards.string(String("test:removed"),32767)
+    awards.varint(1);awards.string(String("test:a0"),32767);awards.varint(2)
+    awards.string(String("first"),32767);awards.bool(true);awards.i64(1234567890123)
+    awards.string(String("second"),32767);awards.bool(false);awards.bool(true)
+    save(String("award-icons"),State.Play,awards.into_bytes(),h,swap,fb,codecs,streams)
+    for kind in 0..3 {
+        var slot=Writer.new();slot.varint(ClientboundSetCursorItem.id(State.Play))
+        var opt=Writer.new();icon(mut opt,kind);let bytes=opt.into_bytes()
+        slot.varint(3);slot.varint(1);for i in 2usize..bytes.len(){slot.u8(bytes[i])}
+        save("nested{kind}",State.Play,slot.into_bytes(),h,swap,fb,codecs,streams)
     }
 }

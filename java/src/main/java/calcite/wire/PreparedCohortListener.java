@@ -96,6 +96,11 @@ public final class PreparedCohortListener implements AutoCloseable {
         }
     }
 
+    /** Called on the world owner; arbitrary fixed status providers need no roster maintenance. */
+    public void refreshStatus(long now,boolean changed,int count,Supplier<java.util.List<WireServer.PlayerSample>> ordered){
+        if(status.orElse(null) instanceof StockStatusRoster roster)roster.refresh(now,changed,count,ordered);
+    }
+
     public InetSocketAddress boundAddress(){return (InetSocketAddress)listener.getLocalSocketAddress();}
 
     /** Stop admission while existing connections finish their Play writers. */

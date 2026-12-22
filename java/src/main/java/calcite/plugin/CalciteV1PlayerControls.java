@@ -10,6 +10,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.PacketWriter;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -46,6 +49,10 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         private final List<Change> changes = new ArrayList<>();
         private final Map<Long, Long> inventoryHandles = new HashMap<>();
         private final Map<Long, List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventories = new HashMap<>();
+        private record InventoryLease(PreparedCohortService.PluginPlayers owner,PreparedCohortService.PluginInventoryWriter writer){}
+        private final Map<Long,InventoryLease> inventoryWriters=new HashMap<>();
+        private final Map<Long,Map<Integer,Optional<ScalarItemStacks.Stack>>> inventoryChanges=new LinkedHashMap<>();
+        private int inventoryBytes;
         private boolean done;
         Loan(CalciteV1.Invocation invocation, CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
             this.worlds=worlds; this.invocation = invocation; this.players = players; this.admission = admission;
@@ -147,7 +154,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             return Reply.status(0);
         }
 
-        private int orderBytes(){return changes.size()*256+entityOrders*40+bookBytes;}
+        private int orderBytes(){return changes.size()*256+entityOrders*40+bookBytes+inventoryBytes;}
 
         private Reply entityVelocity(List<Argument> args) {
             int scope=invocation.token().scope();
@@ -193,7 +200,8 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
                 if (serial >= INVENTORY_LIMIT) return Reply.status(-15);
                 long handle = CalciteV1.Handle.make(5, serial, (int) (serial >>> 32)).raw();
                 inventoryHandles.put(raw, handle);
-                inventories.put(handle, List.copyOf(slots));
+                inventories.put(handle, new ArrayList<>(slots));
+                sink.inventoryWriter(player.identity().uuid()).ifPresent(w->inventoryWriters.put(handle,new InventoryLease(sink,w)));
                 return Reply.word(handle, 8);
             }
             var slots = inventories.get(raw);
@@ -201,7 +209,36 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             if (id == 68) return Reply.status(slots.size());
             long slot = args.get(1).bits();
             if (slot >= slots.size()) return Reply.status(-1);
-            if (id == 70) return Reply.status(CalciteV1.UNSUPPORTED);
+            if (id == 70) {
+                if(!inventoryWriters.containsKey(raw))return Reply.status(CalciteV1.UNSUPPORTED);
+                byte[] bytes=args.get(2).bytes();
+                ScalarItemStacks.Stack stack=null;
+                if(bytes.length!=0){
+                    NbtCodec.Tag tag;
+                    try{tag=NbtCodec.readNetwork(bytes,NbtCodec.DEFAULT_LIMITS,2_097_152);}
+                    catch(IOException invalid){return Reply.status(-14);}
+                    if(!(tag instanceof NbtCodec.CompoundTag compound))return Reply.status(-1);
+                    var item=StockItemData.fromSavedPlay(compound);
+                    if(item.status()==StockItemData.Read.DecodedStatus.UNSUPPORTED)return Reply.status(CalciteV1.UNSUPPORTED);
+                    if(item.status()!=StockItemData.Read.DecodedStatus.OK||item.stack()==null)return Reply.status(-1);
+                    stack=item.stack();
+                    try{calcite.runtime.StockPlayerSlots.ordinary(stack);}
+                    catch(IOException unsupported){return Reply.status(CalciteV1.UNSUPPORTED);}
+                    try{
+                        var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Reply.status(-1);
+                        // Reserve the two containing save levels as the native host does.
+                        var lim=NbtCodec.DEFAULT_LIMITS;
+                        NbtCodec.readNetwork(NbtCodec.writeNetwork(saved),new NbtCodec.Limits(lim.depth()-2,lim.tags(),lim.bytes(),lim.collectionLength()),Long.MAX_VALUE);
+                        ScalarItemStacks.builtin().stockMapCodec().write(new PacketWriter(),stack);
+                    }catch(IOException invalid){return Reply.status(-1);}
+                }
+                if(bytes.length>(8<<20)-orderBytes()-256)return Reply.status(-15);
+                inventoryBytes+=256+bytes.length;
+                var change=Optional.ofNullable(stack);
+                inventoryChanges.computeIfAbsent(raw,k->new LinkedHashMap<>()).put((int)slot,change);
+                slots.set((int)slot,change);
+                return Reply.status(0);
+            }
             var stack = slots.get((int) slot).orElse(null);
             if (stack == null) return Reply.value(new byte[0]);
             try {
@@ -214,13 +251,17 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             check(); done = true;
             if (!success) return;
             var sink = owners.get();
-            if (sink == null && !changes.isEmpty()) throw new IllegalStateException("player owner retired");
+            if (sink == null && (!changes.isEmpty()||!inventoryChanges.isEmpty())) throw new IllegalStateException("player owner retired");
             try {
                 for (var change : changes) change.apply(sink);
+                for(var change:inventoryChanges.entrySet()){
+                    var lease=inventoryWriters.get(change.getKey());
+                    if(lease.owner()==sink)lease.writer().apply(change.getValue());
+                }
             } catch (IOException e) { throw new UncheckedIOException(e); }
         }
         @Override public void close() {
-            done = true; changes.clear(); projected.clear(); modes.clear(); inventoryHandles.clear(); inventories.clear();
+            done = true; changes.clear(); projected.clear(); modes.clear(); inventoryHandles.clear(); inventories.clear();inventoryWriters.clear();inventoryChanges.clear();
         }
     }
 }

@@ -59,6 +59,7 @@ public final class FeatureHeightUpdateTest {
 
     private static void carriedMarks(FeatureFacts facts){
         int dry=0;
+        var walls=java.util.Set.copyOf(facts.resolve("block","#minecraft:walls"));
         String[] turns={"north","east","south","west"};
         int[] directions={2,5,3,4};
         for(int n=0;n<4;n++)for(String half:java.util.List.of("bottom","top")){
@@ -85,6 +86,9 @@ public final class FeatureHeightUpdateTest {
             assert StockTemplateJoins.stair(s)==facts.shape(s).equals("StairBlock"):name;
             assert java.util.Set.of("minecraft:red_mushroom_block","minecraft:brown_mushroom_block","minecraft:mushroom_stem")
                     .contains(name)==facts.shape(s).equals("HugeMushroomBlock"):name;
+            assert name.endsWith("_door")==facts.shape(s).equals("DoorBlock"):name;
+            assert name.endsWith("_fence_gate")==facts.shape(s).equals("FenceGateBlock"):name;
+            assert name.endsWith("_wall")==walls.contains(name):name;
             int attach=SavedPostProcessing.attachmentMask(s);
             if(dynamic){assert mask==-1&&attach==-1;continue;}
             for(int face=0;face<6;face++){

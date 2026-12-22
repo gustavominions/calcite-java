@@ -94,6 +94,11 @@ public final class StockItemData {
         return savedMobComponents(item,MOB_ATTRIBUTE_COMPONENTS);
     }
 
+    private static final Set<String> MOB_ENCHANTMENTS=Set.of("minecraft:enchantments");
+    public static Stack savedMobEnchantmentItem(CompoundTag item) {
+        return savedMobComponents(item,MOB_ENCHANTMENTS);
+    }
+
     private static Stack savedMobComponents(CompoundTag item,Set<String> accepted) {
         var fields=item.children();var project=new LinkedHashMap<String,Object>();
         if(fields.containsKey("id"))project.put("id",fields.get("id"));
@@ -216,13 +221,15 @@ public final class StockItemData {
             boolean liveStew = tree.savedCosmetics && type == Component.SUSPICIOUS_STEW_EFFECTS;
             boolean liveStatue=tree.savedCosmetics&&type==Component.BLOCK_STATE;
             boolean liveBannerTooltip=tree.savedCosmetics&&type==Component.TOOLTIP_DISPLAY;
+            boolean liveShulkerLoot=tree.savedCosmetics&&type==Component.CONTAINER_LOOT;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || tree.savedCosmetics
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || tree.savedCosmetics
                             && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             if(liveStatue&&remove)return Read.unsupported("cannot remove live statue pose");
             if(liveBannerTooltip&&remove)return Read.unsupported("cannot remove live banner tooltip");
+            if(liveShulkerLoot&&remove)return Read.unsupported("cannot remove live shulker loot table");
             if (liveStew && (remove || count != 1 || !itemName.equals("minecraft:suspicious_stew")))
                 return Read.unsupported("invalid live stew result patch");
             Value typed = null;
@@ -628,6 +635,8 @@ public final class StockItemData {
                     continue;
                 }
             }
+            if(liveShulkerLoot&&!ScalarItemStacks.liveShulkerLoot(itemName,typed))
+                return Read.unsupported("live container loot table must belong to a stock shulker");
             if(liveBannerTooltip&&!ScalarItemStacks.liveBannerTooltip(itemName,typed))
                 return Read.unsupported("live tooltip must belong to a stock banner");
             if (why != null) {

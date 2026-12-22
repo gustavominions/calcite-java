@@ -254,10 +254,30 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var slots=new ArrayList<Optional<calcite.wire.ScalarItemStacks.Stack>>(41);
         for(int slot=0;slot<41;slot++) {
             // PlayerInventory uses command slot IDs for equipment.
-            int id=slot<36?slot:slot==40?99:100+slot-36;
+            int id=pluginSlot(slot);
             slots.add(Optional.ofNullable(inventory.slot(id,selected)));
         }
         return Optional.of(List.copyOf(slots));
+    }
+
+    private static int pluginSlot(int slot){return slot<36?slot:slot==40?99:100+slot-36;}
+    Optional<PreparedCohortService.PluginInventoryWriter> pluginInventoryWriter(){
+        bindOwner();var session=entry;
+        if(session==null||stockInventory==null)return Optional.empty();
+        return pluginInventoryWriterLease(stockInventory,()->{
+            bindOwner();return entry==session&&play.preparedEntityInLevel();
+        },play::emitPreparedPeer);
+    }
+    static Optional<PreparedCohortService.PluginInventoryWriter> pluginInventoryWriterLease(StockPlayInventoryOwner owner,
+            java.util.function.BooleanSupplier present,java.util.function.Consumer<List<byte[]>> send){
+        if(!present.getAsBoolean()||owner.tableOpen())return Optional.empty();
+        return Optional.of(slots->{
+            if(!present.getAsBoolean()||owner.tableOpen())return;
+            var inventory=owner.inventory();
+            for(var change:slots.entrySet())inventory.setSlot(pluginSlot(change.getKey()),owner.selected(),change.getValue().orElse(null));
+            var packets=new ArrayList<byte[]>();owner.broadcastCommandInventory(packets::add);
+            if(!packets.isEmpty())send.accept(packets);
+        });
     }
 
     Optional<PreparedCohortService.PluginBook> pluginBook(){
@@ -1745,6 +1765,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     UUID peerId(){return admitted.profile().id();}
+    calcite.wire.WireServer.PlayerSample statusSample(){
+        return clientAppearance.allowsListing()?new calcite.wire.WireServer.PlayerSample(peerId(),admitted.profile().name())
+                :calcite.wire.StockStatusRoster.ANONYMOUS;
+    }
 
     /** Final Play options are recorded as data only, after the live verified handoff. */
     Optional<Result> replayAdmission(){

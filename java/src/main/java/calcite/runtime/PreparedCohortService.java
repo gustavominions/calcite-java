@@ -156,10 +156,14 @@ public final class PreparedCohortService {
     }
     /** Owner-thread access to the live player controls during plugin callbacks. */
     @FunctionalInterface public interface PluginHealing { void heal(float amount); }
+    @FunctionalInterface public interface PluginInventoryWriter {
+        void apply(java.util.Map<Integer,Optional<calcite.wire.ScalarItemStacks.Stack>> slots)throws IOException;
+    }
     @FunctionalInterface public interface PluginBook { void open(calcite.wire.PlayBookPresentation book)throws IOException; }
     @FunctionalInterface public interface PluginVelocity { void set(calcite.game.Vec3 value) throws IOException; }
     @FunctionalInterface public interface PluginRegionPoint { boolean contains(double x,double z); }
     public interface PluginPlayers {
+        default Optional<PluginInventoryWriter> inventoryWriter(UUID player){return Optional.empty();}
         default Optional<PluginBook> book(UUID player){return Optional.empty();}
         default Optional<PluginVelocity> velocity(UUID player,String dimension,PluginRegionPoint region){return Optional.empty();}
         /** Only loan a live player owner that can resolve its effective health cap. */
@@ -995,6 +999,10 @@ public final class PreparedCohortService {
                                         if(find(id)==player)loan.set(value);
                                     });
                                 }
+                                @Override public Optional<PluginInventoryWriter> inventoryWriter(UUID id){
+                                    var player=find(id);
+                                    return player==null?Optional.empty():player.pluginInventoryWriter().map(loan->slots->{if(find(id)==player)loan.apply(slots);});
+                                }
                                 @Override public Optional<PluginBook> book(UUID id){
                                     var player=find(id);
                                     return player==null?Optional.empty():player.pluginBook().map(loan->book->{if(find(id)==player)loan.open(book);});
@@ -1182,6 +1190,7 @@ public final class PreparedCohortService {
                     }
                     finishChunkBarrier(()->tracking.tickPlayerList(live),live,
                             owner->worldFactory!=null&&afterTick.allowPlayer(owner.peerId()),PreparedWorldPlay::sendChunksAtBarrier);
+                    tracking.refreshStatus(listener,now);
                     if(!afterTick.continuePlaying(number,List.copyOf(players)))current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     else if(worldFactory!=null){
