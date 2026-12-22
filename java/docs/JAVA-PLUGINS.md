@@ -121,6 +121,11 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `entity_set_velocity` (44) accepts a live player's entity handle in the owning
+  region with `world_write`. Each component must be finite and at most 10 in magnitude.
+  On commit the same player receives one motion packet and retains the server velocity
+  with at least ten player ticks of impulse grace. Resident entities and mob AI orders
+  are not implemented through this binding.
 - Stock `player_heal` (164) requires `world_write` and a live player in the owning region.
   It cannot revive a dead player. The ordinary tick sends changed health after commit. The stock
   vitals owner resolves unmodified max-health bases from 1 through 20; larger or

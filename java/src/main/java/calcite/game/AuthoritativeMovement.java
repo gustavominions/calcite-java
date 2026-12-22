@@ -42,6 +42,9 @@ public final class AuthoritativeMovement {
                        double gravity, boolean alive) {
         public static final Body PLAYER = new Body(PlayerPose.STANDING, 1, .6F, false, false, false, false, 0, .08, true);
         public Body { Objects.requireNonNull(pose); }
+        public Body withImpulseGrace(int ticks) {
+            return new Body(pose,scale,stepHeight,noPhysics,gliding,spinning,levitation,ticks,gravity,alive);
+        }
     }
     public record Profile(Mode mode, Abilities abilities, Posture posture, Body body) {
         public static final Profile SURVIVAL = new Profile(Mode.SURVIVAL, Abilities.SURVIVAL, Posture.ON_FOOT, Body.PLAYER);
@@ -134,6 +137,12 @@ public final class AuthoritativeMovement {
         knownMovement=ZERO;floating=false;floatingTicks=0;
     }
     public void updatePhysics(Physics state) { physics = Objects.requireNonNull(state); }
+    public void applyPluginVelocity(Vec3 v) {
+        physics=new Physics(physics.position(),v,physics.onGround(),physics.horizontalCollision(),
+                physics.verticalCollision(),physics.verticalBelow(),physics.supportingBlock(),physics.blockless());
+        var body=profile.body();
+        if(body.impulseGrace()<10)profile=new Profile(profile.mode(),profile.abilities(),profile.posture(),body.withImpulseGrace(10));
+    }
     /** Change the fall-flying flag and corresponding player dimensions after owner validation. */
     public void gliding(boolean enabled) {
         var body=profile.body();
@@ -168,6 +177,8 @@ public final class AuthoritativeMovement {
     public Result endServerTick(boolean playerTickRan) {
         if (disconnected != null) return disconnected(disconnected);
         if (playerTickRan && loadTimer > 0) loadTimer--;
+        if(playerTickRan && profile.body().impulseGrace()>0)profile=new Profile(profile.mode(),profile.abilities(),
+                profile.posture(),profile.body().withImpulseGrace(profile.body().impulseGrace()-1));
         ++tick;
         knownPackets = movePackets;
         Posture posture = profile.posture();

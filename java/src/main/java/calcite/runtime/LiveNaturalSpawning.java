@@ -149,6 +149,8 @@ final class LiveNaturalSpawning {
                 if(!world.canSpawnBody(pos,type.width(),type.height()))continue;
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
+                var constructed=mobs.constructor(selected.type());
+                if(constructed==null)return made;
                 float yaw=random.nextFloat()*360;
                 if(!spawnWalkTarget(selected.type(),pos,darkening)
                         ||!world.spawnFluidFree(at,type.width(),type.height())
@@ -161,10 +163,13 @@ final class LiveNaturalSpawning {
                     packBaby=zombie.baby();
                     if(zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEW_CHICKEN
                             ||zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEARBY_CHICKEN&&mobs.chickenNear(at))break;
-                    reserved=mobs.reserveZombie(at,yaw,zombie);
-                }else reserved=category.equals("creature")
-                        ?mobs.reserveFarm(selected.type(),at,yaw,StockFarmSpawn.draw(selected.type(),biome,groupSize++,random))
-                        :mobs.reserve(selected.type(),at,yaw,0);
+                    reserved=constructed.finish(at,yaw,null,zombie,null);
+                }else if(category.equals("creature")){
+                    reserved=constructed.finish(at,yaw,StockFarmSpawn.draw(selected.type(),biome,groupSize++,random),null,null);
+                }else{
+                    var blaze=selected.type().equals("minecraft:blaze")?calcite.world.StockMobSpawn.draw(random):null;
+                    reserved=constructed.finish(at,yaw,null,null,blaze);
+                }
                 if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(
                         reserved.entity(),reserved.uuid(),reserved.type(),reserved.position(),reserved.yaw(),
                         type.health(),reserved.baby())))continue;

@@ -9,25 +9,29 @@ final class SavedBodyMotion {
     private SavedBodyMotion(){}
 
     static Vec3 load(Tag tag,Vec3 prior) {
+        var v=vector(tag);
+        return v==null?REST:motion(v.x(),v.y(),v.z(),prior);
+    }
+    static Vec3 vector(Tag tag){
         if(tag instanceof ListTag list){
             var axes=new double[3];
             int count=0;
             for(var element:list.elements()){
                 var number=SavedPlayerPosition.number(element);
                 if(number!=null)axes[count++]=number.doubleValue();
-                if(count==3)return motion(axes[0],axes[1],axes[2],prior);
+                if(count==3)return new Vec3(axes[0],axes[1],axes[2]);
             }
         }else if(tag instanceof ByteArrayTag array){
             var a=array.value();
-            if(a.length>=3)return motion(a[0],a[1],a[2],prior);
+            if(a.length>=3)return new Vec3(a[0],a[1],a[2]);
         }else if(tag instanceof IntArrayTag array){
             var a=array.value();
-            if(a.length>=3)return motion(a[0],a[1],a[2],prior);
+            if(a.length>=3)return new Vec3(a[0],a[1],a[2]);
         }else if(tag instanceof LongArrayTag array){
             var a=array.value();
-            if(a.length>=3)return motion(a[0],a[1],a[2],prior);
+            if(a.length>=3)return new Vec3(a[0],a[1],a[2]);
         }
-        return REST;
+        return null;
     }
     private static Vec3 motion(double x,double y,double z,Vec3 prior){
         if(Double.isNaN(x)||Double.isNaN(y)||Double.isNaN(z))return prior;

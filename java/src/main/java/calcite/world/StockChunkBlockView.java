@@ -123,7 +123,9 @@ public final class StockChunkBlockView {
 
     private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
             SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes"),TAGS=packet("update_tags"),STATS=packet("award_stats"),
-            PARTICLES=packet("level_particles"),METADATA=packet("set_entity_data"),EXPLODE=packet("explode");
+            PARTICLES=packet("level_particles"),METADATA=packet("set_entity_data"),EXPLODE=packet("explode"),SPAWN=packet("add_entity"),DEBUG_BLOCK=packet("debug/block_value");
+
+    private static final int DEBUG_BEE_HIVES=7;
 
     private static int packet(String name) {
         int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
@@ -135,6 +137,20 @@ public final class StockChunkBlockView {
     public byte[] projectDelta(byte[] body) throws ProtocolException {
         var in=new PacketReader(body);
         int id=in.varInt();
+        if((id==SPAWN||id==DEBUG_BLOCK)&&(shown.length!=0||!fallback.isEmpty())) {
+            if(id==SPAWN) {
+                if(!calcite.wire.PlayEntityPackets.seekStockFallingState(in))return body;
+            } else {
+                in.i64();
+                if(in.varInt()!=DEBUG_BEE_HIVES||!in.bool())return body;   // only a present bee hive names a block type
+            }
+            int at=in.position(),original=in.varInt();
+            if(id==SPAWN)in.finish();
+            int client=id==SPAWN?clientState(original):types.eventId(original);
+            if(original==client)return body;
+            return new PacketWriter(body.length).raw(Arrays.copyOf(body,at)).varInt(client)
+                    .raw(in.bytes(in.remaining())).toByteArray();
+        }
         if(id==EXPLODE&&(shown.length!=0||!fallback.isEmpty()))
             return calcite.wire.PlayExplosionPackets.projectStates(body,this::clientState);
         if((id==PARTICLES||id==METADATA)&&(shown.length!=0||!fallback.isEmpty())) {

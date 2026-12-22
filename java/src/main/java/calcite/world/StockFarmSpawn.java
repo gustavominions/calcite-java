@@ -30,7 +30,7 @@ public record StockFarmSpawn(String variant,String sound,int color,boolean baby,
                     random.nextInt(500)<499?colors[4]:6;
         }else if(!type.equals("minecraft:mooshroom"))throw new IllegalArgumentException("not a resident farm animal: "+type);
         boolean baby=groupSize>0&&random.nextFloat()<=.05f;
-        double bonus=0.0+0.11485000000000001*(random.nextDouble()-random.nextDouble());
-        return new StockFarmSpawn(variant,sound,color,baby,bonus,random.nextFloat()<.05f);
+        var mob=StockMobSpawn.draw(random);
+        return new StockFarmSpawn(variant,sound,color,baby,mob.followBonus(),mob.leftHanded());
     }
 }

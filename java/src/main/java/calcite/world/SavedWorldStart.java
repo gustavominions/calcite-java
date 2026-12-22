@@ -2640,6 +2640,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     fields.put("Motion",new ListTag(6,List.of(motionNumber(velocity.x()),motionNumber(velocity.y()),
                             motionNumber(velocity.z()))));
                     fields.put("OnGround",new ByteTag((byte)(physics.onGround()?1:0)));
+                    fields.put("current_impulse_context_reset_grace_time",new IntTag(profile.body().impulseGrace()));
                 }
             }
             fields.put("UUID",new IntArrayTag(new int[]{(int)(id.getMostSignificantBits()>>>32),(int)id.getMostSignificantBits(),

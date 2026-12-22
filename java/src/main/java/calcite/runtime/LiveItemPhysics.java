@@ -40,9 +40,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         this.mobDrops=Objects.requireNonNull(mobDrops);
     }
     @Override public int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){
+        return landingDamage(body,feet,moved,distance,safe,multiplier,java.util.function.DoubleUnaryOperator.identity());
+    }
+    @Override public int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier,
+                                       java.util.function.DoubleUnaryOperator effective){
         var support=calcite.game.BodyKinematics.support(this::blocks,body,feet,moved.x(),moved.z(),false).orElse(null);
         var on=StockLanding.onBlock(level,feet,support);
-        return StockLanding.damage(level.block(on).orElse(0),shapes,distance,safe,multiplier);
+        return StockLanding.damage(level.block(on).orElse(0),shapes,distance,safe,multiplier,effective);
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}

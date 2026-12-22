@@ -108,9 +108,9 @@ final class LiveResidentMobs {
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
-                 calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie) {
+                 calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie, calcite.world.StockMobSpawn blaze) {
         Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground){
-            this(entity,uuid,type,position,yaw,color,baby,variant,ground,null,null);
+            this(entity,uuid,type,position,yaw,color,baby,variant,ground,null,null,null);
         }
     }
     record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes) {}
@@ -140,6 +140,7 @@ final class LiveResidentMobs {
         calcite.game.MobEffects.Active fireResistance;
         final boolean hadFireResistance;
         double fallDistance;final ResidentAttributes.Fall landing;final double projectileResistance,burningTime;
+        final StockLanding.Impulse impulse;
         float lastHurt;
         UUID lastPlayer,lastLivingAttacker;int playerMemory,ticksSinceAttack;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
@@ -177,6 +178,9 @@ final class LiveResidentMobs {
             playerMemory=EntityNumbers.intOr(fields.get("last_hurt_by_player_memory_time"),0);
             lastLivingAttacker=calcite.game.EntityUuids.read(fields.get("last_hurt_by_mob"));
             ticksSinceAttack=EntityNumbers.intOr(fields.get("ticks_since_last_hurt_by_mob"),0);
+            var impactAt=SavedBodyMotion.vector(fields.get("current_explosion_impact_pos"));
+            int impulseGrace=EntityNumbers.intOr(fields.get("current_impulse_context_reset_grace_time"),0);
+            impulse=impactAt!=null||impulseGrace!=0?new StockLanding.Impulse(impactAt,impulseGrace):null;
             landing=ResidentAttributes.fall(original);
             burningTime=ResidentAttributes.plainBase(fields,"minecraft:burning_time",1,0,1024);
             projectileResistance=ResidentAttributes.plainBase(fields,"minecraft:knockback_resistance",0,-2,1);
@@ -205,6 +209,7 @@ final class LiveResidentMobs {
             if(currentColumn==null||currentColumn.x()!=x||currentColumn.z()!=z)currentColumn=new ChunkPos(x,z);
             return currentColumn;
         }
+        void tickImpulse(){if(impulse!=null)impulse.endTick();}
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
         boolean noAi(){return (flags&1)!=0;}
         boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
@@ -263,6 +268,8 @@ final class LiveResidentMobs {
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("fall_distance",new DoubleTag(fallDistance));
+            if(impulse!=null&&impulse.at!=null)f.put("current_explosion_impact_pos",vector(impulse.at));else f.remove("current_explosion_impact_pos");
+            f.put("current_impulse_context_reset_grace_time",new IntTag(impulse==null?0:impulse.grace));
             f.put("Rotation",new ResidentRotation(yaw,pitch).save());
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
@@ -342,21 +349,22 @@ final class LiveResidentMobs {
         return reserve(name,pos,yaw,color,baby,null,true);
     }
     private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground)throws IOException{
-        return reserve(name,pos,yaw,color,baby,variant,ground,null);
+        var identity=constructor(name);
+        return identity==null?null:new Spawn(identity.entity(),identity.uuid(),name,pos,yaw,color,baby,variant,ground);
     }
-    private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground,
-                          calcite.world.StockFarmSpawn farm)throws IOException{
+    record NaturalMob(int entity,UUID uuid,String type){
+        Spawn finish(Vec3 pos,float yaw,calcite.world.StockFarmSpawn farm,calcite.world.StockZombieSpawn zombie,
+                     calcite.world.StockMobSpawn blaze){
+            boolean baby=farm!=null?farm.baby():zombie!=null&&zombie.baby();
+            return new Spawn(entity,uuid,type,pos,yaw,farm==null?0:farm.color(),baby,
+                    farm==null?null:farm.variant(),false,farm,zombie,blaze);
+        }
+    }
+    NaturalMob constructor(String name)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
-        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground,farm,null);
-    }
-    Spawn reserveFarm(String name,Vec3 pos,float yaw,calcite.world.StockFarmSpawn farm)throws IOException {
-        return reserve(name,pos,yaw,farm.color(),farm.baby(),farm.variant(),true,farm);
-    }
-    Spawn reserveZombie(Vec3 pos,float yaw,calcite.world.StockZombieSpawn zombie)throws IOException{
-        var spawn=reserve("minecraft:zombie",pos,yaw,0,zombie.baby());
-        return new Spawn(spawn.entity(),spawn.uuid(),spawn.type(),pos,yaw,0,zombie.baby(),null,true,null,zombie);
+        return new NaturalMob(id,uuid,name);
     }
     boolean chickenNear(Vec3 p){
         var near=new Aabb(p.x()-.49F/2-5,p.y()-3,p.z()-.49F/2-5,p.x()+.49F/2+5,p.y()+.98F+3,p.z()+.49F/2+5);
@@ -381,22 +389,14 @@ final class LiveResidentMobs {
         if(spawn.farm()!=null){
             var farm=spawn.farm();
             if(farm.sound()!=null)fields.put("sound_variant",new StringTag(farm.sound()));
-            fields.put("LeftHanded",new ByteTag((byte)(farm.leftHanded()?1:0)));
-            var modifier=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),
-                    "amount",new DoubleTag(farm.followBonus()),"operation",new StringTag("add_multiplied_base")));
-            var follow=new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
-                    "base",new DoubleTag(16),"modifiers",new ListTag(10,List.of(modifier))));
-            fields.put("attributes",new ListTag(10,List.of(follow)));
+            spawnTraits(fields,16,farm.followBonus(),farm.leftHanded());
         }
+        if(spawn.blaze()!=null)spawnTraits(fields,48,spawn.blaze().followBonus(),spawn.blaze().leftHanded());
         if(spawn.zombie()!=null){
             var z=spawn.zombie();
             fields.put("IsBaby",new ByteTag((byte)(z.baby()?1:0)));
             fields.put("CanPickUpLoot",new ByteTag((byte)0));fields.put("CanBreakDoors",new ByteTag((byte)0));
-            fields.put("LeftHanded",new ByteTag((byte)(z.leftHanded()?1:0)));
-            var modifier=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),"amount",new DoubleTag(z.followBonus()),
-                    "operation",new StringTag("add_multiplied_base")));
-            fields.put("attributes",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
-                    "base",new DoubleTag(35),"modifiers",new ListTag(10,List.of(modifier)))))));
+            spawnTraits(fields,35,z.followBonus(),z.leftHanded());
             var slots=new LinkedHashMap<String,Tag>();
             if(z.weapon()!=null)slots.put("mainhand",new CompoundTag(Map.of("id",new StringTag(z.weapon()),"count",new IntTag(1))));
             if(z.head()!=null){
@@ -408,6 +408,14 @@ final class LiveResidentMobs {
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.rotation(yaw,0);m.ground=spawn.ground();
         add(m);dirty.add(m.column());return true;
+    }
+    private static void spawnTraits(Map<String,Tag> fields,double base,double followBonus,boolean left){
+        fields.put("LeftHanded",new ByteTag((byte)(left?1:0)));
+        var modifier=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),
+                "amount",new DoubleTag(followBonus),"operation",new StringTag("add_multiplied_base")));
+        var follow=new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
+                "base",new DoubleTag(base),"modifiers",new ListTag(10,List.of(modifier))));
+        fields.put("attributes",new ListTag(10,List.of(follow)));
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
     List<Vec3> population(String category,StockSpawnSettings settings){
@@ -667,7 +675,7 @@ final class LiveResidentMobs {
                 if(!m.fireResistance.remaining())m.fireResistance=null;
             }
             if(m.health<=0){
-                dirty.add(from);
+                m.tickImpulse();dirty.add(from);
                 if(++m.death>=20){
                     remove(m);deaths.addLast(new Death(m.id,m.uuid));
                     if(deaths.size()>4096)deaths.removeFirst();
@@ -706,7 +714,7 @@ final class LiveResidentMobs {
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
                 tickAnimal(m,owner);
-                m.age++;dirty.add(from);
+                m.tickImpulse();m.age++;dirty.add(from);
                 if(m.pos.y()<world.minY()-64)remove(m);
                 continue;
             }
@@ -722,7 +730,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);m.tickImpulse();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -732,12 +740,21 @@ final class LiveResidentMobs {
             m.pos=next;m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
-            if(fall.landedDistance().isPresent()&&!StockLanding.immuneResident(m.name)&&m.landing!=null&&!m.protectsFromOrdinaryDamage()){
-                int damage=world.landingDamage(m.box(),m.pos,delta,fall.landedDistance().getAsDouble(),m.landing.safe(),m.landing.multiplier());
-                if(damage>0)owner.mobLanded(targetRow(m),damage);
+            if(fall.landedDistance().isPresent()&&m.landing!=null){
+                boolean immune=StockLanding.immuneResident(m.name);
+                boolean capped=m.impulse!=null&&m.impulse.at!=null;
+                if(!immune||capped){
+                    var distance=fall.landedDistance().getAsDouble();
+                    int damage=!capped?world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),m.landing.multiplier()):
+                            world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
+                    if(damage>0){
+                        if(m.impulse!=null)m.impulse.clear();
+                        if(!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
+                    }
+                }
             }
             tickAnimal(m,owner);
-            m.age++;dirty.add(from);dirty.add(to);
+            m.tickImpulse();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,owner);

@@ -90,6 +90,10 @@ public final class LiveItemEntities {
             return new calcite.game.BodyKinematics.Fall(prior,java.util.OptionalDouble.empty());
         }
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){return 0;}
+        default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier,
+                                  java.util.function.DoubleUnaryOperator effective){
+            return landingDamage(body,feet,moved,effective.applyAsDouble(distance),safe,multiplier);
+        }
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();

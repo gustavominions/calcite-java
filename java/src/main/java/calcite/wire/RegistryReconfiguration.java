@@ -46,6 +46,7 @@ public final class RegistryReconfiguration {
     private final byte[] offer,tags;
     private final List<byte[]> compact, full;
     private final boolean packRequired;
+    private final LoginConfigurationSession.ModListReceiver mods;
     private final PinnedVanillaRegistrySnapshot unchangedVanilla;
     private volatile Phase phase=Phase.NEW;
     private Resume committed;
@@ -59,11 +60,12 @@ public final class RegistryReconfiguration {
     RegistryReconfiguration(LoginConfigurationSession.Result original,List<ConfigurationPackets.KnownPack> knownPacks,
                             byte[] offer,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean packRequired,
                             BooleanSupplier alive) {
-        this(original,knownPacks,offer,compact,full,tags,packRequired,alive,null);
+        this(original,knownPacks,offer,compact,full,tags,packRequired,alive,null,LoginConfigurationSession.ModListReceiver.fresh());
     }
     RegistryReconfiguration(LoginConfigurationSession.Result original,List<ConfigurationPackets.KnownPack> knownPacks,
                             byte[] offer,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean packRequired,
-                            BooleanSupplier alive,PinnedVanillaRegistrySnapshot unchangedVanilla) {
+                            BooleanSupplier alive,PinnedVanillaRegistrySnapshot unchangedVanilla,LoginConfigurationSession.ModListReceiver mods) {
+        this.mods=Objects.requireNonNull(mods);
         this.original=original; this.knownPacks=knownPacks; this.offer=offer; this.compact=compact;
         this.full=full; this.tags=tags; this.packRequired=packRequired;this.alive=alive;this.unchangedVanilla=unchangedVanilla;
         this.information=original.clientInformation(); this.brand=original.clientBrand();
@@ -176,6 +178,9 @@ public final class RegistryReconfiguration {
                 var message=ConfigurationPackets.readCustomPayload(SERVERBOUND,body);
                 if(message.channel().equals("minecraft:brand")) {
                     brand=Optional.of(new PacketReader(message.bytes()).string(32767));
+                }else if(message.channel().equals("minecraft:mod_list")){
+                    try{mods.append(message.bytes());}
+                    catch(ProtocolException invalid){return close("disconnect.packetError");}
                 }
             }
             case "cookie_response" -> {

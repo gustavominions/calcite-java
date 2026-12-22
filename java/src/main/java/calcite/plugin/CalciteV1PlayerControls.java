@@ -30,13 +30,15 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
 
     @Override public CalciteV1HostServices.Loan begin(String plugin, CalciteV1.Invocation invocation,
             CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
-        return new Loan(invocation, players, admission);
+        return new Loan(invocation, worlds, players, admission);
     }
 
     private interface Change { void apply(PreparedCohortService.PluginPlayers sink) throws IOException; }
     private final class Loan implements CalciteV1HostServices.Loan {
         private final Thread thread = Thread.currentThread();
         private final CalciteV1.Invocation invocation;
+        private final CalciteV1WorldView worlds;
+        private int entityOrders;
         private final CalciteV1PlayerView players;
         private final CalciteV1AdmissionView admission;
         private final Map<UUID, PlayJoinPackets.Abilities> projected = new HashMap<>();
@@ -45,8 +47,8 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         private final Map<Long, Long> inventoryHandles = new HashMap<>();
         private final Map<Long, List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventories = new HashMap<>();
         private boolean done;
-        Loan(CalciteV1.Invocation invocation, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
-            this.invocation = invocation; this.players = players; this.admission = admission;
+        Loan(CalciteV1.Invocation invocation, CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
+            this.worlds=worlds; this.invocation = invocation; this.players = players; this.admission = admission;
         }
         private void check() {
             if (done || Thread.currentThread() != thread) throw new IllegalStateException("player control loan expired");
@@ -54,6 +56,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
+            if(id==44)return entityVelocity(args);
             if (id == 37 || id >= 68 && id <= 70) return inventory(id, args);
             if (id != 34 && id != 145 && id != 146 && id != 164 && id != 177 && id != 188) return Reply.status(CalciteV1.UNSUPPORTED);
             float heal = id == 164 ? args.get(1).f32() : 0;
@@ -73,14 +76,14 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             UUID uuid = player.identity().uuid();
             if (id == 164) {
                 if (sink.healing(uuid).isEmpty()) return Reply.status(CalciteV1.UNSUPPORTED);
-                if (changes.size() >= 8 * 1024 * 1024 / 256) return Reply.status(-15);
+                if (orderBytes() > 8 * 1024 * 1024 - 256) return Reply.status(-15);
                 changes.add(owner -> owner.healing(uuid).ifPresent(target->target.heal(heal)));
                 return Reply.status(0);
             }
             if (id == 177) {
                 if (!(sink instanceof PreparedCohortService.PluginExperiencePlayers xp) || !xp.hasExperienceOwner(uuid))
                     return Reply.status(CalciteV1.UNSUPPORTED);
-                if (changes.size() >= 8 * 1024 * 1024 / 256) return Reply.status(-15);
+                if (orderBytes() > 8 * 1024 * 1024 - 256) return Reply.status(-15);
                 int points=(int)args.get(1).bits();
                 changes.add(owner -> ((PreparedCohortService.PluginExperiencePlayers)owner).experience(uuid,points));
                 return Reply.status(0);
@@ -88,7 +91,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             if (id == 188) {
                 if (!(sink instanceof PreparedCohortService.PluginFoodPlayers) || player.food() < 0)
                     return Reply.status(CalciteV1.UNSUPPORTED);
-                if (changes.size() >= 8 * 1024 * 1024 / 256) return Reply.status(-15);
+                if (orderBytes() > 8 * 1024 * 1024 - 256) return Reply.status(-15);
                 changes.add(owner -> ((PreparedCohortService.PluginFoodPlayers)owner).food(uuid,food,saturation));
                 return Reply.status(0);
             }
@@ -101,7 +104,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
                 return Reply.value(ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(flags)
                         .putFloat(state.flyingSpeed()).putFloat(state.walkingSpeed()).array());
             }
-            if (changes.size() >= 1024) return Reply.status(-15);
+            if (changes.size()-entityOrders >= 1024 || orderBytes() > 8 * 1024 * 1024 - 256) return Reply.status(-15);
             if (id == 34) {
                 int mode = (int) args.get(1).bits();
                 if (mode < 0 || mode > 3) return Reply.status(-1);
@@ -130,6 +133,33 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
                 });
             }
             return Reply.status(0);
+        }
+
+        private int orderBytes(){return changes.size()*256+entityOrders*40;}
+
+        private Reply entityVelocity(List<Argument> args) {
+            int scope=invocation.token().scope();
+            if(scope!=CalciteV1.Scope.REGION.code()||admission==null||admission.region()==null)return Reply.status(CalciteV1.WRONG_PHASE);
+            if(players==null||!players.hasEntities()||!players.available(scope))return Reply.status(CalciteV1.UNSUPPORTED);
+            long raw=args.getFirst().bits();
+            var loan=players.entity(raw);
+            if(loan==null||loan.snapshot().entity()!=raw)return Reply.status(-3);
+            if(!admission.owns(loan))return Reply.status(-11);
+            if(!CalciteV1PlayerView.playerEntityHandle(new CalciteV1.Handle(raw)))return Reply.status(CalciteV1.UNSUPPORTED);
+            var player=players.session(scope,CalciteV1AdmissionView.kindOf(raw,CalciteV1PlayerView.PLAYER_KIND));
+            if(player==null||player.departing()||!player.identity().uuid().equals(loan.snapshot().uuid()))return Reply.status(-3);
+            if(!admission.owns(player))return Reply.status(-11);
+            var buf=args.get(1).layout();var v=new calcite.game.Vec3(buf.getDouble(),buf.getDouble(),buf.getDouble());
+            if(!(Math.abs(v.x())<=10&&Math.abs(v.y())<=10&&Math.abs(v.z())<=10))return Reply.status(-1);
+            var sink=owners.get();
+            if(sink==null||worlds==null||!worlds.directoryAvailable())return Reply.status(CalciteV1.UNSUPPORTED);
+            String dimension=worlds.publishedName(new CalciteV1.Handle(player.world()));
+            if(dimension==null)return Reply.status(-3);
+            var subject=sink.velocity(player.identity().uuid(),dimension,(x,z)->admission.region().ownsPoint(player.world(),x,z)).orElse(null);
+            if(subject==null)return Reply.status(CalciteV1.UNSUPPORTED);
+            if(orderBytes()>8*1024*1024-(256+40))return Reply.status(-15);
+            changes.add(live->{if(live==sink)subject.set(v);});
+            entityOrders++;return Reply.status(0);
         }
 
         private Reply inventory(int id, List<Argument> args) {

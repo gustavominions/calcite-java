@@ -7,8 +7,7 @@ public record StockZombieSpawn(boolean baby,boolean leftHanded,double followBonu
     public enum Rider { NONE, NEARBY_CHICKEN, NEW_CHICKEN }
 
     public static StockZombieSpawn draw(Boolean packBaby,boolean halloween,RandomGenerator random){
-        double follow=0.0+0.11485000000000001*(random.nextDouble()-random.nextDouble());
-        boolean left=random.nextFloat()<.05F;
+        var mob=StockMobSpawn.draw(random);
         random.nextFloat(); // pickup still draws at zero difficulty multiplier
         boolean baby=packBaby==null?random.nextFloat()<.05F:packBaby;
         Rider rider=Rider.NONE;
@@ -25,6 +24,6 @@ public record StockZombieSpawn(boolean baby,boolean leftHanded,double followBonu
         }
         if(halloween&&random.nextFloat()<.25F)
             head=random.nextFloat()<.1F?"minecraft:jack_o_lantern":"minecraft:carved_pumpkin";
-        return new StockZombieSpawn(baby,left,follow,rider,weapon,head);
+        return new StockZombieSpawn(baby,mob.leftHanded(),mob.followBonus(),rider,weapon,head);
     }
 }

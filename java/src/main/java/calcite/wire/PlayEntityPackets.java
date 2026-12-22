@@ -178,6 +178,20 @@ public final class PlayEntityPackets {
         r.finish(); return result;
     }
 
+    private static final int FALLING_BLOCK=StockItemUseData.entityReferenceId("minecraft:falling_block");
+
+    /** From just after an add_entity packet ID, stop at the state only for the stock falling block kind. */
+    public static boolean seekStockFallingState(PacketReader r)throws ProtocolException {
+        r.varInt();r.i64();r.i64();
+        int kind=r.varInt();
+        if(kind<0)throw new ProtocolException("negative entity type ID");
+        if(kind!=FALLING_BLOCK)return false;
+        r.i64();r.i64();r.i64();          // retain raw position bits in the outgoing body
+        PackedVelocity.read(r);
+        r.u8();r.u8();r.u8();            // pitch, yaw and head yaw
+        return true;
+    }
+
     public static byte packDegrees(float angle) {
         return (byte)(int)Math.floor(angle*256.0f/360.0f);
     }

@@ -1,0 +1,61 @@
+// Run inside the pinned Calx checkout; stdout is the Java fixture without its header.
+module test.resident_impulse_land
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts}
+import world.mob.{CHICKEN,COW,Mob}
+import world.movement.{MovementStates}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn key(name: String) -> Identifier {
+    return Identifier {namespace:"minecraft",path:name.copy()}
+}
+fn registry(index:usize,name:str) -> Registry {
+    var r=Registry.new(key(String(name)),false)
+    for e in builtin_entries(index){ r.add(key(e),none) }
+    return r
+}
+struct Floor { state:u32 }
+impl CollisionBlocks for Floor{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+        _=x+z
+        return some(if y<1{self.state}else{0u32})
+    }
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7);let facts=MobFacts.vanilla(4,[1],[2])
+    let names=["stone","hay_block","honey_block","slime_block","powder_snow","white_bed","pointed_dripstone"]
+    for block in 0..names.len(){
+        let w=Floor{state:f.default_state(f.block_named("minecraft:{names[block]}")!)}
+        for species in [COW,CHICKEN]{
+            var kind=0u32
+            for i in 0..kinds.len(){if kinds[i]==(if species==COW{"cow"}else{"chicken"}){kind=u32.wrap(i)}}
+            let base=Mob.made(lf,facts,species,kind,9,155,0.5,1.0,0.5)
+            for grace in [0,1,2,40]{
+                for height in [-1.0,0.0,2.5,4.5,7.5,30.0]{
+                    for dist in [2.0,8.0,18.0]{
+                        var mob=base.copy()
+                        mob.living.body.fall=dist
+                        mob.living.body.on_ground=true
+                        mob.living.impulse_grace=grace
+                        mob.living.impulse_at=some((0.5,1.0+height,0.5))
+                        var sounds=List<EntitySound>()
+                        mob.living.check_fall_dy(lf,f,m,t,w,0.0,mut sounds)
+                        mob.living.tick_end()
+                        let amount=if let h=mob.living.fall_hurt{i32.saturate(f64(h.amount))}else{0}
+                        let at=if mob.living.impulse_at!=none{1}else{0}
+                        let chicken=if species==CHICKEN{1}else{0}
+                        println("{block} {chicken} {grace} {height} {dist} {amount} {at} {mob.living.impulse_grace}")
+                    }
+                }
+            }
+        }
+    }
+}

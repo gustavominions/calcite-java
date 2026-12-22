@@ -31,12 +31,9 @@ public final class BlockEntityContainerSaveTest {
         assert problems(errors).get(1).toString().endsWith("Not a map: 5; Value must be within range [1;99]: 0; Item must not be minecraft:air; Not a number");
         assert problems(errors).getLast().toString().contains("from field 'components'");
 
-        try {
-            BlockEntitySaveOracle.run(Map.of("id","minecraft:chest","snbt","{Items:[{id:apple,components:{food:{nutrition:2,saturation:1.0f}}}]}"));
-            throw new AssertionError("guessed an unsupported saved food component");
-        } catch(UnsupportedOperationException expected) {
-            assert expected.getMessage().contains("food component");
-        }
+        var food=load("chest","{Items:[{id:apple,components:{food:{nutrition:2,saturation:1.0f}}}]}");
+        assert snbt(food).equals("{Items:[{Slot:0b,components:{\"minecraft:food\":{nutrition:2,saturation:1.0f}},count:1,id:\"minecraft:apple\"}]}");
+        assert problems(food).isEmpty();
     }
     private static Map<String,Object> load(String id,String data) {
         return BlockEntitySaveOracle.run(Map.of("id","minecraft:"+id,"snbt",data,"problems",true));

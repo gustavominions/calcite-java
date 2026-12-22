@@ -55,6 +55,8 @@ public record SavedPlayerPosition(Optional<String> dimension, Optional<Position>
         var body=AuthoritativeMovement.Body.PLAYER;
         if(mode==calcite.wire.PlayJoinPackets.GameMode.SPECTATOR)
             body=new AuthoritativeMovement.Body(body.pose(),body.scale(),body.stepHeight(),true,false,false,false,0,body.gravity(),true);
+        var impulse=number(fields.get("current_impulse_context_reset_grace_time"));
+        if(impulse!=null)body=body.withImpulseGrace(impulse.intValue());
         var profile=new AuthoritativeMovement.Profile(PlayerModes.toMovement(mode),
                 new AuthoritativeMovement.Abilities(abilities.flying(),abilities.mayFly(),abilities.flyingSpeed()),
                 AuthoritativeMovement.Posture.ON_FOOT,body);

@@ -8,7 +8,7 @@ final class ResidentAttributes {
     record Fall(double safe,double multiplier){}
     static Fall fall(CompoundTag root){
         var fields=root.children();
-        if(fields.containsKey("Passengers")||fields.containsKey("Vehicle")||fields.containsKey("current_explosion_impact_pos"))return null;
+        if(fields.containsKey("Passengers")||fields.containsKey("Vehicle"))return null;
         if(fields.get("active_effects") instanceof ListTag effects&&!effects.elements().isEmpty())return null;
         if(fields.get("equipment") instanceof CompoundTag gear)for(var item:gear.children().values()){
             if(item instanceof CompoundTag stack&&stack.children().get("components") instanceof CompoundTag components){

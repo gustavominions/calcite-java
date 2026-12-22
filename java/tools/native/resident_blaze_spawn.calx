@@ -1,0 +1,40 @@
+module test.resident_blaze_spawn
+import random.legacy.{LegacyRandom}
+import world.difficulty.{LocalDifficulty}
+import world.modes.{Difficulty}
+import resources.identifier.{Identifier}
+import test.support.hostile.{load_vanilla_data}
+import world.attributes.{attribute_id}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts}
+import world.mob.{Mob, Occasion, Unmade, BLAZE}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+pub fn main() {
+    let reg = load_vanilla_data().registries.value.copy()
+    let blocks = reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids = reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let f = Facts.new(blocks, fluids, BlockStates.new([1], [1], 1))!
+    let lf = LivingFacts.new(f)
+    let mobs = MobFacts.vanilla(1,[],[])
+    let entities = reg.builtin[reg.find_builtin(String("entity_type"))!].copy()
+    let kind = u32.wrap(entities.id(Identifier { namespace: "minecraft", path: "blaze" })!)
+    let follow = attribute_id("minecraft:follow_range")!
+    var nobody = Unmade {}
+    for (mode,time,inhabited,moon) in [(Difficulty.Easy,0i64,0i64,0.0f32),(Difficulty.Normal,1000000i64,3600000i64,1.0f32),(Difficulty.Hard,1512000i64,3600000i64,1.0f32)] {
+        var occasion = Occasion.plain()
+        occasion.local = LocalDifficulty.new(mode,time,inhabited,moon)
+        for run in 0..512 {
+            var r = LegacyRandom.new(i64(run)*93811+1295)
+            for member in 0..3 {
+                var mob = Mob.made(lf,mobs,BLAZE,kind,member+1,155,0.5,5.0,0.5)
+                let base = mob.living.attributes.value(follow).to_bits()
+                _ = mob.finalize_spawn(none,occasion,mut nobody,mut r)
+                let amount = mob.living.attributes.value(follow).to_bits()
+                let next = r.next_int()
+                println("{run} {member} {base} {amount} {mob.left_handed()} {mob.living.body.on_ground} {next}")
+            }
+        }
+    }
+}

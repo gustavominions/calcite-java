@@ -1,0 +1,50 @@
+// Run in an empty directory on 1644c95e. Each filename is a row of the hex fixture.
+module test.stock_spawn_hive_packets
+import nbt.tag.{Tag}
+import plugin.abi_v1.{REGISTRY_BLOCK}
+import plugin.block_views.{BlockView}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.play.{ClientboundAddEntity,ClientboundDebugBlockValue,DEBUG_BEE_HIVES,DEBUG_GAME_EVENT_LISTENERS,DebugHive,DebugUpdate,DebugValue}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import server.client_ids.{client_falling_body,client_packet}
+import std.fs.{write as write_file}
+import world.falling_block.{FallingBlock}
+import world.item_tracker.{Tracker}
+import world.pos.{BlockPos}
+
+fn spawn(id:i32,data:own List<u8>)->List<u8> {
+    var w=Writer.new()
+    write_packet(ClientboundAddEntity { entity_id:id,body:data },State.Play,mut w)
+    return w.into_bytes()
+}
+
+pub fn main() {
+    let h=NetHooks {block_view:BlockView.of(37840,[5544u32,24929u32,1u32],1311,[939u32,1u32],49,[])}
+    var fb=ConnHooks()
+    assert(fb.remap.set_fallback_for_client(REGISTRY_BLOCK,[1u8,0,0,0,2,0,0,0])==0)
+    for (index,state) in [(0,37840u32),(1,37841u32),(2,37842u32),(3,1u32)] {
+        var p=FallingBlock.fall(140+index,i64(7+index),3,-4,17,state,Tag.End)
+        if index>0 { p.body.vy=-1.375;p.body.vx=if index==2 { 516.125 } else { 0.4 } }
+        let tr=Tracker.of_falling(p.body,none)
+        write_file("fall{index}-in",spawn(p.body.id,tr.add_entity_with(p.body,52,i32.wrap(state))))!
+        write_file("fall{index}-plain",spawn(p.body.id,client_falling_body(ConnHooks(),h,tr,p,52)!))!
+        write_file("fall{index}-fallback",spawn(p.body.id,client_falling_body(fb,h,tr,p,52)!))!
+        if index==2 {
+            let arrow=spawn(p.body.id,tr.add_entity_with(p.body,6,i32.wrap(state)))
+            write_file("arrow-in",arrow.copy())!
+            write_file("arrow-plain",client_packet(ConnHooks(),h,State.Play,arrow.copy(),none,none)!)!
+            write_file("arrow-fallback",client_packet(fb,h,State.Play,arrow,none,none)!)!
+        }
+    }
+    for (index,kind) in [(0,1311),(1,1312),(2,1),(3,-1),(4,-1)] {
+        var w=Writer.new()
+        let update=if index==4 { DebugUpdate {subscription:DEBUG_GAME_EVENT_LISTENERS,value:some(DebugValue.Listener(1311))} }
+            else { DebugUpdate {subscription:DEBUG_BEE_HIVES,value:if kind<0 { none } else {some(DebugValue.Hive(DebugHive {block:kind,occupants:2,honey:3,sedated:true}))}}}
+        write_packet(ClientboundDebugBlockValue {pos:BlockPos {x:3,y:-4,z:17},update:update},State.Play,mut w)
+        let raw=w.into_bytes()
+        write_file("hive{index}-in",raw.copy())!
+        write_file("hive{index}-plain",client_packet(ConnHooks(),h,State.Play,raw.copy(),none,none)!)!
+        write_file("hive{index}-fallback",client_packet(fb,h,State.Play,raw,none,none)!)!
+    }
+}

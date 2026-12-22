@@ -415,6 +415,7 @@ public final class PlayerReconnectTest {
             return login.runWithPlayConversation(peer.getInputStream(),peer.getOutputStream(),peer.getInetAddress(),this::prepare,
                     (auth,channel)->play.run(auth,new BoundedPlayTranscript.PacketChannel(){
                         public byte[] receive()throws IOException{return channel.receive();}
+                        public LoginConfigurationSession.ModListReceiver modList(){return channel.modList();}
                         public void send(byte[] body)throws IOException{channel.send(body);}
                         public void stopReading()throws IOException{if(!peer.isInputShutdown())peer.shutdownInput();}
                     },hasReload?new PlayRegistryResume(channel.bindRegistryReload(replacement()),entity,this::resumeState):null));
@@ -461,6 +462,7 @@ public final class PlayerReconnectTest {
             send(LoginPackets.writeLoginAcknowledged());frames=new TcpFrameCodec(THRESHOLD);
             ConfigurationPackets.readCustomPayload(CLIENTBOUND,read());ConfigurationPackets.readEnabledFeatures(read());
             eq(ConfigurationPackets.readKnownPacks(CLIENTBOUND,read()),List.of(CORE));
+            send(modProperty(MinecraftProtocol.State.CONFIGURATION,"version"));
             send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of(CORE)));ConfigurationPackets.readTags(read());
             require(Arrays.equals(read(),ConfigurationPackets.finish()),"configuration ready only after spawn gate");
             send(ConfigurationPackets.acceptedFinish());
@@ -805,6 +807,36 @@ public final class PlayerReconnectTest {
         });
     }
 
+    private static byte[] modProperty(MinecraftProtocol.State phase,String key)throws ProtocolException{
+        var fields=new PacketWriter().varInt(1).string("test:client",256).varInt(1)
+                .string("test:"+key,64).string("v1",128);
+        return ConfigurationPackets.writeCustomPayload(phase,SERVERBOUND,"minecraft:mod_list",fields.toByteArray());
+    }
+    private static void connectionModList(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            f.holdFirstSave.set(false);
+            var first=new Peer(f,A);var other=new Peer(f,B);
+            try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
+                first.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                a.send(modProperty(PLAY,"version")); // previously registered on this socket in CONFIG
+                var why=(NbtCodec.CompoundTag)ConnectionPackets.readDisconnect(PLAY,a.read());
+                eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
+                until(()->first.closed.get()==1);
+                b.send(modProperty(PLAY,"build"));
+                b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(15,-2,1)));
+                until(()->other.latest.get().facing().yaw()==15);
+                b.leave(B);
+            }
+            var fresh=new Peer(f,A);
+            try(var again=new Client(listener,pipe,fresh)){
+                again.send(modProperty(PLAY,"build"));
+                again.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(32,3,1)));
+                until(()->fresh.latest.get().facing().yaw()==32);
+                again.leave(A);
+            }
+        });
+    }
+
     private static void reloadWithoutAcknowledgement(Path folder)throws Exception{
         withPeers(folder,(f,listener,pipe)->{
             f.holdFirstSave.set(false);
@@ -847,6 +879,7 @@ public final class PlayerReconnectTest {
             run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));
             for(var orbCase:OrbReplay.values())runRegistry(dir.resolve("registry-"+orbCase),orbCase);
             reloadWithoutAcknowledgement(dir.resolve("registry-timeout"));
+            connectionModList(dir.resolve("mod-list"));
         }
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");

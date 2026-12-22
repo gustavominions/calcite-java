@@ -68,9 +68,10 @@ public final class LoginConfigurationSession {
         default void clientChannels(boolean add,byte[] bytes){}
         default List<ConfigurationPackets.CustomPayload> takeSends(){return List.of();}
     }
-    private final ClientDebugInfo debugInfo=new ClientDebugInfo();
-    /** Apply the same per-socket mod list quota after a cohort connection advances to play. */
-    public void acceptPlayDebugPayload(byte[] bytes)throws ProtocolException{debugInfo.append(bytes);}
+    @FunctionalInterface public interface ModListReceiver {
+        void append(byte[] bytes)throws ProtocolException;
+        static ModListReceiver fresh(){return new ClientDebugInfo()::append;}
+    }
     private ConfigurationChannelObserver channelObserver;
     public void observeConfigurationChannels(ConfigurationChannelObserver observer){channelObserver=Objects.requireNonNull(observer);}
     private ConfigurationStartObserver startObserver;
@@ -328,9 +329,9 @@ public final class LoginConfigurationSession {
             return resourcePackInPlay == null ? List.of(pop) : List.of(pop, resourcePackInPlay.clone());
         }
 
-        private RegistryReconfiguration reload(Result original,boolean previousPinned,java.util.function.BooleanSupplier alive) {
+        private RegistryReconfiguration reload(Result original,boolean previousPinned,java.util.function.BooleanSupplier alive,ModListReceiver mods) {
             return new RegistryReconfiguration(original,offeredPacks,opening.getLast(),knownRegistryPackets,
-                    fullRegistryPackets,tags,resourcePackRequired,alive,previousPinned?checkedVanilla:null);
+                    fullRegistryPackets,tags,resourcePackRequired,alive,previousPinned?checkedVanilla:null,mods);
         }
     }
 
@@ -459,6 +460,8 @@ public final class LoginConfigurationSession {
         default AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             throw new IllegalStateException("not a verified Play transport");
         }
+        /** The same connection's mod properties survive listener changes, but never reconnects. */
+        default ModListReceiver modList(){return ModListReceiver.fresh();}
         /** Bind an explicit owner-thread registry reload after the real authenticated Play handoff. */
         default RegistryReconfiguration bindRegistryReload(Configuration updated) {
             throw new IllegalStateException("not a verified Play transport");
@@ -497,6 +500,7 @@ public final class LoginConfigurationSession {
         }
         public VerifiedFinish finish() { return finish; }
         public boolean resourcePackRequired() { return channel.resourcePackRequired(); }
+        public ModListReceiver modList(){return channel.modList();}
         /** Bind chat to this verified Play conversation before transferring reader ownership. */
         public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             return channel.bindChat(trustedCertificateKeys);
@@ -561,12 +565,18 @@ public final class LoginConfigurationSession {
             chatBound=true;
             return result;
         }
+        @Override public ModListReceiver modList(){
+            return bytes->{
+                if(ended)throw new IllegalStateException("Play conversation has ended");
+                channel.debugInfo.append(bytes);
+            };
+        }
         @Override public RegistryReconfiguration bindRegistryReload(Configuration updated) {
             if (Thread.currentThread()!=reader || ended ||
                     reload!=null && reload.phase()!=RegistryReconfiguration.Phase.COMPLETE)
                 throw new IllegalStateException("registry reload already pending or outside authenticated Play");
             Result previous=reload==null?authenticated:reload.completedConnection();
-            reload=Objects.requireNonNull(updated).reload(previous,pinned,()->!ended);
+            reload=Objects.requireNonNull(updated).reload(previous,pinned,()->!ended,modList());
             pinned=updated.checkedVanilla!=null;
             return reload;
         }
@@ -852,7 +862,7 @@ public final class LoginConfigurationSession {
                     if (message.channel().equals("minecraft:brand")) {
                         brand = new PacketReader(message.bytes()).string(32767);
                     } else if (message.channel().equals("minecraft:mod_list")) {
-                        try { debugInfo.append(message.bytes()); }
+                        try { channel.debugInfo.append(message.bytes()); }
                         catch (ProtocolException invalid) {
                             disconnect(channel,"disconnect.packetError");
                             throw invalid;
@@ -953,6 +963,7 @@ public final class LoginConfigurationSession {
     }
 
     private static final class Channel {
+        private final ClientDebugInfo debugInfo=new ClientDebugInfo();
         private ConfigurationInbox deferred;
         private ConnectionKeepAlive alive;
         private boolean postsBound;

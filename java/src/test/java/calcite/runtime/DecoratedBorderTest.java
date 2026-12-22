@@ -141,6 +141,8 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"terrain-marks");
                     productionSaved(root,world,overworld,"features-marks");
                     productionSaved(root,world,overworld,"features-marker");
+                    productionSaved(root,world,overworld,"features-loot");
+                    productionSaved(root,world,overworld,"features-items");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -150,6 +152,13 @@ public final class DecoratedBorderTest {
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
         }}
         System.out.println("DecoratedBorderTest: real ticket queue, read-only border, fenced stale jobs, disk promotion");
+    }
+
+    private static CompoundTag stack(int slot,String id,int count){
+        return new CompoundTag(Map.of("Slot",new IntTag(slot),"id",new StringTag(id),"count",new IntTag(count)));
+    }
+    private static CompoundTag finalStack(int slot,String id,int count){
+        return new CompoundTag(Map.of("Slot",new ByteTag((byte)slot),"id",new StringTag("minecraft:"+id),"count",new IntTag(count)));
     }
 
     private static void stockMarkerKinds()throws IOException{
@@ -184,6 +193,18 @@ public final class DecoratedBorderTest {
             NbtCodec.Tag publicFields=kind.equals("minecraft:banner")?new CompoundTag(Map.of("components",new CompoundTag(Map.of()))):null;
             assert Objects.equals(loaded.projected().getFirst().data(),publicFields):block;
             assert !SavedPendingBlockEntity.waiting(after.get())&&SavedPendingBlockEntity.waiting(doc);
+            if(Set.of("chest","trapped_chest","barrel","dispenser","dropper").contains(block)){
+                row.put("keepPacked",new ByteTag((byte)1));
+                row.put("Items",new ListTag(10,List.of(stack(20,"stone",1),stack(1,"sand",2),stack(1,"apple",3))));
+                fields.put("block_entities",new ListTag(10,List.of(new CompoundTag(row))));
+                var waiting=source.withTag(new CompoundTag(fields));
+                var storage=SavedPendingBlockEntity.afterMarks(waiting,loaded.world()).orElseThrow();
+                var typed=(CompoundTag)((ListTag)storage.tag().children().get("block_entities")).elements().getFirst();
+                var expected=List.<NbtCodec.Tag>of(finalStack(1,"apple",3),finalStack(20,"stone",1));
+                if(block.equals("dispenser")||block.equals("dropper"))expected=expected.subList(0,1);
+                assert typed.children().get("Items").equals(new ListTag(10,expected)):block;
+                assert SavedChunkFeed.decodeStock(waiting,bounds).packet().blockEntities().getFirst().data()==null;
+            }
         }
     }
 
@@ -315,8 +336,18 @@ public final class DecoratedBorderTest {
         boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
-        boolean pending=stage.endsWith("-marker"),marks=stage.endsWith("-marks")||pending;
-        var dummy=new CompoundTag(Map.of("id",new StringTag("DUMMY"),"x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
+        boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
+        boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending;
+        var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
+                "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
+        if(loot||items){
+            savedRow.put("Items",new ListTag(10,List.of(stack(8,"stone",1),stack(2,"apple",2),stack(8,"dirt",3))));
+            if(loot){
+                savedRow.put("LootTable",new StringTag("chests/simple_dungeon"));
+                savedRow.put("LootTableSeed",new NbtCodec.LongTag(-73));
+            }
+        }
+        var dummy=new CompoundTag(savedRow);
         var at=retro?new ChunkPos(78,78):new ChunkPos(0,0);
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var registries=VanillaWorldRegistries.v26_4_1();
@@ -372,9 +403,17 @@ public final class DecoratedBorderTest {
         if(pending)try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
             var original=ChunkNbtDocument.read(file.read(at).orElseThrow());
             var outsider=new LinkedHashMap<>(dummy.children());outsider.put("x",new IntTag(20));
-            var unsupported=new LinkedHashMap<>(dummy.children());unsupported.put("Items",new ListTag(0,List.of()));
+            var unsupported=new LinkedHashMap<>(dummy.children());unsupported.put("CustomName",new StringTag("requires a text codec"));
             var wrongBlock=new LinkedHashMap<>(dummy.children());wrongBlock.put("x",new IntTag(3));
-            for(var bad:List.of(new ListTag(10,List.of(dummy,dummy)),new ListTag(10,List.of(new CompoundTag(outsider))),
+            var badItem=new LinkedHashMap<>(dummy.children());
+            badItem.remove("LootTable");badItem.remove("LootTableSeed");
+            badItem.put("Items",new ListTag(10,List.of(stack(2,"fixture:missing",1))));
+            var badType=new LinkedHashMap<>(dummy.children());badType.put("id",new StringTag("minecraft:barrel"));
+            var componentStack=new HashMap<>(stack(1,"apple",1).children());componentStack.put("components",new CompoundTag(Map.of(
+                    "minecraft:food",new CompoundTag(Map.of("nutrition",new IntTag(3),"saturation",new NbtCodec.FloatTag(1))))));
+            var complex=new LinkedHashMap<>(dummy.children());complex.put("Items",new ListTag(10,List.of(new CompoundTag(componentStack))));
+            for(var bad:List.of(new ListTag(10,List.of(new CompoundTag(badItem))),new ListTag(10,List.of(new CompoundTag(badType))),new ListTag(10,List.of(new CompoundTag(complex))),
+                    new ListTag(10,List.of(dummy,dummy)),new ListTag(10,List.of(new CompoundTag(outsider))),
                     new ListTag(10,List.of(new CompoundTag(unsupported))),new ListTag(10,List.of(new CompoundTag(wrongBlock))))){
                 var fields=new LinkedHashMap<>(original.tag().children());fields.put("block_entities",bad);
                 var invalid=original.withTag(new CompoundTag(fields));invalid.writeTo(file,AnvilCompression.DEFLATE,12);
@@ -539,7 +578,12 @@ public final class DecoratedBorderTest {
                 var expected=new LinkedHashMap<>(result.tag().children());expected.put("PostProcessing",marks(8));
                 if(pending){
                     var row=new HashMap<>(dummy.children());row.put("id",new StringTag("minecraft:chest"));
-                    row.put("Items",new ListTag(0,List.of()));row.put("components",new CompoundTag(Map.of()));
+                    if(loot){
+                        row.remove("Items");row.put("LootTable",new StringTag("minecraft:chests/simple_dungeon"));
+                        // Materialization must not unpack the table or change its seed.
+                    }else if(items)row.put("Items",new ListTag(10,List.of(finalStack(2,"apple",2),finalStack(8,"dirt",3))));
+                    else row.put("Items",new ListTag(0,List.of()));
+                    row.put("components",new CompoundTag(Map.of()));
                     row.put("keepPacked",new ByteTag((byte)0));expected.put("block_entities",new ListTag(10,List.of(new CompoundTag(row))));
                     assert level.view().ready(at).orElseThrow().blockEntities().equals(disk.load(at).orElseThrow().packet().blockEntities());
                 }

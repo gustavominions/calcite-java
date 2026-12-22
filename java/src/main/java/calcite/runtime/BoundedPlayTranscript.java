@@ -8,6 +8,7 @@ import calcite.wire.AuthenticatedPlayChat;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.ConfigurationPackets.ClientInformation;
 import calcite.wire.ConnectionPackets;
+import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginConfigurationSession.VerifiedFinish;
 import calcite.wire.MinecraftProtocol;
@@ -76,6 +77,7 @@ public final class BoundedPlayTranscript {
             for(byte[] body:packets)send(body);
         }
         default boolean resourcePackRequired(){return false;}
+        default LoginConfigurationSession.ModListReceiver modList(){return LoginConfigurationSession.ModListReceiver.fresh();}
         /** Must unblock receive, without closing the writer unless the transport itself failed. */
         void stopReading() throws IOException;
     }
@@ -594,13 +596,14 @@ public final class BoundedPlayTranscript {
         PlaySignedChatAudience.Member chat;
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
+        final LoginConfigurationSession.ModListReceiver mods;
         SwingViewer viewer;
         boolean closing, reloadRequested, reconfiguring;
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
         Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup,
                  java.util.function.Consumer<byte[]> outputObserver){
             authenticated=auth;this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
-            this.outputObserver=outputObserver;
+            this.outputObserver=outputObserver;mods=channel.modList();
             inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
         void stopInput(IOException e){
@@ -1129,12 +1132,16 @@ public final class BoundedPlayTranscript {
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
                 }else if(id==CUSTOM_PAYLOAD){
-                    if(s.playChannels==null)calcite.wire.PlayClientInformationPacket.readPayload(packet);
-                    else{
-                        var message=calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
-                        for(var send:s.playChannels.received(message.channel(),message.bytes()))
-                            outputs.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
+                    var message=calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
+                    if(message.channel().equals("minecraft:mod_list")){
+                        try{e.mods.append(message.bytes());}
+                        catch(ProtocolException invalid){
+                            endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
+                            return;
+                        }
                     }
+                    if(s.playChannels!=null)for(var send:s.playChannels.received(message.channel(),message.bytes()))
+                        outputs.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
                 }else if(id==RESOURCE_PACK){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
                     if(s.resourcePackStatus!=null)s.resourcePackStatus.accept(reply);

@@ -228,6 +228,29 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     record PluginLevelSound(String dimension,Vec3 position,byte[] packet) {}
+    Optional<PreparedCohortService.PluginVelocity> pluginVelocity(String dimension,PreparedCohortService.PluginRegionPoint region){
+        bindOwner();
+        var session=entry;
+        if(session==null)return Optional.empty();
+        return pluginVelocityLease(session.motion(),session.join().entityId(),()->{
+            bindOwner();
+            return entry==session&&play.preparedEntityInLevel()&&currentDimension(session.join().dimension()).equals(dimension);
+        },region,packet->play.emitPreparedPeer(List.of(packet)));
+    }
+
+    static Optional<PreparedCohortService.PluginVelocity> pluginVelocityLease(AuthoritativeMovement motion,int entity,
+            java.util.function.BooleanSupplier present,PreparedCohortService.PluginRegionPoint region,
+            java.util.function.Consumer<byte[]> send) {
+        var at=motion.snapshot().position();
+        if(!present.getAsBoolean()||!region.contains(at.x(),at.z()))return Optional.empty();
+        return Optional.of(value->{
+            var now=motion.snapshot().position();
+            if(!present.getAsBoolean()||!region.contains(now.x(),now.z()))return;
+            var packet=calcite.wire.PlayEntityPackets.write(new calcite.wire.PlayEntityPackets.Velocity(entity,false,
+                    new calcite.wire.PackedVelocity.Vec(value.x(),value.y(),value.z())));
+            motion.applyPluginVelocity(value);send.accept(packet);
+        });
+    }
     Optional<PreparedCohortService.PluginHealing> pluginHealing(){
         bindOwner();return entry!=null&&vitals!=null&&play.preparedEntityInLevel()&&vitals.hasPluginHealthCap()
                 ?Optional.of(vitals::pluginHeal):Optional.empty();
@@ -851,6 +874,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     @Override public void sendShared(SharedPlayPackets packets) throws IOException { peer.sendShared(packets); }
                     @Override public void stopReading() throws IOException { peer.stopReading(); }
                     @Override public boolean resourcePackRequired(){return peer.resourcePackRequired();}
+                    @Override public LoginConfigurationSession.ModListReceiver modList(){return peer.modList();}
                 };
                 if(cohortChatAudience!=null) {
                     var chat=peer.bindChat(cohortChatKeys);

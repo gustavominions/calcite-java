@@ -156,7 +156,10 @@ public final class PreparedCohortService {
     }
     /** Owner-thread access to the live player controls during plugin callbacks. */
     @FunctionalInterface public interface PluginHealing { void heal(float amount); }
+    @FunctionalInterface public interface PluginVelocity { void set(calcite.game.Vec3 value) throws IOException; }
+    @FunctionalInterface public interface PluginRegionPoint { boolean contains(double x,double z); }
     public interface PluginPlayers {
+        default Optional<PluginVelocity> velocity(UUID player,String dimension,PluginRegionPoint region){return Optional.empty();}
         /** Only loan a live player owner that can resolve its effective health cap. */
         default Optional<PluginHealing> healing(UUID player){return Optional.empty();}
         Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
@@ -608,7 +611,6 @@ public final class PreparedCohortService {
                                 if(afterTick.hasPlayChannels())owner.withCohortChannels(new BoundedPlayTranscript.PlayChannels(){
                                     public List<String> names(){return afterTick.playChannelNames();}
                                     public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{
-                                        if(name.equals("minecraft:mod_list"))session.acceptPlayDebugPayload(bytes);
                                         if(name.equals("minecraft:register")||name.equals("minecraft:unregister")){
                                             slot.pluginState.clientChannels(name.equals("minecraft:register"),bytes);
                                             return List.of();
@@ -969,6 +971,13 @@ public final class PreparedCohortService {
                                 }
                                 @Override public Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID id) {
                                     var player=find(id);return player==null?Optional.empty():player.pluginInventory();
+                                }
+                                @Override public Optional<PluginVelocity> velocity(UUID id,String dimension,PluginRegionPoint region){
+                                    var player=find(id);
+                                    if(player==null)return Optional.empty();
+                                    return player.pluginVelocity(dimension,region).map(loan->value->{
+                                        if(find(id)==player)loan.set(value);
+                                    });
                                 }
                                 @Override public Optional<PluginHealing> healing(UUID id){
                                     var player=find(id);return player==null?Optional.empty():player.pluginHealing();

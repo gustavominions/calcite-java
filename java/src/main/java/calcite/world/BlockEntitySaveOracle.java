@@ -107,6 +107,14 @@ public final class BlockEntitySaveOracle {
             return Map.of("snbt",saved,"problems",data.problems.stream().map(p -> "|"+p).toList());
         return Map.of("snbt",saved);
     }
+    /** Saved waiting containers use the same slotted-item and loot-key codecs as the stock loader. */
+    static Map<String,Tag> readPendingContainer(String type,Map<String,Tag> fields) {
+        var reader=new Reader(fields);
+        var out=new HashMap<String,Tag>();
+        containers(type.substring("minecraft:".length()),out,reader,reader.names);
+        return reader.problems.isEmpty()?out:null;
+    }
+
     static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();

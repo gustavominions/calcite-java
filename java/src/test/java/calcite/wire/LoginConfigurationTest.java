@@ -56,6 +56,7 @@ public final class LoginConfigurationTest {
         preparedSpawnBootstrap(true);
         authenticatedChatPlay();
         registryReloadPlay();
+        registryModList();
         nativeConductCodecs();
         conductsAndBenignConfig();
         nativeResourcePackCodecs();
@@ -393,6 +394,40 @@ public final class LoginConfigurationTest {
 
     private static NbtCodec.CompoundTag translated(String name) {
         return new NbtCodec.CompoundTag(Map.of("translate",new NbtCodec.StringTag(name)));
+    }
+
+    private static void registryModList()throws Exception{
+        var fields=new PacketWriter().varInt(1).string("example:client",256).varInt(1)
+                .string("example:revision",64).string("42",128).toByteArray();
+        var mod=ConfigurationPackets.writeCustomPayload(SERVERBOUND,"minecraft:mod_list",fields);
+        var replacement=RegistryReconfigurationTest.replacement();
+        var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),
+                configuration(),SERVER_SESSION_ID,20,true);
+        // Reusing the configured session factory must not reuse an old connection's data.
+        for(int run=0;run<2;run++)try(var f=new Fixture(flow,null,start->new LoginConfigurationSession.PreparedSpawn(){
+            public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result r){return PlayJoinBootstrapTest.fixture();}
+            public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result r){return Optional.of(PlayLevelInfoPacketsTest.tail(r.profile()));}
+            public void close(){}
+        },(r,c)->{
+            var reload=c.bindRegistryReload(replacement);
+            c.send(reload.begin().packets().getFirst());
+            c.send(reload.receive(c.receive()).packets().getFirst());
+            var closed=reload.receive(c.receive());
+            check(closed.closeKey().orElseThrow().equals("disconnect.packetError"),"mod properties must survive registry reload");
+            c.send(closed.packets().getFirst());
+        })){
+            var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20);
+            c.send(mod);c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(c.receive());ConfigurationPackets.readTags(c.receive());
+            check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"fresh connection accepted property");
+            c.send(ConfigurationPackets.acceptedFinish());
+            for(int i=0;i<22;i++)check(c.receive()!=null,"stock Play prefix");
+            RegistryReconfiguration.readStart(c.receive());c.send(RegistryReconfiguration.ackPacket());
+            ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive());c.send(mod);
+            var reason=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(c.receive());
+            check(reason.children().get("translate").equals(new NbtCodec.StringTag("disconnect.packetError")),"native CONFIG refusal");
+            f.result.get(4,TimeUnit.SECONDS);
+        }
     }
 
     private static void registryReloadPlay() throws Exception {
