@@ -729,6 +729,7 @@ public final class LiveItemEntities {
     private void merge(Item item) {
         for (var other : List.copyOf(items.values())) {
             if (other==item || other.data.removed() || !near(item.position,other.position,0.75,0.25)) continue;
+            int before=item.data.count();
             var result=item.data.mergeWith(other.data,new DroppedItem.Stacks() {
                 public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }
                 public boolean sameItemAndComponents(CompoundTag a,CompoundTag b) {
@@ -737,8 +738,10 @@ public final class LiveItemEntities {
                 }
             });
             if (result!=DroppedItem.Merge.NONE) {
-                (result==DroppedItem.Merge.INTO_THIS ? item : other).syncStack();
-                dirty.add(item.column()); dirty.add(other.column());
+                boolean intoThis=result==DroppedItem.Merge.INTO_THIS;
+                (intoThis ? item : other).syncStack();
+                dirty.add(item.column());dirty.add(other.column());
+                if(intoThis?item.data.count()>before:item.data.count()<before)pendingTransfers=true;
             }
             if (item.data.removed()) return;
         }

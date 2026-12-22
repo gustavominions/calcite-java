@@ -79,6 +79,7 @@ public final class CalciteV1StorageSession {
     private final Thread owner = Thread.currentThread();
     private Worker live;
     private long sequence;
+    private long storeHandle;
     private boolean opened;
     private boolean sections;
     private boolean calling;
@@ -114,6 +115,7 @@ public final class CalciteV1StorageSession {
         }
         live = offer.worker.get();
         if (live == null) return Optional.of("could not create a storage worker");
+        storeHandle = handle;
         sequence = 0;
         sections = false;
         try {
@@ -271,8 +273,8 @@ public final class CalciteV1StorageSession {
         try {
             Outcome outcome;
             byte[] output;
-            try (var host = new CalciteV1Core(new CalciteV1.Invocation(token, offer.granted, offer.features),
-                    offer.plugin, input)) {
+            try (var host = CalciteV1Core.storageLoan(new CalciteV1.Invocation(token, offer.granted, offer.features),
+                    offer.plugin, input, storeHandle)) {
                 outcome = Objects.requireNonNull(live.call(host, token, CALL_KIND_PROVIDER, offer.handle, input.length));
                 output = host.output();
             } catch (RuntimeException fault) {
@@ -299,6 +301,7 @@ public final class CalciteV1StorageSession {
     private void discard() {
         Worker worker = live;
         live = null;
+        storeHandle = 0;
         if (worker != null) worker.release();
     }
 

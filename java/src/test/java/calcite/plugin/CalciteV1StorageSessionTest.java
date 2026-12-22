@@ -26,6 +26,7 @@ public final class CalciteV1StorageSessionTest {
     public static void main(String[] args) throws IOException {
         transcript();
         selectionAndLifecycle();
+        currentStore();
     }
 
     private static void transcript() throws IOException {
@@ -61,6 +62,80 @@ public final class CalciteV1StorageSessionTest {
         try (var stream = CalciteV1StorageSessionTest.class.getResourceAsStream("storage-session.txt")) {
             if (stream == null) throw new AssertionError("missing native provider transcript");
             eq(new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines().toList(), lines);
+        }
+    }
+
+    private static void currentStore() {
+        var token = CalciteV1.ContextToken.make(CalciteV1.Scope.STORAGE, false, 1, 3);
+        var region = CalciteV1.ContextToken.make(CalciteV1.Scope.REGION, false, 1, 3);
+        byte[] out = new byte[10];
+        Arrays.fill(out, (byte) 0x5a);
+        byte[] unchanged = out.clone();
+        long cap = 1L << 11, features = 1 | (1L << 2), handle = 0xfedcba9876543210L;
+        try (var bare = new CalciteV1Core(new CalciteV1.Invocation(token, cap, features), "fixture", new byte[0]);
+             var notStorage = new CalciteV1Core(new CalciteV1.Invocation(region, cap, features), "fixture", new byte[0]);
+             var noGrant = CalciteV1Core.storageLoan(new CalciteV1.Invocation(token, 0, features), "fixture", new byte[0], handle);
+             var noFeature = CalciteV1Core.storageLoan(new CalciteV1.Invocation(token, cap, 1), "fixture", new byte[0], handle)) {
+            eq(-3, bare.storageCurrentHandle(token, out, 1));
+            eq(CalciteV1.WRONG_PHASE, notStorage.storageCurrentHandle(region, out, 1));
+            eq(CalciteV1.MISSING_CAPABILITY, noGrant.storageCurrentHandle(token, out, 1));
+            eq(CalciteV1.UNSUPPORTED, noFeature.storageCurrentHandle(token, out, 1));
+            check(Arrays.equals(unchanged, out));
+        }
+
+        var ops = new ArrayList<Integer>();
+        final long[] expected = {handle};
+        var offer = new Offer("fixture", TARGET, 7, CLAIM, cap, features, new Account(), () -> (host, ctx, kind, target, length) -> {
+            check(target == CLAIM && target != expected[0]);
+            eq(-1, host.storageCurrentHandle(ctx, out, 3));
+            eq(-1, host.storageCurrentHandle(ctx, out, -1));
+            eq(CalciteV1.STALE_CONTEXT, host.storageCurrentHandle(new CalciteV1.ContextToken(ctx.raw() ^ 1), out, 1));
+            eq(CalciteV1.WRONG_PHASE, java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> host.storageCurrentHandle(ctx, out, 1)).join());
+            eq(CalciteV1.UNSUPPORTED, host.dispatch(248, ctx, out, 1)); // not in the pinned binary contract
+            check(Arrays.equals(unchanged, out));
+            eq(0, host.storageCurrentHandle(ctx, out, 1));
+            eq(expected[0], le(out).getLong(1));
+            check(out[0] == 0x5a && out[9] == 0x5a);
+            Arrays.fill(out, (byte) 0x5a);
+            byte[] input = new byte[length];
+            eq(length, host.dispatch(6, ctx, input, 0, length));
+            int op = le(input).getInt(4);
+            ops.add(op);
+            byte[] response = switch (op) {
+                case 0 -> {
+                    eq(expected[0], le(input).getLong(length - 8));
+                    yield new byte[]{0, 1, 0, 0, 0};
+                }
+                case 1 -> new byte[1];
+                case 2, 8 -> new byte[]{1};
+                case 3, 4, 9 -> new byte[]{4};
+                case 5 -> new byte[9];
+                case 6 -> new byte[129];
+                case 7 -> new byte[5];
+                default -> throw new AssertionError(op);
+            };
+            eq(0, host.dispatch(7, ctx, response, 0, response.length));
+            return Outcome.finished(0);
+        });
+        var session = select(List.of(offer), TARGET, 7);
+        for (long current : new long[]{handle, 41}) {
+            expected[0] = current;
+            eq(Optional.empty(), session.open(WORLD, DIMENSION, current));
+            var entity = key(Kind.ENTITIES, 0);
+            var chunk = key(Kind.CHUNK, 0);
+            eq(new Missing(), session.read(entity));
+            eq(new WriteConflict(), session.write(new Write(entity, Optional.of(FIRST),
+                    Optional.of(new CalciteV1StorageSections.Value(new byte[]{10, 0})), Optional.empty())));
+            eq(new WriteConflict(), session.write(new Write(entity, Optional.of(FIRST), Optional.empty(), Optional.empty())));
+            eq(Optional.empty(), session.flush());
+            eq(16, session.presence(chunk).size());
+            eq(List.of(), session.regions(Kind.POI));
+            eq(new Missing(), session.read(chunk));
+            eq(new WriteConflict(), session.write(write(0, FIRST, SNAPSHOT)));
+            eq(Optional.empty(), session.close());
+            eq(List.of(0, 2, 3, 4, 5, 6, 7, 8, 9, 1), ops);
+            ops.clear();
         }
     }
 
@@ -184,6 +259,8 @@ public final class CalciteV1StorageSessionTest {
         @Override public void release() {
             if (expired != null)
                 eq(CalciteV1.STALE_CONTEXT, expired.dispatch(6, previous, new byte[8], 0, 8));
+            if (expired != null)
+                eq(CalciteV1.STALE_CONTEXT, expired.storageCurrentHandle(previous, new byte[8], 0));
             releases++;
         }
     }

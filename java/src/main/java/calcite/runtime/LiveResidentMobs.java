@@ -539,13 +539,20 @@ final class LiveResidentMobs {
                 else m.wanderTarget=null;
             }else{
                 m.dx=m.dz=0;
+                var v=m.velocity;
+                double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
+                m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+                tickAnimal(m,owner);
+                m.age++;dirty.add(from);
+                if(m.pos.y()<world.minY()-64)remove(m);
+                continue;
             }
             var v=m.velocity;
             Player aim=players.get(m.target);
             double vy=m.blaze!=null?m.blaze.hover(v.y()*.91,m.pos.y()+1.53,
                     aim==null?null:aim.position().y()+1.62,m.aiRandom):
                     v.y()-(m.noGravity?0:.08);
-            if(!m.noAi()&&world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
+            if(world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
                 vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
@@ -563,6 +570,7 @@ final class LiveResidentMobs {
         fireballs.tick(ticking,relisted,activate,players,owner);
         players.clear();nearbyPlayers.clear();
     }
+    private static double snapSmall(double v){return Math.abs(v)<.003?0:v;}
     private static boolean hasHeadCover(Mob mob){
         var equipment=mob.original.children().get("equipment");
         if(equipment instanceof CompoundTag worn&&worn.children().get("head") instanceof CompoundTag head

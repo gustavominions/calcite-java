@@ -65,13 +65,39 @@ final class JigsawPlacement {
         }
     }
 
-    private static final class Available {
+    static final class Available {
         final Box bounds;
-        final ArrayList<Box> taken=new ArrayList<>();
+        private final ArrayList<Box> taken=new ArrayList<>();
+        private Map<Long,List<Box>> cells;
+
         Available(Box bounds) { this.bounds=bounds; }
+        void add(Box piece) {
+            taken.add(piece);
+            if(cells!=null)index(piece);
+            else if(taken.size()==16) {
+                cells=new HashMap<>();
+                for(var prior:taken)index(prior);
+            }
+        }
+        private void index(Box piece) {
+            for(int x=piece.minX()>>4;x<=(piece.maxX()>>4);x++)
+                for(int z=piece.minZ()>>4;z<=(piece.maxZ()>>4);z++)
+                    cells.computeIfAbsent(cell(x,z),k->new ArrayList<>()).add(piece);
+        }
+        private static long cell(int x,int z) { return ((long)x<<32)|(z&0xffffffffL); }
         boolean fits(Box inside) {
             if (!inside(bounds,new Point(inside.minX(),inside.minY(),inside.minZ())) ||
                     !inside(bounds,new Point(inside.maxX(),inside.maxY(),inside.maxZ()))) return false;
+            if(cells!=null&&inside.minX()<=inside.maxX()&&inside.minZ()<=inside.maxZ()) {
+                int x0=inside.minX()>>4,x1=inside.maxX()>>4,z0=inside.minZ()>>4,z1=inside.maxZ()>>4;
+                if((long)(x1-x0+1)*(z1-z0+1)<taken.size()) {
+                    for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++) {
+                        var bucket=cells.get(cell(x,z));
+                        if(bucket!=null)for(var prior:bucket)if(overlap(prior,inside))return false;
+                    }
+                    return true;
+                }
+            }
             for (Box box:taken) if (overlap(box,inside)) return false;
             return true;
         }
@@ -164,7 +190,7 @@ final class JigsawPlacement {
         var open=new Available(new Box(centerX-config.horizontal,Math.max(centerY-config.vertical,world.bottom()+config.padBottom),
                 centerZ-config.horizontal,centerX+config.horizontal,
                 Math.min(centerY+config.vertical,world.top()-config.padTop),centerZ+config.horizontal));
-        open.taken.add(box);
+        open.add(box);
         children(new Waiting(center,open,0,0));
         while (!waiting.isEmpty()) {
             int best=0;
@@ -219,7 +245,7 @@ final class JigsawPlacement {
                                 Math.max(box.maxY(),box.minY()+Math.max(span+1,box.maxY()-box.minY())),box.maxZ());
                         if (!free.fits(box)) continue;
                         if (placed.size()==MAX_PIECES) throw new IllegalArgumentException("bounded jigsaw piece count exceeded");
-                        free.taken.add(box);
+                        free.add(box);
                         int ground=element.rigid()?source.ground-delta:1;
                         int junction=source.element.rigid() ? sourceY+relativeY
                                 : element.rigid() ? newY+targetYLocal : surface+delta/2;

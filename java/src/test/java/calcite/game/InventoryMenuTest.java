@@ -35,9 +35,27 @@ public final class InventoryMenuTest {
         nativePackets();
         malformedAndRegistryGates();
         ordinaryPickup();
+        stillSlots();
         correctionOrder();
         menuGuardsAndErrorRetention();
         System.out.println("Inventory: 16 native packet bodies, ordinary pickup and authoritative prediction reconciliation verified.");
+    }
+
+    private static void stillSlots() {
+        var w=new Owner();
+        var m=new InventoryMenu<>(w,0);
+        var stack=new Stack(STONE,3);
+        w.inv.setMenuSlot(9,stack);m.seedInitialContent();
+        equal(true,m.broadcastIfStill(),"quiet menu");
+        equal(false,m.still(-1,null),"negative slot");
+        equal(false,m.still(46,null),"past end");
+        w.events.clear();w.cursor=stack;
+        equal(true,m.broadcastIfStill(),"cursor-only change");
+        equal(List.of("cursor:"+stack),w.events,"cursor stays separate");
+        w.inv.setMenuSlot(9,new Stack(STONE,4));
+        equal(false,m.broadcastIfStill(),"changed stack needs normal listener and slot pass");
+        m.broadcast();
+        equal(true,m.broadcastIfStill(),"repaired menu");
     }
 
     private static void nativePackets() throws Exception {

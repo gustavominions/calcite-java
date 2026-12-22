@@ -158,6 +158,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private CalciteV1Registry.Stage registryStage;
     private CalciteV1Providers.Stage providerStage;
     private ClockRandom clockRandom;
+    private long storageHandle;
     private CalciteV1HostServices hostServices;
     private final Map<Long, Integer> projectedModes = new HashMap<>();
 
@@ -383,6 +384,29 @@ public final class CalciteV1Core implements AutoCloseable {
         this.registration = registration;
         this.scratchSequence = chunkView == null ? null : Objects.requireNonNull(scratchSequence, "scratch sequence");
         scratch = chunkView == null ? null : new HashMap<>();
+    }
+
+    static CalciteV1Core storageLoan(CalciteV1.Invocation invocation, String plugin, byte[] input, long handle) {
+        if (invocation.token().scope() != CalciteV1.Scope.STORAGE.code() || handle == 0)
+            throw new IllegalArgumentException("a storage call needs a nonzero store handle");
+        var core = new CalciteV1Core(invocation, plugin, input);
+        core.storageHandle = handle;
+        return core;
+    }
+
+    /** Trusted Java worker equivalent of storage_current_handle, not an advertised binary ABI slot. */
+    public int storageCurrentHandle(CalciteV1.ContextToken token, byte[] memory, long out) {
+        if (token == null) return CalciteV1.STALE_CONTEXT;
+        if (token.scope() != CalciteV1.Scope.STORAGE.code()) return CalciteV1.WRONG_PHASE;
+        if (Thread.currentThread() != owner) return CalciteV1.WRONG_PHASE;
+        if (!active || !token.equals(invocation.token())) return CalciteV1.STALE_CONTEXT;
+        // storage_file_read shares this operation's scope, feature and capability.
+        int status = CalciteV1.checkCall(180, token, invocation);
+        if (status != CalciteV1.OK) return status;
+        if (memory == null || !fits(memory, out, Long.BYTES)) return BAD_ARGUMENT;
+        if (storageHandle == 0) return STALE_HANDLE;
+        writeWord(memory, out, storageHandle);
+        return CalciteV1.OK;
     }
 
     public void lastError(String message) {
@@ -1428,6 +1452,7 @@ public final class CalciteV1Core implements AutoCloseable {
     public void close() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("invocation is owned by another thread");
         active = false;
+        storageHandle = 0;
         kept = null;
         output = new byte[0];
         error = new byte[0];

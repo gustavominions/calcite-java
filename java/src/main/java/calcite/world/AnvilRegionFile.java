@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -30,6 +31,7 @@ import java.util.function.Consumer;
 public final class AnvilRegionFile implements AutoCloseable {
     public static final int SECTOR_BYTES = 4096;
     public static final int HEADER_BYTES = 8192;
+    private static final int STAGING_BYTES = 2 * 1024 * 1024;
     private static final int SLOTS = 1024, EXTERNAL_FLAG = 128, MAX_SECTOR = 0xffffff;
     private final int rx, rz;
     private final boolean durable, writable;
@@ -41,7 +43,7 @@ public final class AnvilRegionFile implements AutoCloseable {
     private final BitSet used = new BitSet();
     private final List<String> diagnostics = new ArrayList<>();
     private boolean closed, dirty, failedWrite;
-    private ByteBuffer headerBuffer;
+    private ByteBuffer headerBuffer, batchBuffer;
 
     private enum Mode { OPEN_OR_CREATE, READ_ONLY, CREATE_NEW, EXISTING }
 
@@ -348,8 +350,10 @@ public final class AnvilRegionFile implements AutoCloseable {
             writes.add(new Placement(chunk, slot, allocate(allocated, sectors), sectors, old, external));
         }
         try (var sidecars = new Sidecars()) {
-            for (var write : writes)
-                writeRecord(write.chunk().position(), write.chunk().packed(), compression.id(), write.start(), write.external(), sidecars);
+            long oldEnd = file.size();
+            for (var write : writes) if (write.external())
+                stageExternal(write.chunk().position(), write.chunk().packed(), sidecars);
+            writeBatchBodies(writes, compression.id(), oldEnd);
             pad();
             dirty = true;
             if (durable) file.force(true);
@@ -385,7 +389,8 @@ public final class AnvilRegionFile implements AutoCloseable {
         int start = allocate(used, n);
         Path externalPath = regionDirectory.resolve(pos.externalFilename());
         try (var sidecars = new Sidecars()) {
-            writeRecord(pos, packed, compressionId, start, external, sidecars);
+            if (external) stageExternal(pos, packed, sidecars);
+            writeRecord(packed, compressionId, start, external);
             pad();
             dirty = true;
             if (durable) file.force(true);
@@ -403,18 +408,60 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
     }
 
-    private void writeRecord(ChunkPos pos, byte[] packed, int compressionId, int start, boolean external, Sidecars sidecars) throws IOException {
-        if (external) {
-            if (fixtureDiagnostics != null) note(1, "Saving oversized chunk " + shown(pos) + " (" + (packed.length + 5)
-                    + " bytes) to external file " + pos.externalFilename());
-            sidecars.stage(regionDirectory.resolve(pos.externalFilename()), packed);
+    private void stageExternal(ChunkPos pos, byte[] packed, Sidecars sidecars) throws IOException {
+        if (fixtureDiagnostics != null) note(1, "Saving oversized chunk " + shown(pos) + " (" + (packed.length + 5)
+                + " bytes) to external file " + pos.externalFilename());
+        sidecars.stage(regionDirectory.resolve(pos.externalFilename()), packed);
+    }
+
+    private void writeBatchBodies(List<Placement> writes, int codec, long oldEnd) throws IOException {
+        // Sort writes, not allocations: the caller's chunk order still determines every header entry.
+        var ordered = new ArrayList<>(writes);
+        ordered.sort(Comparator.comparingInt(Placement::start));
+        for (int i = 0; i < ordered.size();) {
+            var first = ordered.get(i);
+            long start = (long) first.start() * SECTOR_BYTES;
+            int sectors = first.sectors();
+            int end = i + 1;
+            if (start >= oldEnd) {
+                while (end < ordered.size()) {
+                    var next = ordered.get(end);
+                    if (first.start() + sectors != next.start()
+                            || sectors + next.sectors() > STAGING_BYTES / SECTOR_BYTES) break;
+                    sectors += next.sectors();
+                    end++;
+                }
+            }
+            if (end == i + 1) {
+                // Reused sector tails are part of the original file, not padding we can overwrite.
+                writeRecord(first.chunk().packed(), codec, first.start(), first.external());
+            } else {
+                int bytes = sectors * SECTOR_BYTES;
+                if (batchBuffer == null || batchBuffer.capacity() < bytes) batchBuffer = ByteBuffer.allocate(bytes);
+                batchBuffer.clear();
+                for (int j = i; j < end; j++) {
+                    var write = ordered.get(j);
+                    int padded = batchBuffer.position() + write.sectors() * SECTOR_BYTES;
+                    putRecord(batchBuffer, write.chunk().packed(), codec, write.external());
+                    Arrays.fill(batchBuffer.array(), batchBuffer.position(), padded, (byte) 0);
+                    batchBuffer.position(padded);
+                }
+                writeFully(file, batchBuffer.flip(), start);
+            }
+            i = end;
         }
+    }
+
+    private void writeRecord(byte[] packed, int codec, int start, boolean external) throws IOException {
         var record = ByteBuffer.allocate(external ? 5 : packed.length + 5);
+        putRecord(record, packed, codec, external);
+        writeFully(file, record.flip(), (long) start * SECTOR_BYTES);
+    }
+
+    private static void putRecord(ByteBuffer record, byte[] packed, int codec, boolean external) {
         record.putInt(external ? 1 : packed.length + 1);
-        record.put((byte) (compressionId | (external ? EXTERNAL_FLAG : 0)));
+        record.put((byte) (codec | (external ? EXTERNAL_FLAG : 0)));
         if (!external) record.put(packed);
-        record.flip();
-        writeFully(file, record, (long) start * SECTOR_BYTES);
     }
     private static int sectorsFor(int bytes) {
         return (bytes + 5 + SECTOR_BYTES - 1) / SECTOR_BYTES;

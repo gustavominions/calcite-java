@@ -42,6 +42,17 @@ standby do not trigger this rule. An embedding host can explicitly construct
 `CalciteV1Providers(true)` to retain node defaults on loss; the default is
 false. The stock launcher does not negotiate this optional provider binding.
 
+## Storage workers
+
+An admitted Java `CalciteV1StorageSession.Worker` can call
+`host.storageCurrentHandle(token, memory, out)` during **each** storage
+operation. This writes the exact unsigned 64-bit handle from the current
+`open`, little-endian. It is not the provider claim handle. The loan expires
+when the callback returns; reopening uses the new store handle. The same
+feature and capability as `storage_file_read` are required. This is the Java
+worker binding, not a filesystem grant, native host-table slot or Wasm import.
+Binary guests requiring ABI 1.7 still cannot negotiate it.
+
 ## Custom events
 
 `CalciteV1CustomEvents.Host` publishes definitions and subscriptions after a

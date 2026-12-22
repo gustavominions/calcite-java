@@ -1009,8 +1009,9 @@ public final class StockPlayInventoryOwner {
         }
         if(storage!=null) {
             if(!storage.valid.getAsBoolean()) { closeStorageAndNotify(send);return; }
-            storage.contents.refresh();
-            storage.withOutput(send,storage.menu::broadcast);
+            boolean still=storage.contents.stillSaved();
+            if(!still)storage.contents.refresh();
+            storage.withOutput(send,()->{if(!still||!storage.menu.broadcastIfStill())storage.menu.broadcast();});
             return;
         }
         if (table == null) return;
@@ -1057,7 +1058,7 @@ public final class StockPlayInventoryOwner {
             return;
         }
         if(!storage.valid.getAsBoolean()){closeStorageAndNotify(send);return;}
-        storage.contents.refresh();
+        if(!storage.contents.stillSaved())storage.contents.refresh();
         storage.withOutput(send,()->storage.binding.click(body));
         try { storage.contents.save(); }
         catch(IOException failure){throw new UncheckedIOException(failure);}

@@ -212,11 +212,29 @@ public final class JigsawPools {
                 Template t=template(e.location);
                 if (t.palettes.isEmpty()) yield List.of();
                 int index=WorldgenRandom.legacy(WorldgenRandom.positionSeed(origin.x,origin.y,origin.z)).nextInt(t.palettes.size());
-                var connectors=shuffled(t.palettes.get(index).stream().map(c -> c.at(origin,turn)).toList(),random);
-                connectors.sort(Comparator.comparingInt(Connector::selection).reversed());
-                yield connectors;
+                yield placedConnectors(t.palettes.get(index),origin,turn,random);
             }
         };
+    }
+
+    static List<Connector> placedConnectors(List<Connector> palette,Point origin,int turn,WorldgenRandom random) {
+        int n=palette.size();
+        if(n==0)return List.of();
+        int[] order=new int[n];
+        for(int i=0;i<n;i++)order[i]=i;
+        for(int i=n;i>1;i--) {
+            int k=random.nextInt(i),tmp=order[i-1];order[i-1]=order[k];order[k]=tmp;
+        }
+        for(int i=1;i<n;i++) {
+            int index=order[i],priority=palette.get(index).selection(),at=i;
+            while(at>0&&palette.get(order[at-1]).selection()<priority) {
+                order[at]=order[at-1];at--;
+            }
+            order[at]=index;
+        }
+        var result=new ArrayList<Connector>(n);
+        for(int index:order)result.add(palette.get(index).at(origin,turn));
+        return result;
     }
 
     StructureStarts.Box bounds(Element e,Point origin,int turn) {

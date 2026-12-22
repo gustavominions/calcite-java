@@ -299,6 +299,23 @@ public final class InventoryMenu<S> {
         }
     }
 
+    /** A client prediction is not a sent stack: the normal pass must reconcile it. */
+    boolean still(int slot, S current) {
+        if (slot < 0 || slot >= size || !world.sameStack(last.get(slot), current)) return false;
+        if (suppressed || !synced) return true;
+        var known = remote.get(slot);
+        return known != null && known.hash() == null && world.sameStack(known.sent(), current);
+    }
+
+    /** For an open menu whose authoritative storage has not changed. The cursor remains independent. */
+    public boolean broadcastIfStill() {
+        if (!world.ready()) return true;
+        if (crafting != null) return false;
+        for (int n = 0; n < size; n++) if (!still(n, world.slot(n))) return false;
+        syncCursor();
+        return true;
+    }
+
     /** Inventory's broadcastChanges: listener, repair for every changed slot, then cursor repair. */
     public void broadcast() {
         if (!world.ready()) return;
@@ -312,6 +329,10 @@ public final class InventoryMenu<S> {
             if (!same || known.hash() != null) remote.set(n, Remote.sent(current));
             if (!same) world.sendSlot(nextState(), n, current);
         }
+        syncCursor();
+    }
+
+    private void syncCursor() {
         if (suppressed || !synced) return;
         S carried = world.carried();
         boolean same = matches(remoteCursor, carried);

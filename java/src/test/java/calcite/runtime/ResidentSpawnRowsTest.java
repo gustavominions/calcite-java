@@ -34,7 +34,7 @@ public final class ResidentSpawnRowsTest {
         var ids=new AtomicInteger();
         var mobs=new LiveResidentMobs(world,ids::incrementAndGet,()->ID,new HashSet<>());
         var cow=new CompoundTag(Map.of("id",new StringTag("minecraft:cow"),"UUID",LiveItemEntities.uuidTag(ID),
-                "Pos",new IntArrayTag(new int[]{-2,64,2}),"Age",new IntTag(-1),"NoAI",new ByteTag((byte)1)));
+                "Pos",new IntArrayTag(new int[]{-2,64,2}),"Age",new IntTag(-1)));
         check(mobs.load(cow,HOME));
         Aabb calf=mobs.ownerBox(ID);
         check(mobs.ownerBox(ID)==calf);
@@ -52,6 +52,16 @@ public final class ResidentSpawnRowsTest {
         check(mobs.ownerBox(ID)!=null);
         mobs.unload(NEXT);
         check(mobs.ownerBox(ID)==null);
+
+        var anchored=new java.util.HashMap<String,Tag>(cow.children());
+        anchored.put("NoAI",new ByteTag((byte)1));
+        anchored.put("Motion",new ListTag(6,List.of(new DoubleTag(.1),new DoubleTag(-.002),new DoubleTag(.003))));
+        check(mobs.load(new CompoundTag(anchored),HOME));
+        mobs.tick(List.of(HOME,NEXT),List.of(),at->{},2,null);
+        var stayed=mobs.views().getFirst();
+        check(stayed.position().equals(new Vec3(-2,64,2))&&!stayed.baby());
+        check(stayed.velocity().equals(new Vec3(.1,0,.003)));
+        mobs.unload(HOME);
 
         var id=new UUID(5,6);
         var observer=new Vec3(8,64,8);

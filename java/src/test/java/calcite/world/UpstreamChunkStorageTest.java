@@ -13,8 +13,9 @@ import java.util.Map;
 public final class UpstreamChunkStorageTest {
     public static void main(String[] args) throws Exception {
         stagedExternalBatch();
+        contiguousAppends();
         partialRetrogen();
-        System.out.println("UpstreamChunkStorageTest: staged sidecars, partial retrogen and diagnostics");
+        System.out.println("UpstreamChunkStorageTest: exact append batches, staged sidecars and partial retrogen");
     }
 
     private static void stagedExternalBatch() throws Exception {
@@ -56,6 +57,59 @@ public final class UpstreamChunkStorageTest {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
         }
+    }
+
+    private static void contiguousAppends() throws Exception {
+        var root = Files.createTempDirectory("anvil-append-");
+        var single = root.resolve("single");
+        var batch = root.resolve("batch");
+        var file = "r.0.0.mca";
+        var codec = AnvilCompression.STORED;
+        try (var reference = AnvilRegionFile.open(single,0,0,true);
+             var candidate = AnvilRegionFile.open(batch,0,0,true)) {
+            var hole = new ChunkPos(0,0);
+            for (var region : List.of(reference,candidate)) {
+                region.write(hole, filled(4091,0x7e),codec,1);
+                region.write(new ChunkPos(1,0),new byte[]{1},codec,1);
+                region.clear(hole,2);
+            }
+            var external = new ChunkPos(6,0);
+            // The 2-sector record has to append before the small record can reuse sector 2.
+            // A second run crosses the staging cap; a third reuses the dirty staging buffer.
+            var batches = List.of(List.of(
+                    new AnvilRegionFile.EncodedChunk(new ChunkPos(4,0),filled(5001,0x33)),
+                    new AnvilRegionFile.EncodedChunk(new ChunkPos(5,0),new byte[]{2,3}),
+                    new AnvilRegionFile.EncodedChunk(external,filled(256*4096,0x44)),
+                    new AnvilRegionFile.EncodedChunk(new ChunkPos(7,0),filled(4000,0x55))),
+                    List.of(new AnvilRegionFile.EncodedChunk(new ChunkPos(8,0),filled(800_000,0x66)),
+                            new AnvilRegionFile.EncodedChunk(new ChunkPos(9,0),filled(800_000,0x77)),
+                            new AnvilRegionFile.EncodedChunk(new ChunkPos(10,0),filled(800_000,0x22))),
+                    List.of(new AnvilRegionFile.EncodedChunk(new ChunkPos(11,0),new byte[]{11}),
+                            new AnvilRegionFile.EncodedChunk(new ChunkPos(12,0),new byte[]{12})));
+            int timestamp = 3;
+            for (var writes : batches) {
+                for (var record : writes) reference.write(record.position(),record.packed(),codec,timestamp);
+                candidate.writePreflightBatch(writes,codec,timestamp++);
+                assert Files.mismatch(single.resolve(file),batch.resolve(file)) == -1 : "region bytes changed";
+                assert Files.mismatch(single.resolve(external.externalFilename()),batch.resolve(external.externalFilename())) == -1;
+            }
+            var bytes = Files.readAllBytes(batch.resolve(file));
+            assert bytes[2*4096+7] == 0x7e && bytes[3*4096-1] == 0x7e : "reused sector tail zeroed";
+            try (var reopened = AnvilRegionFile.openReadOnly(batch,0,0)) {
+                for (var writes : batches) for (var record : writes)
+                    assert Arrays.equals(reopened.read(record.position()).orElseThrow(), record.packed());
+            }
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+            }
+        }
+    }
+
+    private static byte[] filled(int size, int value) {
+        var bytes = new byte[size];
+        Arrays.fill(bytes,(byte)value);
+        return bytes;
     }
 
     private static void partialRetrogen() {

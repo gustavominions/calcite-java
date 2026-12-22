@@ -26,6 +26,8 @@ final class StockStorageMenu {
     private final List<BlockPos> parts;
     final Kind kind;
     private final Stack[] slots;
+    private final Tag[] readItems;
+    private boolean readCurrent;
 
     StockStorageMenu(LivePlayWorld world,List<BlockPos> parts,Kind kind,Stack key) throws ProtocolException {
         this(world,parts,kind,key,false);
@@ -34,6 +36,7 @@ final class StockStorageMenu {
         this.world=Objects.requireNonNull(world);this.parts=List.copyOf(parts);this.kind=Objects.requireNonNull(kind);
         if(parts.size()!=(kind==Kind.DOUBLE_CHEST?2:1))throw new IllegalArgumentException("invalid storage parts");
         slots=new Stack[kind.size];
+        readItems=new Tag[parts.size()];
         for(var pos:parts) {
             var entity=world.blockEntity(pos).orElseThrow(()->new ProtocolException("missing storage block entity"));
             if(entity.children().containsKey("LootTable"))throw new ProtocolException("unresolved storage loot");
@@ -47,17 +50,29 @@ final class StockStorageMenu {
     }
     int size() { return slots.length; }
     Stack slot(int n) { return slots[n]; }
-    void set(int n,Stack stack) { slots[n]=stack; }
+    void set(int n,Stack stack) { slots[n]=stack; readCurrent=false; }
     byte[] open(int id)throws ProtocolException {
         return PlayContainerPackets.writeOpenScreen(new PlayContainerPackets.OpenScreen(id,kind.menu,
                 new PlayContainerPackets.TranslatedTitle("container."+kind.title)));
     }
+    /** Only immutable Items lists which were fully validated on the last read count. */
+    boolean stillSaved() {
+        if(!readCurrent)return false;
+        for(int p=0;p<parts.size();p++){
+            var entity=world.blockEntity(parts.get(p));
+            if(entity.isEmpty()||entity.get().children().get("Items")!=readItems[p])return false;
+        }
+        return true;
+    }
+
     void refresh() throws ProtocolException {
+        readCurrent=false;
         java.util.Arrays.fill(slots,null);
         int width=slots.length/parts.size();
         for(int p=0;p<parts.size();p++) {
             var entity=world.blockEntity(parts.get(p)).orElseThrow(()->new ProtocolException("storage block entity disappeared"));
             var raw=entity.children().get("Items");
+            readItems[p]=raw;
             if(raw==null)continue;
             if(!(raw instanceof ListTag list))throw new ProtocolException("invalid storage item list");
             boolean[] seen=new boolean[width];
@@ -73,6 +88,7 @@ final class StockStorageMenu {
                 slots[p*width+n]=decoded.stack();
             }
         }
+        readCurrent=true;
     }
     void save() throws IOException {
         int width=slots.length/parts.size();
