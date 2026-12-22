@@ -23,8 +23,8 @@ final class ChicoryConfigurationChannelFixture {
                 var table=new java.util.concurrent.atomic.AtomicReference<CalciteV1ConfigurationChannels>();
                 var posted=new ArrayList<calcite.wire.ConfigurationPackets.CustomPayload>();
                 long rawHandle=CalciteV1.Handle.make(9,1,1).raw();
-                var posts=new CalciteV1ConnectionPosts(table::get,(recipient,payload)->{
-                    if(recipient!=rawHandle)throw new AssertionError("wrong deferred Wasm target");posted.add(payload);
+                var posts=new CalciteV1ConnectionPosts(table::get,(recipient,states,payload)->{
+                    if(recipient!=rawHandle||states!=24)throw new AssertionError("wrong deferred Wasm target or stage mask");posted.add(payload);
                 });
                 endpoint.bindConnectionPosts(posts);
                 if(endpoint.load(0).status()!=0||!endpoint.registrations().orElseThrow().configChannels().equals(List.of("mod:ping")))

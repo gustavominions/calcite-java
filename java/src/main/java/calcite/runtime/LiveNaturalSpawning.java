@@ -109,7 +109,7 @@ final class LiveNaturalSpawning {
         int made=0;
         for(int pack=0;pack<3;pack++){
             int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);
-            int groupSize=0;
+            int groupSize=0;Boolean packBaby=null;
             StockSpawnSettings.Entry selected=null;
             LiveResidentMobs.Type type=null;
             for(int step=0;step<steps;step++){
@@ -148,7 +148,16 @@ final class LiveNaturalSpawning {
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
                 float yaw=random.nextFloat()*360;
-                var reserved=category.equals("creature")
+                LiveResidentMobs.Spawn reserved;
+                if(selected.type().equals("minecraft:zombie")&&difficulty==1){
+                    // On Easy the local special multiplier is zero for every age, moon and inhabited time.
+                    var day=java.time.LocalDate.now();
+                    var zombie=calcite.world.StockZombieSpawn.draw(packBaby,day.getMonthValue()==10&&day.getDayOfMonth()==31,random);
+                    packBaby=zombie.baby();
+                    if(zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEW_CHICKEN
+                            ||zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEARBY_CHICKEN&&mobs.chickenNear(at))break;
+                    reserved=mobs.reserveZombie(at,yaw,zombie);
+                }else reserved=category.equals("creature")
                         ?mobs.reserveFarm(selected.type(),at,yaw,StockFarmSpawn.draw(selected.type(),biome,groupSize++,random))
                         :mobs.reserve(selected.type(),at,yaw,0);
                 if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(

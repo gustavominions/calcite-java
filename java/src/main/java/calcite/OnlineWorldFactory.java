@@ -92,6 +92,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
         var scheduleSave = save.prepareStockFunctionSchedule();
         var sequenceSave=save.prepareStockRandomSequences();
+        var liveLoot=blockLoot.withSequences(sequenceSave::values);
         var schedule = scheduleSave.events();
         var functionRunner = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld.FunctionRunner>();
         java.util.function.Consumer<calcite.world.SavedScheduledFunctions.Callback> runFunction = callback -> {
@@ -111,13 +112,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
             specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {
                 // Effects with no client transport remain local until an audience is bound.
-                var soundSeeds=calcite.runtime.LiveBlockPublications.soundSeeds();
+                var soundSeeds=publications.soundSeeds(dimension);
                 var effects = new LiveFluidWorld.Effects() {
                     public void destroyWithDrops(BlockPos pos, int limit) {
                         // Live displacement reserves drops and replaces the block together.
                     }
                     public boolean displace(BlockPos pos,int state,int limit) {
-                        return owner.displaceFluid(pos,state,blockLoot);
+                        return owner.displaceFluid(pos,state,liveLoot);
                     }
                     public void event(BlockPos pos, int id, int data) { publications.levelEvent(dimension,pos,id,data); }
                     public void sound(BlockPos pos, String id) { sound(pos,id,1,1); }
@@ -225,7 +226,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void flushItemTransfers(String dimension)throws IOException {world.flushItemTransfers(dimension);}
             public java.util.Optional<StockCraftingRecipes> crafting() { return java.util.Optional.of(crafting); }
             public java.util.Optional<calcite.runtime.StockAdvancementCatalog> advancements(){return java.util.Optional.of(advancements);}
-            public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(blockLoot);}
+            public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(liveLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void settleBeforeGlobalPhase() {world.settleBeforeGlobalPhase();}
             public void changeWeather(String dimension,calcite.runtime.StockWeatherCommands.Kind kind,java.util.OptionalInt duration) {

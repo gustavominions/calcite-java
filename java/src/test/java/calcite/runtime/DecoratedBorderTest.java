@@ -137,6 +137,8 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"retrogen");
                     productionSaved(root,world,overworld,"terrain");
                     productionSaved(root,world,overworld,"terrain-ticks");
+                    productionSaved(root,world,overworld,"terrain-marks");
+                    productionSaved(root,world,overworld,"features-marks");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -261,6 +263,13 @@ public final class DecoratedBorderTest {
         return doc.withTag(new CompoundTag(fields));
     }
 
+    private static ListTag marks(int section,int... offsets){
+        var parts=new ArrayList<NbtCodec.Tag>(Collections.nCopies(24,new ListTag(0,List.of())));
+        var values=new ArrayList<NbtCodec.Tag>();
+        for(int p:offsets)values.add(new NbtCodec.ShortTag((short)p));
+        parts.set(section,new ListTag(values.isEmpty()?0:2,values));
+        return new ListTag(9,parts);
+    }
     private static CompoundTag tick(String kind,int x,int delay,int priority){
         return new CompoundTag(Map.of("i",new StringTag(kind),"x",new IntTag(x),"y",new IntTag(70),
                 "z",new IntTag(5),"t",new IntTag(delay),"p",new IntTag(priority)));
@@ -269,12 +278,14 @@ public final class DecoratedBorderTest {
         boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
+        boolean marks=stage.endsWith("-marks");
         var at=retro?new ChunkPos(78,78):new ChunkPos(0,0);
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var registries=VanillaWorldRegistries.v26_4_1();
         int marker=registries.blockStates().decode(new StringTag("minecraft:gold_block"));
         var keep=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates().size(),0);
         keep.set(3,6,5,marker);
+        if(marks)keep.set(2,3,1,registries.blockStates().decode(new StringTag("minecraft:stone")));
         var section=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),keep);
         var quiet=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registries.biomes().size(),
                 registries.biomes().decode(new StringTag("minecraft:the_void")));
@@ -293,6 +304,10 @@ public final class DecoratedBorderTest {
                     var heights=new BitStorage(9,256);heights.set(5,149);
                     fields.put("Heightmaps",new CompoundTag(Map.of("WORLD_SURFACE",new NbtCodec.LongArrayTag(heights.words()))));
                 }
+            }
+            if(marks){
+                // Same two offsets as ProtoChunk.unpackOffsetCoordinates, including a repeated gold marker.
+                fields.put("PostProcessing",p.equals(at)?marks(8,0x563,0x132,0x563):marks(8,0x92f));
             }
             var layers=new ArrayList<NbtCodec.Tag>();
             for(int y=-4;y<20;y++){
@@ -343,6 +358,27 @@ public final class DecoratedBorderTest {
                 assert Arrays.equals(unresolved.bytes(),region.read(at).orElseThrow());
                 source.writeTo(region,AnvilCompression.DEFLATE,12);
             }
+        }
+        if(marks)try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
+            var original=ChunkNbtDocument.read(file.read(at).orElseThrow());
+            var bad=new LinkedHashMap<>(original.tag().children());
+            // A dry mark must not cause its fluid-dependent sibling to be consumed.
+            var layers=new ArrayList<>(((ListTag)bad.get("sections")).elements());
+            var wet=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();wet.set(2,3,1,registries.blockStates().decode(new StringTag("minecraft:water")));
+            layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),wet).tag());
+            bad.put("sections",new ListTag(10,layers));
+            var water=original.withTag(new CompoundTag(bad));
+            water.writeTo(file,AnvilCompression.DEFLATE,12);
+            assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED;
+            try{disk.readForTicket(at,new AtomicBoolean(true),generator,null);throw new AssertionError("unsupported water marks discarded");}
+            catch(IOException e){assert e.getMessage().contains("unsupported"):e;}
+            assert Arrays.equals(water.bytes(),file.read(at).orElseThrow());
+            bad=new LinkedHashMap<>(original.tag().children());bad.put("PostProcessing",marks(8,65535));
+            var malformed=original.withTag(new CompoundTag(bad));
+            malformed.writeTo(file,AnvilCompression.DEFLATE,12);
+            assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED;
+            assert Arrays.equals(malformed.bytes(),file.read(at).orElseThrow());
+            original.writeTo(file,AnvilCompression.DEFLATE,12);
         }
         var graph=new ChunkDistanceManager();var bounds=new SavedChunkFeed.Dimension(-64,24,true);
         var jobs=new Jobs();var before=capture(root);
@@ -417,6 +453,31 @@ public final class DecoratedBorderTest {
                 try(var region=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ())){
                     assert entry.getValue().equals(java.nio.ByteBuffer.wrap(region.read(p).orElseThrow())):"changed FULL imposter "+p;
                 }
+            }
+        }
+        if(marks){
+            assert result.tag().children().get("PostProcessing").equals(marks(8,0x563,0x132,0x563)):
+                    "FULL did not retain the ordered duplicate offsets";
+            var tickets=new ArrayList<TicketSavedData.Restored>();
+            for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++)tickets.add(new TicketSavedData.Restored(
+                    new ChunkPos(at.x()+x,at.z()+z),new Ticket(Type.PREGEN,33)));
+            try(var level=new TicketedStockLevel(1,1,disk,counted,jobs,true,TICKS,()->0L,bounds)){
+                level.restoreTickets(tickets);
+                for(var ticket:tickets){
+                    var pos=ticket.position();assert level.startWork(pos,true);jobs.next();level.startWork(pos,false);
+                    assert level.available(pos);
+                }
+                assert disk.load(at).orElseThrow().document().tag().equals(result.tag());
+                var side=new ChunkPos(at.x()+1,at.z());
+                var beside=disk.load(side).orElseThrow().document().bytes();
+                level.restoreTickets(List.of(new TicketSavedData.Restored(at,new Ticket(Type.ENDER_PEARL,32))));
+                assert level.blocksTicking(at);
+                var consumed=disk.load(at).orElseThrow().document();
+                var expected=new LinkedHashMap<>(result.tag().children());expected.put("PostProcessing",marks(8));
+                assert consumed.tag().equals(new CompoundTag(expected)):"ticking touched more than the ordered marks";
+                assert level.fullSnapshot(at).orElseThrow().tag().children().get("PostProcessing").equals(marks(8));
+                assert Arrays.equals(beside,disk.load(side).orElseThrow().document().bytes());
+                var checkpoint=capture(root);level.settleBetweenTicks();assert capture(root).equals(checkpoint);
             }
         }
         System.out.println(stage+": saved Overworld marker retained; audited real generator + light");

@@ -3,37 +3,10 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.Vec3;
-import calcite.wire.NbtCodec.*;
 import calcite.world.VanillaWorldRegistries;
 
-/** Ordinary saved mob fall attributes and the stock block's fallOn multiplier. */
+/** Support-block selection and the stock fallOn multipliers. */
 final class StockLanding {
-    record Attributes(double safe,double multiplier){}
-    static Attributes residentAttributes(CompoundTag root){
-        var fields=root.children();
-        if(fields.containsKey("Passengers")||fields.containsKey("Vehicle")||fields.containsKey("current_explosion_impact_pos"))return null;
-        if(fields.get("active_effects") instanceof ListTag effects&&!effects.elements().isEmpty())return null;
-        if(fields.get("equipment") instanceof CompoundTag gear)for(var item:gear.children().values()){
-            if(item instanceof CompoundTag stack&&stack.children().get("components") instanceof CompoundTag components){
-                var tags=components.children();
-                if(tags.containsKey("minecraft:enchantments")||tags.containsKey("minecraft:attribute_modifiers"))return null;
-            }
-        }
-        double safe=3,multiplier=1;
-        if(fields.get("attributes") instanceof ListTag list)for(var row:list.elements()){
-            if(!(row instanceof CompoundTag attr)||!(attr.children().get("id") instanceof StringTag id))continue;
-            boolean distance=id.value().equals("minecraft:safe_fall_distance");
-            if(!distance&&!id.value().equals("minecraft:fall_damage_multiplier"))continue;
-            if(attr.children().get("modifiers") instanceof ListTag mods&&!mods.elements().isEmpty())return null;
-            double base=switch(attr.children().get("base")){
-                case DoubleTag v->v.value();case FloatTag v->v.value();case LongTag v->v.value();
-                case IntTag v->v.value();case ByteTag v->v.value();case ShortTag v->v.value();case null, default->Double.NaN;
-            };
-            if(!Double.isFinite(base))return null;
-            if(distance)safe=Math.clamp(base,-1024,1024);else multiplier=Math.clamp(base,0,100);
-        }
-        return new Attributes(safe,multiplier);
-    }
     static boolean immuneResident(String type){return type.equals("minecraft:chicken")||type.equals("minecraft:blaze");}
     static BlockPos onBlock(TicketedStockLevel level,Vec3 feet,BlockPos support){
         int y=(int)Math.floor(feet.y()-(double).2F);

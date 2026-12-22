@@ -9,7 +9,7 @@ import java.util.function.Supplier;
 /** Effects leave a successful callback in order and are delivered by the network owner. */
 public final class CalciteV1ConnectionPosts {
     @FunctionalInterface public interface Sink {
-        void send(long connection,CustomPayload payload);
+        void send(long connection,int states,CustomPayload payload);
     }
     sealed interface Post permits Write,Payload {}
     record Write(CalciteV1AdmissionView.ConnectionState target,byte[] bytes) implements Post {}
@@ -34,8 +34,7 @@ public final class CalciteV1ConnectionPosts {
                     case Write w->w.target().commit(batch.plugin(),w.bytes());
                     case Payload p->{
                         var route=channels.get().find(p.data().channel());
-                        if(route!=null&&route.plugin().equals(batch.plugin())&&route.open(CalciteV1AdmissionView.PLAY))
-                            sink.send(p.handle(),p.data());
+                        if(route!=null&&route.plugin().equals(batch.plugin()))sink.send(p.handle(),route.states(),p.data());
                     }
                 }
             }

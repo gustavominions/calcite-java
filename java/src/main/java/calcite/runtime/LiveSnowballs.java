@@ -33,7 +33,7 @@ final class LiveSnowballs {
         CompoundTag save()throws IOException{
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("id",new StringTag("minecraft:snowball"));f.put("UUID",LiveItemEntities.uuidTag(uuid));
-            if(owner!=null)f.put("Owner",LiveItemEntities.uuidTag(owner));
+            if(owner!=null)f.put("Owner",LiveItemEntities.uuidTag(owner));else f.remove("Owner");
             if(leftOwner)f.put("LeftOwner",new ByteTag((byte)1));else f.remove("LeftOwner");
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
@@ -48,7 +48,7 @@ final class LiveSnowballs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
-    private record Player(int entity,Aabb box,boolean creative,boolean riding) {}
+    private record Player(int entity,Aabb box,boolean creative,boolean riding,boolean pickable) {}
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final LiveResidentMobs mobs;
     private java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate=ignored->true;
@@ -68,7 +68,7 @@ final class LiveSnowballs {
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:snowball")||pos==null||vel==null
                 ||rotation==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();if(id<0||balls.containsKey(uuid))throw new IOException("duplicate snowball identity");
-        var ball=new Ball(id,uuid,LiveItemEntities.uuid(f.get("Owner")),root,stack,pos,vel);
+        var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
         balls.put(uuid,ball);return true;
     }
@@ -114,13 +114,13 @@ final class LiveSnowballs {
     }
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
         var mode=player.profile().mode();
-        if(player.loaded()&&player.profile().body().alive()&&mode!=AuthoritativeMovement.Mode.SPECTATOR)
+        if(player.loaded())
             players.put(id,new Player(entity,player.box(),mode==AuthoritativeMovement.Mode.CREATIVE,
-                    player.profile().posture().riding()));
+                    player.profile().posture().riding(),player.profile().body().alive()&&mode!=AuthoritativeMovement.Mode.SPECTATOR));
         else players.remove(id);
     }
     void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}
-    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate)throws IOException{
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
         for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
@@ -134,7 +134,7 @@ final class LiveSnowballs {
             var shooter=players.get(ball.owner);
             mobs.trace(ray,ball.leftOwner?null:ball.owner);
             for(var entry:players.entrySet()){
-                if(!ball.leftOwner&&entry.getKey().equals(ball.owner))continue;
+                if(!entry.getValue().pickable()||!ball.leftOwner&&entry.getKey().equals(ball.owner))continue;
                 ray.consider(entry.getValue().entity(),entry.getKey(),true,entry.getValue().box());
             }
             var hit=ray.hit();
@@ -142,7 +142,7 @@ final class LiveSnowballs {
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
                 if(impactGate.test(event)){
                     ball.pos=hit==null?block.point():hit.point();
-                    if(hit!=null&&!hit.player())mobs.snowball(hit.uuid(),shooter!=null&&shooter.creative());
+                    if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,shooter==null?null:ball.owner,shooter!=null&&shooter.creative());
                     impact(ball,from);continue;
                 }
             }

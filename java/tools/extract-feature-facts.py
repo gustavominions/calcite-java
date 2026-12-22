@@ -53,6 +53,7 @@ def main():
     ap.add_argument("pinned_source", type=Path)
     ap.add_argument("bundle", type=Path)
     ap.add_argument("output", type=Path)
+    ap.add_argument("--plain-post-shapes", type=Path, help="write the stock BlockBehaviour shape mask")
     args = ap.parse_args()
     with args.bundle.open("rb") as f:
         if hashlib.file_digest(f, "sha1").hexdigest() != BUNDLE:
@@ -72,6 +73,13 @@ def main():
     for field in ("survive_classes", "place_on_classes", "shape_classes"):
         source_table = fact.split(f"pub fn {field}()",1)[1].split("\n}",1)[0]
         tables[field] = [names[i] if i<len(names) else "" for i in array(source_table, "classes")]
+    if args.plain_post_shapes:
+        shapes = tables["shape_classes"]
+        bits = bytearray((len(shapes) + 7) // 8)
+        for index, shape in enumerate(shapes):
+            if shape == "BlockBehaviour":
+                bits[index // 8] |= 1 << (index % 8)
+        args.plain_post_shapes.write_bytes(bits)
     tags = dict(tables)
     tags["flammable"] = array(fact.split("pub fn flammable_blocks()",1)[1].split("\n}",1)[0], "blocks")
     tags["precipitation"] = {}

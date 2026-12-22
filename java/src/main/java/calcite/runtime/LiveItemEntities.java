@@ -548,10 +548,18 @@ public final class LiveItemEntities {
     }
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker)throws IOException{
         check();
-        return prepareStrike(mobs.planStrike(target,damage,false),source,attacker);
+        return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker);
     }
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
-        var effect=prepareStrike(mobs.planStrike(target,damage,true),target.position(),null);
+        var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null);
+        if(effect!=null)effect.run();
+    }
+    void snowballHit(int entity,Vec3 motion,UUID player,boolean creative)throws IOException{
+        var target=mobs.target(entity).orElse(null);
+        if(target==null)return;
+        var kind=creative?LiveResidentMobs.HitKind.CREATIVE_SNOWBALL:LiveResidentMobs.HitKind.SNOWBALL;
+        var strike=mobs.planStrike(target,target.type().equals("minecraft:blaze")?3:0,kind);
+        var effect=prepareStrike(strike,motion,player);
         if(effect!=null)effect.run();
     }
     private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker)throws IOException{
@@ -560,7 +568,7 @@ public final class LiveItemEntities {
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=strike.dealt()>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};
-        if(lethal&&!target.baby()&&world.mobDrops()){
+        if(lethal&&(!target.baby()||target.type().equals("minecraft:zombie"))&&world.mobDrops()){
             boolean playerKill=attacker!=null||strike.recentPlayer();
             var loot=new ArrayList<Stack>();
             java.util.function.BiConsumer<String,Integer> add=(name,count)->{
@@ -581,7 +589,7 @@ public final class LiveItemEntities {
                 default -> throw new IllegalArgumentException("unsupported resident");
             }
             int experience=!playerKill?0:switch(target.type()){
-                case "minecraft:zombie" -> 5;
+                case "minecraft:zombie" -> target.baby()?12:5;
                 case "minecraft:blaze" -> 10;
                 default -> strike.jockey()?10:1+random.nextInt(3);
             };
@@ -747,7 +755,7 @@ public final class LiveItemEntities {
         fireworks.tick(ticking,relisted,this::activate);
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
-        snowballs.tick(ticking,relisted,this::activate);
+        snowballs.tick(ticking,relisted,this::activate,this);
     }
     private long untouchedCount(String category){
         long count=0;

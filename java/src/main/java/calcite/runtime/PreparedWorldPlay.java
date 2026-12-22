@@ -227,6 +227,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return Optional.of(List.copyOf(slots));
     }
 
+    record PluginLevelSound(String dimension,Vec3 position,byte[] packet) {}
+    boolean hasPluginExperience(){bindOwner();return entry!=null&&vitals!=null&&play.hasActivePreparedPlay();}
+    PluginLevelSound givePluginExperience(int points,LiveBlockPublications publications)throws ProtocolException {
+        if(!hasPluginExperience()||points==0)return null;
+        int before=vitals.status().experience().level();
+        vitals.givePluginExperience(points);
+        var at=entry.motion().snapshot().position();
+        String dimension=currentDimension(entry.join().dimension());
+        var packet=levelUpSound(before,vitals.status().experience().level(),at,publications.soundSeeds(dimension));
+        return packet==null?null:new PluginLevelSound(dimension,at,packet);
+    }
+
     void setPluginFood(int food,float saturation) {
         bindOwner();
         if(entry==null||vitals==null||!play.hasActivePreparedPlay())return;
@@ -886,6 +898,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 applyAdvancementRewards(advancementLedger.inventory(stockInventory.inventory(),advancementTime));
             }
             vitals.tick(difficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+            var pluginExperience=vitals.takePluginExperience(entry.join().entityId());
+            if(!pluginExperience.isEmpty())play.emitPreparedPeer(pluginExperience);
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
                 var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
                         this::publishTracked);
@@ -1009,16 +1023,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private byte[] orbLevelUpSound(int priorLevel,int level,Vec3 at)throws ProtocolException {
+        return levelUpSound(priorLevel,level,at,()->gameplayRandom().nextLong());
+    }
+    private byte[] levelUpSound(int priorLevel,int level,Vec3 at,java.util.function.LongSupplier seeds)throws ProtocolException {
+        byte[] packet=levelUpPacket(priorLevel,level,lastLevelUp,playerTicks,at,seeds);
+        if(packet!=null)lastLevelUp=playerTicks;
+        return packet;
+    }
+    static byte[] levelUpPacket(int priorLevel,int level,int lastLevelUp,int playerTicks,Vec3 at,
+                                java.util.function.LongSupplier seeds)throws ProtocolException {
         if((float)lastLevelUp>=(float)playerTicks-100F)return null;
         long first=((long)Math.max(0,priorLevel)/5+1)*5;
         if(first>level)return null;
         int id=ScalarItemStacks.builtin().stockSoundId("minecraft:entity.player.levelup");
         var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,
                 PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),Math.min(first/30F,1F)*.75F,1F,
-                gameplayRandom().nextLong());
-        byte[] packet=sound.encode();
-        lastLevelUp=playerTicks;
-        return packet;
+                seeds.getAsLong());
+        return sound.encode();
     }
 
     static java.util.Map<Long,List<byte[]>> collectItems(LiveItemEntities items,UUID player,int entity,

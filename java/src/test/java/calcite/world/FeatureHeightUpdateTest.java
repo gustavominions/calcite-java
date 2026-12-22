@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.test.StandaloneSkip;
+import calcite.wire.NbtCodec.*;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Arrays;
@@ -17,6 +18,7 @@ public final class FeatureHeightUpdateTest {
         var facts=FeatureFacts.open(Path.of(features));
         savedImposter(facts);
         carriedTicks(facts);
+        carriedMarks(facts);
         var level=new NoiseTerrain.Level(-16,16);
         var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
         var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
@@ -53,6 +55,34 @@ public final class FeatureHeightUpdateTest {
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
         if(body.length!=56560||!digest.equals("4685f190d1f4174a9986b59ecd498336b43f2417f4765a65f9db0732df0c210e"))
             throw new AssertionError("shared ore transcript differs from faf2c24c: "+digest);
+    }
+
+    private static void carriedMarks(FeatureFacts facts){
+        int dry=0;
+        for(int s=0;s<ChunkProperties.vanilla26_4_1().stateCount();s++){
+            boolean nativeDry=facts.fluid(s)==0&&facts.shape(s).equals("BlockBehaviour");
+            assert SavedPostProcessing.inert(s)==nativeDry : "post-process shape mismatch for "+s;
+            if(nativeDry)dry++;
+        }
+        var level=new NoiseTerrain.Level(0,16);
+        var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(new NoiseTerrain.Chunk(level,
+                new int[4096],new int[256],new int[256],List.of(List.of())))).toList();
+        var region=new FeatureRegion(0,0,facts,chunks,42,null,null,0,16);
+        var at=new FeatureRegion.Pos(3,6,5);
+        var doc=ChunkNbtDocument.createFull(new ChunkPos(0,0),0);
+        var reg=VanillaWorldRegistries.v26_4_1().biomes();
+        var s=ChunkSectionNbt.create(0).withPalette(RuntimePalette.Kind.NOISE_BIOMES,reg,
+                new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,reg.size(),0));
+        var f=new java.util.LinkedHashMap<>(doc.tag().children());
+        var a=new ShortTag((short)0x563);var b=new ShortTag((short)0x132);
+        f.put("PostProcessing",new ListTag(9,List.of(new ListTag(2,List.of(a,b,a)))));
+        f.put("sections",new ListTag(10,List.of(s.tag())));doc=doc.withTag(new CompoundTag(f));
+        var body=chunks.get(4);body.restoreSaved(doc,false);
+        region.mark(at);region.mark(at.move(1,0,0));
+        assert body.post.getFirst().equals(List.of(0x563,0x132,0x563,0x563,0x564));
+        var west=chunks.get(3);west.restoreSaved(doc,true);
+        assert west.post.getFirst().isEmpty();
+        System.out.println("post-process: "+dry+" dry no-op states; all 37,840 states checked");
     }
 
     private static void carriedTicks(FeatureFacts facts){

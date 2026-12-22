@@ -55,7 +55,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
             if (id == 37 || id >= 68 && id <= 70) return inventory(id, args);
-            if (id != 34 && id != 145 && id != 146 && id != 188) return Reply.status(CalciteV1.UNSUPPORTED);
+            if (id != 34 && id != 145 && id != 146 && id != 177 && id != 188) return Reply.status(CalciteV1.UNSUPPORTED);
             int food = id == 188 ? (int)args.get(1).bits() : 0;
             float saturation = id == 188 ? args.get(2).f32() : 0;
             if (id == 188 && (food < 0 || food > 20 || !(saturation >= 0 && saturation <= food)))
@@ -69,6 +69,14 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             var sink = owners.get();
             if (sink == null) return Reply.status(CalciteV1.UNSUPPORTED);
             UUID uuid = player.identity().uuid();
+            if (id == 177) {
+                if (!(sink instanceof PreparedCohortService.PluginExperiencePlayers xp) || !xp.hasExperienceOwner(uuid))
+                    return Reply.status(CalciteV1.UNSUPPORTED);
+                if (changes.size() >= 8 * 1024 * 1024 / 256) return Reply.status(-15);
+                int points=(int)args.get(1).bits();
+                changes.add(owner -> ((PreparedCohortService.PluginExperiencePlayers)owner).experience(uuid,points));
+                return Reply.status(0);
+            }
             if (id == 188) {
                 if (!(sink instanceof PreparedCohortService.PluginFoodPlayers) || player.food() < 0)
                     return Reply.status(CalciteV1.UNSUPPORTED);

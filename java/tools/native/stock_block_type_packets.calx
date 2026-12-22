@@ -1,0 +1,46 @@
+// Run under the frozen Calx checkout; files are written to the current directory.
+module test.stock_block_type_packets
+import plugin.abi_v1.{REGISTRY_BLOCK}
+import plugin.block_views.{BlockView}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.common.{ClientboundUpdateTags}
+import protocol.play.{ClientboundAwardStats,ClientboundBlockEvent}
+import protocol.state.{State}
+import protocol.wire.{Writer}
+import server.client_ids.{client_packet}
+import std.fs.{write as write_file}
+
+fn capture(name:String,state:State,raw:own List<u8>,h:NetHooks,fb:ConnHooks) {
+    write_file("{name}-in",raw.copy())!
+    write_file("{name}-plain",client_packet(ConnHooks(),h,state,raw.copy(),none,none)!)!
+    write_file("{name}-fallback",client_packet(fb,h,state,raw,none,none)!)!
+}
+pub fn main() {
+    let hooks=NetHooks {block_view:BlockView.of(37840,[5544u32,24929u32,1u32],1311,[939u32,1u32],49,[])}
+    var fb=ConnHooks()
+    assert(fb.remap.set_fallback_for_client(REGISTRY_BLOCK,[1u8,0,0,0,2,0,0,0])==0)
+    for (key,kind) in [("stock",245),("custom1",1311),("custom2",1312)] {
+        var w=Writer.new();w.varint(ClientboundBlockEvent.id(State.Play));w.i64(345);w.u8(12);w.u8(185);w.varint(kind)
+        capture(key,State.Play,w.into_bytes(),hooks,fb)
+    }
+    for all in [false,true] {
+        var w=Writer.new();w.varint(ClientboundAwardStats.id(State.Play));w.count(if all { 1 } else { 5 })
+        w.varint(0);w.varint(1311);w.varint(12)
+        if not all {
+            for (stat,value,score) in [(1,1311,12),(0,245,51),(0,1312,31),(9,7,-2)] {
+                w.varint(stat);w.varint(value);w.varint(score)
+            }
+        }
+        capture(if all { String("hidden-stats") } else { String("stats") },State.Play,w.into_bytes(),hooks,fb)
+    }
+    for phase in [State.Play,State.Configuration] {
+        var w=Writer.new();w.varint(ClientboundUpdateTags.id(phase));w.count(3)
+        for name in ["minecraft:item","minecraft:block","other:block"] {
+            w.string(name,32767);w.count(2)
+            w.string(String("demo:a"),32767);w.count(6)
+            for n in [1311,1,2,1312,1,1] { w.varint(n) }
+            w.string(String("demo:b"),32767);w.count(1);w.varint(1312)
+        }
+        capture(if phase==State.Play { String("tags-play") } else { String("tags-config") },phase,w.into_bytes(),hooks,fb)
+    }
+}

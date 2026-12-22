@@ -36,13 +36,13 @@ final class LiveResidentMobs {
             "minecraft:pig",new Type(.9f,.9f,10,false,.45f,.45f),
             "minecraft:sheep",new Type(.9f,1.3f,8,false,.45f,.65f),
             "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
-            "minecraft:zombie",new Type(.6f,1.95f,20,false,8),
+            "minecraft:zombie",new Type(.6f,1.95f,20,false,.49f,.98f,8),
             "minecraft:blaze",new Type(.6f,1.8f,20,true,8));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,float headYaw,boolean ground,
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
-                Appearance appearance,Presentation presentation,boolean charged,int mushroomType) {}
+                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,List<calcite.wire.PlayEquipmentPackets.Slot> equipment) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -99,13 +99,16 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,boolean fall,boolean recentPlayer,boolean jockey) {}
+    enum HitKind { ORDINARY, FALL, SNOWBALL, CREATIVE_SNOWBALL;
+        boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL;}
+    }
+    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,HitKind kind,boolean recentPlayer,boolean jockey) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
-                 calcite.world.StockFarmSpawn farm) {
+                 calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie) {
         Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground){
-            this(entity,uuid,type,position,yaw,color,baby,variant,ground,null);
+            this(entity,uuid,type,position,yaw,color,baby,variant,ground,null,null);
         }
     }
     record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes) {}
@@ -117,6 +120,8 @@ final class LiveResidentMobs {
         int lastLightningBolt=-1;
         Tag mushroomStewEffects;
         final AnimalGrowth growth;
+        final boolean zombieBaby;
+        final List<calcite.wire.PlayEquipmentPackets.Slot> equipment;
         final Random growthRandom;
         ResidentLookControl look;
         final Random despawnRandom;
@@ -130,7 +135,7 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
-        double fallDistance;final StockLanding.Attributes landing;
+        double fallDistance;final ResidentAttributes.Fall landing;final double projectileResistance;
         float lastHurt;
         UUID lastPlayer;int playerMemory;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
@@ -150,6 +155,8 @@ final class LiveResidentMobs {
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
             growth=AnimalGrowth.readFields(original).orElse(null);
+            zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
+            equipment=readEquipment(name,original);
             growthRandom=growth==null?null:new Random(uuid.getMostSignificantBits());
             despawnRandom=growthRandom==null?new Random(uuid.getMostSignificantBits()):growthRandom;
             grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
@@ -164,7 +171,8 @@ final class LiveResidentMobs {
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
             lastPlayer=calcite.game.EntityUuids.read(fields.get("last_hurt_by_player"));
             playerMemory=EntityNumbers.intOr(fields.get("last_hurt_by_player_memory_time"),0);
-            landing=StockLanding.residentAttributes(original);
+            landing=ResidentAttributes.fall(original);
+            projectileResistance=ResidentAttributes.plainBase(fields,"minecraft:knockback_resistance",0,-2,1);
             fallDistance=switch(fields.get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null, default->EntityNumbers.intOr(fields.get("fall_distance"),0);
@@ -190,7 +198,17 @@ final class LiveResidentMobs {
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
         boolean noAi(){return (flags&1)!=0;}
         boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
-        boolean baby(){return growth!=null&&growth.baby();}
+        boolean baby(){return zombieBaby||growth!=null&&growth.baby();}
+        static List<calcite.wire.PlayEquipmentPackets.Slot> readEquipment(String name,CompoundTag saved){
+            if(!name.equals("minecraft:zombie")||!(saved.children().get("equipment") instanceof CompoundTag gear))return List.of();
+            var out=new ArrayList<calcite.wire.PlayEquipmentPackets.Slot>();
+            for(var slot:calcite.game.PlayerInventory.Equipment.values())
+                if(gear.children().get(slot.saveKey()) instanceof CompoundTag item){
+                    var read=calcite.world.StockItemData.fromSavedPlay(item);
+                    if(read.stack()!=null&&!read.partial())out.add(new calcite.wire.PlayEquipmentPackets.Slot(slot,read.stack()));
+                }
+            return List.copyOf(out);
+        }
         boolean canBreed(){return health>0&&growth!=null&&growth.age()==0&&growth.inLove()>0;}
         double width(){return baby()?type.babyWidth():type.width();}
         double height(){return baby()?type.babyHeight():type.height();}
@@ -230,7 +248,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,equipment);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
@@ -307,10 +325,19 @@ final class LiveResidentMobs {
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
-        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground,farm);
+        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground,farm,null);
     }
     Spawn reserveFarm(String name,Vec3 pos,float yaw,calcite.world.StockFarmSpawn farm)throws IOException {
         return reserve(name,pos,yaw,farm.color(),farm.baby(),farm.variant(),true,farm);
+    }
+    Spawn reserveZombie(Vec3 pos,float yaw,calcite.world.StockZombieSpawn zombie)throws IOException{
+        var spawn=reserve("minecraft:zombie",pos,yaw,0,zombie.baby());
+        return new Spawn(spawn.entity(),spawn.uuid(),spawn.type(),pos,yaw,0,zombie.baby(),null,true,null,zombie);
+    }
+    boolean chickenNear(Vec3 p){
+        var near=new Aabb(p.x()-.49F/2-5,p.y()-3,p.z()-.49F/2-5,p.x()+.49F/2+5,p.y()+.98F+3,p.z()+.49F/2+5);
+        for(var mob:mobs.values())if(mob.name.equals("minecraft:chicken")&&near.intersects(mob.box()))return true;
+        return false;
     }
     boolean spawn(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
@@ -321,7 +348,8 @@ final class LiveResidentMobs {
         fields.put("Pos",vector(pos));fields.put("Motion",vector(new Vec3(0,0,0)));
         fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(0))));
         fields.put("Health",new FloatTag(type.health()));fields.put("PersistenceRequired",new ByteTag((byte)0));
-        fields.put("OnGround",new ByteTag((byte)(spawn.ground()?1:0)));fields.put("Age",new IntTag(spawn.baby()?-24000:0));
+        fields.put("OnGround",new ByteTag((byte)(spawn.ground()?1:0)));
+        if(!name.equals("minecraft:zombie")&&!name.equals("minecraft:blaze"))fields.put("Age",new IntTag(spawn.baby()?-24000:0));
         if(name.equals("minecraft:sheep"))fields.put("Color",new ByteTag((byte)color));
         if(name.equals("minecraft:mooshroom"))
             fields.put("Type",new StringTag("brown".equals(spawn.variant())?"brown":"red"));
@@ -335,6 +363,23 @@ final class LiveResidentMobs {
             var follow=new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
                     "base",new DoubleTag(16),"modifiers",new ListTag(10,List.of(modifier))));
             fields.put("attributes",new ListTag(10,List.of(follow)));
+        }
+        if(spawn.zombie()!=null){
+            var z=spawn.zombie();
+            fields.put("IsBaby",new ByteTag((byte)(z.baby()?1:0)));
+            fields.put("CanPickUpLoot",new ByteTag((byte)0));fields.put("CanBreakDoors",new ByteTag((byte)0));
+            fields.put("LeftHanded",new ByteTag((byte)(z.leftHanded()?1:0)));
+            var modifier=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),"amount",new DoubleTag(z.followBonus()),
+                    "operation",new StringTag("add_multiplied_base")));
+            fields.put("attributes",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
+                    "base",new DoubleTag(35),"modifiers",new ListTag(10,List.of(modifier)))))));
+            var slots=new LinkedHashMap<String,Tag>();
+            if(z.weapon()!=null)slots.put("mainhand",new CompoundTag(Map.of("id",new StringTag(z.weapon()),"count",new IntTag(1))));
+            if(z.head()!=null){
+                slots.put("head",new CompoundTag(Map.of("id",new StringTag(z.head()),"count",new IntTag(1))));
+                fields.put("drop_chances",new CompoundTag(Map.of("head",new FloatTag(0))));
+            }
+            if(!slots.isEmpty())fields.put("equipment",new CompoundTag(slots));
         }
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.rotation(yaw,0);m.ground=spawn.ground();
@@ -391,8 +436,10 @@ final class LiveResidentMobs {
         var f=root.children();
         if(!(f.get("id") instanceof StringTag name))return false;
         Type type=TYPES.get(name.value());
-        if(type==null||(name.value().equals("minecraft:zombie")||name.value().equals("minecraft:blaze"))
-                &&f.get("IsBaby") instanceof ByteTag baby&&baby.value()!=0)return false;
+        if(type==null)return false;
+        if(EntityNumbers.byteOr(f.get("IsBaby"),0)!=0
+                &&(name.value().equals("minecraft:blaze")||name.value().equals("minecraft:zombie")
+                &&(f.containsKey("Passengers")||f.containsKey("Vehicle"))))return false;
         var pos=LiveItemEntities.savedPosition(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
@@ -592,7 +639,7 @@ final class LiveResidentMobs {
             }
             if(m.name.equals("minecraft:zombie")){
                 var p=m.pos;
-                var eyes=new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+1.74),(int)Math.floor(p.z()));
+                var eyes=new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+(m.zombieBaby?.775F:1.74F)),(int)Math.floor(p.z()));
                 double light=sunlight.applyAsDouble(eyes);
                 if(light>.5&&m.aiRandom.nextFloat()*30<(light-.4)*2
                         &&world.fluid(p)!=LiveItemEntities.Fluid.WATER&&!hasHeadCover(m))
@@ -947,11 +994,11 @@ final class LiveResidentMobs {
             }
             return true;
         }
-        navigate(mob,target.position(),.115);
+        navigate(mob,target.position(),mob.zombieBaby?.115*1.5:.115);
         return true;
     }
     private boolean canSee(Mob mob,Player player){
-        var from=new Vec3(mob.pos.x(),mob.pos.y()+1.7,mob.pos.z());
+        var from=new Vec3(mob.pos.x(),mob.pos.y()+(mob.name.equals("minecraft:zombie")?(mob.zombieBaby?.775F:1.74F):1.7),mob.pos.z());
         var to=new Vec3(player.position().x(),player.position().y()+1.5,player.position().z());
         var hit=world.traceProjectile(from,to);
         return hit==null||hit.missed();
@@ -984,25 +1031,16 @@ final class LiveResidentMobs {
         mob.fireTicks=Math.max(mob.fireTicks,Math.min(ticks,Short.MAX_VALUE));
         dirty.add(mob.column());
     }
-    void snowball(UUID uuid,boolean creative){
-        var m=mobs.get(uuid);if(m==null||m.health<=0||m.protectsFromOrdinaryDamage()&&!creative)return;
-        if(m.name.equals("minecraft:blaze")){
-            float incoming=3;
-            var timing=CombatRules.cooldown(incoming,m.lastHurt,m.damageCooldown,false);
-            if(timing.hit()==CombatRules.Hit.IGNORE)return;
-            recordDamage(m,incoming,timing.hit()==CombatRules.Hit.EXCESS?incoming-m.lastHurt:incoming,timing,true);
-            dirty.add(m.column());
-        }
-    }
-    Strike planStrike(Target target,float amount,boolean fall){
+    Strike planStrike(Target target,float amount,HitKind kind){
         var m=mobs.get(target.uuid());
-        if(m==null||m.id!=target.entity()||m.health<=0||m.health!=target.health()||m.protectsFromOrdinaryDamage()
-                ||!Float.isFinite(amount)||amount<=0)return null;
+        if(m==null||m.id!=target.entity()||m.health<=0||m.health!=target.health()
+                ||m.protectsFromOrdinaryDamage()&&kind!=HitKind.CREATIVE_SNOWBALL
+                ||!Float.isFinite(amount)||amount<0||amount==0&&!kind.thrown())return null;
         var timing=CombatRules.cooldown(amount,m.lastHurt,m.damageCooldown,false);
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
         float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
-        if(!fall&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
-        return new Strike(target,amount,dealt,timing,fall,m.playerMemory>0,m.jockey);
+        if(kind!=HitKind.FALL&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
+        return new Strike(target,amount,dealt,timing,kind,m.playerMemory>0,m.jockey);
     }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
         for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
@@ -1037,15 +1075,23 @@ final class LiveResidentMobs {
                 .map(LiveResidentMobs::targetRow).toList();
     }
     float damage(Strike strike,Vec3 source){
-        if(!strike.equals(planStrike(strike.target(),strike.incoming(),strike.fall())))
+        if(!strike.equals(planStrike(strike.target(),strike.incoming(),strike.kind())))
             throw new IllegalStateException("resident strike changed");
         var m=mobs.get(strike.target().uuid());
-        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),!strike.fall());
-        if(!strike.fall()&&strike.timing().hit()==CombatRules.Hit.FULL){
-            double dx=source.x()-m.pos.x(),dz=source.z()-m.pos.z();
-            if(Math.hypot(dx,dz)>1e-5)m.velocity=CombatRules.knockMotion(
-                    new CombatRules.Knock(CombatRules.Kind.HURT,.4F,0,new Vec3(dx,0,dz)),
-                    m.velocity,m.ground).orElse(m.velocity);
+        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),strike.kind()!=HitKind.FALL);
+        if(strike.kind()!=HitKind.FALL&&strike.timing().hit()==CombatRules.Hit.FULL){
+            boolean thrown=strike.kind().thrown();
+            double dx=thrown?-source.x():source.x()-m.pos.x(),dz=thrown?-source.z():source.z()-m.pos.z();
+            double resistance=thrown?m.projectileResistance:0;
+            if(thrown&&resistance<1){
+                while(dx*dx+dz*dz<(double)1.0e-5F){
+                    dx=(m.aiRandom.nextDouble()-m.aiRandom.nextDouble())*.01;
+                    dz=(m.aiRandom.nextDouble()-m.aiRandom.nextDouble())*.01;
+                }
+            }
+            if((thrown&&Double.isFinite(resistance))||(!thrown&&Math.hypot(dx,dz)>1e-5))
+                m.velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,.4F,resistance,new Vec3(dx,0,dz)),
+                        m.velocity,m.ground).orElse(m.velocity);
         }
         dirty.add(m.column());return m.health;
     }

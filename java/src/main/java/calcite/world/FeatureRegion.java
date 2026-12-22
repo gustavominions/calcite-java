@@ -122,6 +122,10 @@ final class FeatureRegion {
         void restoreSaved(ChunkNbtDocument document,boolean readOnly){
             imposter=readOnly;
             if(!readOnly){
+                if(SavedPostProcessing.hasMarks(document)){
+                    var saved=SavedPostProcessing.offsets(document,level.minY(),post.size());
+                    for(int i=0;i<post.size();i++){post.get(i).clear();post.get(i).addAll(saved.get(i));}
+                }
                 var ticks=SavedChunkTicks.WORLDGEN.read(document.position(),document.tag());
                 ticks.blocks().forEach(blocksScheduled::restore);
                 ticks.fluids().forEach(fluidsScheduled::restore);

@@ -11,6 +11,7 @@ import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.world.InfestedBlocks;
 import calcite.world.StockItemData;
+import calcite.world.SavedRandomSequences;
 import calcite.world.VanillaWorldRegistries;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -31,6 +32,7 @@ import java.util.Set;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 import java.util.random.RandomGenerator;
+import java.util.function.Supplier;
 
 /** Ordinary, non-explosive block loot. Unsupported tables are rejected before a block is changed. */
 public final class StockBlockLoot {
@@ -40,6 +42,8 @@ public final class StockBlockLoot {
     private static final String PREDICATES = "data/minecraft/predicate/";
     private final Map<String,Table> tables;
     private final Map<String,String> rejected;
+    private final Supplier<SavedRandomSequences> sequences;
+    private final Map<String,String> sequenceNames;
     private final Map<String,Object> documents, predicates;
     private final Map<String,Set<Integer>> itemTags, blockTags, enchantTags;
     private final VanillaWorldRegistries blocks = VanillaWorldRegistries.v26_4_1();
@@ -50,6 +54,13 @@ public final class StockBlockLoot {
     private StockBlockLoot(Map<String,Object> documents,Map<String,Object> predicates,
             Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments) {
         this.documents=Map.copyOf(documents);this.predicates=Map.copyOf(predicates);
+        sequences=null;
+        var names=new HashMap<String,String>();
+        for(var row:documents.entrySet()) {
+            if(row.getValue() instanceof Map<?,?> doc && doc.get("random_sequence") instanceof String name)
+                names.put(row.getKey(),SavedRandomSequences.canonical(name));
+        }
+        sequenceNames=Map.copyOf(names);
         itemTags=Map.copyOf(items);blockTags=Map.copyOf(blocks);enchantTags=Map.copyOf(enchantments);
         var compiled=new HashMap<String,Table>();var invalid=new HashMap<String,String>();
         for(var key:documents.keySet())if(key.startsWith("blocks/")){
@@ -58,6 +69,16 @@ public final class StockBlockLoot {
             catch(IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
         }
         tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
+    }
+
+    private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences) {
+        documents=base.documents;predicates=base.predicates;
+        itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;
+        this.sequences=java.util.Objects.requireNonNull(sequences);
+    }
+    public StockBlockLoot withSequences(Supplier<SavedRandomSequences> sequences) {
+        return new StockBlockLoot(this,sequences);
     }
 
     public static StockBlockLoot load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
@@ -121,7 +142,7 @@ public final class StockBlockLoot {
         String key="blocks/"+block.substring(block.indexOf(':')+1);
         var table=tables.get(key);
         if(table==null)throw new UnsupportedLoot("unsupported block loot "+block+": "+rejected.getOrDefault(key,"missing table"));
-        return stacks(table.generate(new Context(state,block,tool,java.util.Objects.requireNonNull(random))));
+        return roll(key,table,state,block,tool,random);
     }
 
     /** Roll a named stock table using the context supplied by a loot command. */
@@ -129,9 +150,15 @@ public final class StockBlockLoot {
         String key=local(name);
         if(!documents.containsKey(key))throw bad("unknown loot table "+name);
         var table=table(key,new HashSet<>());
-        return stacks(table.generate(new Context(-1,null,tool,java.util.Objects.requireNonNull(random))));
+        return roll(key,table,-1,null,tool,random);
     }
 
+    private List<Stack> roll(String key,Table table,int state,String block,Stack tool,RandomGenerator fallback) {
+        String sequence=sequenceNames.get(key);
+        if(sequences!=null&&sequence!=null)
+            return sequences.get().withSequence(sequence,random->stacks(table.generate(new Context(state,block,tool,random))));
+        return stacks(table.generate(new Context(state,block,tool,java.util.Objects.requireNonNull(fallback))));
+    }
     private static List<Stack> stacks(List<Loot> loot) {
         var out=new ArrayList<Stack>();
         for(var part:loot){
@@ -185,11 +212,18 @@ public final class StockBlockLoot {
                     for(int i=0;i<rolls;i++){
                         var choices=new ArrayList<Candidate>();
                         for(var e:p.entries)choices.addAll(e.expand(c).choices);
-                        long total=0;for(var choice:choices)total+=choice.weight;
-                        if(total<=0)continue;
-                        long pick=c.random.nextLong(total);
-                        for(var choice:choices)if((pick-=choice.weight)<0){
-                            out.addAll(apply(choice.output.generate(c),p.functions,c));break;
+                        int total=0,positive=0;
+                        Candidate only=null;
+                        for(var choice:choices)if(choice.weight>0){
+                            total=Math.addExact(total,choice.weight);positive++;only=choice;
+                        }
+                        if(positive==0)continue;
+                        if(positive==1)out.addAll(apply(only.output.generate(c),p.functions,c));
+                        else {
+                            int pick=c.random.nextInt(total);
+                            for(var choice:choices)if(choice.weight>0&&(pick-=choice.weight)<0){
+                                out.addAll(apply(choice.output.generate(c),p.functions,c));break;
+                            }
                         }
                         if(out.size()>4096)throw bad("loot output limit");
                     }

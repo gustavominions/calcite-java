@@ -804,7 +804,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
             private boolean resumableTerrain(ChunkNbtDocument doc){
-                return savedNoise&&LegacyProtoCompletion.terrain(doc)&&emptySpawn.test(doc.position());
+                return savedNoise&&LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())&&emptySpawn.test(doc.position());
             }
             public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
                 return Optional.of(new TicketedStockChunks.BorderProbe(){
@@ -817,7 +817,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                             if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                             if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
-                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at),!named(doc).isEmpty()))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                             return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
                                     ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
                                     :new TicketedStockChunks.SavedDecoration(doc);
@@ -901,7 +901,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(version<2844)return new SavedRead.Loaded(load(at,permitted));
                     normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
-                    var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty());
+                    var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
                     if(promotion.isPresent()) {
                         var promoted=promotion.orElseThrow();
                         NamedTransfer transfer=null;

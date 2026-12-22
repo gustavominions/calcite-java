@@ -156,6 +156,10 @@ public final class ConfigurationPluginHostTcpTest {
                             expectPayload(client,"lanes:alpha",new byte[]{65});
                             expectPayload(client,"lanes:alpha",new byte[]{66});
                             check(ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,client.read()).size()==1,"missing offer after callback");
+                            // The client sends no request and announces no channels before these two global posts.
+                            channels.releaseGlobal();
+                            expectPayload(client,"lanes:alpha",new byte[]{67});
+                            expectPayload(client,"lanes:alpha",new byte[]{68});
                             var direction=PacketRegistry.Direction.SERVERBOUND;
                             var raw=new byte[]{0,-1,64,0,-128};
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:unknown",raw));
@@ -163,7 +167,7 @@ public final class ConfigurationPluginHostTcpTest {
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:beta",new byte[]{99}));
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:beta",raw));
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:alpha",new byte[0]));
-                            channels.check("beta",1,raw);channels.check("alpha",0,new byte[0]);
+                            channels.check("beta",2,raw);channels.check("alpha",0,new byte[0]);
                             expectPayload(client,"lanes:beta",raw);expectPayload(client,"lanes:alpha",new byte[0]);
                             client.send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(
                                     UUID.randomUUID(),ConfigurationPackets.ResourcePackAction.ACCEPTED)));

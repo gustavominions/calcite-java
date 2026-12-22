@@ -1,0 +1,70 @@
+module test.resident_zombie_spawn
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry, Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.attributes.{attribute_id}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts}
+import world.mob.{Mob, Occasion, SpawnGroup, Unmade, ZOMBIE, held_name}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+// The block facts, their only tag `causes_suffocation`, of stone, glass and farmland, which the
+// wall test reads (D425).
+fn facts() -> Facts {
+    var blocks = registry(5, "block")
+    var held = List<i32>()
+    for name in ["stone", "glass", "farmland"] {
+        held.push(blocks.id(full(String(name))) ?? panic("no {name}"))
+    }
+    blocks.tags.push(RegistryTag { name: full(String("causes_suffocation")), values: held })
+    return match Facts.new(blocks, with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+
+pub fn main() {
+    let f = facts()
+    let lf = LivingFacts.new(f)
+    let mobs = MobFacts.vanilla(1,[],[])
+    var kind: u32 = 0
+    let kinds = builtin_entries(7)
+    for i in 0..kinds.len() { if kinds[i] == String("zombie") { kind = u32.wrap(i) } }
+    let follow = attribute_id("minecraft:follow_range")!
+    var nobody = Unmade {}
+    for halloween in [false,true] {
+        var occasion = Occasion.plain()
+        occasion.halloween = halloween
+        for run in 0..512 {
+            var r = LegacyRandom.new(i64(run)*93811+1295)
+            var group: SpawnGroup? = none
+            for member in 0..3 {
+                var mob = Mob.made(lf,mobs,ZOMBIE,kind,member+1,155,0.5,5.0,0.5)
+                group = mob.finalize_spawn(group,occasion,mut nobody,mut r)
+                let held = held_name(mob.living.equipment[0].copy())
+                let head = held_name(mob.living.equipment[5].copy())
+                let range = mob.living.attributes.value(follow).to_bits()
+                let next = r.next_int()
+                println("{halloween} {run} {member} {mob.baby()} {mob.left_handed()} {range} {held} {head} {next}")
+            }
+        }
+    }
+}

@@ -38,6 +38,7 @@ public final class ConfigurationPackets {
     }
     public record CustomPayload(String channel, byte[] bytes) {
         public CustomPayload { bytes = bytes.clone(); }
+        public int size(){return bytes.length;}
         @Override public byte[] bytes() { return bytes.clone(); }
     }
     public record KnownPack(String namespace, String id, String version) {}

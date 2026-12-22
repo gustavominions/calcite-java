@@ -121,6 +121,10 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `player_give_experience` (177) applies signed points on callback commit with
+  `world_write` and a live region-owned player. Level, progress, total and score persist;
+  nearby players hear eligible fifth-level sounds, and the player receives the final XP bar on tick.
+  This does not expose newer XP read/set operations.
 - Stock `player_set_food` (188) requires `world_write` on the player's region.
   A successful write is immediately visible to `player_food` (187) in the same
   callback but only changes stock vitals and sends health after the callback commits.

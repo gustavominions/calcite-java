@@ -42,6 +42,7 @@ final class LiveResidentMobTracker {
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(mob.entity(),mob.uuid(),type,
                         vec(p),vec(mob.velocity()),angle(mob.pitch()),angle(mob.yaw()),angle(mob.headYaw()),0)));
                 out.add(metadata(mob,true));
+                if(!mob.equipment().isEmpty())out.add(calcite.wire.PlayEquipmentPackets.write(mob.entity(),mob.equipment()));
             }else{
                 if(sendVelocity(sentVelocity,mob.velocity())){
                     sentVelocity=mob.velocity();
@@ -123,6 +124,8 @@ final class LiveResidentMobTracker {
         }
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
         if(mob.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
+        if(mob.type().equals("minecraft:zombie")&&mob.baby())
+            fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(true)));
         if(mob.type().equals("minecraft:blaze"))
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Tiny((byte)(mob.charged()?1:0))));
         if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){

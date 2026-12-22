@@ -45,6 +45,7 @@ public final class LoginConfigurationTest {
     public static void main(String[] args) throws Exception {
         successful(PACKS, true, 20);
         successful(List.of(EXTRAS, VANILLA), false, TcpFrameCodec.DISABLED);
+        deferredConfigurationSwitch();
         offeredServerLinks();
         playPrefixAcrossEncryption(24);
         playPrefixAcrossEncryption(TcpFrameCodec.DISABLED);
@@ -128,6 +129,34 @@ public final class LoginConfigurationTest {
             check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"recipient finish");
             client.send(ConfigurationPackets.acceptedFinish());
             check(fixture.result.get(4,TimeUnit.SECONDS).acceptedAllKnownPacks()==accept,"known-pack outcome");
+        }
+    }
+
+    private static void deferredConfigurationSwitch()throws Exception{
+        var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),configuration(),SERVER_SESSION_ID,24,true);
+        var old=new java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<ConfigurationPackets.CustomPayload>>();
+        var closed=new java.util.concurrent.atomic.AtomicBoolean();
+        flow.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
+            public List<String> channelNames(){return List.of("mod:x");}
+            public boolean supportsDeferred(){return true;}
+            public void deferred(java.util.function.Consumer<ConfigurationPackets.CustomPayload> send){
+                if(send==null)closed.set(true);else old.set(send);
+            }
+            public void received(String ignored,byte[] payload){throw new AssertionError("unexpected client message");}
+        });
+        try(var fixture=new Fixture(flow,result->PlayJoinPacketsTest.fixture())){
+            var client=fixture.client;
+            client.begin(false);client.awaitEncryption();client.awaitConfiguration(24,PACKS,null,"mod:x");
+            var payload=new ConfigurationPackets.CustomPayload("mod:x",new byte[]{0,-1,0,64});
+            old.get().accept(payload);
+            check(Arrays.equals(ConfigurationPackets.readCustomPayload(CLIENTBOUND,client.receive()).bytes(),payload.bytes()),"deferred data during idle configuration");
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(client.receive());ConfigurationPackets.readTags(client.receive());
+            check(Arrays.equals(client.receive(),ConfigurationPackets.finish())&&closed.get(),"config writer still bound at finish");
+            old.get().accept(payload); // Expired reference must not corrupt the first Play frame.
+            client.send(ConfigurationPackets.acceptedFinish());
+            for(var expected:PlayJoinPacketsTest.oracle())check(Arrays.equals(expected,client.receive()),"configuration post crossed the Play switch");
+            check(fixture.result.get(4,TimeUnit.SECONDS).profile().equals(AUTHENTICATED),"lost verified profile");
         }
     }
 
@@ -759,6 +788,10 @@ public final class LoginConfigurationTest {
 
         private void awaitConfiguration(int threshold, List<ConfigurationPackets.KnownPack> expectedPacks,
                                         byte[] expectedLinks) throws Exception {
+            awaitConfiguration(threshold,expectedPacks,expectedLinks,null);
+        }
+        private void awaitConfiguration(int threshold,List<ConfigurationPackets.KnownPack> expectedPacks,
+                                        byte[] expectedLinks,String announced)throws Exception{
             if (threshold >= 0) check(LoginPackets.readCompression(receive()) == threshold, "deferred compression setup");
             var finish = LoginPackets.readFinished(receive());
             check(finish.profile().equals(AUTHENTICATED) && finish.sessionId().equals(SERVER_SESSION_ID), "authority profile finish");
@@ -772,6 +805,10 @@ public final class LoginConfigurationTest {
                 check(Arrays.equals(receive(), expectedLinks), "server links follow brand and precede enabled features");
             }
             check(ConfigurationPackets.readEnabledFeatures(receive()).equals(List.of("minecraft:vanilla")), "features");
+            if(announced!=null){
+                var names=ConfigurationPackets.readCustomPayload(CLIENTBOUND,receive());
+                check(names.channel().equals("minecraft:register")&&Arrays.equals(names.bytes(),announced.getBytes(java.nio.charset.StandardCharsets.UTF_8)),"declared configuration channel");
+            }
             check(ConfigurationPackets.readKnownPacks(CLIENTBOUND, receive()).equals(expectedPacks), "known pack offer");
         }
         private void send(byte[] payload) throws Exception { frames.write(out, payload); out.flush(); }

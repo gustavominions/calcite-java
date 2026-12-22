@@ -57,7 +57,7 @@ final class LegacyProtoCompletion {
         return seen.contains("terrain")&&seen.contains("features");
     }
 
-    static boolean terrain(ChunkNbtDocument doc){
+    static boolean terrain(ChunkNbtDocument doc,int minY,int sections){
         var f=doc.tag().children();
         if(!"terrain".equals(path(f.get("status")))||!(f.get("DataVersion") instanceof IntTag v)
                 ||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1||!emptyStructures(f.get("structures")))return false;
@@ -66,8 +66,7 @@ final class LegacyProtoCompletion {
         for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
         if(!tickRows(doc))return false;
         if(f.containsKey("isLightOn")&&!(f.get("isLightOn") instanceof ByteTag b&&b.value()==0))return false;
-        if(f.get("PostProcessing")!=null&&(!(f.get("PostProcessing") instanceof ListTag sections)
-                ||sections.elements().stream().anyMatch(section->!emptyList(section))))return false;
+        if(!SavedPostProcessing.supported(doc,minY,sections))return false;
         return doc.sections().stream().noneMatch(sec->sec.tag().children().containsKey("BlockLight")||sec.tag().children().containsKey("SkyLight"));
     }
 
@@ -91,10 +90,7 @@ final class LegacyProtoCompletion {
         }catch(IllegalArgumentException invalid){return false;}
     }
 
-    static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep) {
-        return readyToPromote(doc,emptySpawnStep,false);
-    }
-    static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities) {
+    static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities,SavedChunkFeed.Dimension dim) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||fields.containsKey("retrogen")||!namedEntities&&!emptyList(fields.get("entities")))return false;
@@ -113,21 +109,13 @@ final class LegacyProtoCompletion {
                         ||section.tag().children().containsKey("SkyLight"))return false;
             }else if(!stage.equals("light")||!(flag instanceof ByteTag b)||b.value()==0)return false;
         }
-        Tag post=fields.get("PostProcessing");
-        if(post!=null) {
-            if(!(post instanceof ListTag sections))return false;
-            for(var section:sections.elements())if(!(section instanceof ListTag offsets)||!offsets.elements().isEmpty())
-                return false;
-        }
-        return true;
+        if(SavedPostProcessing.hasMarks(doc)&&!emptyList(fields.get("block_entities")))return false;
+        return SavedPostProcessing.supported(doc,dim.minY(),dim.sections());
     }
 
     /** Unlit input is still provisional. Its holder must complete and save the real light update. */
-    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep) {
-        return promote(doc,emptySpawnStep,false);
-    }
-    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities) {
-        if(!readyToPromote(doc,emptySpawnStep,namedEntities))return Optional.empty();
+    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities,SavedChunkFeed.Dimension dim) {
+        if(!readyToPromote(doc,emptySpawnStep,namedEntities,dim))return Optional.empty();
         var fields=doc.tag().children();
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));
@@ -152,7 +140,8 @@ final class LegacyProtoCompletion {
     /** Preserve source fields and section extensions while replacing generated terrain and light. */
     static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
                                   SavedChunkFeed.Dimension dimension)throws IOException {
-        if(!supported(source)&&!terrain(source))throw new IOException("unsupported saved protochunk");
+        boolean carriedTerrain=terrain(source,dimension.minY(),dimension.sections());
+        if(!supported(source)&&!carriedTerrain)throw new IOException("unsupported saved protochunk");
         var generated=result.document();
         if(!source.position().equals(generated.position())||!result.entities().isEmpty()
                 ||!emptyStructures(generated.tag().children().get("structures")))
@@ -200,10 +189,12 @@ final class LegacyProtoCompletion {
             }
             fields.put("sections",new ListTag(10,sections));
             fields.put("block_entities",new ListTag(oldEntities.isEmpty()?0:10,new ArrayList<Tag>(oldEntities)));
-            boolean carriedTerrain=terrain(source);
             for(String key:List.of("block_ticks","fluid_ticks"))
                 fields.put(key,carriedTerrain?fresh.get(key):mergeTicks(fields.get(key),fresh.get(key)));
-            fields.put("PostProcessing",mergePost(fields.get("PostProcessing"),fresh.get("PostProcessing")));
+            if(carriedTerrain&&SavedPostProcessing.hasMarks(source)
+                    &&!SavedPostProcessing.supported(generated,dimension.minY(),dimension.sections()))
+                throw new IOException("decoration left an unsupported post-processing mark");
+            fields.put("PostProcessing",carriedTerrain?fresh.get("PostProcessing"):mergePost(fields.get("PostProcessing"),fresh.get("PostProcessing")));
             for(String key:List.of("Heightmaps","isLightOn","status")) {
                 if(!fresh.containsKey(key))throw new IOException("missing generated field "+key);
                 fields.put(key,fresh.get(key));

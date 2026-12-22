@@ -1,6 +1,7 @@
 package calcite.wire;
 
 import calcite.world.SyncedBiomeView;
+import calcite.world.StockChunkBlockView;
 
 import javax.crypto.CipherInputStream;
 import javax.crypto.CipherOutputStream;
@@ -60,6 +61,9 @@ public final class LoginConfigurationSession {
     public interface ConfigurationChannelObserver {
         List<String> channelNames() throws IOException;
         void received(String name,byte[] payload) throws IOException;
+        default boolean supportsDeferred(){return false;}
+        /** A nonnull sink belongs only to this authenticated configuration leg. */
+        default void deferred(java.util.function.Consumer<ConfigurationPackets.CustomPayload> sink){}
         default void clientChannels(boolean add,byte[] bytes){}
         default List<ConfigurationPackets.CustomPayload> takeSends(){return List.of();}
     }
@@ -142,7 +146,7 @@ public final class LoginConfigurationSession {
         private final boolean resourcePackRequired;
         private final byte[] resourcePack, resourcePackInPlay;
         private final PinnedVanillaRegistrySnapshot checkedVanilla;
-        private final boolean biomeIdsBound;
+        private final boolean biomeIdsBound,blockTagsBound;
 
         public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags) throws IOException {
@@ -165,7 +169,7 @@ public final class LoginConfigurationSession {
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags, List<Conduct> conduct,
                              Optional<ConfigurationPackets.ResourcePackOffer> resourcePack, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            this.checkedVanilla=null;biomeIdsBound=false;
+            this.checkedVanilla=null;biomeIdsBound=false;blockTagsBound=false;
             this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
             this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
             this.resourcePackInPlay=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,resourcePack.get()):null;
@@ -218,7 +222,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(PinnedVanillaRegistrySnapshot snapshot, String brand, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;
+            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;blockTagsBound=false;
             offeredPacks=snapshot.knownPacks();
             var links = List.copyOf(serverLinks);
             opening = opening(brand, List.of("minecraft:vanilla"), snapshot.offerPacket(), links);
@@ -234,7 +238,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(Configuration base,List<Conduct> conduct,
                 Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
-            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;
+            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;blockTagsBound=base.blockTagsBound;
             offeredPacks=base.offeredPacks;
             knownRegistryPackets=base.knownRegistryPackets;
             fullRegistryPackets=base.fullRegistryPackets;
@@ -281,11 +285,18 @@ public final class LoginConfigurationSession {
             full.set(index,view.registryPacket(full.get(index)));
             compact.set(index,view.registryPacket(compact.get(index)));
             return new BiomeRecipient(new Configuration(this,List.copyOf(compact),List.copyOf(full),
-                    view.tagPacket(CONFIGURATION,tags)),view);
+                    view.tagPacket(CONFIGURATION,tags),true,blockTagsBound),view);
         }
 
-        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags) {
-            biomeIdsBound=true;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
+        /** Omit custom block types from tag membership for an explicitly selected vanilla representation. */
+        public Configuration withStockBlockTags(StockChunkBlockView view)throws ProtocolException {
+            if(blockTagsBound)throw new IllegalStateException("block tags already projected");
+            byte[] projected=view.configurationBlockTags(tags);
+            return projected==tags?this:new Configuration(this,knownRegistryPackets,fullRegistryPackets,projected,biomeIdsBound,true);
+        }
+
+        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean biomes,boolean blocks) {
+            biomeIdsBound=biomes;blockTagsBound=blocks;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
             offeredPacks=base.offeredPacks;opening=base.opening;linksInPlay=base.linksInPlay;conduct=base.conduct;
             resourcePackRequired=base.resourcePackRequired;resourcePack=base.resourcePack;resourcePackInPlay=base.resourcePackInPlay;
             knownRegistryPackets=compact;fullRegistryPackets=full;this.tags=tags;
@@ -319,6 +330,7 @@ public final class LoginConfigurationSession {
     }
 
     private void finishConfiguration(Channel channel, PreparedScope prepared, Result current) throws IOException {
+        endDeferred(channel); // The join reservation/finish switch may no longer accept configuration sends.
         prepared.prepare(current);
         channel.send(ConfigurationPackets.finish());
     }
@@ -767,6 +779,15 @@ public final class LoginConfigurationSession {
 
     private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared,
                              Optional<VelocityForwarding.Address> address) throws IOException {
+        try{return configurationLoop(channel,profile,prepared,address);}
+        finally{endDeferred(channel);}
+    }
+    private void endDeferred(Channel channel){
+        if(channel.deferred==null)return;
+        var old=channel.deferred;channel.deferred=null;old.close();channelObserver.deferred(null);
+    }
+    private Result configurationLoop(Channel channel,LoginPackets.Profile profile,PreparedScope prepared,
+                                     Optional<VelocityForwarding.Address> address)throws IOException{
         int offer=configuration.opening.size()-1;
         for(int i=0;i<offer;i++)channel.send(configuration.opening.get(i));
         Set<String> channels=Set.of();
@@ -775,6 +796,10 @@ public final class LoginConfigurationSession {
             channels=Set.copyOf(names);
             if(!channels.isEmpty())channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,"minecraft:register",
                     String.join("\0",names).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        if(!channels.isEmpty()&&channelObserver.supportsDeferred()){
+            channel.deferred=new ConfigurationInbox();
+            channelObserver.deferred(channel.deferred::offer);
         }
         if(startObserver!=null){
             startObserver.started(profile);
@@ -786,7 +811,8 @@ public final class LoginConfigurationSession {
         boolean replied = false, accepted = false, sentFinish = false;
         boolean awaitingConduct = false, awaitingPack = false;
         for (int i = 0; i < CONFIGURATION_PACKETS_MAX; i++) {
-            byte[] packet = channel.receive();
+            byte[] packet=channel.deferred==null?channel.receive():channel.deferred.receive(channel::receive,
+                    payload->channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,payload.channel(),payload.bytes())));
             String name = PacketRegistry.name(CONFIGURATION, SERVERBOUND, new PacketReader(packet).varInt());
             switch (name) {
                 case "client_information" -> information = ConfigurationPackets.readClientInformation(packet);
@@ -896,6 +922,7 @@ public final class LoginConfigurationSession {
     }
 
     private static final class Channel {
+        private ConfigurationInbox deferred;
         private InputStream input;
         private OutputStream output;
         private TcpFrameCodec inbound = PRE_AUTH, outbound = PRE_AUTH;

@@ -19,6 +19,10 @@ public final class StockPlayVitals {
     private PlayerStatus status;
     private PlayerHurt hurt;
     private int ticks;
+    private boolean pendingPluginXp, includeScore;
+    private calcite.wire.PlayEntityMetadata.Field scoreField(){
+        return new calcite.wire.PlayEntityMetadata.Field(18,new calcite.wire.PlayEntityMetadata.IntegerField(1,status.score()));
+    }
     private CompoundTag lastDeath;
     private PlayerBedSpawn respawn;
     public java.util.Optional<PlayerBedSpawn> respawn() { check(); return java.util.Optional.ofNullable(respawn); }
@@ -71,6 +75,7 @@ public final class StockPlayVitals {
     LiveConsumableEffects.Presentation presentation(calcite.game.AuthoritativeMovement.Snapshot motion){
         check();var base=effects.presentation(status.health(),effectEquipment.get());
         var fields=new java.util.ArrayList<>(environment.metadata(status.air(),motion));fields.addAll(base.metadata());
+        if(includeScore||status.score()!=0)fields.add(scoreField());
         return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,base.attributes());
     }
     java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
@@ -155,11 +160,25 @@ public final class StockPlayVitals {
     byte[] giveExperience(int amount){
         check();status.giveExperiencePoints(amount);return experiencePacket();
     }
+    void givePluginExperience(int amount){
+        check();
+        if(amount==0)return;
+        status.giveExperiencePoints(amount);
+        pendingPluginXp=true;includeScore=true;
+    }
+    java.util.List<byte[]> takePluginExperience(int entity){
+        check();if(!pendingPluginXp)return java.util.List.of();pendingPluginXp=false;
+        var out=new java.util.ArrayList<byte[]>();
+        status.pollExperience().ifPresent(xp->out.add(PlayRespawnPackets.writeExperience(xp)));
+        try{out.add(calcite.wire.PlayEntityMetadata.write(new calcite.wire.PlayEntityMetadata.Update(entity,java.util.List.of(scoreField()))));}
+        catch(java.io.IOException invalid){throw new java.io.UncheckedIOException(invalid);}
+        return java.util.List.copyOf(out);
+    }
     void revive(boolean keep){
         check();var prior=status;effects.clear();environment.reset();status=new PlayerStatus(20);
         status.setScore(prior.score());
         if(keep){var xp=prior.experience();status.setExperience(xp.progress(),xp.level(),xp.total(),prior.xpSeed());}
-        hurt=PlayerHurt.read(null,status);ticks=0;
+        hurt=PlayerHurt.read(null,status);ticks=0;pendingPluginXp=false;
     }
     byte[] experiencePacket(){check();return PlayRespawnPackets.writeExperience(status.experience());}
     java.util.Optional<byte[]> setPluginFood(int food,float saturation) {

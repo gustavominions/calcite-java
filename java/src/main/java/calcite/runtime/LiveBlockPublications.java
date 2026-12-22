@@ -50,6 +50,13 @@ public final class LiveBlockPublications {
     private final LinkedHashMap<ColumnKey,Column> columns=new LinkedHashMap<>();
     private final ArrayList<Packet> effects=new ArrayList<>();
     private Thread owner;
+    private final java.util.Map<String,java.util.function.LongSupplier> levelSounds=new java.util.HashMap<>();
+
+    /** One shared sound sequence per stock level, independently of worldgen and pitch. */
+    public java.util.function.LongSupplier soundSeeds(String dimension) {
+        checkOwner();
+        return levelSounds.computeIfAbsent(Objects.requireNonNull(dimension),ignored->soundSeeds());
+    }
     /** ServerLevel's level-sound seed advances independently of pitch and world RNG. */
     public static java.util.function.LongSupplier soundSeeds(){
         return new java.util.function.LongSupplier(){

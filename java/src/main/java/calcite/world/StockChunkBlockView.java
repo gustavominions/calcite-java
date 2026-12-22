@@ -26,9 +26,10 @@ public final class StockChunkBlockView {
     private final Map<Integer,Integer> fallback;
     private final StockBlockEntityView entities;
     private final SyncedBiomeView biomes;
+    private final StockBlockTypes types;
 
-    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback,StockBlockEntityView entities,SyncedBiomeView biomes) {
-        this.registry=registry;this.shown=shown;this.fallback=fallback;this.entities=entities;this.biomes=biomes;
+    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback,StockBlockEntityView entities,SyncedBiomeView biomes,StockBlockTypes types) {
+        this.registry=registry;this.shown=shown;this.fallback=fallback;this.entities=entities;this.biomes=biomes;this.types=types;
     }
 
     /** Only already-approved stock representations. This does not admit plugin definitions or verify physics. */
@@ -44,7 +45,7 @@ public final class StockChunkBlockView {
                 throw new IllegalArgumentException("not a canonical custom state");
             ids[state-STATES]=matchingState(name,row.getValue());
         }
-        return new StockChunkBlockView(registry,ids,Map.of(),StockBlockEntityView.EMPTY,null);
+        return new StockChunkBlockView(registry,ids,Map.of(),StockBlockEntityView.EMPTY,null,StockBlockTypes.EMPTY);
     }
 
     /** Explicit state pairs apply to this connection only. Many server states may share one stock ID. */
@@ -53,17 +54,24 @@ public final class StockChunkBlockView {
         for(var pair:copy.entrySet())
             if(pair.getKey()<0||pair.getKey()>=registry.names().size()||pair.getValue()<0||pair.getValue()>=STATES)
                 throw new IllegalArgumentException("fallback outside source or stock registry");
-        return new StockChunkBlockView(registry,shown,copy,entities,biomes);
+        return new StockChunkBlockView(registry,shown,copy,entities,biomes,types);
     }
 
     public StockChunkBlockView withBlockEntities(List<StockBlockEntityView.Type> ordered) {
-        return new StockChunkBlockView(registry,shown,fallback,StockBlockEntityView.of(registry,shown,ordered),biomes);
+        return new StockChunkBlockView(registry,shown,fallback,StockBlockEntityView.of(registry,shown,ordered),biomes,types);
     }
     public StockChunkBlockView withStockEntityRemap(Map<Integer,Integer> pairs) {
-        return new StockChunkBlockView(registry,shown,fallback,entities.withStockRemap(pairs),biomes);
+        return new StockChunkBlockView(registry,shown,fallback,entities.withStockRemap(pairs),biomes,types);
     }
     public StockChunkBlockView withSyncedBiomes(SyncedBiomeView view) {
-        return new StockChunkBlockView(registry,shown,fallback,entities,Objects.requireNonNull(view));
+        return new StockChunkBlockView(registry,shown,fallback,entities,Objects.requireNonNull(view),types);
+    }
+    /** Defaults must cover the complete set of frozen custom block types in server registry order. */
+    public StockChunkBlockView withBlockTypeDefaults(List<Tag> defaults) {
+        return new StockChunkBlockView(registry,shown,fallback,entities,biomes,StockBlockTypes.of(registry,shown,defaults));
+    }
+    public byte[] configurationBlockTags(byte[] packet)throws ProtocolException {
+        return StockBlockTypes.tags(MinecraftProtocol.State.CONFIGURATION,packet,shown.length!=0,!fallback.isEmpty());
     }
     SyncedBiomeView syncedBiomes(){return biomes;}
     int serverEntity(String name) { return entities.serverId(name); }
@@ -114,7 +122,7 @@ public final class StockChunkBlockView {
     }
 
     private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
-            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes"),TAGS=packet("update_tags");
+            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes"),TAGS=packet("update_tags"),STATS=packet("award_stats");
 
     private static int packet(String name) {
         int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
@@ -126,7 +134,11 @@ public final class StockChunkBlockView {
     public byte[] projectDelta(byte[] body) throws ProtocolException {
         var in=new PacketReader(body);
         int id=in.varInt();
-        if(id==TAGS&&biomes!=null)return biomes.tagPacket(MinecraftProtocol.State.PLAY,body);
+        if(id==TAGS) {
+            var tags=StockBlockTypes.tags(MinecraftProtocol.State.PLAY,body,shown.length!=0,!fallback.isEmpty());
+            return biomes==null?tags:biomes.tagPacket(MinecraftProtocol.State.PLAY,tags);
+        }
+        if(id==STATS&&shown.length!=0)return StockBlockTypes.stats(body,id,in);
         if(id==CHUNKS_BIOMES) {
             var out=new PacketWriter(body.length).varInt(id);
             int n=in.count(in.remaining());
@@ -152,10 +164,10 @@ public final class StockChunkBlockView {
             return new PacketWriter(body.length).varInt(id).i64(pos).varInt(client).raw(in.bytes(in.remaining())).toByteArray();
         }
         if(id==BLOCK_EVENT) {
-            in.i64();in.u8();in.u8();
-            int type=in.varInt();
-            if(type<0||type>=STOCK.blockTypeCount())throw new ProtocolException("custom block event requires a block type view");
-            return body;
+            long pos=in.i64();int b0=in.u8(),b1=in.u8(),type=in.varInt(),client=types.eventId(type);
+            if(client==type)return body;
+            return new PacketWriter(body.length).varInt(id).i64(pos).u8(b0).u8(b1).varInt(client)
+                    .raw(in.bytes(in.remaining())).toByteArray();
         }
         if(id!=BLOCK_UPDATE&&id!=TRANSIENT&&id!=SECTION_UPDATE&&id!=LEVEL_EVENT)return body;
         var out=new PacketWriter(body.length).varInt(id);

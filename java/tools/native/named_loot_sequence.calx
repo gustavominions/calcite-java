@@ -1,0 +1,25 @@
+/// Draws used by named gravel and cat gift tables, with independent sequence state.
+module named_loot_sequence
+import world.random_sequences.{sequence_of}
+pub fn main() {
+    let name=String("minecraft:gameplay/cat_morning_gift")
+    var gift=sequence_of(42i64,some(name.copy()))
+    var line="{name}"
+    for _ in 0..16 {
+        line.push_str("\t{gift.next_int_below(62)}")
+    }
+    let (a,b)=gift.seeds()
+    println("{line}\t{a}\t{b}")
+    let gravel_name=String("minecraft:blocks/gravel")
+    var gravel=sequence_of(42i64,some(gravel_name.copy()))
+    var choices="{gravel_name}"
+    for _ in 0..16 {
+        if gravel.next_float()<0.1f32 {
+            choices.push_str("\t1")
+        } else {
+            choices.push_str("\t0")
+        }
+    }
+    let (c,d)=gravel.seeds()
+    println("{choices}\t{c}\t{d}")
+}

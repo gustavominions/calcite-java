@@ -132,6 +132,10 @@ public final class PreparedCohortService {
     public interface PluginFoodPlayers extends PluginPlayers {
         void food(UUID player,int food,float saturation);
     }
+    public interface PluginExperiencePlayers extends PluginFoodPlayers {
+        boolean hasExperienceOwner(UUID player);
+        void experience(UUID player,int points) throws IOException;
+    }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** Runs on the world owner after signature validation. Signed text remains immutable. */
@@ -350,6 +354,7 @@ public final class PreparedCohortService {
         Future<SavedWorldStart.Landing> landing;
         final long handle;
         final calcite.plugin.CalciteV1AdmissionView.ConnectionState pluginState;
+        volatile java.util.function.Consumer<calcite.wire.ConfigurationPackets.CustomPayload> configSink;
         Slot(long sequence,PreparedCohortListener.Connection connection){
             this.sequence=sequence;this.connection=connection;
             handle=calcite.plugin.CalciteV1.Handle.make(9,sequence & 0xffff_ffffL,(int)(sequence >>> 32)+1).raw();
@@ -534,6 +539,10 @@ public final class PreparedCohortService {
                             if(afterTick.hasConfigurationChannels()||afterTick.hasPlayChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
                                 public List<String> channelNames()throws IOException{
                                     return configurationResult(configurationEvents,afterTick::configurationChannelNames);
+                                }
+                                public boolean supportsDeferred(){return true;}
+                                public void deferred(java.util.function.Consumer<calcite.wire.ConfigurationPackets.CustomPayload> sink){
+                                    slot.configSink=sink;
                                 }
                                 public void clientChannels(boolean add,byte[] bytes){slot.pluginState.clientChannels(add,bytes);}
                                 public List<calcite.wire.ConfigurationPackets.CustomPayload> takeSends(){
@@ -849,12 +858,17 @@ public final class PreparedCohortService {
                     number=current.completedTicks()+1;
                     if(!messagesBound){
                         Thread pluginOwner=Thread.currentThread();
-                        afterTick.bindPluginPayloads((handle,payload)->{
+                        afterTick.bindPluginPayloads((handle,states,payload)->{
                             if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign network owner");
                             for(var slot:gates.snapshot()){
                                 if(slot.handle!=handle)continue;
-                                if(slot.owner!=null&&!slot.closed&&!slot.finished&&slot.pluginState.announced(payload.channel()))
+                                if(slot.closed||slot.finished)break;
+                                var configSink=slot.configSink;
+                                if(configSink!=null){
+                                    if((states&8)!=0)configSink.accept(payload);
+                                }else if((states&16)!=0&&slot.owner!=null&&slot.pluginState.announced(payload.channel())){
                                     slot.owner.sendPluginPayload(payload);
+                                }
                                 break;
                             }
                         });
@@ -892,7 +906,7 @@ public final class PreparedCohortService {
                             }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
                             Thread pluginOwner=Thread.currentThread();
-                            afterTick.bindPluginPlayers(new PluginFoodPlayers() {
+                            afterTick.bindPluginPlayers(new PluginExperiencePlayers() {
                                 private PreparedWorldPlay find(UUID id) {
                                     if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign player owner");
                                     for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
@@ -904,6 +918,18 @@ public final class PreparedCohortService {
                                 }
                                 @Override public Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID id) {
                                     var player=find(id);return player==null?Optional.empty():player.pluginInventory();
+                                }
+                                @Override public boolean hasExperienceOwner(UUID id){
+                                    var player=find(id);return player!=null&&player.hasPluginExperience()&&publications!=null;
+                                }
+                                @Override public void experience(UUID id,int points)throws IOException {
+                                    var player=find(id);
+                                    if(player==null||publications==null)return;
+                                    var sound=player.givePluginExperience(points,publications);
+                                    if(sound==null)return;
+                                    for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                            &&slot.owner.entityInLevel()&&slot.owner.seesEffect(sound.dimension(),sound.position(),16))
+                                        slot.owner.sendPeer(List.of(sound.packet()));
                                 }
                                 @Override public void food(UUID id,int food,float saturation){
                                     var player=find(id);if(player!=null)player.setPluginFood(food,saturation);

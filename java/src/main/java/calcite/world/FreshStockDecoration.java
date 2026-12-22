@@ -123,7 +123,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         for(var document:documents) if(byPosition.putIfAbsent(document.position(),document)!=null)
             throw new IllegalArgumentException("duplicate saved generation neighbor");
         saved=Map.copyOf(byPosition);
-        savedTerrain=saved.containsKey(center)&&LegacyProtoCompletion.terrain(saved.get(center));
+        savedTerrain=saved.containsKey(center)&&LegacyProtoCompletion.terrain(saved.get(center),level.minY(),level.height()/16);
         blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
         this.level=Objects.requireNonNull(level);

@@ -8,9 +8,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.random.RandomGenerator;
+import java.util.regex.Pattern;
 
 /** Stock unkeyed RandomSequences, with the original two-word Xoroshiro state. */
 public final class SavedRandomSequences {
+    private static final Pattern ID=Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
     private static final long GOLDEN=-7046029254386353131L,SILVER=7640891576956012809L;
     private final long worldSeed;
     private final Map<String,WorldgenRandom.Xoroshiro> values=new LinkedHashMap<>();
@@ -53,7 +57,7 @@ public final class SavedRandomSequences {
     public static String canonical(String id) {
         int colon=id.indexOf(':');
         String whole=colon<0?"minecraft:"+id:colon==0?"minecraft"+id:id;
-        if(!whole.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))throw new IllegalArgumentException("invalid sequence ID");
+        if(!ID.matcher(whole).matches())throw new IllegalArgumentException("invalid sequence ID");
         return whole;
     }
     private static long mix(long v) {
@@ -72,14 +76,37 @@ public final class SavedRandomSequences {
         }
         return WorldgenRandom.Xoroshiro.of(mix(lo),mix(hi));
     }
-    public void ensure(String name) {
-        String key=canonical(name);
-        values.computeIfAbsent(key,n->made(n,salt,includeWorldSeed,includeSequenceId));
+    private WorldgenRandom.Xoroshiro sequence(String name) {
+        return values.computeIfAbsent(canonical(name),n->made(n,salt,includeWorldSeed,includeSequenceId));
     }
+    public void ensure(String name) { sequence(name); }
     public int draw(String name,int bound) {
         if(bound<=0)throw new IllegalArgumentException("invalid random bound");
-        String key=canonical(name);ensure(key);
-        int value=values.get(key).nextInt(bound);dirty=true;return value;
+        int value=sequence(name).nextInt(bound);dirty=true;return value;
+    }
+    public <T> T withSequence(String name,Function<RandomGenerator,T> use) {
+        var loan=new SequenceLoan(sequence(name));
+        try{return use.apply(loan);}
+        finally{loan.active=false;}
+    }
+    private final class SequenceLoan implements RandomGenerator {
+        private final WorldgenRandom.Xoroshiro source;
+        private boolean active=true;
+        private SequenceLoan(WorldgenRandom.Xoroshiro source){this.source=source;}
+        private WorldgenRandom.Xoroshiro drawing(){
+            if(!active)throw new IllegalStateException("random sequence loan ended");
+            dirty=true;return source;
+        }
+        @Override public long nextLong(){return drawing().nextLong();}
+        @Override public int nextInt(){return drawing().nextInt();}
+        @Override public int nextInt(int bound){
+            if(bound<=0)throw new IllegalArgumentException("invalid random bound");
+            return drawing().nextInt(bound);
+        }
+        @Override public float nextFloat(){return drawing().nextFloat();}
+        @Override public double nextDouble(){return drawing().nextDouble();}
+        @Override public boolean nextBoolean(){return drawing().nextBoolean();}
+        @Override public double nextGaussian(){return drawing().nextGaussian();}
     }
     public void reset(String name) {
         name=canonical(name);values.put(name,made(name,salt,includeWorldSeed,includeSequenceId));
