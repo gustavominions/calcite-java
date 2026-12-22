@@ -140,6 +140,8 @@ public final class DecoratedBorderTest {
                         &&System.getenv("CALCITE_TEST_FEATURE_FACTS")!=null){
                     productionSaved(root,world,overworld,"retrogen");
                     productionSaved(root,world,overworld,"terrain");
+                    productionSaved(root,world,overworld,"terrain-edited");
+                    productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features");
                 }
             }
@@ -263,7 +265,9 @@ public final class DecoratedBorderTest {
     }
 
     private static void productionSaved(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk,String stage)throws Exception{
-        boolean retro=stage.equals("retrogen"),features=stage.equals("features");
+        boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
+        String status=stage.startsWith("terrain")?"terrain":stage;
+        boolean retro=status.equals("retrogen"),features=status.equals("features");
         var at=retro?new ChunkPos(78,78):new ChunkPos(0,0);
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var registries=VanillaWorldRegistries.v26_4_1();
@@ -278,7 +282,7 @@ public final class DecoratedBorderTest {
             var document=retro&&p.equals(at)?proto(at):ChunkNbtDocument.createFull(p,-4);
             var fields=new LinkedHashMap<>(document.tag().children());
             if(!retro&&p.equals(at)){
-                fields.put("status",new StringTag("minecraft:"+stage));fields.put("fixture:kept",new IntTag(73));
+                fields.put("status",new StringTag("minecraft:"+status));fields.put("fixture:kept",new IntTag(73));
                 if(!features){
                     var heights=new BitStorage(9,256);heights.set(5,149);
                     fields.put("Heightmaps",new CompoundTag(Map.of("WORLD_SURFACE",new NbtCodec.LongArrayTag(heights.words()))));
@@ -336,15 +340,45 @@ public final class DecoratedBorderTest {
         }
         var graph=new ChunkDistanceManager();var bounds=new SavedChunkFeed.Dimension(-64,24,true);
         var jobs=new Jobs();var before=capture(root);
+        var resumes=new AtomicInteger();
+        var completions=new AtomicInteger();
+        var counted=new TicketedStockChunks.Generate(){
+            public StockWorldGeneration.Cohort begin(ChunkPos p){throw new AssertionError("saved column generated from scratch");}
+            public StockWorldGeneration.Cohort resume(ChunkPos p,List<ChunkNbtDocument> inputs)throws IOException{
+                resumes.incrementAndGet();
+                var cohort=generator.resume(p,inputs);
+                return new StockWorldGeneration.Cohort(){
+                    public ChunkPos nextDecoration(){return cohort.nextDecoration();}
+                    public boolean advance(){return cohort.advance();}
+                    public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){
+                        var result=cohort.take();if(result.isPresent())completions.incrementAndGet();return result;
+                    }
+                };
+            }
+        };
         Map<ChunkPos,java.nio.ByteBuffer> siblings=new HashMap<>();
         if(!retro)for(var p:inputs)if(!p.equals(at))try(var region=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ())){
             siblings.put(p,java.nio.ByteBuffer.wrap(region.read(p).orElseThrow()));
         }
-        try(var chunks=new TicketedStockChunks(graph,disk,generator,jobs,true,TICKS,()->0L,bounds,p->{},e->{})){
+        try(var chunks=new TicketedStockChunks(graph,disk,counted,jobs,true,TICKS,()->0L,bounds,p->{},e->{})){
             add(graph,at,34);assert chunks.advance(at,true);jobs.next();
-            assert !chunks.advance(at,false)&&chunks.ready(at).isEmpty()&&capture(root).equals(before);
+            assert !chunks.advance(at,false)&&chunks.ready(at).isEmpty()&&chunks.full(at).isEmpty()&&capture(root).equals(before);
+            assert completions.get()==(status.equals("terrain")?1:0):"saved border stage did not run: "+stage;
+            if(edited){
+                var near=new ChunkPos(at.x()+1,at.z());
+                try(var file=AnvilRegionFile.open(folder,near.regionX(),near.regionZ(),true)){
+                    var doc=ChunkNbtDocument.read(file.read(near).orElseThrow());
+                    var changed=new LinkedHashMap<>(doc.tag().children());changed.put("fixture:changed",new IntTag(2));
+                    doc.withTag(new CompoundTag(changed)).writeTo(file,AnvilCompression.DEFLATE,13);
+                    siblings.put(near,java.nio.ByteBuffer.wrap(file.read(near).orElseThrow()));
+                }
+            }else if(withdrawn){
+                remove(graph,at,34);chunks.reap();assert capture(root).equals(before);
+            }
             add(graph,at,33);assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
             assert chunks.ready(at).isPresent();
+            int expected=features?0:edited||withdrawn?2:1;
+            assert resumes.get()==expected&&completions.get()==expected:"saved continuation reused incorrectly: "+stage;
         }
         var result=disk.load(at).orElseThrow().document();
         assert result.status().orElseThrow().equals("minecraft:full")&&!result.tag().children().containsKey("retrogen");

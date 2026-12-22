@@ -15,6 +15,7 @@ final class LiveBlazeFireballs {
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch) {}
     record Shot(long serial,Vec3 position,byte[] sound) {}
     private static final class Ball {
+        int age;
         final int id;
         final UUID uuid,owner;
         final CompoundTag original;
@@ -96,22 +97,21 @@ final class LiveBlazeFireballs {
                     (old.y()+unit.y()*ball.power)*inertia,(old.z()+unit.z()*ball.power)*inertia);
             var end=new Vec3(ball.pos.x()+velocity.x(),ball.pos.y()+velocity.y(),ball.pos.z()+velocity.z());
             var block=world.traceProjectile(ball.pos,end);
-            double nearest=block==null||block.missed()?Double.POSITIVE_INFINITY:fraction(ball.pos,end,block.point());
-            UUID playerHit=null;var shooter=ball.leftOwner?null:ball.owner;
-            var mob=mobs.trace(ball.pos,end,shooter);
-            if(mob!=null&&mob.fraction()<nearest){nearest=mob.fraction();}
-            else mob=null;
+            boolean solid=block!=null&&!block.missed();
+            var ray=new ResidentProjectileRay(ball.pos,solid?block.point():end,++ball.age);
+            mobs.trace(ray,ball.leftOwner?null:ball.owner);
             for(var entry:players.entrySet()){
                 if(!ball.leftOwner&&entry.getKey().equals(ball.owner))continue;
-                double t=LiveSnowballs.fraction(ball.pos,end,entry.getValue().box().inflate(.3,.3,.3));
-                if(t>=0&&t<nearest){nearest=t;playerHit=entry.getKey();mob=null;}
+                var player=entry.getValue();
+                ray.consider(player.entity(),entry.getKey(),true,player.box());
             }
-            if(nearest!=Double.POSITIVE_INFINITY){
-                if(playerHit!=null){
+            var hit=ray.hit();
+            if(hit!=null||solid){
+                if(hit!=null&&hit.player()){
                     int attacker=mobs.entityId(ball.owner);
-                    mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,playerHit,ball.pos);
-                }else if(mob!=null)mobs.fireballHit(mob.uuid(),ball.pos,owner);
-                else if(block!=null&&!block.missed()&&!block.border())world.ignite(block.block(),block.face());
+                    mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,hit.uuid(),ball.pos);
+                }else if(hit!=null)mobs.fireballHit(hit.uuid(),ball.pos,owner);
+                else if(!block.border())world.ignite(block.block(),block.face());
                 dirty.add(from);balls.remove(ball.uuid);continue;
             }
             var to=ChunkPos.containing(end.x(),end.z());
@@ -142,10 +142,6 @@ final class LiveBlazeFireballs {
         return length<1e-5F?new Vec3(0,0,0):new Vec3(v.x()/length,v.y()/length,v.z()/length);
     }
     private static float pitch(float angle){return Math.clamp(angle%360F,-90F,90F);}
-    private static double fraction(Vec3 a,Vec3 b,Vec3 p){
-        double x=b.x()-a.x(),y=b.y()-a.y(),z=b.z()-a.z(),n=x*x+y*y+z*z;
-        return n==0?0:Math.max(0,Math.min(1,((p.x()-a.x())*x+(p.y()-a.y())*y+(p.z()-a.z())*z)/n));
-    }
     private static float turn(float old,float target){
         while(target-old< -180)old-=360;
         while(target-old>=180)old+=360;

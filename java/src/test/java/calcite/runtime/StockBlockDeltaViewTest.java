@@ -94,6 +94,13 @@ public final class StockBlockDeltaViewTest {
         }
     }
 
+    public static void checkPublication(Path folder,StockChunkBlockView view,List<byte[]> input,List<byte[]> expected)throws Exception {
+        try(var peer=new Peer(folder,view)) {
+            check(peer.service.emitPreparedPeer(input),"publication refused");
+            peer.expect(expected);
+        }
+    }
+
     public static void main(String[] args)throws Exception {
         var rows=nativeRows();
         var states=new ArrayList<GeneratedBlockRegistry.State>();

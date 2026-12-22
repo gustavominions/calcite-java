@@ -521,6 +521,9 @@ public final class PreparedCohortService {
                                 public List<String> channelNames()throws IOException{
                                     return configurationResult(configurationEvents,afterTick::configurationChannelNames);
                                 }
+                                public List<calcite.wire.ConfigurationPackets.CustomPayload> takeSends(){
+                                    return slot.pluginState.takeConfigurationSends();
+                                }
                                 public void received(String channel,byte[] bytes)throws IOException{
                                     var snapshot=slot.directPeer(policy.compressionThreshold());
                                     configurationTurn(configurationEvents,()->afterTick.configurationPayload(snapshot,channel,bytes));

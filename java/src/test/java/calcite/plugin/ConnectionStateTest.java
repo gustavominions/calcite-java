@@ -68,8 +68,47 @@ public final class ConnectionStateTest {
             posts.drain(id->true);eq(0,one.connectionStateRead(R,A,out,0,1));
         }
     }
+    private static void configurationSends(){
+        var table=new CalciteV1ConfigurationChannels().with(new CalciteV1EventRegistration.Plan("one",java.util.Map.of(),0,
+                java.util.List.of("minecraft:test"))).with(new CalciteV1EventRegistration.Plan("two",java.util.Map.of(),0,
+                java.util.List.of("minecraft:other")));
+        var state=new CalciteV1AdmissionView.ConnectionState(A);
+        var a=new CalciteV1AdmissionView.Net(A,3).withState(state).withChannels(table);
+        final int max=1048576;
+        byte[] mem=new byte[max+8];
+        System.arraycopy("test".getBytes(java.nio.charset.StandardCharsets.UTF_8),0,mem,0,4);
+        for(boolean accept:new boolean[]{false,true}){
+            try(var core=new CalciteV1Core(new CalciteV1.Invocation(T,1L<<17,257),"one",EMPTY,EMPTY,null,null,null,null,
+                    new CalciteV1AdmissionView(null,a))){
+                eq(-2,core.dispatch(130,T,mem,0,0,4,4,max));
+                eq(-3,core.dispatch(130,T,mem,B,0,4,4,0));
+                eq(-1,core.dispatch(130,T,mem,A,0,4,4,max+1));
+                eq(-1,core.dispatch(130,T,mem,A,0,4,-1,1));
+                mem[0]=(byte)255;eq(-13,core.dispatch(130,T,mem,A,0,4,4,0));mem[0]='t';
+                mem[4]=42;
+                for(int i=0;i<7;i++)eq(0,core.dispatch(130,T,mem,i%2==0?CURRENT:A,0,4,4,max));
+                eq(-15,core.dispatch(130,T,mem,A,0,4,4,max));
+                // Private connection state and sends consume the same callback allowance.
+                for(int i=0;i<3;i++)eq(0,core.connectionStateWrite(T,A,mem,4,262144));
+                eq(-15,core.connectionStateWrite(T,A,mem,4,262144));
+                mem[4]=0;
+                eq(0,state.takeConfigurationSends().size());core.finishConnectionState(accept);
+            }
+            var sends=state.takeConfigurationSends();eq(accept?7:0,sends.size());
+            for(var send:sends){
+                if(!send.channel().equals("minecraft:test"))throw new AssertionError("short id not resolved");
+                var payload=send.bytes();eq(max,payload.length);eq(42,payload[0]);
+            }
+        }
+        try(var core=new CalciteV1Core(new CalciteV1.Invocation(T,1L<<17,257),"one",EMPTY,EMPTY,null,null,null,null,
+                new CalciteV1AdmissionView(null,a))){
+            eq(0,core.dispatch(130,T,mem,A,0,4,4,1));state.close();core.finishConnectionState(true);
+            eq(0,state.takeConfigurationSends().size());eq(-3,core.dispatch(130,T,mem,A,0,4,4,1));
+        }
+    }
+
     public static void main(String[] args){
-        regionPosts();
+        regionPosts();configurationSends();
         var state=new CalciteV1AdmissionView.ConnectionState(A);
         var a=new CalciteV1AdmissionView.Net(A,3).withState(state);
         byte[] input={1,2,3};

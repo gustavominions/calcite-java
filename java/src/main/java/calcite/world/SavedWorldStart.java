@@ -687,6 +687,9 @@ public final class SavedWorldStart implements AutoCloseable {
         var settings=directory("data/minecraft",true).resolve("world_gen_settings.dat");
         if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings differ");
         var emptySpawn=emptySpawnStep(expectedSettings,dimension);
+        var stem=compound(compound(expectedSettings.children().get("dimensions")).children().get(dimension));
+        boolean savedNoise=identifier(text(compound(stem.children().get("generator")).children().get("type"))).equals("minecraft:noise")
+                &&!flag(expectedSettings.children().getOrDefault("generate_structures",expectedSettings.children().get("generate_features")),true);
         var folder=dimensionPath(dimension);
         var region=ensureStockDirectory(folder+"/region");
         var entities=directory(folder+"/entities",false);
@@ -790,6 +793,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
+            private boolean resumableTerrain(ChunkNbtDocument doc){
+                return savedNoise&&LegacyProtoCompletion.terrain(doc)&&emptySpawn.test(doc.position());
+            }
             public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
                 return Optional.of(new TicketedStockChunks.BorderProbe(){
                     public boolean missing(ChunkPos at)throws IOException {return inspect(at)==TicketedStockChunks.BorderSlot.MISSING;}
@@ -799,8 +805,9 @@ public final class SavedWorldStart implements AutoCloseable {
                             var bytes=VoidChunkFrontier.read(region,at);
                             if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
                             var doc=ChunkNbtDocument.read(bytes.orElseThrow());
-                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at)))return TicketedStockChunks.BorderSlot.OCCUPIED;
                             if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                            if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
+                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at)))return TicketedStockChunks.BorderSlot.OCCUPIED;
                             return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
                                     ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
                                     :new TicketedStockChunks.SavedDecoration(doc);
@@ -858,6 +865,8 @@ public final class SavedWorldStart implements AutoCloseable {
                 // Initial spawn preparation has no parallel ticket frontier.
                 var read=readForTicket(at,permitted,generator,held);
                 if(read instanceof SavedRead.Loaded loaded)return loaded.body();
+                if(read instanceof SavedRead.Promote prepared)
+                    return permitted.get()?prepared.finish().save(prepared.held().columns()):Optional.empty();
                 var resume=(SavedRead.Resume)read;
                 while(permitted.get()&&resume.cohort().advance()) {}
                 if(!permitted.get())return Optional.empty();
@@ -899,9 +908,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         save(at,original,promoted,permitted);
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
-                    fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&LegacyProtoCompletion.terrain(normalized)
-                            &&emptySpawn.test(at)&&!flag(expectedSettings.children().getOrDefault("generate_structures",
-                                expectedSettings.children().get("generate_features")),true);
+                    fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
                     if(!fromTerrain&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
                     neighborhood=neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
@@ -910,7 +917,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw new IOException("legacy protochunk changed while reading its neighborhood");
                 }
                 if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
-                return new SavedRead.Resume(generator.resume(at,neighborhood),columns->{
+                SavedRead.Finish finish=columns->{
                     if(!permitted.get())return Optional.empty();
                     var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
                     var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds());
@@ -928,7 +935,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!permitted.get())return Optional.empty();
                         return loaded(at);
                     }
-                });
+                };
+                if(fromTerrain&&held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.matches(neighborhood))
+                    return new SavedRead.Promote(prior,finish);
+                return new SavedRead.Resume(generator.resume(at,neighborhood),finish);
             }
             public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {

@@ -121,6 +121,9 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `player_particles` (167) queues a protocol-779 particle packet for its one live,
+  region-owned recipient and publishes only on callback success. The handle-only API
+  rejects the 24 types with options; it is not the ABI 1.18 `particle_show` call.
 - The shared stock host, including operator-approved Chicory Wasm guests, dispatches
   read-only chunk load (33) on first FULL and unload
   (34) before physical eviction. A load distinguishes a generator-finished body from a

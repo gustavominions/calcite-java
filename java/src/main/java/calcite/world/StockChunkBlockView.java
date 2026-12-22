@@ -11,6 +11,8 @@ import calcite.wire.ProtocolException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 
 /** One frozen world's block-state representations, with an immutable connection-local fallback map. */
@@ -21,9 +23,10 @@ public final class StockChunkBlockView {
     private final GeneratedBlockRegistry registry;
     private final int[] shown;
     private final Map<Integer,Integer> fallback;
+    private final StockBlockEntityView entities;
 
-    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback) {
-        this.registry=registry;this.shown=shown;this.fallback=fallback;
+    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback,StockBlockEntityView entities) {
+        this.registry=registry;this.shown=shown;this.fallback=fallback;this.entities=entities;
     }
 
     /** Only already-approved stock representations. This does not admit plugin definitions or verify physics. */
@@ -39,7 +42,7 @@ public final class StockChunkBlockView {
                 throw new IllegalArgumentException("not a canonical custom state");
             ids[state-STATES]=matchingState(name,row.getValue());
         }
-        return new StockChunkBlockView(registry,ids,Map.of());
+        return new StockChunkBlockView(registry,ids,Map.of(),StockBlockEntityView.EMPTY);
     }
 
     /** Explicit state pairs apply to this connection only. Many server states may share one stock ID. */
@@ -48,8 +51,16 @@ public final class StockChunkBlockView {
         for(var pair:copy.entrySet())
             if(pair.getKey()<0||pair.getKey()>=registry.names().size()||pair.getValue()<0||pair.getValue()>=STATES)
                 throw new IllegalArgumentException("fallback outside source or stock registry");
-        return new StockChunkBlockView(registry,shown,copy);
+        return new StockChunkBlockView(registry,shown,copy,entities);
     }
+
+    public StockChunkBlockView withBlockEntities(List<StockBlockEntityView.Type> ordered) {
+        return new StockChunkBlockView(registry,shown,fallback,StockBlockEntityView.of(registry,shown,ordered));
+    }
+    public StockChunkBlockView withStockEntityRemap(Map<Integer,Integer> pairs) {
+        return new StockChunkBlockView(registry,shown,fallback,entities.withStockRemap(pairs));
+    }
+    int serverEntity(String name) { return entities.serverId(name); }
 
     /** ClientFacts.shown: inherit valid common property values; explicit shown properties override those. */
     private static int matchingState(Tag name,String text) {
@@ -97,7 +108,7 @@ public final class StockChunkBlockView {
     }
 
     private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
-            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event");
+            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data");
 
     private static int packet(String name) {
         int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
@@ -109,6 +120,12 @@ public final class StockChunkBlockView {
     public byte[] projectDelta(byte[] body) throws ProtocolException {
         var in=new PacketReader(body);
         int id=in.varInt();
+        if(id==ENTITY_DATA) {
+            long pos=in.i64();int kind=in.varInt(),client=entities.clientType(kind);
+            if(client==kind)return body;
+            if(client<0)return new byte[0];
+            return new PacketWriter(body.length).varInt(id).i64(pos).varInt(client).raw(in.bytes(in.remaining())).toByteArray();
+        }
         if(id==BLOCK_EVENT) {
             in.i64();in.u8();in.u8();
             int type=in.varInt();
@@ -147,7 +164,12 @@ public final class StockChunkBlockView {
             palette(in,out,true);
             palette(in,out,false);
         }
-        return new ChunkPacket(source.position(),source.heightmaps(),out.toByteArray(),source.blockEntities(),source.light());
+        var kept=new ArrayList<ChunkPacket.BlockEntity>();
+        for(var entry:source.blockEntities()) {
+            int kind=entities.clientType(entry.kind());
+            if(kind>=0)kept.add(kind==entry.kind()?entry:new ChunkPacket.BlockEntity(entry.packedXz(),entry.y(),kind,entry.data()));
+        }
+        return new ChunkPacket(source.position(),source.heightmaps(),out.toByteArray(),kept,source.light());
     }
 
     /** server/client_ids.calx: retain local slots and padding, repack global IDs in non-straddling longs. */

@@ -17,7 +17,8 @@ final class CommandParticleArgument {
     private static final Set<String> BLOCK=Set.of("block","block_marker","falling_dust","dust_pillar","block_crumble");
     private CommandParticleArgument() {}
 
-    static void parse(CommandReader r,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
+    record Parsed(String id,CompoundTag options) {}
+    static Parsed parse(CommandReader r,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         String id=r.identifier();
         if (!grammar.registries.get("minecraft:particle_type").contains(id))
             throw r.error("particle.notFound",id);
@@ -50,13 +51,14 @@ final class CommandParticleArgument {
             case "current_down" -> fields.require("radius",value -> {
                 Number n=number(value);
                 if (n==null) return "Not a number";
-                return n.floatValue()<0 ? "Value "+n.floatValue()+" outside of range [0.0:3.4028235E38]":null;
+                float f=n.floatValue();
+                return !Float.isFinite(f)||f<0 ? "Value must be non-negative: "+f:null;
             });
             case "bubble_column_up" -> fields.optional("pop_chance",value -> {
                 Number n=number(value);
                 if (n==null) return "Not a number";
                 float f=n.floatValue();
-                return f<0 || f>1 ? "Value "+f+" outside of range [0.0:1.0]" : null;
+                return !Float.isFinite(f)||f<0||f>1 ? "Value must be within range [0.0;1.0]: "+f:null;
             });
             case "dragon_breath" -> fields.optional("power",CommandParticleArgument::numberError);
             case "geyser","geyser_plume","geyser_base","geyser_poof" -> {
@@ -71,6 +73,7 @@ final class CommandParticleArgument {
         }
         String error=fields.errors();
         if (error!=null) throw new CommandReader.Syntax(-1,"particle.invalidOptions",List.of(new StringTag(error)));
+        return new Parsed(id,options);
     }
 
     private static final class Fields {

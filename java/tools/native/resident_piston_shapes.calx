@@ -1,0 +1,40 @@
+// Prints the stock moving-piston whole-block and piece fixtures in registry order.
+module test.resident_piston_shapes
+import test.support.hostile.{load_vanilla_data}
+import worldgen.facts.{Facts, direction_name}
+import world.block_level.{MovingPiston}
+import world.chunk.{BlockStates}
+import world.pistons.{piston_whole, moving_pieces}
+
+pub fn main() {
+    let v = load_vanilla_data()
+    let reg = v.registries.value.copy()
+    let bi = reg.find_builtin(String("block"))!
+    let fi = reg.find_builtin(String("fluid"))!
+    let f = Facts.new(reg.builtin[bi].copy(), reg.builtin[fi].copy(), BlockStates.new([1],[1],1))!
+    for name in ["stone","piston","sticky_piston","piston_head","oak_slab","air","oak_fence"] {
+        for dir in 0..6 {
+            var moved = f.default_state(f.named_block(String(name))!)
+            if name == "piston" or name == "sticky_piston" or name == "piston_head" {
+                moved = f.with_name(moved, String("facing"), direction_name((dir + 1) % 6))!
+            }
+            for ext in [false,true] {
+                for src in [false,true] {
+                    for eighths in [0,2,4,6,7,8] {
+                        let m = MovingPiston { moved: moved, facing: dir, extending: ext, source: src,
+                                              progress: f32.nearest(eighths) / 8.0f32 }
+                        let full = if piston_whole(f, m) { 1 } else { 0 }
+                        var row = "{full}"
+                        for (state, x, y, z) in moving_pieces(f, m, -1)! {
+                            let a = i32.saturate(x * 8.0)
+                            let b = i32.saturate(y * 8.0)
+                            let c = i32.saturate(z * 8.0)
+                            row = "{row} {state}:{a},{b},{c}"
+                        }
+                        println(row)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -38,6 +38,7 @@ public final class VanillaWorldRegistries {
     public static VanillaWorldRegistries v26_4_1() { return Vanilla.INSTANCE; }
     public ChunkSectionNbt.Registry blockStates() { return blockStates; }
     public ChunkSectionNbt.Registry biomes() { return biomes; }
+    public int blockEntityTypeCount() { return blockEntities.size(); }
     public int blockEntityType(String name) { return blockEntities.id(name); }
     public String blockEntityName(int id) { return blockEntities.keys[Objects.checkIndex(id, blockEntities.keys.length)]; }
 

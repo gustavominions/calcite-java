@@ -15,6 +15,13 @@ final class ConfigurationChannelFixture {
         var bytes=name.getBytes(StandardCharsets.UTF_8);
         return api.dispatch(129,t,bytes,0,bytes.length,mask);
     }
+    private static int send(CalciteV1Core api,CalciteV1.ContextToken t,String channel,byte[] bytes){
+        var id=channel.getBytes(StandardCharsets.UTF_8);var memory=Arrays.copyOf(id,id.length+bytes.length);
+        System.arraycopy(bytes,0,memory,id.length,bytes.length);
+        int status=api.dispatch(130,t,memory,CalciteV1AdmissionView.CURRENT_CONNECTION,0,id.length,id.length,bytes.length);
+        Arrays.fill(memory,(byte)0);
+        return status;
+    }
     private static void eq(int got,int want){if(got!=want)throw new AssertionError(got+" != "+want);}
     private CalciteV1CohortRuntime.Module mod(String owner,long grants,long features){
         return new CalciteV1CohortRuntime.Module(owner,grants,features,()->new CalciteV1PluginRuntime.Module(){
@@ -33,21 +40,30 @@ final class ConfigurationChannelFixture {
                     eq(reg(api,t,"lanes:alpha",1),-1);
                     for(int unsupported:new int[]{4,16,24})eq(reg(api,t,"lanes:alpha",unsupported),CalciteV1.UNSUPPORTED);
                     eq(reg(api,t,"lanes:alpha",8),0);eq(reg(api,t,"lanes:alpha",8),0);
+                    eq(api.dispatch(74,t,new byte[8],2,1,0),0);
                 }else{
                     eq(reg(api,t,"lanes:alpha",8),-12);eq(reg(api,t,"lanes:beta",8),0);
                 }
                 return 0;
             }
             public int onCall(CalciteV1.ContextToken t,int kind,long target,int length,CalciteV1Core api){
+                if(kind==0 && target==2){
+                    eq(send(api,t,"lanes:missing",new byte[0]),-9);
+                    eq(send(api,t,"lanes:beta",new byte[0]),-10);
+                    eq(send(api,t,"lanes:alpha",new byte[]{65}),0);
+                    eq(send(api,t,"lanes:alpha",new byte[]{66}),0);return 0;
+                }
                 eq(kind,3);eq(t.scope(),CalciteV1.Scope.NET.code());eq(reg(api,t,"more",8),CalciteV1.WRONG_SCOPE);
                 var bytes=new byte[length];eq(api.dispatch(6,t,bytes,0,length),length);
+                eq(send(api,t,"lanes:"+owner,bytes),0);
+                if(Arrays.equals(bytes,new byte[]{99}))return -10;
                 messages.add(new Message(owner,(int)target,bytes));return 0;
             }
         });
     }
     List<CalciteV1CohortRuntime.Module> modules(){
         return List.of(mod("denied",0,FEATURE),mod("unoffered",CAP,0),mod("aborted",CAP,FEATURE),
-                mod("alpha",CAP,1|FEATURE),mod("beta",CAP,1|FEATURE));
+                mod("alpha",CAP|1,1|FEATURE),mod("beta",CAP,1|FEATURE));
     }
     void check(String owner,int index,byte[] bytes)throws Exception{
         var message=messages.poll(5,TimeUnit.SECONDS);

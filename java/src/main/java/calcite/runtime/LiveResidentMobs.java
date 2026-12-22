@@ -36,8 +36,8 @@ final class LiveResidentMobs {
             "minecraft:pig",new Type(.9f,.9f,10,false,.45f,.45f),
             "minecraft:sheep",new Type(.9f,1.3f,8,false,.45f,.65f),
             "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
-            "minecraft:zombie",new Type(.6,1.95,20,false,8),
-            "minecraft:blaze",new Type(.6,1.8,20,true,8));
+            "minecraft:zombie",new Type(.6f,1.95f,20,false,8),
+            "minecraft:blaze",new Type(.6f,1.8f,20,true,8));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,float headYaw,boolean ground,
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
@@ -97,7 +97,6 @@ final class LiveResidentMobs {
             };
         }
     }
-    record Hit(int entity,UUID uuid,double fraction) {}
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
     record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing) {}
@@ -943,15 +942,9 @@ final class LiveResidentMobs {
         double x=a.x()-b.x(),y=a.y()-b.y(),z=a.z()-b.z();
         return x*x+y*y+z*z;
     }
-    Hit trace(Vec3 a,Vec3 b){return trace(a,b,null);}
-    Hit trace(Vec3 a,Vec3 b,UUID excluded){
-        Hit nearest=null;
-        for(var m:mobs.values()){
-            if(m.health<=0||m.uuid.equals(excluded))continue;
-            double t=LiveSnowballs.fraction(a,b,m.box().inflate(.125,.125,.125));
-            if(t>=0&&(nearest==null||t<nearest.fraction()))nearest=new Hit(m.id,m.uuid,t);
-        }
-        return nearest;
+    void trace(ResidentProjectileRay ray,UUID excluded){
+        for(var m:mobs.values())if(m.health>0&&!m.uuid.equals(excluded))
+            ray.consider(m.id,m.uuid,false,m.box());
     }
     void fireballHit(UUID uuid,Vec3 source,LiveItemEntities owner)throws IOException{
         var mob=mobs.get(uuid);

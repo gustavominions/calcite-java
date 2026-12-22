@@ -22,9 +22,9 @@ final class LiveSnowballs {
         final boolean noGravity;
         Vec3 pos,velocity;float yaw,pitch;int age;
         boolean inWater,leftOwner;
-        Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,int age){
+        Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
-            this.pos=pos;this.velocity=velocity;this.age=age;
+            this.pos=pos;this.velocity=velocity;
             noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
         }
@@ -37,7 +37,7 @@ final class LiveSnowballs {
             if(leftOwner)f.put("LeftOwner",new ByteTag((byte)1));else f.remove("LeftOwner");
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
-            f.put("Item",StockItemData.toSavedPlay(stack));f.put("life",new IntTag(age));
+            f.put("Item",StockItemData.toSavedPlay(stack));f.remove("life");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             return new CompoundTag(f);
         }
@@ -68,8 +68,7 @@ final class LiveSnowballs {
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:snowball")||pos==null||vel==null
                 ||rotation==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();if(id<0||balls.containsKey(uuid))throw new IOException("duplicate snowball identity");
-        var ball=new Ball(id,uuid,LiveItemEntities.uuid(f.get("Owner")),root,stack,pos,vel,
-                f.get("life") instanceof IntTag n?n.value():0);
+        var ball=new Ball(id,uuid,LiveItemEntities.uuid(f.get("Owner")),root,stack,pos,vel);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
         balls.put(uuid,ball);return true;
     }
@@ -94,7 +93,7 @@ final class LiveSnowballs {
         var velocity=new Vec3(x+inherited.x(),y+(player.physics().onGround()?0:inherited.y()),z+inherited.z());
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
-        var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity,0);
+        var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity);
         ball.yaw=ResidentRotation.direction(x,z);ball.pitch=ResidentRotation.direction(y,Math.sqrt(x*x+z*z));
         balls.put(uuid,ball);dirty.add(column);
         event(id,p,false,soundPitch);
@@ -130,25 +129,20 @@ final class LiveSnowballs {
             var v=new Vec3(previous.x()*inertia,(previous.y()-(ball.noGravity?0:.03))*inertia,previous.z()*inertia);
             var end=new Vec3(ball.pos.x()+v.x(),ball.pos.y()+v.y(),ball.pos.z()+v.z());
             var block=world.traceProjectile(ball.pos,end);
-            double nearest=block!=null&&!block.missed()?fractionAlong(ball.pos,end,block.point()):Double.POSITIVE_INFINITY;
-            Integer entity=null;UUID mobId=null;calcite.game.BlockPos blockPos=nearest==Double.POSITIVE_INFINITY?null:block.block();
+            boolean solid=block!=null&&!block.missed();
+            var ray=new ResidentProjectileRay(ball.pos,solid?block.point():end,++ball.age);
             var shooter=players.get(ball.owner);
-            for(var player:players.entrySet()){
-                var target=player.getValue();
-                if(!ball.leftOwner&&player.getKey().equals(ball.owner)&&(!target.riding()||ball.age<5))continue;
-                double t=fraction(ball.pos,end,target.box().inflate(.3,.3,.3));
-                if(t>=0&&t<nearest){nearest=t;entity=player.getValue().entity();mobId=null;blockPos=null;}
+            mobs.trace(ray,ball.leftOwner?null:ball.owner);
+            for(var entry:players.entrySet()){
+                if(!ball.leftOwner&&entry.getKey().equals(ball.owner))continue;
+                ray.consider(entry.getValue().entity(),entry.getKey(),true,entry.getValue().box());
             }
-            var mob=mobs.trace(ball.pos,end,ball.leftOwner||shooter!=null?null:ball.owner);
-            if(mob!=null&&mob.fraction()<nearest){
-                nearest=mob.fraction();entity=mob.entity();mobId=mob.uuid();blockPos=null;
-            }
-            boolean hit=nearest!=Double.POSITIVE_INFINITY;
-            if(hit){
-                var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,entity,blockPos);
+            var hit=ray.hit();
+            if(hit!=null||solid){
+                var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
                 if(impactGate.test(event)){
-                    ball.pos=new Vec3(ball.pos.x()+v.x()*nearest,ball.pos.y()+v.y()*nearest,ball.pos.z()+v.z()*nearest);
-                    if(mobId!=null)mobs.snowball(mobId,shooter!=null&&shooter.creative());
+                    ball.pos=hit==null?block.point():hit.point();
+                    if(hit!=null&&!hit.player())mobs.snowball(hit.uuid(),shooter!=null&&shooter.creative());
                     impact(ball,from);continue;
                 }
             }
@@ -165,7 +159,7 @@ final class LiveSnowballs {
                 var bounds=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
                 ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,v).intersects(bounds));
             }
-            ball.age++;dirty.add(from);dirty.add(to);
+            dirty.add(from);dirty.add(to);
             if(ball.pos.y()<world.minY()-64)impact(ball,from);
         }
         players.clear();
@@ -176,22 +170,6 @@ final class LiveSnowballs {
     private void event(int id,Vec3 pos,boolean impact,float pitch){
         bursts.addLast(new Burst(++serial,id,pos,impact,pitch));
         while(bursts.size()>4096)bursts.removeFirst();
-    }
-    static double fraction(Vec3 a,Vec3 b,Aabb box){
-        double[] start={a.x(),a.y(),a.z()},delta={b.x()-a.x(),b.y()-a.y(),b.z()-a.z()};
-        double[] lo={box.minX(),box.minY(),box.minZ()},hi={box.maxX(),box.maxY(),box.maxZ()};
-        double enter=0,exit=1;
-        for(int i=0;i<3;i++){
-            if(Math.abs(delta[i])<1e-9){if(start[i]<lo[i]||start[i]>hi[i])return -1;continue;}
-            double x=(lo[i]-start[i])/delta[i],y=(hi[i]-start[i])/delta[i];
-            enter=Math.max(enter,Math.min(x,y));exit=Math.min(exit,Math.max(x,y));
-            if(enter>exit)return -1;
-        }
-        return enter;
-    }
-    private static double fractionAlong(Vec3 a,Vec3 b,Vec3 p){
-        double x=b.x()-a.x(),y=b.y()-a.y(),z=b.z()-a.z(),length=x*x+y*y+z*z;
-        return length==0?0:Math.max(0,Math.min(1,((p.x()-a.x())*x+(p.y()-a.y())*y+(p.z()-a.z())*z)/length));
     }
     private static Aabb ownerReach(Vec3 pos,Vec3 velocity){
         return new Aabb(pos.x()-.125,pos.y(),pos.z()-.125,pos.x()+.125,pos.y()+.25,pos.z()+.125)

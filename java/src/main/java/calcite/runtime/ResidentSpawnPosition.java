@@ -19,6 +19,7 @@ final class ResidentSpawnPosition {
             return bytes;
         }catch(IOException error){throw new ExceptionInInitializerError(error);}
     }
+    static boolean fullCollision(int state){return (STATES[state]&16)!=0;}
     static boolean allows(String type,int floor,int feet,int head){
         int shift=switch(type){
             case "minecraft:cow","minecraft:pig","minecraft:chicken","minecraft:sheep","minecraft:mooshroom","minecraft:zombie" -> 0;

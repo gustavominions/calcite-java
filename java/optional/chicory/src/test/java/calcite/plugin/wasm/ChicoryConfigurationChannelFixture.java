@@ -22,9 +22,15 @@ final class ChicoryConfigurationChannelFixture {
             try(var endpoint=ChicoryEndpoint.general("channels",bytes,1L<<17,257,binding,services)){
                 if(endpoint.load(0).status()!=0||!endpoint.registrations().orElseThrow().configChannels().equals(List.of("mod:ping")))
                     throw new AssertionError("guest channel registration failed");
-                var connection=new CalciteV1AdmissionView.Net(CalciteV1.Handle.make(9,1,1).raw(),3);
+                long rawHandle=CalciteV1.Handle.make(9,1,1).raw();
+                var state=new CalciteV1AdmissionView.ConnectionState(rawHandle);
+                var connection=new CalciteV1AdmissionView.Net(rawHandle,3).withState(state)
+                        .withChannels(binding.configChannels().with(endpoint.registrations().orElseThrow()));
                 var raw=new byte[]{0,-1,2,0};var reply=endpoint.configurationPayload(connection,0,raw,1);
                 if(reply.status()<0||!Arrays.equals(reply.output(),raw))throw new AssertionError("guest payload round trip failed");
+                var sends=state.takeConfigurationSends();
+                if(sends.size()!=1||!sends.getFirst().channel().equals("mod:ping")||!Arrays.equals(sends.getFirst().bytes(),raw))
+                    throw new AssertionError("guest did not send the opaque response to its connection");
             }
         }finally{
             try(var walk=Files.walk(dir)){

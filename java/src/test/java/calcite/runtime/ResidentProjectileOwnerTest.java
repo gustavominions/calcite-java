@@ -47,7 +47,7 @@ public final class ResidentProjectileOwnerTest {
         try{
             var store=new ItemEntityAnvil(dir);
             store.initializeIfAbsent(CHUNK,List.of(mob(1,"cow",2,.5),mob(2,"blaze",6,4),mob(3,"blaze",8,4),
-                    ball(4,1,2,.5,0,false),ball(5,2,6,4,3,false),ball(6,1,2,.5,0,true),
+                    ball(4,1,2,.5,0,false),ball(5,2,6,4,3,false),ball(6,1,.5,.5,2,true),
                     ball(7,1,2,.5,3,false),ball(8,99,2,10,0,false)),1,()->{});
             var level=open(store,0);var collisions=new LinkedHashMap<UUID,Integer>();
             level.projectileImpact(hit->{collisions.put(hit.projectileUuid(),hit.entity());return true;});

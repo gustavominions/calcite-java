@@ -27,6 +27,11 @@ public final class ConfigurationPluginHostTcpTest {
 
     private static void check(boolean ok,String message) { if (!ok) throw new AssertionError(message); }
 
+    private static void expectPayload(SavedWorldTcpAdmissionTest.Client client,String channel,byte[] expected)throws Exception{
+        var p=ConfigurationPackets.readCustomPayload(PacketRegistry.Direction.CLIENTBOUND,client.read());
+        check(p.channel().equals(channel) && java.util.Arrays.equals(p.bytes(),expected),"custom payload order, ownership or bytes");
+    }
+
     public static void main(String[] args) throws Exception {
         String path=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(path==null) { StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT"); return; }
@@ -148,14 +153,18 @@ public final class ConfigurationPluginHostTcpTest {
                                     "lanes:alpha\0lanes:beta".getBytes(java.nio.charset.StandardCharsets.UTF_8)),"ordered channel announcement");
                             check(starts.poll(5,TimeUnit.SECONDS)!=null,"missing start after authenticated opening");
                             release.add(true);
+                            expectPayload(client,"lanes:alpha",new byte[]{65});
+                            expectPayload(client,"lanes:alpha",new byte[]{66});
                             check(ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,client.read()).size()==1,"missing offer after callback");
                             var direction=PacketRegistry.Direction.SERVERBOUND;
                             var raw=new byte[]{0,-1,64,0,-128};
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:unknown",raw));
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"minecraft:register","lanes:unknown".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                            client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:beta",new byte[]{99}));
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:beta",raw));
                             client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:alpha",new byte[0]));
                             channels.check("beta",1,raw);channels.check("alpha",0,new byte[0]);
+                            expectPayload(client,"lanes:beta",raw);expectPayload(client,"lanes:alpha",new byte[0]);
                             client.send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(
                                     UUID.randomUUID(),ConfigurationPackets.ResourcePackAction.ACCEPTED)));
                             var info=notices.poll(5,TimeUnit.SECONDS);

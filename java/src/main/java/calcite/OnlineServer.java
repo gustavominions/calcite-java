@@ -458,6 +458,9 @@ final class OnlineServer {
                         var loot=calcite.runtime.StockLootRecipeCommands.execute(command,permission,commandFeedback.get(),
                                 player,players,world,access);
                         if(loot.isPresent())return loot;
+                        var particles=calcite.runtime.StockParticleCommand.execute(command,permission,commandFeedback.get(),
+                                player,players,access);
+                        if(particles.isPresent())return particles;
                         var dialog=calcite.runtime.StockDialogCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access.registries(),access);
                         if(dialog.isPresent())return dialog;

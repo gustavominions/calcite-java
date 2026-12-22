@@ -72,10 +72,17 @@ public final class SavedChunkFeed {
         var registry=view.registry();
         var feed=new SavedChunkFeed(regionFolder,dimension,registry.properties(),registry.names(),
                 VanillaWorldRegistries.v26_4_1().biomes(),(chunk,entity)-> {
-                    if(!(entity.children().get("id") instanceof calcite.wire.NbtCodec.StringTag key)
-                            ||VanillaWorldRegistries.v26_4_1().blockEntityType(key.value())<0)
-                        throw new IOException("custom block entity requires a client block entity view");
-                    return FreshStockLighting.project(chunk,entity);
+                    var fields=entity.children();
+                    if(!(fields.get("id") instanceof calcite.wire.NbtCodec.StringTag key))
+                        throw new IOException("missing block entity type");
+                    if(VanillaWorldRegistries.v26_4_1().blockEntityType(key.value())>=0)
+                        return FreshStockLighting.project(chunk,entity);
+                    int id=view.serverEntity(key.value());
+                    if(id<0)throw new IOException("custom block entity requires a client block entity view");
+                    var update=new java.util.LinkedHashMap<>(fields);
+                    for(String field:List.of("id","x","y","z","keepPacked"))update.remove(field);
+                    return Optional.of(ChunkPacket.BlockEntity.at(((IntTag)fields.get("x")).value()&15,
+                            ((IntTag)fields.get("y")).value(),((IntTag)fields.get("z")).value()&15,id,new CompoundTag(update)));
                 });
         return position-> {
             var loaded=feed.readLoaded(position,false);

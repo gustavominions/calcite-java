@@ -120,6 +120,7 @@ pub fn main() {
             if name == "blaze" { combined = ordinary | (both << 2) }
             else if both != ordinary { panic("unexpected spawn group for {name} at {ix}") }
         }
+        if f.collision_full_block(ix) { combined |= 16 }
         mask.push(u8.wrap(combined))
     }
     write_bytes(String("resident-spawn-states.bin"), mask)!

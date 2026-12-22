@@ -28,10 +28,8 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         ArrayList<byte[]> mapped=null;
         for(int i=0;i<bodies.size();i++) {
             byte[] raw=bodies.get(i),body=source.view().projectDelta(raw);
-            if(body!=raw) {
-                if(mapped==null)mapped=new ArrayList<>(bodies);
-                mapped.set(i,body);
-            }
+            if(body!=raw&&mapped==null)mapped=new ArrayList<>(bodies.subList(0,i));
+            if(mapped!=null&&body.length>0)mapped.add(body);
         }
         return mapped==null?bodies:List.copyOf(mapped);
     }

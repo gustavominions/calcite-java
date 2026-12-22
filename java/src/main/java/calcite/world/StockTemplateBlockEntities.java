@@ -26,6 +26,8 @@ final class StockTemplateBlockEntities {
             return Map.copyOf(types);
         } catch(IOException error){throw new ExceptionInInitializerError(error);}
     }
+    static String typeForStockBlock(int block) { return TYPES.get(block); }
+
     static String kind(int state,CompoundTag data) {
         String type=TYPES.get(FeatureFacts.blockId(state));
         if(type==null)throw new UnsupportedOperationException("unknown template block entity "+FeatureFacts.block(state));

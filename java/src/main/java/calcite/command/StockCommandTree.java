@@ -128,6 +128,7 @@ public final class StockCommandTree {
         }
         addExecute(nodes,children);
         addSelected(nodes,children,1405,id->true);
+        addSelected(nodes,children,1899,id->true);
         var recipe=java.util.Set.of(2026,2027,2028,2029,2030,2031,2032,2033);
         addSelected(nodes,children,2025,recipe::contains);
         var loot=java.util.Set.of(1852,1853,1864,1865,1866,1867,1868);
@@ -191,8 +192,10 @@ public final class StockCommandTree {
             case "dimension" -> 10;
             case "entity" -> 12;
             case "entity_anchor" -> 13;
+            case "float" -> 15;
             case "integer" -> 24;
             case "item_stack" -> 28;
+            case "particle" -> 40;
             case "resource" -> 43;
             case "rotation" -> 47;
             case "swizzle" -> 53;

@@ -58,6 +58,7 @@ public final class LoginConfigurationSession {
     public interface ConfigurationChannelObserver {
         List<String> channelNames() throws IOException;
         void received(String name,byte[] payload) throws IOException;
+        default List<ConfigurationPackets.CustomPayload> takeSends(){return List.of();}
     }
     private ConfigurationChannelObserver channelObserver;
     public void observeConfigurationChannels(ConfigurationChannelObserver observer){channelObserver=Objects.requireNonNull(observer);}
@@ -721,6 +722,12 @@ public final class LoginConfigurationSession {
         return !name.isEmpty() && name.length() <= 16 && name.chars().allMatch(c -> c > 32 && c < 127);
     }
 
+    private void flushConfigurationSends(Channel channel)throws IOException{
+        if(channelObserver==null)return;
+        for(var send:channelObserver.takeSends())
+            channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,send.channel(),send.bytes()));
+    }
+
     private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared,
                              Optional<VelocityForwarding.Address> address) throws IOException {
         int offer=configuration.opening.size()-1;
@@ -732,7 +739,10 @@ public final class LoginConfigurationSession {
             if(!channels.isEmpty())channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,"minecraft:register",
                     String.join("\0",names).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         }
-        if(startObserver!=null)startObserver.started(profile);
+        if(startObserver!=null){
+            startObserver.started(profile);
+            flushConfigurationSends(channel);
+        }
         channel.send(configuration.opening.get(offer));
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
         var debugInfo = new ClientDebugInfo();
@@ -755,7 +765,10 @@ public final class LoginConfigurationSession {
                             throw invalid;
                         }
                     }
-                    if(channels.contains(message.channel()))channelObserver.received(message.channel(),message.bytes());
+                    if(channels.contains(message.channel())){
+                        channelObserver.received(message.channel(),message.bytes());
+                        flushConfigurationSends(channel);
+                    }
                 }
                 case "pong" -> ConfigurationPackets.readPong(packet);
                 case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(packet);
@@ -785,6 +798,7 @@ public final class LoginConfigurationSession {
                 case "resource_pack" -> {
                     var reply = ConfigurationPackets.readResourcePackReply(packet);
                     resourcePackObserver.received(reply);
+                    flushConfigurationSends(channel);
                     if (reply.action()==ConfigurationPackets.ResourcePackAction.DECLINED && configuration.resourcePackRequired) {
                         disconnect(channel,"multiplayer.requiredTexturePrompt.disconnect");
                         throw new ProtocolException("required resource pack declined");

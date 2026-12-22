@@ -2,12 +2,15 @@ package calcite.plugin;
 
 import calcite.runtime.RegionScheduler;
 import calcite.wire.LoginPackets;
+import calcite.wire.ConfigurationPackets;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -39,6 +42,7 @@ public final class CalciteV1AdmissionView {
     public static final class ConnectionState implements AutoCloseable {
         private final long handle;
         private Map<String,byte[]> values;
+        private ArrayList<ConfigurationPackets.CustomPayload> outgoing;
         private boolean closed;
         private static final byte[] EMPTY = new byte[0];
 
@@ -54,10 +58,23 @@ public final class CalciteV1AdmissionView {
             if(owned.length==0){if(values!=null)values.remove(plugin);}
             else{if(values==null)values=new HashMap<>();values.put(plugin,owned);}
         }
-        @Override public synchronized void close(){closed=true;values=null;}
+        synchronized void publishConfiguration(List<ConfigurationPackets.CustomPayload> sends){
+            if(closed)return;
+            if(outgoing==null)outgoing=new ArrayList<>(sends);
+            else outgoing.addAll(sends);
+        }
+        /** The connection worker takes its committed sends before advancing the configuration task. */
+        public synchronized List<ConfigurationPackets.CustomPayload> takeConfigurationSends(){
+            if(outgoing==null)return List.of();
+            var batch=outgoing;outgoing=null;
+            return batch;
+        }
+        @Override public synchronized void close(){closed=true;values=null;outgoing=null;}
     }
 
-    public record Net(long liveConnection, int protocolState, ConfigurationPeer peer,ConnectionState state) {
+    public record Net(long liveConnection, int protocolState, ConfigurationPeer peer,ConnectionState state,CalciteV1ConfigurationChannels channels) {
+        public Net(long liveConnection,int protocolState,ConfigurationPeer peer,ConnectionState state){this(liveConnection,protocolState,peer,state,null);}
+        public Net withChannels(CalciteV1ConfigurationChannels table){return new Net(liveConnection,protocolState,peer,state,Objects.requireNonNull(table));}
         public Net(long liveConnection, int protocolState, ConfigurationPeer peer) { this(liveConnection, protocolState, peer,null); }
         public Net(long liveConnection, int protocolState) { this(liveConnection, protocolState, null); }
         public Net inPlay(){return new Net(liveConnection,PLAY,peer,state);}
@@ -94,6 +111,8 @@ public final class CalciteV1AdmissionView {
         }
 
         public Net {
+            if(channels!=null&&protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal())
+                throw new IllegalArgumentException("custom channel table outside configuration");
             if (state!=null&&(state.handle!=liveConnection||(protocolState!=PLAY&&protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal())))
                 throw new IllegalArgumentException("connection state does not belong to this configuration peer");
             if (peer != null && protocolState != PLAY && protocolState != MinecraftProtocol.State.CONFIGURATION.ordinal())

@@ -142,7 +142,7 @@ final class LiveNaturalSpawning {
                     if(type==null)break;
                     steps=random.nextInt(selected.min(),selected.max()+1);
                 }else if(entries.stream().noneMatch(selected::equals))continue;
-                if(!world.spawnPosition(selected.type(),pos)||!world.canStand(pos,type.width(),type.height()))continue;
+                if(!world.spawnPosition(selected.type(),pos)||!world.canSpawnBody(pos,type.width(),type.height()))continue;
                 if(mobs.overlapsSpawn(at,type.width(),type.height()))continue;
                 if(!spawnLightAndGround(selected.type(),pos,difficulty,darkening,random))continue;
                 var cost=settings.cost(biome,selected.type());

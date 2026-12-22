@@ -269,7 +269,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         if(loaded==null)return true;
         busy=true;
         try{
-            now=tick;loaded.endpoint().configurationPayload(connection,route.index(),payload,tick);
+            now=tick;loaded.endpoint().configurationPayload(connection.withChannels(channels),route.index(),payload,tick);
         }catch(RuntimeException failure){
             if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
             plugins.remove(route.plugin());
@@ -284,12 +284,12 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     }
 
     public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile,long tick){
-        configurationEvent(2,tick,(loaded,priority,mask)->loaded.endpoint().configurationStarted(connection,profile,priority,mask,tick));
+        configurationEvent(2,tick,(loaded,priority,mask)->loaded.endpoint().configurationStarted(connection.withChannels(channels),profile,priority,mask,tick));
     }
 
     public void resourcePackStatus(CalciteV1AdmissionView.Net connection,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply, long tick) {
-        configurationEvent(57,tick,(loaded,priority,mask)->loaded.endpoint().resourcePackStatus(connection,reply,priority,mask,tick));
+        configurationEvent(57,tick,(loaded,priority,mask)->loaded.endpoint().resourcePackStatus(connection.withChannels(channels),reply,priority,mask,tick));
     }
 
     @FunctionalInterface private interface ConfigurationDelivery{

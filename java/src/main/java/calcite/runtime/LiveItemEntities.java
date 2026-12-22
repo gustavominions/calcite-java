@@ -56,6 +56,7 @@ public final class LiveItemEntities {
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
+        default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}
         default boolean spawnPosition(String type,calcite.game.BlockPos at){return false;}
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}

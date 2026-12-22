@@ -30,9 +30,10 @@ import java.util.function.LongSupplier;
  * each demanded position; workers never install a holder or send a packet.
  */
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
-    public sealed interface BorderInput permits BorderSlot,SavedBorder {}
+    public sealed interface BorderInput permits BorderSlot,SavedBorder,TerrainInput {}
     public enum BorderSlot implements BorderInput { MISSING, OCCUPIED }
-    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration {
+    public record TerrainInput(ChunkNbtDocument document) implements BorderInput {}
+    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration,ResumedTerrain {
         ChunkNbtDocument document();
     }
     public record SavedDecoration(ChunkNbtDocument document) implements SavedBorder {
@@ -43,6 +44,19 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     public record SavedSpawn(ChunkNbtDocument document) implements SavedBorder {
         public SavedSpawn { Objects.requireNonNull(document); }
+    }
+    /** Decoration at level 34 is detached. Only the storage owner can accept its inputs for FULL. */
+    public static final class ResumedTerrain implements SavedBorder {
+        private final ChunkNbtDocument document;
+        private final List<ChunkNbtDocument> inputs;
+        private final Map<ChunkPos,FreshStockDecoration.Column> columns;
+        private ResumedTerrain(ChunkNbtDocument document,List<ChunkNbtDocument> inputs,
+                Map<ChunkPos,FreshStockDecoration.Column> columns){
+            this.document=document;this.inputs=List.copyOf(inputs);this.columns=Map.copyOf(columns);
+        }
+        public ChunkNbtDocument document(){return document;}
+        public Map<ChunkPos,FreshStockDecoration.Column> columns(){return columns;}
+        public boolean matches(List<ChunkNbtDocument> now)throws IOException{return sameInputs(inputs,now);}
     }
     @FunctionalInterface public interface BorderProbe {
         boolean missing(ChunkPos position)throws IOException;
@@ -58,6 +72,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             Optional<FreshStockLighting.Full> save(Map<ChunkPos,FreshStockDecoration.Column> columns)throws IOException;
         }
         record Resume(StockWorldGeneration.Cohort cohort,Finish finish) implements SavedRead {}
+        record Promote(ResumedTerrain held,Finish finish) implements SavedRead {}
     }
 
     public interface Storage {
@@ -278,6 +293,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var read=storage.readForTicket(position,created.permitted,generate,prior instanceof SavedBorder saved?saved:null);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
+                if(read instanceof SavedRead.Promote promoted){
+                    created.generated=true;
+                    return CompletableFuture.completedFuture(prepareHalo(position,
+                            promoted.finish().save(promoted.held().columns()),created));
+                }
                 if(read instanceof SavedRead.Resume resume){
                     created.generated=true; // Calx generated() owns a generator-finished proto, not a loaded FULL.
                     var staged=decorations.advance(resume.cohort(),created.permitted);
@@ -378,6 +398,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             var neighbors=storage.neighbors(at);
             if(!permit.get())return CompletableFuture.completedFuture(null);
+            if(input instanceof TerrainInput terrain){
+                var center=neighbors.stream().filter(doc->at.equals(doc.position())).findFirst();
+                if(center.isEmpty()||!java.util.Arrays.equals(center.get().bytes(),terrain.document().bytes()))
+                    return CompletableFuture.completedFuture(null);
+                StockWorldGeneration.Cohort cohort;
+                try {cohort=generate.resume(at,neighbors);}
+                catch(UnsupportedOperationException unsupported){return CompletableFuture.completedFuture(null);}
+                return decorations.advance(cohort,permit).thenApply(columns->columns==null?null:
+                        new ResumedTerrain(center.get(),neighbors,columns));
+            }
             return decorations.advance(generate.begin(at,neighbors),permit)
                     .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors)));
         });

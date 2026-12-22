@@ -105,8 +105,46 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             if(column.isEmpty())return false;
             var blocks=column.orElseThrow().world();int x=at.x()&15,y=at.y(),z=at.z()&15;
             if(y<=blocks.minY()||y>=blocks.maxYExclusive()-1)return false;
-            return ResidentSpawnPosition.allows(type,blocks.block(x,y-1,z),blocks.block(x,y,z),blocks.block(x,y+1,z));
+            return ResidentSpawnPosition.allows(type,blocks.block(x,y-1,z),spawnEmptyState(at,blocks.block(x,y,z)),
+                    spawnEmptyState(at.offset(0,1,0),blocks.block(x,y+1,z)));
         }catch(IOException invalid){throw new IllegalStateException("could not read resident spawn column",invalid);}
+    }
+    private ResidentPistonShape piston(BlockPos at){
+        return grazingEdits==null?null:grazingEdits.blockEntity(at).map(ResidentPistonShape::read).orElse(null);
+    }
+    private int spawnEmptyState(BlockPos at,int state){
+        if(!ResidentPistonShape.moving(state))return state;
+        var motion=piston(at);
+        // Only the moving shape's full-cube test can block these types at their feet/head.
+        return motion!=null&&!motion.whole()?0:state;
+    }
+    @Override public boolean canSpawnBody(BlockPos at,double width,double height){
+        double r=width/2;
+        var body=new Aabb(at.x()+.5-r,at.y(),at.z()+.5-r,at.x()+.5+r,at.y()+height,at.z()+.5+r);
+        // The floor predicate has already checked support. Check the body plus the native
+        // one-cell collision shell, since a piston's pieces can cross its cell boundary.
+        int lx=floor(body.minX()-1e-7)-1,hx=floor(body.maxX()+1e-7)+1,
+                lz=floor(body.minZ()-1e-7)-1,hz=floor(body.maxZ()+1e-7)+1;
+        int ly=floor(body.minY()-1e-7)-1,hy=floor(body.maxY()+1e-7)+1;
+        for(int z=lz;z<=hz;z++)for(int y=ly;y<=hy;y++)for(int x=lx;x<=hx;x++){
+            int edges=(x==lx||x==hx?1:0)+(y==ly||y==hy?1:0)+(z==lz||z==hz?1:0);
+            if(edges==3||y<minY||y>=maxY)continue;
+            var p=new BlockPos(x,y,z);var state=level.block(p);
+            if(state.isEmpty()){if(edges==0)return false;continue;}
+            int id=state.getAsInt();
+            if(id<0||id>=shapes.stateCount())return false;
+            java.util.List<Aabb> boxes;
+            if(ResidentPistonShape.moving(id)){
+                var motion=piston(p);
+                if(motion==null)return false;
+                boxes=motion.boxes(shapes);
+            }else{
+                if(edges==2)continue;
+                boxes=shapes.byState(id).boxes();
+            }
+            for(var box:boxes)if(ShapeCollision.meets(body,box.move(x,y,z)))return false;
+        }
+        return true;
     }
     @Override public boolean canStand(BlockPos at,double width,double height){
         double r=width/2;

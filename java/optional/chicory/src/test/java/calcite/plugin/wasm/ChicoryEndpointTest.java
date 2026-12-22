@@ -146,6 +146,7 @@ public final class ChicoryEndpointTest {
         rejects(hex(Files.readString(Path.of("fixtures/hotbar-guest.hex")).replaceAll("\\s", "")), "unsupported import");
         calcite.plugin.ChicoryHotbarFixture.run();
         calcite.runtime.ChicoryChunkEventsFixture.main(new String[0]);
+        calcite.plugin.ChicoryPlayerParticlesFixture.run();
         System.out.println("ChicoryEndpointTest: ok (echo and scratch target fixtures, 11 linked imports, bounded profile)");
         if (args.length != 0 && args[0].equals("--bench")) {
             int[] rounds = {10000, 100000, 100000, 100000, 100000, 100000};
