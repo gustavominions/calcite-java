@@ -79,6 +79,36 @@ public final class StockItemData {
 
     public static Read fromSaved(CompoundTag input) { return fromSaved(input, false); }
 
+    /** Read only the main-hand reach of a saved mob; this does not admit the stack to the live item codec. */
+    public static StockItemUseData.Range savedMeleeRange(CompoundTag item) {
+        var fields=item.children();
+        if(!(fields.get("id") instanceof StringTag id))return null;
+        String name=whole(id.value());Integer itemId=ITEMS.get(name);
+        if(itemId==null||itemId==0)return null;
+        if(fields.containsKey("count")){
+            Integer count=intValue(fields.get("count"),true);
+            if(count==null||count<1||count>99)return null;
+        }
+        if(fields.containsKey("components")){
+            if(!(fields.get("components") instanceof CompoundTag patch))return null;
+            Tag value=null;boolean remove=false;
+            for(var entry:patch.children().entrySet()){
+                String key=entry.getKey();
+                boolean removed=key.startsWith("!");
+                if(!whole(removed?key.substring(1):key).equals("minecraft:attack_range"))continue;
+                if(value!=null)return null;
+                value=entry.getValue();remove=removed;
+            }
+            if(remove)return null;
+            if(value!=null){
+                var decoded=readUseData(Component.ATTACK_RANGE,value,true);
+                return decoded!=null&&decoded.error()==null&&decoded.value() instanceof StockItemUseData.Range r?r:null;
+            }
+        }
+        var stack=new Stack(itemId,1,List.of());
+        return REGISTRY.effective(stack,Component.ATTACK_RANGE) instanceof StockItemUseData.Range r?r:null;
+    }
+
     /** The live inventory accepts the stock book and presentation projection. */
     public static Read fromSavedPlay(CompoundTag input) { return fromSaved(input, true, true); }
 

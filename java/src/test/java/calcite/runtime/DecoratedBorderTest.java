@@ -144,6 +144,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"features-loot");
                     productionSaved(root,world,overworld,"features-items");
                     productionSaved(root,world,overworld,"features-torches");
+                    productionSaved(root,world,overworld,"features-wall-torches");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -351,14 +352,20 @@ public final class DecoratedBorderTest {
         return new CompoundTag(Map.of("i",new StringTag(kind),"x",new IntTag(x),"y",new IntTag(70),
                 "z",new IntTag(5),"t",new IntTag(delay),"p",new IntTag(priority)));
     }
+    private static int state(String key,String property,String value){
+        return VanillaWorldRegistries.v26_4_1().blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:"+key),
+                "properties",new CompoundTag(Map.of(property,new StringTag(value))))));
+    }
     private static void productionSaved(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk,String stage)throws Exception{
         boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
-        boolean torches=stage.endsWith("-torches");
+        boolean torches=stage.endsWith("-torches"),wall=stage.equals("features-wall-torches");
+        int floatingId=wall?state("wall_torch","facing","west"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:torch"));
+        int heldId=wall?state("soul_wall_torch","facing","east"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:soul_torch"));
         boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending||torches;
-        var originalMarks=torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
+        var originalMarks=wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
         var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
                 "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         if(loot||items){
@@ -376,9 +383,18 @@ public final class DecoratedBorderTest {
         var keep=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates().size(),0);
         keep.set(3,6,5,marker);
         if(torches){
-            keep.set(6,6,6,registries.blockStates().decode(new StringTag("minecraft:torch")));
-            keep.set(9,6,8,registries.blockStates().decode(new StringTag("minecraft:soul_torch")));
-            keep.set(9,5,8,registries.blockStates().decode(new StringTag("minecraft:stone")));
+            keep.set(6,6,6,floatingId);
+            keep.set(9,6,8,heldId);
+            int stone=registries.blockStates().decode(new StringTag("minecraft:stone"));
+            if(wall){
+                keep.set(5,6,6,stone); // opposite the west torch's attachment
+                keep.set(8,6,8,stone);
+                keep.set(10,6,10,state("ladder","facing","north"));keep.set(10,6,11,stone);
+                keep.set(12,6,12,state("ladder","facing","south"));keep.set(12,6,13,stone);
+                int roots=registries.blockStates().decode(new StringTag("minecraft:hanging_roots"));
+                keep.set(11,6,3,roots);keep.set(11,7,3,state("oak_slab","type","bottom"));
+                keep.set(12,6,3,roots);keep.set(12,7,3,state("oak_slab","type","top"));
+            }else keep.set(9,5,8,stone);
         }
         if(pending)keep.set(4,6,5,registries.blockStates().decode(new StringTag("minecraft:chest")));
         if(marks)keep.set(2,3,1,registries.blockStates().decode(new StringTag("minecraft:stone")));
@@ -492,6 +508,22 @@ public final class DecoratedBorderTest {
             try{disk.readForTicket(at,new AtomicBoolean(true),generator,null);throw new AssertionError("unsupported water marks discarded");}
             catch(IOException e){assert e.getMessage().contains("unsupported"):e;}
             assert Arrays.equals(water.bytes(),file.read(at).orElseThrow());
+            if(wall)for(String reason:List.of("border","piston","wet")){
+                var cells=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();
+                bad=new LinkedHashMap<>(original.tag().children());
+                if(reason.equals("border")){
+                    cells.set(0,6,6,state("wall_torch","facing","east"));
+                    bad.put("PostProcessing",marks(8,0x666,0x660));
+                }else if(reason.equals("piston")){
+                    cells.set(7,6,6,registries.blockStates().decode(new StringTag("minecraft:moving_piston")));
+                }else cells.set(10,6,10,state("ladder","waterlogged","true"));
+                layers=new ArrayList<>(((ListTag)bad.get("sections")).elements());
+                layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),cells).tag());
+                bad.put("sections",new ListTag(10,layers));
+                var invalid=original.withTag(new CompoundTag(bad));invalid.writeTo(file,AnvilCompression.DEFLATE,12);
+                assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED:reason;
+                assert Arrays.equals(invalid.bytes(),file.read(at).orElseThrow()):reason;
+            }
             bad=new LinkedHashMap<>(original.tag().children());bad.put("PostProcessing",marks(8,65535));
             var malformed=original.withTag(new CompoundTag(bad));
             malformed.writeTo(file,AnvilCompression.DEFLATE,12);
@@ -614,8 +646,8 @@ public final class DecoratedBorderTest {
                 var floating=new calcite.game.BlockPos(6,70,6);var held=new calcite.game.BlockPos(9,70,8);
                 if(torches){
                     assert level.light(floating,false)==14;
-                    assert level.block(floating).orElseThrow()==registries.blockStates().decode(new StringTag("minecraft:torch"));
-                    assert level.block(held).orElseThrow()==registries.blockStates().decode(new StringTag("minecraft:soul_torch"));
+                    assert level.block(floating).orElseThrow()==floatingId;
+                    assert level.block(held).orElseThrow()==heldId;
                 }
                 var side=new ChunkPos(at.x()+1,at.z());
                 var beside=disk.load(side).orElseThrow().document().bytes();
@@ -644,10 +676,16 @@ public final class DecoratedBorderTest {
                 }
                 if(torches){
                     assert level.block(floating).orElseThrow()==0&&level.light(floating,false)==5;
-                    assert level.block(held).orElseThrow()==registries.blockStates().decode(new StringTag("minecraft:soul_torch"));
+                    assert level.block(held).orElseThrow()==heldId;
                     var resumed=SavedChunkFeed.decodeStock(consumed,bounds);
                     assert resumed.world().block(6,70,6)==0&&resumed.world().block(9,70,8)==level.block(held).orElseThrow();
                     assert resumed.world().height(WorldChunk.Heightmap.WORLD_SURFACE,6,6)==-64;
+                    if(wall){
+                        assert resumed.world().block(10,70,10)==state("ladder","facing","north");
+                        assert resumed.world().block(12,70,12)==0;
+                        assert resumed.world().block(11,70,3)==registries.blockStates().decode(new StringTag("minecraft:hanging_roots"));
+                        assert resumed.world().block(12,70,3)==0;
+                    }
                     var live=level.view().ready(at).orElseThrow();var stored=disk.load(at).orElseThrow().packet();
                     var current=level.editable(at).orElseThrow().world();
                     // The live palette retains the unused torch ID; the Anvil save compacts it.

@@ -23,7 +23,12 @@ public final class PreparedWorldBorder {
     public static final double MAX_SIZE = 59_999_968.0;
 
     public record Settings(double x, double z, double damagePerBlock, double safeZone,
-                           int warningBlocks, int warningTime, double size, long lerpTime, double target) {
+                           int warningBlocks, int warningTime, double size, long lerpTime, double target,
+                           Boolean pvp, Boolean spawning) {
+        public Settings(double x,double z,double damagePerBlock,double safeZone,int warningBlocks,int warningTime,
+                        double size,long lerpTime,double target) {
+            this(x,z,damagePerBlock,safeZone,warningBlocks,warningTime,size,lerpTime,target,null,null);
+        }
         public static Settings defaults() {
             return new Settings(0, 0, .2, 5, 5, 300, MAX_SIZE, 0, 0);
         }
@@ -36,6 +41,7 @@ public final class PreparedWorldBorder {
     private double size, previous, from, to, duration;
     private long progress;
     private boolean moving, dirty = true;
+    private Boolean pvp, spawning;
 
     public PreparedWorldBorder(Settings settings, int absoluteMaxSize) {
         Objects.requireNonNull(settings);
@@ -43,6 +49,7 @@ public final class PreparedWorldBorder {
         warningBlocks = settings.warningBlocks(); warningTime = settings.warningTime();
         this.absoluteMaxSize = absoluteMaxSize;
         size = settings.size();
+        pvp = settings.pvp(); spawning = settings.spawning();
         if (settings.lerpTime() > 0) lerp(size, settings.target(), settings.lerpTime());
     }
 
@@ -129,6 +136,11 @@ public final class PreparedWorldBorder {
         }
     }
 
+    public synchronized boolean pvp(boolean fallback) { return pvp == null ? fallback : pvp; }
+    public synchronized boolean spawning(boolean fallback) { return spawning == null ? fallback : spawning; }
+    public synchronized void setPvp(boolean enabled) { pvp = enabled; dirty = true; }
+    public synchronized void setSpawning(boolean enabled) { spawning = enabled; dirty = true; }
+
     public synchronized boolean dirty() { return dirty; }
     public synchronized double size() { return size; }
     public synchronized long lerpTime() { return moving ? progress : 0; }
@@ -162,7 +174,7 @@ public final class PreparedWorldBorder {
     }
 
     public synchronized Settings settings() {
-        return new Settings(x, z, damagePerBlock, safeZone, warningBlocks, warningTime, size, lerpTime(), target());
+        return new Settings(x, z, damagePerBlock, safeZone, warningBlocks, warningTime, size, lerpTime(), target(), pvp, spawning);
     }
 
     public synchronized PlayLevelInfoPackets.Border packet() {

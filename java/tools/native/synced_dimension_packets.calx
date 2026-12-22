@@ -1,0 +1,58 @@
+// Capture with the 1644c95e registry, item stream, and packet remappers. Run in an empty directory.
+module test.synced_dimension_packets
+import plugin.abi_v1.{REGISTRY_DIMENSION_TYPE}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.common.{ClientboundUpdateTags}
+import protocol.configuration.{ClientboundRegistryData}
+import protocol.play.{ClientboundLogin,ClientboundRespawn,GlobalPos,SpawnInfo}
+import world.modes.{GameType,PreviousGameType}
+import world.pos.{BlockPos}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import resources.identifier.{Identifier}
+import server.client_ids.{client_packet}
+import std.fs.{write as write_file}
+
+fn save(name:String,state:State,packet:own List<u8>,h:NetHooks,swap:ConnHooks,fb:ConnHooks) {
+    write_file("{name}-in",packet.copy())!
+    for (label,c) in [("server",ConnHooks()),("swap",swap.copy()),("fallback",fb.copy())] {
+        write_file("{name}-{label}",client_packet(c,h,state,packet.copy(),none,none)!)!
+    }
+}
+pub fn main() {
+    var h=NetHooks()
+    assert(h.server_remap.set(REGISTRY_DIMENSION_TYPE,[0u8,0,0,0,129,0,0,0,129,0,0,0,0,0,0,0])==0)
+    var swap=ConnHooks()
+    assert(swap.remap.set_for_client(h.server_remap,REGISTRY_DIMENSION_TYPE,[1u8,0,0,0,129,0,0,0,129,0,0,0,1,0,0,0])==0)
+    var fb=ConnHooks()
+    assert(fb.remap.set_fallback_for_client(REGISTRY_DIMENSION_TYPE,[1u8,0,0,0,0,0,0,0,129,0,0,0,0,0,0,0])==0)
+    for complete in [false,true] {
+        var w=Writer.new();w.varint(ClientboundRegistryData.id(State.Configuration))
+        w.string(String("minecraft:dimension_type"),32767);w.varint(130)
+        for i in 0..130 {
+            w.string("test:d{i}",32767);w.bool(complete or i==1 or i==129)
+            if i==1 or i==129 {w.raw([10,1,0,1,122,5,1,0,1,97,5,0])}else if complete{w.raw([10,0])}
+        }
+        save(if complete {String("full")}else{String("compact")},State.Configuration,w.into_bytes(),h,swap,fb)
+    }
+    for phase in [State.Configuration,State.Play] {
+        var w=Writer.new();w.varint(ClientboundUpdateTags.id(phase));w.count(2)
+        for key in ["minecraft:dimension_type","test:dimension_type"] {
+            w.string(key,32767);w.count(1);w.string(String("test:group"),32767)
+            w.count(6);for id in [0,129,1,2,129,0]{w.varint(id)}
+        }
+        save(if phase==State.Play{String("play-tags")}else{String("config-tags")},phase,w.into_bytes(),h,swap,fb)
+    }
+    for t in [0,1,2,129] {
+        let death=GlobalPos {dimension:Identifier.parse("demo:past")!,pos:BlockPos { x:-3,y:17,z:22 }}
+        let info=SpawnInfo {dimension_type:t,dimension:Identifier.parse("demo:realm")!,game_type:GameType.Adventure,previous_game_type:PreviousGameType {mode:some(GameType.Spectator)},is_flat:true,last_death_location:some(death),portal_cooldown:145,sea_level:-22}
+        var w=Writer.new()
+        write_packet(ClientboundLogin {player_id:16909060,hardcore:true,levels:[info.dimension.copy(),Identifier.parse("demo:second")!],max_players:140,chunk_radius:9,simulation_distance:8,reduced_debug_info:false,show_death_screen:true,do_limited_crafting:true,spawn:info.copy(),online_mode:true,enforces_secure_chat:false},State.Play,mut w)
+        save("join{t}",State.Play,w.into_bytes(),h,swap,fb)
+        for keep in [0u8,3,131] {
+            var out=Writer.new()
+            write_packet(ClientboundRespawn {spawn:info.copy(),data_to_keep:keep},State.Play,mut out)
+            save("respawn{t}-{keep}",State.Play,out.into_bytes(),h,swap,fb)
+        }
+    }
+}

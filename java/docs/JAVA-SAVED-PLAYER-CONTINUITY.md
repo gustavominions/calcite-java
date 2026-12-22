@@ -79,8 +79,18 @@ whole bootstrap and tail. The callback reader stays on its lane and the
 bounded Play writer owns all subsequent writes; neither writes the join
 again. The caller must supply a prompt, connection-specific input stop that
 unblocks reads without closing the output. The transport still needs its
-own deadline and lifetime policy. The verified owner cannot flush before
-the writer drains successfully, or after a failed drain.
+own deadline and lifetime policy. Public `PreparedWorldPlay.flush()` requires a
+successful writer drain and a separate storage lane. An owner shutdown
+snapshot alone does not authorize this standalone caller to write.
+
+The stock multi-player service owns a separate disconnect policy. As in
+`src/server/network.calx` (`stop` and `take_out`, revision `c431579e`),
+losing the connection does not undo an admitted player's last accepted
+movement. The service waits for transport completion and can publish the
+verified, detached snapshot on its storage lane under the held lease. It
+does not save an unadmitted peer or a failed world owner. The encrypted
+`PreparedCohortTcpTest` resets one socket after movement and verifies the
+saved pose while other clients continue playing.
 
 `PreparedVerifiedSpawnTest` drives just the internal post-verifier scope with
 in-memory framed streams. It checks late client options, native

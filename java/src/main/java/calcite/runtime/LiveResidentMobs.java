@@ -142,6 +142,7 @@ final class LiveResidentMobs {
         final boolean hadFireResistance;
         double fallDistance;final ResidentAttributes.Fall landing;final double projectileResistance,burningTime;
         final double followRange;
+        final ResidentMeleeReach meleeReach;
         final StockLanding.Impulse impulse;
         float lastHurt;
         UUID lastPlayer,lastLivingAttacker;int playerMemory,ticksSinceAttack;
@@ -164,6 +165,7 @@ final class LiveResidentMobs {
             growth=AnimalGrowth.readFields(original).orElse(null);
             zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
             equipment=readEquipment(original);
+            meleeReach=name.equals("minecraft:zombie")?ResidentMeleeReach.from(original):ResidentMeleeReach.DEFAULT;
             growthRandom=growth==null?null:new Random(uuid.getMostSignificantBits());
             despawnRandom=growthRandom==null?new Random(uuid.getMostSignificantBits()):growthRandom;
             grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
@@ -1053,7 +1055,7 @@ final class LiveResidentMobs {
             mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
             return true;
         }
-        if(mob.box().inflate(1.0,.3,1.0).intersects(target.box())&&canSee(mob,target)){
+        if(mob.meleeReach.meets(mob.box(),target.box())&&canSee(mob,target)){
             mob.dx=mob.dz=0;mob.path.clear();
             mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
             if(mob.attackDelay<=0){
@@ -1163,13 +1165,13 @@ final class LiveResidentMobs {
         }
         return m.velocity;
     }
-    ResidentDeathEquipment.Plan deathEquipment(Strike strike,Vec3 source,boolean credited){
+    ResidentDeathEquipment.Plan deathEquipment(Strike strike,Vec3 source,boolean credited,int looting){
         var m=mobs.get(strike.target().uuid());
         long before=m.aiRandom.rawSeed();
         var rng=WorldgenRandom.Legacy.fromRaw(before);
         // A vertical projectile can draw its knockback direction before the lethal drops are rolled.
         knocked(m,strike,source,rng);
-        return ResidentDeathEquipment.roll(m.equipment,m.original.children().get("drop_chances"),m.name,m.baby(),m.jockey,credited,before,rng);
+        return ResidentDeathEquipment.roll(m.equipment,m.original.children().get("drop_chances"),m.name,m.baby(),m.jockey,credited,looting,before,rng);
     }
     void checkEquipmentDeath(Target target,ResidentDeathEquipment.Plan gear){
         var m=mobs.get(target.uuid());

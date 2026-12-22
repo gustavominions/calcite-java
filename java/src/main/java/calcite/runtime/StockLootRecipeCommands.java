@@ -167,7 +167,8 @@ public final class StockLootRecipeCommands {
             if(state.isEmpty())throw new IllegalArgumentException("unloaded block");
             String table=loot.tableName(state.getAsInt()).orElseThrow(()->new IllegalArgumentException("block has no loot table"));
             return new Drops(loot.drops(state.getAsInt(),tool,random,new StockBlockLoot.BlockContext(true,
-                    (dx,dy,dz)->hooks.world().state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz)))),table);
+                    (dx,dy,dz)->hooks.world().state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz)),
+                    BLOCKS.hasBlockEntity(state.getAsInt())?hooks.world().blockEntity(pos):java.util.Optional.empty())),table);
         }
         if(kind.equals("fish")) {
             String table=in.take();

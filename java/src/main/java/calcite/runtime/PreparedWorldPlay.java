@@ -818,6 +818,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         Objects.requireNonNull(factory); Objects.requireNonNull(publishOwner);
         return new LoginConfigurationSession.VerifiedSpawnPreparation() {
             private final AtomicBoolean used = new AtomicBoolean();
+            @Override public boolean prepareOffThread(){return true;}
             @Override protected LoginConfigurationSession.VerifiedPreparedSpawn prepareVerified(VerifiedPreparation verified)
                     throws IOException {
                 if (!used.compareAndSet(false, true)) throw new IOException("verified preparation already used");
@@ -1686,7 +1687,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var sight=ResidentHostileSight.worn(play.residentShift(),
                 vitals!=null&&vitals.effects().chain().has(calcite.game.MobEffects.Kind.INVISIBILITY),equipment,residentMasks);
         items.followSnowballs(peerId(),entry.join().entityId(),motion,
-                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item(),sight);
+                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item(),sight,stockInventory::held);
     }
 
     UUID peerId(){return admitted.profile().id();}
@@ -1831,7 +1832,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var target=items.mobTarget(entity).orElseThrow();
         var swing=combat.swingResident(target.box(),LiveCombatEnchantments.meleeBonus(held,target.type())).orElse(null);
         if(swing==null)return;
-        var hit=items.prepareMobStrike(target,swing.damage(),entry.motion().snapshot().position(),peerId());
+        var hit=items.prepareMobStrike(target,swing.damage(),entry.motion().snapshot().position(),peerId(),held);
         if(hit==null)return;
         hit.run();
         if(advancementLedger!=null&&items.mobTarget(entity).isEmpty())
@@ -1856,7 +1857,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             double dx=source.x()-pos.x(),dy=source.y()-pos.y(),dz=source.z()-pos.z();
             if(other.entity()==excluded||dx*dx+dy*dy+dz*dz>=9)continue;
             float damage=(base+LiveCombatEnchantments.meleeBonus(held,other.type()))*swing.strength();
-            var hit=items.prepareMobStrike(other,damage,source,peerId());
+            var hit=items.prepareMobStrike(other,damage,source,peerId(),held);
             if(hit!=null) {
                 hit.run();
                 if(advancementLedger!=null&&items.mobTarget(other.entity()).isEmpty())
@@ -2068,9 +2069,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         public int entity(){return entry.join().entityId();}
         public AuthoritativeMovement.Snapshot motion(){return entry.motion().snapshot();}
         public boolean alive(){return vitals!=null&&vitals.health()>0&&play.hasActivePreparedPlay();}
-        public boolean mayHarm(LivePlayerCombat.Fighter target){
-            return target instanceof PreparedWorldPlay.Fighter other&&other.ownerWorld()!=PreparedWorldPlay.this&&
-                    currentDimension(entry.join().dimension()).equals(other.ownerWorld().currentDimension(other.ownerWorld().entry.join().dimension()));
+        public boolean mayHarm(LivePlayerCombat.Fighter target)throws IOException {
+            var dimension=currentDimension(entry.join().dimension());
+            if(!(target instanceof PreparedWorldPlay.Fighter other)||other.ownerWorld()==PreparedWorldPlay.this||
+                    !dimension.equals(other.ownerWorld().currentDimension(other.ownerWorld().entry.join().dimension())))return false;
+            var border=world.liveBorder(dimension);
+            if(ticketWorld!=null)try{return border.pvp(ticketWorld.stockGameRules().flag("pvp"));}
+            catch(UnsupportedOperationException noLiveRules){ /* use the saved rule for a fixed-world owner */ }
+            return border.pvp(world.stockGameRules().flag("pvp"));
         }
         private PreparedWorldPlay ownerWorld(){return PreparedWorldPlay.this;}
         public LivePlayerCombat.Attributes attackAttributes(){
@@ -2263,7 +2269,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Commit only after the peer's writer has drained, on the storage lane under the original world lease. */
     public void flush() throws IOException {
         if (finalized.get() != null) {
-            if (!verifiedPlayDrained&&!verifiedTransportFailureSnapshot&&!verifiedPeerEofSnapshot&&!verifiedOwnerShutdownSnapshot)
+            if (!verifiedPlayDrained)
                 throw new IOException("verified Play did not finish draining its transport");
         } else if (!localPlayDrained) {
             throw new IOException("local Play did not finish draining its writer");

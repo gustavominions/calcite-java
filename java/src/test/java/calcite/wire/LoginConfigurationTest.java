@@ -49,6 +49,7 @@ public final class LoginConfigurationTest {
         successful(PACKS, true, 20);
         successful(List.of(EXTRAS, VANILLA), false, TcpFrameCodec.DISABLED);
         deferredConfigurationSwitch();
+        prepareWhileReceiving(false,false);
         offeredServerLinks();
         playPrefixAcrossEncryption(24);
         playPrefixAcrossEncryption(TcpFrameCodec.DISABLED);
@@ -119,6 +120,55 @@ public final class LoginConfigurationTest {
             check(invoked.get() == 1, "one verifier call");
             check(client.receive() == null, "test transport does not enter play");
         }
+    }
+
+    public static void checkDimensionWire(LoginConfigurationSession.Configuration initial,LoginConfigurationSession.Configuration next,
+            List<ConfigurationPackets.KnownPack> packs,Map<String,byte[]> rows,String first,String then,boolean compact)throws Exception {
+        var count=new AtomicInteger();
+        var flow=new LoginConfigurationSession((name,digest,peer)->{count.incrementAndGet();return Optional.of(AUTHENTICATED);},initial,SERVER_SESSION_ID,20,true);
+        var join=PlayJoinPackets.readLogin(rows.get("join129-in"));
+        var prefix=PlayJoinPacketsTest.fixture();
+        var serverPrefix=new PlayJoinPackets.Prefix(join,prefix.difficulty(),prefix.abilities(),prefix.heldSlot());
+        var groupNames=List.of("respawn129-131","respawn0-3","play-tags");
+        var group=(SharedPlayPackets)SharedPlayPackets.forRecipients(groupNames.stream().map(n->rows.get(n+"-in")).toList(),2);
+        var bad=new PacketWriter().varInt(PacketRegistry.id(MinecraftProtocol.State.PLAY,CLIENTBOUND,"respawn")).varInt(130).toByteArray();
+        var invalid=(SharedPlayPackets)SharedPlayPackets.forRecipients(List.of(group.get(0),bad),2);
+        try(var f=new Fixture(flow,null,start->new LoginConfigurationSession.PreparedSpawn(){
+            public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result r){
+                var b=PlayJoinBootstrapTest.fixture();
+                return new PlayJoinBootstrap.Bootstrap(serverPrefix,b.recipes(),b.permissions(),b.commands(),b.bookSettings(),b.book(),b.position(),b.data());
+            }
+            public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result r){return Optional.of(PlayLevelInfoPacketsTest.tail(r.profile()));}
+            public void close(){}
+        },(r,c)->{
+            try{c.sendShared(invalid);throw new AssertionError("partial invalid dimension group");}catch(ProtocolException expected){}
+            c.sendShared(group);
+            var reload=c.bindRegistryReload(next);c.send(reload.begin().packets().getFirst());
+            try{c.send(group.get(0));throw new AssertionError("Play data before configuration finish");}catch(ProtocolException expected){}
+            c.send(reload.receive(c.receive()).packets().getFirst());
+            for(var packet:reload.receive(c.receive()).packets())c.send(packet);
+            check(reload.receive(c.receive()).resume().isPresent(),"same authenticated configuration handoff");
+            c.sendShared(group);c.send(rows.get("respawn1-0-in"));
+        })){
+            var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20,packs);
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,compact?packs:List.of()));
+            check(Arrays.equals(c.receive(),rows.get((compact?"compact-":"full-")+first)),"initial dimension registry");
+            check(Arrays.equals(c.receive(),rows.get("config-tags-"+first)),"initial dimension tags");
+            check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"initial finish");c.send(ConfigurationPackets.acceptedFinish());
+            check(Arrays.equals(c.receive(),rows.get("join129-"+first)),"first authenticated Play login");
+            for(int i=1;i<22;i++)check(c.receive()!=null,"complete initial Play prelude "+i);
+            for(String name:groupNames)check(Arrays.equals(c.receive(),rows.get(name+"-"+first)),"first Play "+name);
+            RegistryReconfiguration.readStart(c.receive());c.send(RegistryReconfiguration.ackPacket());
+            check(ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive()).equals(packs),"reload packs");
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,compact?List.of():packs));
+            check(Arrays.equals(c.receive(),rows.get((compact?"full-":"compact-")+then)),"replacement dimension registry");
+            check(Arrays.equals(c.receive(),rows.get("config-tags-"+then)),"replacement config tags not passed through Play");
+            check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"replacement finish");c.send(ConfigurationPackets.acceptedFinish());
+            for(String name:groupNames)check(Arrays.equals(c.receive(),rows.get(name+"-"+then)),"resumed shared Play "+name);
+            check(Arrays.equals(c.receive(),rows.get("respawn1-0-"+then)),"resumed ordinary Play writer");
+            f.result.get(4,TimeUnit.SECONDS);check(c.receive()==null&&count.get()==1,"one verified TCP identity across both layouts");
+        }
+        for(int i=0;i<groupNames.size();i++)check(Arrays.equals(group.get(i),rows.get(groupNames.get(i)+"-in")),"shared server source changed");
     }
 
     public static void checkRecipientConfiguration(LoginConfigurationSession.Configuration config,
@@ -672,6 +722,61 @@ public final class LoginConfigurationTest {
         }
     }
 
+    private static void prepareWhileReceiving(boolean waitHeartbeat,boolean silent)throws Exception{
+        var ready=new java.util.concurrent.CountDownLatch(1);
+        var started=new java.util.concurrent.CountDownLatch(1);
+        var cancelled=new AtomicInteger();var admitted=new AtomicInteger();var closed=new AtomicInteger();
+        var setup=new LoginConfigurationSession.SpawnPreparation(){
+            public boolean prepareOffThread(){return true;}
+            public LoginConfigurationSession.PreparedSpawn prepare(LoginConfigurationSession.Result initial)throws java.io.IOException{
+                check(initial.profile().equals(AUTHENTICATED)&&!initial.clientInformation().equals(CLIENT_INFO),"wrong preparation snapshot");
+                started.countDown();
+                try{
+                    if(!ready.await(40,TimeUnit.SECONDS))throw new java.io.IOException("world did not release spawn");
+                }catch(InterruptedException stop){
+                    cancelled.incrementAndGet();Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException("world preparation cancelled");
+                }
+                return new LoginConfigurationSession.PreparedSpawn(){
+                    public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result latest){
+                        check(latest.profile().equals(AUTHENTICATED)&&latest.clientInformation().equals(CLIENT_INFO),"lost new configuration options");
+                        admitted.incrementAndGet();return PlayJoinBootstrapTest.fixture();
+                    }
+                    public void close(){closed.incrementAndGet();}
+                };
+            }
+        };
+        var flow=new LoginConfigurationSession((name,digest,address)->Optional.of(AUTHENTICATED),configuration(),SERVER_SESSION_ID,20,true);
+        try(var f=new Fixture(flow,null,setup,null,waitHeartbeat?45_000:5_000)){
+            var client=f.client;client.begin(false);client.awaitEncryption();client.awaitConfiguration(20);
+            byte[] known=ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS);
+            client.send(known);ConfigurationPackets.readRegistry(client.receive());ConfigurationPackets.readTags(client.receive());
+            check(started.await(3,TimeUnit.SECONDS),"world preparation never started");
+            client.send(ConfigurationPackets.acceptedFinish()); // ignored until the world really is ready
+            client.send(ConfigurationPackets.writeClientInformation(CLIENT_INFO));
+            client.send(known);ConfigurationPackets.readRegistry(client.receive());ConfigurationPackets.readTags(client.receive());
+            check(admitted.get()==0,"early ACK admitted a player");
+            if(waitHeartbeat){
+                long challenge=ConnectionPackets.readKeepAlive(MinecraftProtocol.State.CONFIGURATION,CLIENTBOUND,client.receive());
+                if(silent){
+                    check(Arrays.equals(client.receive(),configReference().get(5)),"slow world suppressed timeout");
+                    awaitFailure(f,"keepalive timed out");
+                    check(cancelled.get()==1&&admitted.get()==0&&closed.get()==0,"timed-out reservation survived");
+                    return;
+                }
+                Thread.sleep(80);
+                client.send(ConnectionPackets.keepAlive(MinecraftProtocol.State.CONFIGURATION,SERVERBOUND,challenge));
+            }
+            ready.countDown();
+            check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"finish before readiness or out of order");
+            client.send(ConfigurationPackets.acceptedFinish());
+            for(int i=0;i<11;i++)check(client.receive()!=null,"missing encrypted play bootstrap");
+            var result=f.result.get(4,TimeUnit.SECONDS);
+            check(result.clientInformation().equals(CLIENT_INFO)&&(!waitHeartbeat||result.latencyMillis()>0),"lost live result");
+            check(admitted.get()==1&&closed.get()==1&&cancelled.get()==0,"incorrect spawn cleanup");
+        }finally{ready.countDown();}
+    }
+
     /** Use actual native 15 s intervals rather than making the production timer faster in tests. */
     private static void configurationHeartbeat()throws Exception{
         try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
@@ -707,6 +812,7 @@ public final class LoginConfigurationTest {
                     return null;
                 }));
             }
+            for(boolean silent:new boolean[]{true,false})runs.add(pool.submit(()->{prepareWhileReceiving(true,silent);return null;}));
             for(var run:runs)run.get(48,TimeUnit.SECONDS);
         }
         System.out.println("configuration keepalive: authenticated encrypted challenge, late valid answer, idle and finish deadlines passed");

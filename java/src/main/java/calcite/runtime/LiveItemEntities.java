@@ -566,11 +566,15 @@ public final class LiveItemEntities {
         return prepareMobStrike(target,damage,source,null);
     }
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker)throws IOException{
+        return prepareMobStrike(target,damage,source,attacker,null);
+    }
+    Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker,Stack held)throws IOException{
         check();
-        return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker,attacker!=null);
+        return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker,attacker!=null,
+                held==null?null:()->held);
     }
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
-        var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null,false);
+        var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
     void snowballHit(int entity,Vec3 motion,UUID shooter)throws IOException{
@@ -592,9 +596,9 @@ public final class LiveItemEntities {
     }
     private Runnable projectileStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID shooter,ResidentProjectilePlayers.Player player)throws IOException{
         var attacker=player!=null||mobs.entityId(shooter)>=0?shooter:null;
-        return prepareStrike(strike,source,attacker,player!=null);
+        return prepareStrike(strike,source,attacker,player!=null,player==null?null:player.mainHand());
     }
-    private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker,boolean player)throws IOException{
+    private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker,boolean player,java.util.function.Supplier<Stack> mainHand)throws IOException{
         if(strike==null)return null;
         var target=strike.target();
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
@@ -620,7 +624,8 @@ public final class LiveItemEntities {
                 case "minecraft:blaze" -> {if(playerKill)add.accept("blaze_rod",random.nextInt(2));}
                 default -> throw new IllegalArgumentException("unsupported resident");
             }
-            gear=mobs.deathEquipment(strike,source,playerKill);
+            int looting=player&&mainHand!=null?LiveCombatEnchantments.level(mainHand.get(),"looting"):0;
+            gear=mobs.deathEquipment(strike,source,playerKill,looting);
             for(var slot:gear.dropped())loot.add(slot.stack());
             int experience=gear.reward();
             drops=prepareDropsAt(at,loot,random).orElse(null);
@@ -692,7 +697,11 @@ public final class LiveItemEntities {
         followSnowballs(id,entity,player,mainHand,offHand,ResidentHostileSight.PLAIN);
     }
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,ResidentHostileSight sight){
-        check();projectilePlayers.follow(id,entity,player);mobs.follow(id,entity,player,mainHand,offHand,sight);
+        followSnowballs(id,entity,player,mainHand,offHand,sight,null);
+    }
+    void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,
+                         ResidentHostileSight sight,java.util.function.Supplier<Stack> held){
+        check();projectilePlayers.follow(id,entity,player,held);mobs.follow(id,entity,player,mainHand,offHand,sight);
     }
     void forgetPlayer(int entity){
         check();

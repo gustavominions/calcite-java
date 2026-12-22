@@ -2995,7 +2995,14 @@ public final class SavedWorldStart implements AutoCloseable {
             // A current settings record requires every field, including the moving extent.
             for(String key:List.of("center_x","center_z","damage_per_block","safe_zone","warning_blocks","warning_time","size","lerp_time","lerp_target"))
                 if(!fields.containsKey(key))throw new IOException("incomplete saved realm border: "+key);
-            explicit.put(realm.name(),readBorder(tag));
+            var border=readBorder(tag);
+            if(fields.get("calcite:world_settings") instanceof CompoundTag settings){
+                var pvp=ChunkSidecarNbt.number(settings.children().get("pvp"));
+                var spawning=ChunkSidecarNbt.number(settings.children().get("spawning"));
+                if(pvp!=null)border.setPvp(pvp.doubleValue()!=0);
+                if(spawning!=null)border.setSpawning(spawning.doubleValue()!=0);
+            }
+            explicit.put(realm.name(),border);
         }
         // Preserve the existing root-only compatibility projection, but never use it to override
         // another realm's default once a real per-realm catalog is present.

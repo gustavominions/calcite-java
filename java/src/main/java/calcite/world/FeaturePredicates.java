@@ -357,7 +357,7 @@ final class FeaturePredicates {
         };
     }
 
-    private static Pos step(Pos p,int d) {
+    static Pos step(Pos p,int d) {
         int[] v=STEPS[d];return p.move(v[0],v[1],v[2]);
     }
     private static boolean same(int a,int b) { return FeatureFacts.blockId(a)==FeatureFacts.blockId(b); }
@@ -370,7 +370,7 @@ final class FeaturePredicates {
         }
         throw new IllegalArgumentException("missing block property "+key+" on "+b.name());
     }
-    private static int facing(int state) { return direction(value(state,"facing")); }
+    static int facing(int state) { return direction(value(state,"facing")); }
     private boolean sturdyCenter(FeatureRegion w,Pos pos,int face) {
         return StockVerticalFaces.center(facts,w.state(pos),pos,face);
     }

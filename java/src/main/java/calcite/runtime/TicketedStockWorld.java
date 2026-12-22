@@ -309,7 +309,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 ()->timeline.rules==null||timeline.rules.flag("mob_drops"));
         if(hooks instanceof LiveSimulationHooks live)physics.residentFluids(live.currents());
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
-        items.spawnRules(()->timeline.rules==null||timeline.rules.flag("spawn_mobs"),
+        items.spawnRules(()->border.spawning(timeline.rules==null||timeline.rules.flag("spawn_mobs")),
                 ()->timeline.rules==null||timeline.rules.flag("spawn_monsters"));
         if(hooks instanceof LiveSimulationHooks live)live.stations().drops((pos,stacks)->{
             var reserved=items.prepareBlockDrops(pos,stacks,java.util.concurrent.ThreadLocalRandom.current());

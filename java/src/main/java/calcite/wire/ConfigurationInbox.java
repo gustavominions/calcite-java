@@ -9,6 +9,7 @@ final class ConfigurationInbox implements AutoCloseable {
     @FunctionalInterface interface Read { byte[] receive()throws IOException; }
     @FunctionalInterface interface Write { void send(ConfigurationPackets.CustomPayload payload)throws IOException; }
     @FunctionalInterface interface Deadline { long check()throws IOException; }
+    @FunctionalInterface interface SpawnReady { void finish()throws IOException; }
     private record Frame(byte[] body,IOException error){}
     private final ArrayDeque<Object> events=new ArrayDeque<>();
     private Thread reader;
@@ -22,6 +23,11 @@ final class ConfigurationInbox implements AutoCloseable {
         if(posts==128||cost>(32<<20)-bytes)error=new ProtocolException("configuration payload egress limit exceeded");
         else{events.addLast(payload);bytes+=cost;posts++;}
         notifyAll();
+    }
+
+    // Posted once by the bounded world preparation. Only the connection writer sends its finish.
+    synchronized void ready(SpawnReady ready){
+        if(!closed){events.addLast(ready);notifyAll();}
     }
 
     byte[] receive(Read read,Write write)throws IOException{return receive(read,write,()->0L);}
@@ -43,7 +49,7 @@ final class ConfigurationInbox implements AutoCloseable {
         while(true){
             // Never hold this monitor across a socket write (including a heartbeat).
             long waitMillis=deadline.check();
-            ConfigurationPackets.CustomPayload payload;
+            Object event;
             synchronized(this){
                 if(error!=null)throw error;
                 if(closed)throw new IOException("configuration ended");
@@ -53,14 +59,16 @@ final class ConfigurationInbox implements AutoCloseable {
                     }
                     continue;
                 }
-                Object event=events.removeFirst();
+                event=events.removeFirst();
                 if(event instanceof Frame frame){
                     reader=null;if(frame.error()!=null)throw frame.error();return frame.body();
                 }
-                payload=(ConfigurationPackets.CustomPayload)event;
-                bytes-=payload.channel().length()+payload.size()+16;posts--;
+                if(event instanceof ConfigurationPackets.CustomPayload payload){
+                    bytes-=payload.channel().length()+payload.size()+16;posts--;
+                }
             }
-            write.send(payload);
+            if(event instanceof SpawnReady ready)ready.finish();
+            else write.send((ConfigurationPackets.CustomPayload)event);
         }
     }
 

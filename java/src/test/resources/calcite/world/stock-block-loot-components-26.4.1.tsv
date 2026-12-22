@@ -1,0 +1,6 @@
+chest			{CustomName:"storage",components:{"minecraft:custom_name":"old"},id:"minecraft:chest"}	{components:{"minecraft:custom_name":"storage"},count:1,id:"minecraft:chest"}	-3383609090694020468	7646172537617789541
+chest			{components:{"minecraft:custom_name":"old"},id:"minecraft:chest"}	{count:1,id:"minecraft:chest"}	-3383609090694020468	7646172537617789541
+barrel			{CustomName:{color:"gold",text:"barrel"},id:"minecraft:barrel"}	{components:{"minecraft:custom_name":{color:"gold",text:"barrel"}},count:1,id:"minecraft:barrel"}	4015662717974032232	9222926390736532068
+hopper			{CustomName:"intake",Items:[{Slot:1b,count:5,id:"minecraft:stone"}],id:"minecraft:hopper"}	{components:{"minecraft:custom_name":"intake"},count:1,id:"minecraft:hopper"}	-3452708801526135527	-4875080601958640725
+copper_golem_statue	copper_golem_pose	sitting	{components:{"minecraft:custom_name":"statue"},id:"minecraft:copper_golem_statue"}	{components:{"minecraft:block_state":{copper_golem_pose:"sitting"},"minecraft:custom_name":"statue"},count:1,id:"minecraft:copper_golem_statue"}	2815973053422702740	7147682862629646476
+waxed_oxidized_copper_golem_statue	copper_golem_pose	standing	{id:"minecraft:copper_golem_statue"}	{count:1,id:"minecraft:waxed_oxidized_copper_golem_statue"}	-771905358461059721	423744420651130259

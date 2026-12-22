@@ -67,7 +67,9 @@ public final class ConfigSpawnBridge implements LoginConfigurationSession.SpawnP
         }
     }
 
-    /** The wire thread may block on real readiness; no world work runs on it. */
+    @Override public boolean prepareOffThread(){return true;}
+
+    /** Wait for real readiness without running world work on this thread. */
     @Override public LoginConfigurationSession.PreparedSpawn prepare(Result auth)throws IOException{
         requireConnectionThread();
         var request=new Request(Objects.requireNonNull(auth));

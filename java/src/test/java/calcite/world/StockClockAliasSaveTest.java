@@ -31,7 +31,7 @@ public final class StockClockAliasSaveTest {
                     "damage_per_block", new DoubleTag(.2), "safe_zone", new DoubleTag(5),
                     "warning_blocks", new IntTag(8), "warning_time", new IntTag(300), "size", new DoubleTag(3000),
                     "lerp_time", new LongTag(0), "lerp_target", new DoubleTag(0),
-                    "calcite:world_settings", compound(Map.of("clocks", override, "unrelated", MARKER))));
+                    "calcite:world_settings", compound(Map.of("clocks", override, "unrelated", MARKER, "pvp", new DoubleTag(-.25), "spawning", new IntTag(0)))));
             write(clocks, shared);
             Files.createDirectories(border.getParent());
             write(border, borderState);
@@ -45,7 +45,10 @@ public final class StockClockAliasSaveTest {
                 require(bank.global().clocks().getFirst().totalTicks() == 6000);
                 require(bank.effective(DEEP).clocks().getLast().totalTicks() == 40);
                 var stepped = bank.tick(true, true);
-                save.checkpoint(12346, stepped, 20001, null);
+                require(start.liveBorder(DEEP).pvp(false) && !start.liveBorder(DEEP).spawning(true));
+                start.liveBorder(DEEP).setPvp(false);
+                start.liveBorder(DEEP).setSpawning(true);
+                save.checkpoint(12346, stepped, 20001, null, null, start.borderSettings());
                 var marker = FileTime.fromMillis(946684800000L);
                 Files.setLastModifiedTime(clocks, marker);
                 Files.setLastModifiedTime(border, marker);
@@ -78,6 +81,9 @@ public final class StockClockAliasSaveTest {
                 require(bank.global().clocks().getLast().paused());
                 require(bank.effective(DEEP).clocks().getFirst().totalTicks() == 2001);
                 require(bank.effective(DEEP).clocks().getLast().totalTicks() == 41);
+                require(!reopened.liveBorder(DEEP).pvp(true) && reopened.liveBorder(DEEP).spawning(false));
+                require(reopened.liveBorder(OVERWORLD).pvp(true) && !reopened.liveBorder(OVERWORLD).pvp(false));
+                require(reopened.liveBorder(END).spawning(true) && !reopened.liveBorder(END).spawning(false));
                 require(reopened.border(DEEP).x() == 40 && reopened.border(DEEP).warningBlocks() == 8);
             }
             var global = body(clocks);
@@ -86,6 +92,8 @@ public final class StockClockAliasSaveTest {
             require(new LongTag(-120).equals(end.get("total_ticks")) && new ByteTag((byte)1).equals(end.get("paused")));
             var settings = (CompoundTag)body(border).children().get("calcite:world_settings");
             require(MARKER.equals(settings.children().get("unrelated")));
+            require(new ByteTag((byte)0).equals(settings.children().get("pvp")));
+            require(new ByteTag((byte)1).equals(settings.children().get("spawning")));
             verifyBank((CompoundTag)settings.children().get("clocks"), Set.of(OVERWORLD, END));
 
             var duplicate = new LinkedHashMap<>(shared.children());

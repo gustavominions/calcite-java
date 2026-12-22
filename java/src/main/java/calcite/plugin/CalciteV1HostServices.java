@@ -23,6 +23,10 @@ public interface CalciteV1HostServices {
     interface Factory {
         Loan begin(String plugin, CalciteV1.Invocation invocation, CalciteV1WorldView worlds,
                    CalciteV1PlayerView players, CalciteV1AdmissionView admission);
+        default Loan begin(String plugin, CalciteV1.Invocation invocation, CalciteV1WorldView worlds,
+                           CalciteV1PlayerView players, CalciteV1AdmissionView admission, boolean worldAuthority) {
+            return begin(plugin, invocation, worlds, players, admission);
+        }
     }
 
     /** Scalars retain their wire bits. Strings, byte sequences and layouts carry a detached copy. */

@@ -121,6 +121,11 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `world_set_pvp` (193) and `world_set_spawning` (194) stage per-dimension
+  overrides in writable global event, command and task callbacks with `world_write`.
+  Only committed changes reach the live border owner and its `world_border.dat` settings.
+  Stock player melee/sweep and natural spawning use the local override, or the global
+  rule when unset. Other damage sources and spawn causes are not covered by these hooks.
 - Stock `entity_set_velocity` (44) accepts a live player's entity handle in the owning
   region with `world_write`. Each component must be finite and at most 10 in magnitude.
   On commit the same player receives one motion packet and retains the server velocity

@@ -1,0 +1,39 @@
+// Run from the pinned Calx checkout with oracle/jars/server-26.4.1.jar.
+module test.resident_looting
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import random.legacy.{LegacyRandom}
+import rig.registries.{load_vanilla}
+import server.level.{Level}
+import world.loot.{Loot,LootEntity,LootParams,equipment_drop_chance}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+
+pub fn main(){
+    let data=load_vanilla()!
+    let r=data.registries.copy()
+    let f=Facts.new(r.builtin[r.find_builtin(String("block"))!].copy(),r.builtin[r.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r.copy()))
+    let level=Level.new(10,10)
+    for lv in [1,2,3,9,27,100,255]{
+        let text="\{id:\"minecraft:diamond_sword\",count:1,components:\{\"minecraft:enchantments\":\{\"minecraft:looting\":{lv}\}\}\}"
+        let item=data.items.value.stack(parse(text)!,false)!
+        for slot in [0,1,5]{
+            for player in [0,1]{
+                let attacker=LootEntity{kind:String(if player==1{"minecraft:player"}else{"minecraft:zombie"})}
+                let params=LootParams{origin:some((0.0,64.0,0.0)),this_entity:true,this:some(attacker.copy()),damage_source:true,attacker:some(attacker.copy()),direct_attacker:some(attacker),direct:true}
+                var worn=List<Tag?>()
+                for i in 0..8{worn.push(if i==slot{some(item.copy())}else{none})}
+                for base in [0.0f32,0.01f32,0.085f32,0.98f32,1.0f32,2.0f32]{
+                    var world=LegacyRandom.new(1);var cause=LegacyRandom.new(2)
+                    var missing=List<String>()
+                    // Network.drop_chances does not send a zero base chance to enchantments.
+                    let chance=if base==0.0f32{base}else{equipment_drop_chance(loot,f,level,mut world,mut cause,worn.copy(),params,base,mut missing)}
+                    if not missing.is_empty(){panic("missing: {missing[0]}")}
+                    assert(world.raw_seed()==LegacyRandom.new(1).raw_seed() and cause.raw_seed()==LegacyRandom.new(2).raw_seed(), "stock looting advanced a stream")
+                    println("{lv} {slot} {player} {base.to_bits()} {chance.to_bits()}")
+                }
+            }
+        }
+    }
+}

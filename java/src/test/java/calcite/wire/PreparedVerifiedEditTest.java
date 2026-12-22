@@ -267,12 +267,12 @@ public final class PreparedVerifiedEditTest {
         var ctor = channel.getDeclaredConstructor(InputStream.class, OutputStream.class);
         var method = PreparedScope.class.getDeclaredMethod("completePlay", channel, Result.class,
                 LoginConfigurationSession.PlayPrefixSource.class, LoginConfigurationSession.PlayConversation.class,
-                LoginConfigurationSession.StopPlayRead.class, boolean.class, boolean.class);
+                LoginConfigurationSession.StopPlayRead.class, boolean.class, boolean.class, boolean.class, calcite.world.SyncedDimensionView.class);
         ctor.setAccessible(true);
         method.setAccessible(true);
         try {
             method.invoke(scope, ctor.newInstance(pipe.input, pipe.output), FINISHED, null, null,
-                    (LoginConfigurationSession.StopPlayRead)pipe::stop, true, false);
+                    (LoginConfigurationSession.StopPlayRead)pipe::stop, true, false, false, null);
         } catch (InvocationTargetException failed) {
             throw new IOException("verified fixture handoff failed", failed.getCause());
         }

@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class PreparedCohortTcpTest {
     private static final UUID A=new UUID(501,1), B=new UUID(501,8), C=new UUID(501,9), SERVER=new UUID(33,44);
     private static final Vec3 A_START=new Vec3(8.5,64,8.5), B_START=new Vec3(8.5,64,8.75),
-            A_MOVED=new Vec3(8.6,64,8.5), A_CANCELLED=new Vec3(8.7,64,8.5);
+            A_MOVED=new Vec3(8.6,64,8.5), A_CANCELLED=new Vec3(8.7,64,8.5), C_MOVED=new Vec3(9.625,64,8.5);
     private static final LoginPackets.Profile ALPHA=new LoginPackets.Profile(A,"CohortAlpha",List.of());
     private static final LoginPackets.Profile BETA=new LoginPackets.Profile(B,"CohortBeta",List.of());
 
@@ -55,7 +55,7 @@ public final class PreparedCohortTcpTest {
             exercise(root,registries,false);
             checkStored(saves,A,A_MOVED,16,7);
             checkStored(saves,B,B_START,0,0);
-            checkStored(saves,C,new Vec3(9.5,64,8.5),0,0);
+            checkStored(saves,C,C_MOVED,25,3);
             for(var id:List.of(A,B,C))
                 SavedWorldTcpAdmissionTest.require(Files.size(root.resolve("players/stats/"+id+".json"))>0,
                         "missing statistics after a verified save for "+id);
@@ -288,7 +288,11 @@ public final class PreparedCohortTcpTest {
                     SavedWorldTcpAdmissionTest.move(first.client(),A_MOVED,16,7);
                     observeAcceptedMovement(second,first.entity());
                     observeAcceptedMovement(other,first.entity());
-                    witness.shutdownOutput();
+                    SavedWorldTcpAdmissionTest.move(other.client(),C_MOVED,25,3);
+                    SavedWorldTcpAdmissionTest.until(()->players.get().stream().anyMatch(player->
+                            player.id().equals(C)&&player.motion().position().equals(C_MOVED)));
+                    witness.setSoLinger(true,0);
+                    witness.close();
                     SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),C));
                     first.client().send(new PacketWriter().varInt(PacketRegistry.id(MinecraftProtocol.State.PLAY,
                             PacketRegistry.Direction.SERVERBOUND,"attack")).varInt(second.entity()).toByteArray());
@@ -325,10 +329,14 @@ public final class PreparedCohortTcpTest {
                 var result=drive.get(20,TimeUnit.SECONDS);
                 SavedWorldTcpAdmissionTest.equal(lifecycle.joined(),cold?2:4);
                 SavedWorldTcpAdmissionTest.equal(records.joins(),cold?2:4);
-                SavedWorldTcpAdmissionTest.require(result.exits().stream().filter(e->e.saved()&&e.failure().isEmpty()).count()==(cold?2:4),
+                SavedWorldTcpAdmissionTest.require(result.exits().stream().filter(e->e.saved()&&e.failure().isEmpty()).count()==(cold?2:3),
                         "verified Play sessions must save independently: "+result.exits());
-                if(!cold)SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->!e.saved()&&e.failure().isPresent()),
-                        "duplicate must be recorded as a failed admission");
+                if(!cold){
+                    SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->e.player().equals(Optional.of(C))
+                            &&e.saved()&&e.failure().isPresent()),"transport loss must retain the verified snapshot: "+result.exits());
+                    SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->!e.saved()&&e.failure().isPresent()),
+                            "duplicate must be recorded as a failed admission");
+                }
             }
         }
     }

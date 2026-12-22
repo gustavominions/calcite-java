@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a bounded local facts projection from authenticated pinned inputs."""
 import argparse
+import base64
 import gzip
 import hashlib
 import io
@@ -54,6 +55,7 @@ def main():
     ap.add_argument("bundle", type=Path)
     ap.add_argument("output", type=Path)
     ap.add_argument("--plain-post-shapes", type=Path, help="write the stock BlockBehaviour shape mask")
+    ap.add_argument("--post-support", type=Path, help="write the stock full-face and upper-center support table")
     args = ap.parse_args()
     with args.bundle.open("rb") as f:
         if hashlib.file_digest(f, "sha1").hexdigest() != BUNDLE:
@@ -80,6 +82,9 @@ def main():
             if shape == "BlockBehaviour":
                 bits[index // 8] |= 1 << (index % 8)
         args.plain_post_shapes.write_bytes(bits)
+    if args.post_support:
+        support = bytes(((t >> 7) & 63) | (((t >> 14) & 1) << 6) for t in traits)
+        args.post_support.write_bytes(base64.b64encode(gzip.compress(support, mtime=0)) + b"\n")
     tags = dict(tables)
     tags["flammable"] = array(fact.split("pub fn flammable_blocks()",1)[1].split("\n}",1)[0], "blocks")
     tags["precipitation"] = {}

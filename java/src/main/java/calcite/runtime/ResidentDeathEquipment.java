@@ -13,11 +13,14 @@ import java.util.ArrayList;
 final class ResidentDeathEquipment {
     record Plan(List<Slot> kept,List<Slot> dropped,int reward,long before,WorldgenRandom.Legacy random){}
     static Plan roll(List<Slot> worn,Tag chances,String species,boolean baby,boolean jockey,boolean credited,long before,WorldgenRandom.Legacy random){
+        return roll(worn,chances,species,baby,jockey,credited,0,before,random);
+    }
+    static Plan roll(List<Slot> worn,Tag chances,String species,boolean baby,boolean jockey,boolean credited,int looting,long before,WorldgenRandom.Legacy random){
         var kept=new ArrayList<Slot>();var dropped=new ArrayList<Slot>();
         boolean monster=species.equals("minecraft:zombie")||species.equals("minecraft:blaze");
         for(var s:worn){
             var item=s.stack();float chance=chance(chances,s.kind());boolean preserve=chance>1F;
-            if(chance==0||LiveCombatEnchantments.level(item,"vanishing_curse")>0||(!credited&&!preserve)||!(random.nextFloat()<chance)){
+            if(chance==0||LiveCombatEnchantments.level(item,"vanishing_curse")>0||(!credited&&!preserve)||!(random.nextFloat()<adjustedChance(chance,looting))){
                 kept.add(s);continue;
             }
             if(!preserve){
@@ -41,6 +44,10 @@ final class ResidentDeathEquipment {
             }else reward=jockey?10:1+random.nextInt(3);
         }
         return new Plan(List.copyOf(kept),List.copyOf(dropped),reward,before,random);
+    }
+    // Stock equipment_drops uses the killer's main hand. Preservation still uses the base chance.
+    static float adjustedChance(float base,int looting){
+        return base==0||looting<=0?base:base+(.01F+.01F*(looting-1));
     }
     static float chance(Tag chances,Equipment slot){
         if(chances instanceof CompoundTag c){

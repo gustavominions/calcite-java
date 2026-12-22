@@ -606,7 +606,9 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
              var lifecycle = worlds == null ? null : CalciteV1WorldLifecycle.begin(worlds.snapshot(), invocation, plugin);
              var hostLoan = services == null || services.hostServices() == null ? null
                      : services.hostServices().begin(plugin, invocation, worldView,
-                             region == null ? null : region.players(), region == null ? null : region.admission());
+                             region == null ? null : region.players(), region == null ? null : region.admission(),
+                             phase == Phase.CALL && kind >= 0 && kind <= 2 &&
+                                     (worlds == null || worlds.authority().get().globalAuthority()));
              var core = CalciteV1Core.serviceLoan(invocation,plugin,input,targets,staged,
                      permissions==null?null:permissions.records(),data==null?null:data.records(),
                      tasks==null?null:tasks.records(), worldView,

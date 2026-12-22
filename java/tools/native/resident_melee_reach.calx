@@ -1,0 +1,91 @@
+module test.resident_melee_reach
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry, Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.attributes.{Wearing}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb, CollisionBlocks}
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts}
+import world.mob.{Mob, ZOMBIE, stack_of}
+import world.movement.{MovementStates}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+struct Air {}
+impl CollisionBlocks for Air {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32? {_=(x,y,z);return some(0u32)}
+    fn collision_border(self)->(f64,f64,f64,f64)? {return none}
+}
+struct Gear { range:Tag? }
+impl Wearing for Gear {
+    fn worn_component(self, stack:Tag,name:String)->Tag? {
+        _=stack
+        return if name=="minecraft:attack_range" {self.range.copy()} else {none}
+    }
+    fn worn_types(self,set:Tag)->List<i32>{_=set;return []}
+    fn worn_enchantments(self,stack:Tag)->List<(i32,JavaHashMap<String,Tag>)>{_=stack;return []}
+}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    var blocks = registry(5, "block")
+    var held = List<i32>()
+    for name in ["stone", "glass", "farmland"] {
+        held.push(blocks.id(full(String(name))) ?? panic("no {name}"))
+    }
+    blocks.tags.push(RegistryTag { name: full(String("causes_suffocation")), values: held })
+    return match Facts.new(blocks, with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+
+pub fn main(){
+    let f=facts()
+    let m=MovementStates.new(f)
+    let lf=LivingFacts.new(f)
+    let mf=MobFacts.vanilla(1,[],[])
+    let kinds=builtin_entries(7)
+    var kind=0u32
+    for i in 0..kinds.len(){ if kinds[i]=="zombie"{kind=u32.wrap(i)} }
+    var n=0
+    // cube_reaches calls within_melee on this actual zombie; the clear ray adds no restrictions.
+    for baby in [false,true] {
+        var mob=Mob.made(lf,mf,ZOMBIE,kind,1,155,0.0,0.0,0.0)
+        mob.set_zombie_baby(baby)
+        mob.living.equipment[0]=some(stack_of(String("minecraft:iron_sword")))
+        let ranges:List<Tag?>=[none,some(parse(String("\{min_reach:2f,max_reach:4.5f,mob_factor:.5f\}"))!),some(parse(String("\{min_reach:.17f,max_reach:1.2f,mob_factor:.7f,hitbox_margin:.99f\}"))!),some(parse(String("\{min_reach:3f,max_reach:1f\}"))!),some(parse(String("\{min_reach:0f,max_reach:4f,mob_factor:0f\}"))!)]
+        for range in ranges {
+            mob.read_held(Gear{range:range.copy()})
+            for x in [-3.0,-1.60,-1.45,-1.42,0.0,0.50,1.10,1.42,1.43,1.60,1.61,2.3,2.84,2.86,3.0]{
+                for y in [-2.0,-1.8,-1.79,0.0,0.98,1.1,1.94,1.96,2.2]{
+                    for z in [0.0,1.2,2.0]{
+                        let b=Aabb{min_x:x-0.3,min_y:y,min_z:z-0.3,max_x:x+0.3,max_y:y+1.8,max_z:z+0.3}
+                        let p=Follower{id:2,x:x,y:y,z:z,eyes:1.62f32,spectator:false,dead:false,enemy:true,bounds:some(b)}
+                        let hit=mob.cube_reaches(f,m,Air{},p)
+                        println("{n} {hit}")
+                        n+=1
+                    }
+                }
+            }
+        }
+    }
+}

@@ -132,6 +132,7 @@ public final class PreparedVerifiedSpawnTest {
                 owner.close();
                 expect(false,running.isDone());
                 refuses(owner::flush,"did not finish draining");
+                storageResult(storage.submit(()->{refuses(owner::flush,"did not finish draining");return null;}));
             } finally {
                 if(active.get()!=null) active.get().close();
                 pipe.releaseWriter.countDown();
@@ -139,12 +140,13 @@ public final class PreparedVerifiedSpawnTest {
             if(outputFails) {
                 try { running.get(5,TimeUnit.SECONDS);throw new AssertionError("writer failure was lost"); }
                 catch(ExecutionException failure) { expect("fixture output failed",failure.getCause().getMessage()); }
-                refuses(active.get()::flush,"did not finish draining");
+                storageResult(storage.submit(()->{refuses(active.get()::flush,"did not finish draining");return null;}));
                 expect(24,pipe.bodies.size());
             } else {
                 running.get(5,TimeUnit.SECONDS);
                 expect(25,pipe.bodies.size());
                 expect(1,PlayWorldPackets.readBatchFinish(pipe.bodies.get(24)));
+                refuses(active.get()::flush,"requires the storage lane");
                 storageResult(storage.submit(()->{active.get().flush();return null;}));
             }
             expect(1,pipe.stops.get());
@@ -206,25 +208,19 @@ public final class PreparedVerifiedSpawnTest {
                     await(pipe.writerWaiting);
                     pipe.send(options);
                     owner.tick(100);
-                    if(enabled) {
-                        pipe.send(options);
-                        pipe.send(new PlayMovementPackets.TickEnd());
-                        owner.tick(150);
-                        expect(true,owner.snapshot().orElseThrow().loaded());
-                    }
+                    if(enabled)pipe.send(options);
+                    pipe.send(new PlayMovementPackets.TickEnd());
+                    owner.tick(150);
+                    expect(true,owner.snapshot().orElseThrow().loaded());
                 }finally{
                     if(active.get()!=null)active.get().close();
                 }
+                running.get(5,TimeUnit.SECONDS);
                 if(!enabled) {
-                    try{running.get(5,TimeUnit.SECONDS);throw new AssertionError("default settings route was enabled");}
-                    catch(ExecutionException failed){
-                        if(!(failed.getCause() instanceof ProtocolException packet)||
-                                !packet.getMessage().equals("unsupported Play transcript packet 14"))throw failed;
-                    }
+                    // The base route accepts client information without projecting a hat or skin update.
                     expect(25,pipe.bodies.size());
                     continue;
                 }
-                running.get(5,TimeUnit.SECONDS);
                 var hex=HexFormat.of();
                 expect(List.of(hex.formatHex(clientOptionsBody("h near")),hex.formatHex(clientOptionsBody("m near"))),
                         pipe.bodies.subList(25,pipe.bodies.size()).stream().map(hex::formatHex).toList());
@@ -284,12 +280,12 @@ public final class PreparedVerifiedSpawnTest {
             var constructor=channel.getDeclaredConstructor(InputStream.class,OutputStream.class);
             var method=PreparedScope.class.getDeclaredMethod("completePlay",channel,Result.class,
                     LoginConfigurationSession.PlayPrefixSource.class,LoginConfigurationSession.PlayConversation.class,
-                    LoginConfigurationSession.StopPlayRead.class,boolean.class,boolean.class);
+                    LoginConfigurationSession.StopPlayRead.class,boolean.class,boolean.class,boolean.class,calcite.world.SyncedDimensionView.class);
             expect(true,Modifier.isPrivate(method.getModifiers()));
             expect(true,Modifier.isPrivate(channel.getModifiers()));
             constructor.setAccessible(true);
             method.setAccessible(true);
-            method.invoke(scope,constructor.newInstance(input,output),after,null,null,stop,true,pinned);
+            method.invoke(scope,constructor.newInstance(input,output),after,null,null,stop,true,pinned,false,null);
         }catch(InvocationTargetException failed) {
             if(failed.getCause() instanceof IOException io)throw io;
             throw new AssertionError(failed.getCause());

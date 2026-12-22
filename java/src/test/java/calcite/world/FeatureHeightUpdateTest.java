@@ -63,6 +63,13 @@ public final class FeatureHeightUpdateTest {
             boolean nativeDry=facts.fluid(s)==0&&facts.shape(s).equals("BlockBehaviour");
             assert SavedPostProcessing.inert(s)==nativeDry : "post-process shape mismatch for "+s;
             if(nativeDry)dry++;
+            String name=FeatureFacts.block(s);
+            boolean dynamic=name.endsWith("shulker_box")||name.equals("minecraft:moving_piston")||name.equals("minecraft:bamboo")
+                    ||name.equals("minecraft:pointed_dripstone")||name.equals("minecraft:sulfur_spike");
+            int mask=SavedPostProcessing.supportMask(s);
+            if(dynamic){assert mask==-1;continue;}
+            for(int face=0;face<6;face++)assert ((mask & (1<<face))!=0)==facts.sturdy(s,face):name;
+            assert ((mask & 64)!=0)==facts.sturdyCenter(s,1):name;
         }
         var level=new NoiseTerrain.Level(0,16);
         var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(new NoiseTerrain.Chunk(level,

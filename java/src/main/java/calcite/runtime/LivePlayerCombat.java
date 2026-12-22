@@ -23,7 +23,7 @@ public final class LivePlayerCombat {
         Snapshot motion();
         boolean alive();
         /** Includes dimension, game rules, team and PvP permissions. */
-        boolean mayHarm(Fighter target);
+        boolean mayHarm(Fighter target) throws java.io.IOException;
         Attributes attackAttributes();
         PlayerHurt.Result hurt(float damage) throws ProtocolException;
         /** Apply knockback, publish hurt animation and handle death using the target's owner. */

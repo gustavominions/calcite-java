@@ -2,7 +2,7 @@ package calcite.runtime;
 
 import calcite.data.JsonReader;
 import calcite.wire.ConfigurationPackets;
-import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.*;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -159,12 +159,23 @@ public final class StockBlockLoot {
     }
 
     @FunctionalInterface public interface NeighborState { OptionalInt state(int dx,int dy,int dz); }
-    public record BlockContext(boolean entity,NeighborState neighbors) {
-        public BlockContext { java.util.Objects.requireNonNull(neighbors); }
+    public record BlockContext(boolean entity,NeighborState neighbors,Optional<CompoundTag> blockEntity) {
+        public BlockContext { java.util.Objects.requireNonNull(neighbors);java.util.Objects.requireNonNull(blockEntity); }
+        public BlockContext(boolean entity,NeighborState neighbors){this(entity,neighbors,Optional.empty());}
     }
     private static final BlockContext DETACHED=new BlockContext(false,(dx,dy,dz)->OptionalInt.empty());
     private record Context(int state,Stack tool,RandomGenerator random,BlockContext block) {}
-    private record Loot(int item,int count) {}
+    private record Loot(int item,int count,List<ScalarItemStacks.Change> patch) {
+        Loot(int item,int count){this(item,count,List.of());}
+        Loot withCount(int n){if(n<0||n>4096)throw bad("loot count limit");return new Loot(item,n,patch);}
+        Loot set(Component component,ScalarItemStacks.Value value) {
+            var next=new java.util.LinkedHashMap<Component,ScalarItemStacks.Value>();
+            for(var change:patch)next.put(change.component(),change.value());
+            var original=ScalarItemStacks.builtin().item(item).defaults().get(component);
+            if(java.util.Objects.equals(original,value))next.remove(component);else next.put(component,value);
+            return new Loot(item,count,next.entrySet().stream().map(e->new ScalarItemStacks.Change(e.getKey(),e.getValue())).toList());
+        }
+    }
     @FunctionalInterface private interface Condition { boolean test(Context c); }
     @FunctionalInterface private interface IntValue { int get(Context c); }
     @FunctionalInterface private interface Function { List<Loot> apply(List<Loot> in,Context c); }
@@ -205,10 +216,10 @@ public final class StockBlockLoot {
         var out=new ArrayList<Stack>();
         for(var part:loot){
             if(part.count()<0||part.count()>4096)throw bad("loot count limit");
-            var sample=new Stack(part.item(),1,List.of());
+            var sample=new Stack(part.item(),1,part.patch());
             int max=ScalarItemStacks.builtin().effective(sample,Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
             for(int left=part.count();left>0;left-=max){
-                out.add(new Stack(part.item(),Math.min(left,max),List.of()));
+                out.add(new Stack(part.item(),Math.min(left,max),part.patch()));
                 if(out.size()>4096)throw bad("loot output limit");
             }
         }
@@ -492,11 +503,19 @@ public final class StockBlockLoot {
                 case "minecraft:explosion_decay" -> (in,c)->in;
                 case "minecraft:set_count" -> {
                     var n=value(f.get("count"));boolean add=bool(f.getOrDefault("add",Boolean.FALSE));
-                    yield (in,c)->in.stream().map(s->stack(s.item(),add?s.count()+n.get(c):n.get(c))).toList();
+                    yield (in,c)->in.stream().map(s->s.withCount(add?s.count()+n.get(c):n.get(c))).toList();
+                }
+                case "minecraft:copy_components" -> {
+                    checkKeys(f,Set.of("type","function","conditions","condition","source","include","exclude"));
+                    if(!"block_entity".equals(string(f.get("source")))||
+                            !List.of("minecraft:custom_name").equals(list(f.get("include")))||
+                            (f.containsKey("exclude")&&!list(f.get("exclude")).isEmpty()))
+                        throw bad("unsupported block entity copy components");
+                    yield (in,c)->copyCustomName(in,c);
                 }
                 case "minecraft:limit_count" -> {
                     var limit=rangeBounds(f.get("limit"));
-                    yield (in,c)->in.stream().map(s->stack(s.item(),Math.clamp(s.count(),limit[0],limit[1]))).toList();
+                    yield (in,c)->in.stream().map(s->s.withCount(Math.clamp(s.count(),limit[0],limit[1]))).toList();
                 }
                 case "minecraft:apply_bonus" -> {
                     String enchant=string(f.get("enchantment")), formula=string(f.get("formula"));
@@ -517,7 +536,7 @@ public final class StockBlockLoot {
                             }else if(formula.equals("minecraft:uniform_bonus_count"))
                                 count+=c.random.nextInt(Math.addExact(Math.multiplyExact(multiplier,level),1));
                             else for(int i=0;i<level+extra;i++)if(c.random.nextFloat()<probability)count++;
-                            result.add(stack(s.item(),count));
+                            result.add(s.withCount(count));
                         }
                         return result;
                     };
@@ -531,6 +550,32 @@ public final class StockBlockLoot {
             out.add(operation);
         }
         return List.copyOf(out);
+    }
+    private static final Set<String> IMPLICIT_NAMES=Set.of("minecraft:chest","minecraft:trapped_chest",
+            "minecraft:barrel","minecraft:shulker_box","minecraft:dispenser","minecraft:dropper","minecraft:crafter",
+            "minecraft:hopper","minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand",
+            "minecraft:banner","minecraft:beacon","minecraft:enchanting_table","minecraft:command_block");
+    private static List<Loot> copyCustomName(List<Loot> in,Context c) {
+        if(c.block.blockEntity.isEmpty())return in;
+        var fields=c.block.blockEntity.orElseThrow().children();
+        var id=fields.get("id");
+        if(!(id instanceof StringTag type)||type.value().equals("DUMMY"))throw bad("block entity not materialized");
+        Tag name=null;
+        if(fields.get("components") instanceof CompoundTag components)name=components.children().get("minecraft:custom_name");
+        if(IMPLICIT_NAMES.contains(type.value()))name=fields.get("CustomName");
+        else if(type.value().equals("minecraft:skull"))name=fields.get("custom_name");
+        if(name==null)return in;
+        var out=new ArrayList<Loot>(in.size());
+        for(var item:in) {
+            var read=StockItemData.fromSavedPlay(new CompoundTag(Map.of("id",new StringTag(StockItemData.name(item.item)),
+                    "count",new IntTag(1),"components",new CompoundTag(Map.of("minecraft:custom_name",name)))));
+            if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)
+                throw bad("unsupported copied custom name: "+read.diagnostic());
+            var copy=ScalarItemStacks.builtin().effective(read.stack(),Component.CUSTOM_NAME);
+            if(copy==null)throw bad("missing copied custom name");
+            out.add(item.set(Component.CUSTOM_NAME,copy));
+        }
+        return out;
     }
     private static List<Loot> apply(List<Loot> in,List<Function> functions,Context c){
         for(var fn:functions)in=fn.apply(in,c);

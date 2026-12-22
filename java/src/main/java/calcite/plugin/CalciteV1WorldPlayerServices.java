@@ -23,11 +23,17 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
 
     @Override public CalciteV1HostServices.Loan begin(String plugin, CalciteV1.Invocation invocation,
             CalciteV1WorldView worlds, CalciteV1PlayerView directory, CalciteV1AdmissionView admission) {
-        var playerLoan = players == null ? null : players.begin(plugin, invocation, worlds, directory, admission);
-        return new Loan(worlds, playerLoan);
+        return begin(plugin, invocation, worlds, directory, admission, true);
     }
 
-    private record Change(String dimension, int id, double a, double b, int ticks) {}
+    @Override public CalciteV1HostServices.Loan begin(String plugin, CalciteV1.Invocation invocation,
+            CalciteV1WorldView worlds, CalciteV1PlayerView directory, CalciteV1AdmissionView admission, boolean worldAuthority) {
+        var playerLoan = players == null ? null : players.begin(plugin, invocation, worlds, directory, admission);
+        boolean global = worldAuthority && invocation.token().scope() == CalciteV1.Scope.GLOBAL.code() && !invocation.token().inLoad();
+        return new Loan(global ? worlds : null, playerLoan);
+    }
+
+    private record Change(String dimension, PreparedWorldBorder owner, int id, double a, double b, int ticks) {}
 
     private final class Loan implements CalciteV1HostServices.Loan {
         private final Thread owner = Thread.currentThread();
@@ -47,12 +53,13 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
-            if (id < 190 || id > 192)
+            if (id < 190 || id > 194)
                 return playerLoan == null ? Reply.status(CalciteV1.UNSUPPORTED) : playerLoan.invoke(id, args);
-            if (worlds == null) return Reply.status(CalciteV1.WRONG_PHASE);
-            var name = worlds.name(new CalciteV1.Handle(args.getFirst().bits()));
-            if (name.status() != CalciteV1.OK) return Reply.status(name.status());
-            String dimension = name.name();
+            if (worlds == null || !worlds.directoryAvailable()) return Reply.status(CalciteV1.WRONG_PHASE);
+            var handle = new CalciteV1.Handle(args.getFirst().bits());
+            if (!handle.isKind(3)) return Reply.status(-2);
+            String dimension = worlds.publishedName(handle);
+            if (dimension == null) return Reply.status(-3);
             try {
                 // Resolve the actual level before accepting a proposal.
                 PreparedWorldBorder border = world.border(dimension);
@@ -62,27 +69,28 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                     double x = state.x(), z = state.z(), size = state.size(), target = state.target();
                     long ticks = state.lerpTime();
                     for (var change : changes) {
-                        if (!change.dimension().equals(dimension)) continue;
+                        if (!change.dimension().equals(dimension) || change.owner() != border) continue;
                         if (change.id() == 191) {
                             target = change.a();
                             ticks = target == size ? 0 : change.ticks();
                             if (change.ticks() == 0) size = target;
-                        } else { x = change.a(); z = change.b(); }
+                        } else if (change.id() == 192) { x = change.a(); z = change.b(); }
                     }
                     return Reply.value(ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
                             .putDouble(x).putDouble(z).putDouble(size).putDouble(target).putLong(ticks).array());
                 }
-                double a = args.get(1).f64();
+                double a = id >= 193 ? args.get(1).bits() : args.get(1).f64();
                 double b = id == 192 ? args.get(2).f64() : 0;
                 int ticks = id == 191 ? (int) args.get(2).bits() : 0;
-                if (!Double.isFinite(a) || !Double.isFinite(b)
+                if (!Double.isFinite(a) || !Double.isFinite(b) || id >= 193 && a != 0 && a != 1
                         || id == 191 && (a < 1 || a > PreparedWorldBorder.MAX_SIZE || ticks < 0)
                         || id == 192 && (Math.abs(a) > PreparedWorldBorder.MAX_CENTER || Math.abs(b) > PreparedWorldBorder.MAX_CENTER))
                     return Reply.status(-1);
-                if (changes.size() >= 1024) return Reply.status(-15);
-                changes.add(new Change(dimension, id, a, b, ticks));
+                if (changes.size() >= (8 << 20) / (256 + 48)) return Reply.status(-15);
+                changes.add(new Change(dimension, border, id, a, b, ticks));
                 return Reply.status(0);
-            } catch (IOException unavailable) { return Reply.status(CalciteV1.UNSUPPORTED); }
+            } catch (IllegalArgumentException retired) { return Reply.status(-3); }
+            catch (IOException unavailable) { return Reply.status(CalciteV1.UNSUPPORTED); }
         }
 
         @Override public void finish(boolean success) {
@@ -94,9 +102,17 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
             }
             try {
                 for (var change : changes) {
-                    var border = world.border(change.dimension());
-                    if (change.id() == 191) border.setSize(change.a(), change.ticks());
-                    else border.setCenter(change.a(), change.b());
+                    PreparedWorldBorder border;
+                    try { border = world.border(change.dimension()); }
+                    catch (IllegalArgumentException retired) { continue; }
+                    if (border != change.owner()) continue;
+                    switch (change.id()) {
+                        case 191 -> border.setSize(change.a(), change.ticks());
+                        case 192 -> border.setCenter(change.a(), change.b());
+                        case 193 -> border.setPvp(change.a() != 0);
+                        case 194 -> border.setSpawning(change.a() != 0);
+                        default -> throw new AssertionError();
+                    }
                 }
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             if (playerLoan != null) playerLoan.finish(true);
