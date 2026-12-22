@@ -38,6 +38,7 @@ public final class StockAdvancementCatalog {
     private final Map<String,Set<String>> itemTags;
     record Listener(Definition definition,Criterion criterion) {}
     private final Map<String,List<Listener>> triggers;
+    private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
     StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {
         definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);
         var byTrigger=new HashMap<String,List<Listener>>();
@@ -117,10 +118,33 @@ public final class StockAdvancementCatalog {
         if(!range(p.get("count"),stack.count()))return false;
         Object names=p.get("items");
         if(names==null)return true;
-        String name=StockItemData.name(stack.item());
-        if(names instanceof String s)return s.startsWith("#")?itemTags.getOrDefault(s,Set.of()).contains(name):s.equals(name);
-        if(names instanceof List<?> list)return list.contains(name);
-        return false;
+        return stack.item()<ScalarItemStacks.builtin().itemCount()&&matchesNames(names,StockItemData.name(stack.item()));
+    }
+    private boolean matchesNames(Object names,String item){
+        if(names instanceof List<?> ids)return ids.stream().anyMatch(id->id instanceof String s&&hasItem(s,item));
+        return names instanceof String s&&hasItem(s,item);
+    }
+    private boolean hasItem(String id,String item){
+        boolean tag=id.startsWith("#");
+        String raw=tag?id.substring(1):id;
+        String key=raw.indexOf(':')<0?"minecraft:"+raw:raw.startsWith(":")?"minecraft"+raw:raw;
+        return tag?itemTags.getOrDefault("#"+key,Set.of()).contains(item):key.equals(item);
+    }
+    List<Listener> inventoryCandidates(Stack changed){
+        var all=triggeredBy("minecraft:inventory_changed");
+        int item=changed==null?StockItemData.id("minecraft:air"):changed.item();
+        if(item>=ScalarItemStacks.builtin().itemCount())return all;
+        return inventoryPlans.computeIfAbsent(item,id->{
+            String key=StockItemData.name(id);
+            return all.stream().filter(row->{
+                Object predicates=row.criterion().conditions().get("items");
+                if(!(predicates instanceof List<?> list)||list.size()!=1||!(list.getFirst() instanceof Map<?,?> predicate))return true;
+                Object ids=predicate.get("items");
+                // Only a single explicit item selector can exclude a listener before full evaluation.
+                if(!(ids instanceof String)&&!(ids instanceof List<?> l&&l.stream().allMatch(String.class::isInstance)))return true;
+                return matchesNames(ids,key);
+            }).toList();
+        });
     }
     static final class InventoryEvent {
         final List<Stack> stacks;
@@ -136,7 +160,7 @@ public final class StockAdvancementCatalog {
             }
         }
     }
-    boolean inventoryMatches(Map<?,?> cond,InventoryEvent inv){
+    boolean inventoryMatches(Map<?,?> cond,InventoryEvent inv,Stack changed){
         var stacks=inv.stacks;
         if(!Set.of("items","slots").containsAll(cond.keySet()))return false;
         if(cond.get("slots") instanceof Map<?,?> slots){
@@ -146,7 +170,7 @@ public final class StockAdvancementCatalog {
                     ||!range(slots.get("full"),inv.full))return false;
         }else if(cond.containsKey("slots"))return false;
         if(cond.get("items") instanceof List<?> predicates){
-            // Vanilla requires each predicate to match some stack in the inventory.
+            if(predicates.size()==1)return item(predicates.getFirst(),changed);
             for(Object p:predicates)if(stacks.stream().noneMatch(s->item(p,s)))return false;
         }else if(cond.containsKey("items"))return false;
         return true;

@@ -33,6 +33,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     private long nextPlayer = 1;
     private CalciteV1CohortHost host;
     private CalciteV1DataService data;
+    private CalciteV1StockChunkRecords chunkRecords;
     private Set<String> stockRoots;
     private Thread owner;
     private long tick;
@@ -136,13 +137,16 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 if (level != null) { levels.put(name, level); world(name); }
             }
         }
+        var chunkWorlds = new HashMap<Long,String>();
+        worlds.forEach((name,raw) -> chunkWorlds.put(raw,name));
+        chunkRecords = new CalciteV1StockChunkRecords(chunkWorlds);
         var blocks = worldLevels == null && openedWorld == null ? null : new CalciteV1WorldBlocks(handle -> {
             for (var entry : worlds.entrySet())
                 if (entry.getValue() == handle) return levels.get(entry.getKey());
             return null;
         }, () -> new CalciteV1WorldView(worlds.entrySet().stream().map(entry ->
                 new CalciteV1WorldView.Entry((int)new CalciteV1.Handle(entry.getValue()).index(),
-                        entry.getValue(), entry.getKey())).toList(), Map.of(), null));
+                        entry.getValue(), entry.getKey())).toList(), Map.of(), null),chunkRecords);
         var services = new CalciteV1EndpointSession.Services(permissions, data,
                 new CalciteV1GlobalTaskService(65536), null, commands, blocks, null, null, null,
                 openedWorld == null ? null : new CalciteV1WorldPlayerServices(openedWorld,
@@ -162,6 +166,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public void beforeTick(long tick) throws IOException {
         init(tick);
         this.tick = tick;
+        chunkRecords.settle(data);
         host.beginTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         next.beforeTick(tick);
     }
@@ -556,6 +561,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             if(host!=null)host.stop(tick);
         } finally {
             host=null;
+            if (chunkRecords != null) chunkRecords.close();
             openedWorld=null;
             messages=null;
             playerControls=null;

@@ -40,14 +40,18 @@ public final class SavedStructureIndex {
 
     public List<Long> references(String name) { return refs.getOrDefault(name,List.of()); }
     public boolean contains(String name,int x,int y,int z,boolean byPiece) {
+        return contains(name,x,y,z,byPiece,0);
+    }
+    public boolean contains(String name,int x,int y,int z,boolean byPiece,int padding) {
         var start=starts.get(name);
-        if(start==null || !inside(start.whole,x,y,z)) return false;
+        if(start==null||!inside(start.whole,x,y,z,byPiece?0:padding))return false;
         if(!byPiece)return true;
-        for(var box:start.pieces)if(inside(box,x,y,z))return true;
+        for(var box:start.pieces)if(inside(box,x,y,z,0))return true;
         return false;
     }
-    private static boolean inside(StructureStarts.Box b,int x,int y,int z) {
-        return x>=b.minX()&&x<=b.maxX()&&y>=b.minY()&&y<=b.maxY()&&z>=b.minZ()&&z<=b.maxZ();
+    private static boolean inside(StructureStarts.Box b,int x,int y,int z,int padding) {
+        return x>=b.minX()-padding&&x<=b.maxX()+padding&&y>=b.minY()-padding&&y<=b.maxY()+padding
+                &&z>=b.minZ()-padding&&z<=b.maxZ()+padding;
     }
 
     static SavedStructureIndex read(ChunkPos pos,Tag tag) {

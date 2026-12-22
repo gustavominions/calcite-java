@@ -16,6 +16,8 @@ import java.util.Optional;
 /** Selects a pinned generator from the saved world-generation settings. */
 public final class StockWorldGeneration implements TicketedStockChunks.Generate {
     public interface Cohort {
+        /** Center whose 3x3 feature inputs the next advance mutates; terrain and read-only steps return null. */
+        default ChunkPos nextDecoration(){return null;}
         boolean advance();
         Optional<Map<ChunkPos,FreshStockDecoration.Column>> take();
     }

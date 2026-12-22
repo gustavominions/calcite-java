@@ -80,6 +80,10 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         }
     }
 
+    @Override public ChunkPos nextDecoration(){
+        return closed||terrainNext<terrainPlan.size()||next>=passes.size()?null:passes.get(next);
+    }
+
     /** Run one decoration pass. A failed pass closes the cohort. */
     public boolean advance() {
         if(closed||next==passes.size()) return false;

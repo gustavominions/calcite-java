@@ -40,14 +40,16 @@ final class PlayerAdvancementLedger {
     }
     record Reward(int experience,List<String> recipes) {}
     private String key(String id){return document.containsKey(id)?id:savedKeys.getOrDefault(id,id);}
+    private boolean obtained(StockAdvancementCatalog.Listener row){
+        Object saved=document.get(key(row.definition().id()));
+        return saved instanceof Map<?,?> fields&&fields.get("criteria") instanceof Map<?,?> criteria
+                &&criteria.containsKey(row.criterion().name());
+    }
     private List<StockAdvancementCatalog.Listener> eligible(List<StockAdvancementCatalog.Listener> all){
         ArrayList<StockAdvancementCatalog.Listener> left=null;
         for(int i=0;i<all.size();i++){
             var row=all.get(i);
-            Object saved=document.get(key(row.definition().id()));
-            boolean has=saved instanceof Map<?,?> fields && fields.get("criteria") instanceof Map<?,?> criteria
-                    && criteria.containsKey(row.criterion().name());
-            if(has){if(left==null)left=new ArrayList<>(all.subList(0,i));}
+            if(obtained(row)){if(left==null)left=new ArrayList<>(all.subList(0,i));}
             else if(left!=null)left.add(row);
         }
         return left==null?all:List.copyOf(left);
@@ -114,17 +116,31 @@ final class PlayerAdvancementLedger {
         });
     }
     List<Reward> inventory(calcite.game.PlayerInventory<Stack> inv,long now){
-        if(listeners("inventory_changed").isEmpty())return List.of();
-        if(lastInventory!=null){
-            int slot=5;
-            while(slot<=45&&java.util.Objects.equals(lastInventory.get(slot-5),inv.menuSlot(slot)))slot++;
-            if(slot>45)return List.of();
-        }
-        var stacks=new ArrayList<Stack>(41);
+        var rows=listeners("inventory_changed");
+        if(rows.isEmpty())return List.of();
+        var previous=lastInventory;
+        int first=5;
+        while(first<=45&&java.util.Objects.equals(previous==null?null:previous.get(first-5),inv.menuSlot(first)))first++;
+        if(first>45)return List.of();
+        var stacks=new ArrayList<Stack>(43);
         for(int slot=5;slot<=45;slot++)stacks.add(inv.menuSlot(slot));
+        stacks.add(inv.worn(calcite.game.PlayerInventory.Equipment.BODY));
+        stacks.add(inv.worn(calcite.game.PlayerInventory.Equipment.SADDLE));
         lastInventory=stacks;
         var current=new StockAdvancementCatalog.InventoryEvent(stacks);
-        return event("inventory_changed",now,c->catalog.inventoryMatches(c,current));
+        var rewards=new ArrayList<Reward>();
+        boolean claimed=false;
+        for(int slot=first;slot<=45;slot++){
+            var changed=stacks.get(slot-5);
+            if(java.util.Objects.equals(previous==null?null:previous.get(slot-5),changed))continue;
+            for(var row:catalog.inventoryCandidates(changed)){
+                if(obtained(row)||!catalog.inventoryMatches(row.criterion().conditions(),current,changed))continue;
+                award(row.definition(),row.criterion().name(),now,rewards);
+                claimed=true;
+            }
+        }
+        if(claimed)listening.put("inventory_changed",eligible(rows));
+        return rewards;
     }
     private void award(StockAdvancementCatalog.Definition d,String criterion,long now,List<Reward> rewards){
         String key=key(d.id());

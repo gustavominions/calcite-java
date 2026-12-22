@@ -14,7 +14,7 @@ public final class StockSpawnSettings {
     private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
     private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     public record Entry(String type,int weight,int min,int max) {}
-    record SpawnOverride(boolean piece,List<Entry> entries) {}
+    record SpawnOverride(boolean piece,int padding,List<Entry> entries) {}
     record SpawnCost(double charge,double budget) {}
     private record Climate(boolean precipitation,float temperature,boolean frozen) {}
     private final Map<String,Map<String,List<Entry>>> biomes;
@@ -62,7 +62,9 @@ public final class StockSpawnSettings {
                                 if(weight<=0||min<1||max<min||max>128)throw new IOException("invalid structure spawn count");
                                 entries.add(new Entry(type,weight,min,max));
                             }
-                            groups.put(category,new SpawnOverride("piece".equals(rule.get("bounding_box")),List.copyOf(entries)));
+                            boolean piece="piece".equals(rule.get("bounding_box"));
+                            boolean adapted=map.get("terrain_adaptation") instanceof String mode&&!mode.equals("none");
+                            groups.put(category,new SpawnOverride(piece,!piece&&adapted?12:0,List.copyOf(entries)));
                         }
                         structures.put("minecraft:"+name.substring(structurePrefix.length(),name.length()-5),Map.copyOf(groups));
                     }

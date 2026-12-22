@@ -167,10 +167,10 @@ final class LiveNaturalSpawning {
         return potential*cost.charge()<=cost.budget();
     }
 
-    private List<StockSpawnSettings.Entry> spawnEntries(String biome,String category,BlockPos pos){
+    List<StockSpawnSettings.Entry> spawnEntries(String biome,String category,BlockPos pos){
         for(var structure:settings.structures().entrySet()){
             var override=structure.getValue().get(category);
-            if(override!=null&&world.structureContains(pos,structure.getKey(),override.piece()))
+            if(override!=null&&world.structureContains(pos,structure.getKey(),override.piece(),override.padding()))
                 return override.entries();
         }
         return settings.entries(biome,category);

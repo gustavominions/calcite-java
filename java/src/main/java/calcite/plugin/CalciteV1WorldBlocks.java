@@ -36,6 +36,7 @@ public final class CalciteV1WorldBlocks {
     private final Thread owner = Thread.currentThread();
     private final LongFunction<World> worlds;
     private final Supplier<CalciteV1WorldView> directory;
+    private final CalciteV1StockChunkRecords chunkRecords;
 
     public record World(TicketedStockLevel level, int minY, int maxY, LivePlayWorld live) {
         public World(TicketedStockLevel level, int minY, int maxY) { this(level, minY, maxY, null); }
@@ -63,8 +64,18 @@ public final class CalciteV1WorldBlocks {
 
     /** Optionally publish the authoritative world-name directory alongside regional reads. */
     public CalciteV1WorldBlocks(LongFunction<World> worlds, Supplier<CalciteV1WorldView> directory) {
+        this(worlds,directory,null);
+    }
+
+    CalciteV1WorldBlocks(LongFunction<World> worlds, Supplier<CalciteV1WorldView> directory,
+                         CalciteV1StockChunkRecords chunkRecords) {
+        this.chunkRecords = chunkRecords;
         this.worlds = Objects.requireNonNull(worlds);
         this.directory = Objects.requireNonNull(directory);
+    }
+
+    void settleChunkRecords(CalciteV1DataService data) {
+        if (chunkRecords != null) chunkRecords.settle(data);
     }
 
     CalciteV1WorldView directory() {
@@ -101,6 +112,21 @@ public final class CalciteV1WorldBlocks {
             if (worlds.apply(raw) == null) return STALE;
             return raw == world ? 0 : OUT_OF_REGION;
         }
+        boolean bindsChunks() { return chunkRecords != null; }
+
+        long chunkAt(long raw, ChunkPos pos) {
+            if (!bindsChunks()) return UNSUPPORTED;
+            int status = check(raw);
+            if (status < 0) return status;
+            return chunkRecords.issue(raw,world(raw).level(),pos);
+        }
+
+        CalciteV1ChunkView.Location chunkOwner(long handle) {
+            var w = world(world);
+            if (!bindsChunks() || w == null) return null;
+            return chunkRecords.resolve(world,w.level(),handle);
+        }
+
         private LoadedChunk chunk(World w, int x, int z) throws IOException {
             return w.level().editable(new ChunkPos(x, z)).orElse(null);
         }

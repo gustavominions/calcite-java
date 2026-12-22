@@ -355,14 +355,14 @@ public final class TicketedStockReadinessTest {
         return new CompoundTag(fields);
     }
 
-    private static void install(TicketedStockLevel level,ChunkPos pos)throws IOException {
+    static void install(TicketedStockLevel level,ChunkPos pos)throws IOException {
         assert level.startWork(pos,true);
         assert !level.available(pos);
         assert !level.startWork(pos,false);
         assert level.available(pos);
     }
 
-    private static TicketedStockLevel level() {return level(EMPTY);}
+    static TicketedStockLevel level() {return level(EMPTY);}
 
     private static TicketedStockLevel level(SavedChunkTicks.Queues center) {
         var source=new TicketedStockChunks.Storage() {

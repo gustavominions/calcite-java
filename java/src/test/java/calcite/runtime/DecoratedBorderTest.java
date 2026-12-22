@@ -107,6 +107,7 @@ public final class DecoratedBorderTest {
                 }
                 reheldWhileFinishing(root,storage,generator,generated);
                 savedSpawnAtBorder(root,storage);
+                overlappingPasses(root,storage);
             }
         }finally{try(var paths=Files.walk(root)){
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
@@ -213,6 +214,61 @@ public final class DecoratedBorderTest {
                 assert result.tag().children().get("fixture_marker").equals(new IntTag(run==1?99:run));
                 assert seen.get()==Math.min(run+1,2);
             }
+        }
+    }
+
+    private static void overlappingPasses(Path root,TicketedStockChunks.Storage disk)throws Exception{
+        // Request centers do not overlap: the *individual feature pass* owns its surrounding 3x3.
+        var old=new ChunkPos(300,30);var next=new ChunkPos(400,40);var far=new ChunkPos(500,50);
+        var passes=Map.of(old,new ChunkPos(-334,-272),next,new ChunkPos(-336,-274),far,new ChunkPos(-331,-272));
+        var running=new CountDownLatch(1);var release=new CountDownLatch(1);
+        var prepared=new CountDownLatch(1);var overlap=new CountDownLatch(1);var independent=new CountDownLatch(1);
+        TicketedStockChunks.Generate gen=p->new StockWorldGeneration.Cohort(){
+            int step;
+            public ChunkPos nextDecoration(){return step==1?passes.get(p):null;}
+            public boolean advance(){
+                if(step++==0){if(p.equals(next))prepared.countDown();return true;}
+                if(step==2){
+                    if(p.equals(old)){
+                        running.countDown();
+                        try{if(!release.await(10,TimeUnit.SECONDS))throw new AssertionError("hold timed out");}
+                        catch(InterruptedException e){throw new AssertionError(e);}
+                    }else if(p.equals(next))overlap.countDown();else independent.countDown();
+                    return true;
+                }
+                return false;
+            }
+            public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return Optional.of(terrain(p));}
+        };
+        var before=capture(root);var graph=new ChunkDistanceManager();
+        try(var pool=Executors.newFixedThreadPool(2);
+                var chunks=new TicketedStockChunks(graph,disk,gen,pool,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+            try{
+                add(graph,old,34);assert chunks.advance(old,true)&&running.await(10,TimeUnit.SECONDS);
+                remove(graph,old,34);chunks.reap();
+                add(graph,next,34);assert chunks.advance(next,true)&&prepared.await(10,TimeUnit.SECONDS);
+                // The next feature pass would overlap the withdrawn worker at the corner.
+                // Its executor slot remains usable; a disjoint pass can run before release.
+                pool.submit(()->{}).get(10,TimeUnit.SECONDS);
+                assert overlap.getCount()==1;
+                add(graph,far,34);assert chunks.advance(far,true)&&independent.await(10,TimeUnit.SECONDS);
+                assert overlap.getCount()==1&&chunks.ready(old).isEmpty()&&chunks.ready(next).isEmpty();
+                assert capture(root).equals(before);
+            }finally{release.countDown();}
+            assert overlap.await(10,TimeUnit.SECONDS);
+            add(graph,next,33);
+            long timeout=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+            while(!chunks.advance(next,true)){
+                if(System.nanoTime()>timeout)throw new AssertionError("overlap never promoted");
+                Thread.sleep(1);
+            }
+            while(chunks.ready(next).isEmpty()){
+                chunks.advance(next,false);
+                if(System.nanoTime()>timeout)throw new AssertionError("promoted chunk never arrived");
+                Thread.sleep(1);
+            }
+            assert disk.load(next).isPresent()&&disk.load(old).isEmpty()&&disk.load(far).isEmpty();
+            assert !capture(root).equals(before)&&chunks.ready(far).isEmpty();
         }
     }
 

@@ -1400,8 +1400,14 @@ public final class CalciteV1Core implements AutoCloseable {
         if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
         if (!CalciteV1ChunkView.blockCoordinateRange(x) || !CalciteV1ChunkView.blockCoordinateRange(z))
             return BAD_ARGUMENT;
-        if (chunkView == null) return CalciteV1.UNSUPPORTED;
         var pos = new ChunkPos(x, z);
+        if (chunkView == null) {
+            if (worldBlocks == null) return CalciteV1.UNSUPPORTED;
+            long handle = worldBlocks.chunkAt(world,pos);
+            if (handle < 0) return (int) handle;
+            writeWord(memory,outputPtr,handle);
+            return CalciteV1.OK;
+        }
         int status = chunkView.checkChunkAt(world, pos);
         if (status != CalciteV1.OK) return status;
         long handle = chunkView.remember(world, pos);

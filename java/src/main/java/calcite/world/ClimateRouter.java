@@ -27,7 +27,7 @@ public final class ClimateRouter {
             };
         }
     }
-    @FunctionalInterface private interface Sampler { float sample(Context c, int x, int y, int z); }
+    @FunctionalInterface interface Sampler { float sample(Context c, int x, int y, int z); }
 
     /** Optional legacy terrain blending at block coordinates. */
     public interface BlendAccess {
@@ -45,6 +45,7 @@ public final class ClimateRouter {
         private boolean isVolume;
         private TerrainNoise.Volume bulk;
         private StockCornerGrid.Scope corners;
+        private StockAxisFields.Scope axes;
         private StockBulkRoot.Scratch bulkScratch;
         private BlendAccess blendAccess;
         private int epoch;
@@ -73,7 +74,8 @@ public final class ClimateRouter {
         float call(int node, int a, int b, int c) {
             if (generation[node] == epoch && x[node] == a && y[node] == b && z[node] == c && volumeValues[node] == isVolume && bulkValues[node] == (bulk != null))
                 return results[node];
-            float v = router.functions[node].sample(this, a, b, c);
+            var fn=router.functions[node];
+            float v=axes!=null && isVolume && bulk==null ? axes.sample(node,a,b,c,fn,this) : fn.sample(this,a,b,c);
             generation[node]=epoch; x[node]=a; y[node]=b; z[node]=c; results[node]=v; volumeValues[node]=isVolume; bulkValues[node]=bulk!=null;
             return v;
         }
@@ -116,6 +118,7 @@ public final class ClimateRouter {
     private final TerrainNoise[] noises;
     private final int[] fields;
     private final StockBulkRoot bulkFinal;
+    private final StockAxisFields axisFields;
     private final long seed;
     private final boolean legacy;
     private final WorldgenRandom.LegacyPositions previous;
@@ -143,6 +146,7 @@ public final class ClimateRouter {
         // A topological table, so even a spline dependency can only reach an earlier node.
         for (int i=0;i<functions.length;i++) functions[i]=compile(list(data.nodes.get(i)));
         bulkFinal=terrain?StockBulkRoot.compile(data.nodes,fields[6]):null;
+        axisFields=bulkFinal==null?null:new StockAxisFields(data.nodes);
     }
 
     public Context context() { return new Context(this,functions.length); }
@@ -191,11 +195,13 @@ public final class ClimateRouter {
         if(context.router!=this) throw new IllegalArgumentException("sampler context belongs to another router");
         var previous=context.corners;
         var previousBox=context.bulk;
+        var previousAxes=context.axes;
         context.corners=context.blendAccess==null?new StockCornerGrid.Scope(box,gridSlots):null;
         try {
             if(field==6 && bulkFinal!=null && context.corners!=null) {
                 begin(context);
                 context.bulk=box;
+                context.axes=box.size()>1?axisFields.scope(box):null;
                 if(context.bulkScratch==null) context.bulkScratch=bulkFinal.scratch();
                 bulkFinal.fill(context::asVolume,context.bulkScratch,box,out);
                 return;
@@ -206,6 +212,7 @@ public final class ClimateRouter {
         } finally {
             context.corners=previous;
             context.bulk=previousBox;
+            context.axes=previousAxes;
         }
     }
 

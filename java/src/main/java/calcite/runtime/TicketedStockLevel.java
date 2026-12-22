@@ -36,6 +36,8 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     private final Map<Long,Listing> awaitingEntityList=new LinkedHashMap<>();
     private final Map<Long,Long> entityList=new LinkedHashMap<>();
+    private final java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<ChunkPos>> fullExit =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     private long bodyClock;
     private boolean closed,dirty,blockBodiesDirty;
     private java.util.function.IntConsumer playerLeft;
@@ -123,7 +125,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         } catch(IOException failure) { throw new IllegalStateException("could not read fluid sections",failure); }
     }
     /** Resolve a structure through the references in the queried column. */
-    boolean structureContains(BlockPos at,String name,boolean piece) {
+    boolean structureContains(BlockPos at,String name,boolean piece,int padding) {
         check();
         try {
             var column=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
@@ -131,7 +133,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             var index=column.orElseThrow().originalDocument().stockStructures();
             for(long key:index.references(name)) {
                 var start=chunks.editable(ChunkPos.unpack(key));
-                if(start.isPresent()&&start.orElseThrow().originalDocument().stockStructures().contains(name,at.x(),at.y(),at.z(),piece))return true;
+                if(start.isPresent()&&start.orElseThrow().originalDocument().stockStructures().contains(name,at.x(),at.y(),at.z(),piece,padding))return true;
             }
             return false;
         } catch(IOException invalid){throw new IllegalStateException("could not read structure references",invalid);}
@@ -267,6 +269,22 @@ public final class TicketedStockLevel implements AutoCloseable {
         return true;
     }
     public java.util.Optional<calcite.world.FreshStockLighting.Full> full(ChunkPos at){check();return chunks.full(at);}
+    /** Only a ticketed, published FULL holder counts; no load or generation is started. */
+    public boolean fullResident(ChunkPos at) { check(); return chunks.readyOrder(at) != 0; }
+
+    /** Receipts are invalidated on the owner thread before the same position can become FULL again. */
+    public Runnable onFullExit(java.util.function.Consumer<ChunkPos> listener) {
+        check(); fullExit.add(Objects.requireNonNull(listener));
+        return () -> {
+            if (Thread.currentThread() != owner) throw new IllegalStateException("wrong ticket level owner");
+            fullExit.remove(listener);
+        };
+    }
+
+    private void leftFull(ChunkPos at) {
+        if (!fullExit.isEmpty()) fullExit.forEach(sink -> sink.accept(at));
+    }
+
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
     int inFlight(){check();return chunks.inFlight();}
@@ -279,7 +297,8 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.advance(at,start);
     }
     private void becameFull(ChunkPos at) {
-        fullAt.put(at.pack(),++bodyClock);blockBodiesDirty=true;
+        if (fullAt.put(at.pack(),++bodyClock) != null) leftFull(at);
+        blockBodiesDirty=true;
     }
     void stopLaunching(){check();chunks.stopLaunching();}
 
@@ -349,7 +368,11 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(!changed){
                 graph.dropUnloaded();while(graph.unload()){}
                 graph.promote();chunks.reap();settleBlockBodies();
-                fullAt.keySet().removeIf(key->chunks.ready(ChunkPos.unpack(key)).isEmpty());
+                fullAt.keySet().removeIf(key -> {
+                    var at = ChunkPos.unpack(key);
+                    if (chunks.ready(at).isPresent()) return false;
+                    leftFull(at); return true;
+                });
                 awaitingEntityList.entrySet().stream().sorted(Map.Entry.comparingByValue())
                         .map(Map.Entry::getKey).forEach(key->entityList.put(key,++bodyClock));
                 awaitingEntityList.clear();dirty=false;return;
@@ -362,7 +385,9 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("ticket level owner scope");}
     @Override public void close(){
-        check();closed=true;chunks.close();players.clear();blockBodies.clear();fullAt.clear();waitingSince.clear();
+        check();closed=true;chunks.close();players.clear();blockBodies.clear();
+        if (!fullExit.isEmpty()) fullAt.keySet().forEach(key -> leftFull(ChunkPos.unpack(key)));
+        fullExit.clear();fullAt.clear();waitingSince.clear();
         awaitingEntityList.clear();entityList.clear();
     }
 }

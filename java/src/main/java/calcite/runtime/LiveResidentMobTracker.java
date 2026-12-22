@@ -20,12 +20,20 @@ final class LiveResidentMobTracker {
     LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
     void reset(){known.clear();}
     boolean knows(int entity){return known.values().stream().anyMatch(v->v.view().entity()==entity);}
+    List<byte[]> refresh(LiveItemEntities owner,Vec3 viewer,int radius,Predicate<ChunkPos> sent)throws IOException{
+        return update(owner.mobViews(viewer,radius,sent),owner.mobDeaths(),viewer);
+    }
     List<byte[]> refresh(List<LiveResidentMobs.View> mobs,List<LiveResidentMobs.Death> deaths,
             Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
+        var reachable=mobs.stream().filter(m->LiveResidentMobs.type(m.type()).visible(m.position(),viewer,32)
+                &&sent.test(ChunkPos.containing(m.position().x(),m.position().z()))).toList();
+        return update(reachable,deaths,viewer);
+    }
+    private List<byte[]> update(List<LiveResidentMobs.View> mobs,List<LiveResidentMobs.Death> deaths,
+                                Vec3 viewer)throws IOException{
         var out=new ArrayList<byte[]>();var visible=new HashMap<UUID,Seen>();
         for(var mob:mobs){
-            var p=mob.position();double dx=p.x()-viewer.x(),dz=p.z()-viewer.z();
-            if(dx*dx+dz*dz>64*64||!sent.test(ChunkPos.containing(p.x(),p.z())))continue;
+            var p=mob.position();
             var previous=known.get(mob.uuid());
             var old=previous==null?null:previous.view();
             var sentVelocity=previous==null?mob.velocity():previous.sentVelocity();

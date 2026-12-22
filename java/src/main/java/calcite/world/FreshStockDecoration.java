@@ -152,6 +152,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return structureCheck!=null&&templates!=null;
     }
 
+    @Override public ChunkPos nextDecoration(){
+        if(failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size())return null;
+        var pos=decorationPlan.get(decorationNext);
+        var prior=saved.get(pos);
+        return prior!=null&&SavedTerrainColumns.full(prior)?null:pos;
+    }
+
     /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
     public boolean advance() {
         if(failed||taken) return false;

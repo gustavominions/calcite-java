@@ -715,6 +715,11 @@ public final class BoundedPlayTranscript {
                 ||action==calcite.game.PlayerDigging.Action.DROP_ITEM.ordinal();
     }
 
+    int preparedViewRadius(){
+        var e=activePreparedPlay();
+        return e==null?-1:e.session.radius;
+    }
+
     boolean preparedViewContains(ChunkPos chunk){
         var e=activePreparedPlay();
         return e!=null&&e.session.view.sent(chunk);

@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -108,6 +109,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Map<ChunkPos,ChunkDistanceManager.Demand> deferredBorders=new HashMap<>();
     private final Generate generate;
     private final ExecutorService workers;
+    private final LiveDecorationJobs decorations;
     private final boolean sky;
     private final SavedChunkFeed.Dimension dimension;
     private final SavedChunkTicks tickCodec;
@@ -137,6 +139,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         java.util.function.Consumer<LiveChunkEditor.Edit> lightPublished){
         this.tickets=Objects.requireNonNull(tickets);this.storage=Objects.requireNonNull(storage);
         borderProbe=storage.borderProbe();
+        decorations=new LiveDecorationJobs(workers);
         this.generate=Objects.requireNonNull(generate);this.workers=Objects.requireNonNull(workers);this.sky=sky;
         this.tickCodec=Objects.requireNonNull(tickCodec);this.gameTime=Objects.requireNonNull(gameTime);
         this.dimension=Objects.requireNonNull(dimension);
@@ -214,20 +217,23 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var prior=cached;
             var created=new Work(demand);
             long time=gameTime.getAsLong();
-            created.job=workers.submit(()->{
-                if(!created.permitted.get())return Optional.empty();
+            created.job=decorations.submit(()->{
+                if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var existing=prior instanceof SavedSpawn saved?storage.load(position,created.permitted,generate,saved)
                         :storage.load(position,created.permitted,generate);
-                if(!created.permitted.get())return Optional.empty();
-                if(existing.isPresent())return prepareHalo(position,existing,created);
+                if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
+                if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,created));
                 var neighbors=storage.neighbors(position);
-                if(!created.permitted.get())return Optional.empty();
-                var decorated=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)
-                        ?fresh.columns:decorate(position,neighbors,created.permitted);
-                if(!created.permitted.get()||decorated==null)return Optional.empty();
-                var full=FreshStockLighting.finish(position,decorated,sky,tickCodec,time);
-                if(!created.permitted.get())return Optional.empty();
-                return prepareHalo(position,storage.publishIfAbsent(position,full,created.permitted),created);
+                if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
+                var staged=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)
+                        ?CompletableFuture.completedFuture(fresh.columns)
+                        :decorations.advance(generate.begin(position,neighbors),created.permitted);
+                return LiveDecorationJobs.then(staged,columns->{
+                    if(!created.permitted.get()||columns==null)return Optional.empty();
+                    var full=FreshStockLighting.finish(position,columns,sky,tickCodec,time);
+                    if(!created.permitted.get())return Optional.empty();
+                    return prepareHalo(position,storage.publishIfAbsent(position,full,created.permitted),created);
+                });
             });
             work.put(position,created);
             return true;
@@ -272,14 +278,6 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return true;
     }
 
-    private Map<ChunkPos,FreshStockDecoration.Column> decorate(ChunkPos at,List<ChunkNbtDocument> neighbors,
-            AtomicBoolean permit)throws IOException {
-        var cohort=generate.begin(at,neighbors);
-        while(permit.get()&&cohort.advance()){}
-        if(!permit.get())return null;
-        return cohort.take().orElseThrow(()->new IOException("stock decoration did not complete"));
-    }
-
     private boolean advanceBorder(ChunkPos at,boolean canStart)throws IOException{
         if(borderProbe.isEmpty())return false;
         var demand=tickets.borderDemand(at.pack()).orElse(null);
@@ -305,18 +303,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(!canStart||withdrawn!=null&&!withdrawn.isDone()||borders.size()>=flightLimit())return false;
         withdrawing.remove(at);
         var permit=new AtomicBoolean(true);
-        var job=workers.<BorderBody>submit(()->{
-            if(!permit.get())return null;
+        var job=decorations.<BorderBody>submit(()->{
+            if(!permit.get())return CompletableFuture.completedFuture(null);
             var input=Objects.requireNonNull(borderProbe.orElseThrow().inspect(at), "missing border probe result");
-            if(!permit.get()||input==BorderSlot.OCCUPIED)return null;
+            if(!permit.get()||input==BorderSlot.OCCUPIED)return CompletableFuture.completedFuture(null);
             if(input instanceof SavedSpawn saved){
                 if(!at.equals(saved.document().position()))throw new IOException("saved border chunk position differs from its slot");
-                return saved;
+                return CompletableFuture.completedFuture(saved);
             }
             var neighbors=storage.neighbors(at);
-            if(!permit.get())return null;
-            var columns=decorate(at,neighbors,permit);
-            return columns==null?null:new Decorated(columns,List.copyOf(neighbors));
+            if(!permit.get())return CompletableFuture.completedFuture(null);
+            return decorations.advance(generate.begin(at,neighbors),permit)
+                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors)));
         });
         borders.put(at,new Border(demand,permit,job));
         return true;

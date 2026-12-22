@@ -121,6 +121,13 @@ public final class CalciteV1DataService implements AutoCloseable {
         private final PluginDataStore store;
         private final CalciteV1.ContextToken token;
         private final boolean global;
+        private java.util.function.LongFunction<CalciteV1ChunkView.Location> regionalChunks;
+        void bindChunks(java.util.function.LongFunction<CalciteV1ChunkView.Location> resolver) {
+            live();
+            if (token.scope() != CalciteV1.Scope.REGION.code() || regionalChunks != null)
+                throw new IllegalStateException("invalid chunk record loan");
+            regionalChunks = Objects.requireNonNull(resolver);
+        }
         private final Map<PluginDataKey, Optional<byte[]>> changes = new LinkedHashMap<>();
         private int bytes;
 
@@ -164,7 +171,7 @@ public final class CalciteV1DataService implements AutoCloseable {
                 return id == null ? null : PluginDataKey.player(id, life, name);
             }
             if (kind == 3) {
-                var chunk = owners.chunk(token, raw);
+                var chunk = regionalChunks == null ? owners.chunk(token,raw) : regionalChunks.apply(raw);
                 return chunk == null ? null : PluginDataKey.chunk(chunk.world(), chunk.position().x(),
                         chunk.position().z(), life, name);
             }

@@ -549,6 +549,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 ? services.worldBlocks().bind(region.admission()) : null;
         var worldView = worlds != null ? worlds.directory().get()
                 : services != null && services.worldBlocks() != null ? services.worldBlocks().directory() : null;
+        if (services != null && services.worldBlocks() != null)
+            services.worldBlocks().settleChunkRecords(services.data());
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
@@ -571,7 +573,10 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (hostLoan != null) core.bindHostServices(hostLoan);
             if (commands != null) core.bindCommands(commands);
-            if (blocks != null) core.bindWorldBlocks(blocks);
+            if (blocks != null) {
+                core.bindWorldBlocks(blocks);
+                if (blocks.bindsChunks()) data.bindChunks(blocks::chunkOwner);
+            }
             if (registry != null || registryView != null) core.bindRegistry(registry != null ? registry : registryView);
             if (providers != null) core.bindProviders(providers);
             var custom = services == null || services.customEvents() == null ? null : services.customEvents().stage(plugin);

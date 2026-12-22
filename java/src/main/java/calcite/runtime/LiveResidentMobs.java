@@ -17,9 +17,17 @@ import java.util.function.IntSupplier;
 
 /** Supported saved living residents. Unknown types stay in the entity sidecar untouched. */
 final class LiveResidentMobs {
-    record Type(double width,double height,float health,boolean flying,double babyWidth,double babyHeight) {
-        Type(double width,double height,float health,boolean flying) {
-            this(width,height,health,flying,width,height);
+    record Type(double width,double height,float health,boolean flying,double babyWidth,double babyHeight,int trackingChunks) {
+        Type(double width,double height,float health,boolean flying,double babyWidth,double babyHeight) {
+            this(width,height,health,flying,babyWidth,babyHeight,10);
+        }
+        Type(double width,double height,float health,boolean flying,int trackingChunks) {
+            this(width,height,health,flying,width,height,trackingChunks);
+        }
+        boolean visible(Vec3 p,Vec3 viewer,int viewChunks){
+            int reach=Math.min(trackingChunks,viewChunks)*16;
+            double dx=viewer.x()-p.x(),dz=viewer.z()-p.z();
+            return viewChunks>=0&&dx*dx+dz*dz<=reach*reach;
         }
     }
     private static final Map<String,Type> TYPES=Map.of(
@@ -28,8 +36,8 @@ final class LiveResidentMobs {
             "minecraft:pig",new Type(.9f,.9f,10,false,.45f,.45f),
             "minecraft:sheep",new Type(.9f,1.3f,8,false,.45f,.65f),
             "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
-            "minecraft:zombie",new Type(.6,1.95,20,false),
-            "minecraft:blaze",new Type(.6,1.8,20,true));
+            "minecraft:zombie",new Type(.6,1.95,20,false,8),
+            "minecraft:blaze",new Type(.6,1.8,20,true,8));
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,float headYaw,boolean ground,
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
@@ -994,6 +1002,10 @@ final class LiveResidentMobs {
         }
     }
     List<View> views(){return mobs.values().stream().map(Mob::view).toList();}
+    List<View> visibleViews(Vec3 viewer,int viewChunks,java.util.function.Predicate<ChunkPos> sent){
+        return mobs.values().stream().filter(m->m.type.visible(m.pos,viewer,viewChunks)
+                &&sent.test(m.column())&&world.available(m.column())).map(Mob::view).toList();
+    }
     List<CompoundTag> save(ChunkPos pos){
         var rows=new ArrayList<CompoundTag>();
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
