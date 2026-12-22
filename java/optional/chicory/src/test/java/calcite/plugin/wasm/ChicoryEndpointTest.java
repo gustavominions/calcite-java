@@ -86,8 +86,8 @@ public final class ChicoryEndpointTest {
                 () -> ChicoryEndpoint.general("link", unknown, 0, 1, null, null));
         byte[] wrongShape = replace(fixture, utf("abi_version"), utf("player_name"));
         check(GeneralWasmProfile.check(wrongShape).imports().getFirst().id() == 27);
-        try (var ignored = ChicoryEndpoint.general("link", wrongShape, 0, 1, null, null)) {
-            throw new AssertionError("wrong import signature linked");
+        try (var linked = ChicoryEndpoint.general("link", wrongShape, 0, 1, null, null)) {
+            throw new AssertionError("wrong import signature linked: "+linked);
         } catch (com.dylibso.chicory.wasm.UnlinkableException expected) {
             check(expected.getMessage().contains("incompatible import type"));
         }
@@ -142,8 +142,10 @@ public final class ChicoryEndpointTest {
         }
         scratchLifecycle();
         ChicoryAbiNegotiationFixture.main(new String[0]);
+        ChicoryConfigurationChannelFixture.run();
         rejects(hex(Files.readString(Path.of("fixtures/hotbar-guest.hex")).replaceAll("\\s", "")), "unsupported import");
         calcite.plugin.ChicoryHotbarFixture.run();
+        calcite.runtime.ChicoryChunkEventsFixture.main(new String[0]);
         System.out.println("ChicoryEndpointTest: ok (echo and scratch target fixtures, 11 linked imports, bounded profile)");
         if (args.length != 0 && args[0].equals("--bench")) {
             int[] rounds = {10000, 100000, 100000, 100000, 100000, 100000};

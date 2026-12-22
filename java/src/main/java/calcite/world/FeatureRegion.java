@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.IntArrayTag;
 import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.LongArrayTag;
 import calcite.wire.NbtCodec.ShortTag;
 import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.IntTag;
@@ -84,6 +85,9 @@ final class FeatureRegion {
         final int[] blocks,baseFloor=new int[256],baseSurface=new int[256],nonAir;
         final List<List<Integer>> post=new ArrayList<>();
         final int[][] finalHeights=new int[WorldChunk.Heightmap.values().length][];
+        boolean imposter;
+        List<RuntimePalette> savedBiomes;
+        boolean savedHeights;
         final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
         final Map<TickKey,Tick> blocksScheduled=new LinkedHashMap<>(),fluidsScheduled=new LinkedHashMap<>();
         final List<Tag> entities=new ArrayList<>();
@@ -100,6 +104,39 @@ final class FeatureRegion {
                 baseFloor[(z<<4)|x]=base.oceanFloor(x,z); baseSurface[(z<<4)|x]=base.worldSurface(x,z);
             }
             for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
+        }
+        void restoreSaved(ChunkNbtDocument document,boolean readOnly){
+            imposter=readOnly;
+            var reg=VanillaWorldRegistries.v26_4_1().biomes();
+            var blockBiomes=new ArrayList<RuntimePalette>();
+            for(int y=level.minY()>>4;y<level.topExclusive()>>4;y++){
+                var section=document.section(y).orElseThrow(()->new IllegalArgumentException("saved terrain section missing"));
+                if(section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg).isEmpty())
+                    throw new IllegalArgumentException("saved terrain biome inputs missing");
+                section.palette(RuntimePalette.Kind.BIOMES,reg).ifPresent(blockBiomes::add);
+            }
+            if(!blockBiomes.isEmpty()){
+                if(blockBiomes.size()!=level.height()/16)throw new IllegalArgumentException("partial saved block biomes");
+                savedBiomes=List.copyOf(blockBiomes);
+            }
+            var maps=document.tag().children().get("Heightmaps");
+            if(maps!=null&&!(maps instanceof CompoundTag))throw new IllegalArgumentException("invalid saved heightmaps");
+            if(maps instanceof CompoundTag heights)for(var entry:heights.children().entrySet()){
+                var kind=WorldChunk.Heightmap.valueOf(entry.getKey());
+                if(!(entry.getValue() instanceof LongArrayTag tag))throw new IllegalArgumentException("invalid saved heightmap");
+                var values=new BitStorage(32-Integer.numberOfLeadingZeros(level.height()),256,tag.value()).values();
+                for(int i=0;i<values.length;i++){
+                    if(values[i]>level.height())throw new IllegalArgumentException("saved height outside dimension");
+                    values[i]+=level.minY();
+                }
+                if(kind==WORLD_SURFACE_WG)System.arraycopy(values,0,baseSurface,0,256);
+                else if(kind==OCEAN_FLOOR_WG)System.arraycopy(values,0,baseFloor,0,256);
+                else{finalHeights[kind.ordinal()]=values;savedHeights=true;}
+            }
+            if(readOnly){
+                System.arraycopy(prime(WorldChunk.Heightmap.WORLD_SURFACE),0,baseSurface,0,256);
+                System.arraycopy(prime(WorldChunk.Heightmap.OCEAN_FLOOR),0,baseFloor,0,256);
+            }
         }
         int state(Pos at) {
             int sy=at.y-level.minY();
@@ -331,12 +368,20 @@ final class FeatureRegion {
     void direct(Pos p,int state) {
         if(!writableY(p.y))return;
         var c=chunk(p.x,p.z);
-        if(c!=null&&!outside(p.y)) c.store(p,state);
+        if(c!=null&&!outside(p.y)){
+            if(c.imposter)throw new UnsupportedOperationException("saved terrain requires a live imposter section write");
+            c.store(p,state);
+        }
     }
 
     String biome(Pos at) {
         if(chunk(at.x,at.z)==null) throw new OutOfRegion();
         int y=Math.clamp(at.y,level.minY(),level.topExclusive()-1);
+        var body=chunk(at.x,at.z);
+        if(body.savedBiomes!=null){
+            int id=body.savedBiomes.get((y-level.minY())>>4).get(at.x&15,y&15,at.z&15);
+            return ((StringTag)VanillaWorldRegistries.v26_4_1().biomes().encode(id)).value();
+        }
         if(blockBiomes!=null)return blockBiomes.at(at.x,y,at.z);
         var corner=zoom.corner(at.x,y,at.z);
         int quartY=Math.clamp(corner.y(),level.minY()>>2,(level.topExclusive()-1)>>2);
@@ -347,6 +392,7 @@ final class FeatureRegion {
         if(!writableY(at.y))return false;
         var c=chunk(at.x,at.z);
         if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;
+        if(c.imposter)return true;
         // ProtoChunk returns void air outside its height; the region still handles write side effects.
         boolean inHeight=!outside(at.y);
         int before=VOID;
@@ -573,19 +619,19 @@ final class FeatureRegion {
 
     void addEntity(Pos p,Tag nbt) {
         var chunk=resolve(p.x,p.z);
-        if(chunk!=null) chunk.entities.add(nbt);
+        if(chunk!=null&&!chunk.imposter)chunk.entities.add(nbt);
     }
 
     void mark(Pos at) {
         if(!writableY(at.y))return;
         var c=chunk(at.x,at.z);
-        if(c!=null&&!outside(at.y))
+        if(c!=null&&!c.imposter&&!outside(at.y))
             c.post.get((at.y-level.minY())>>4).add((at.x&15)|((at.y&15)<<4)|((at.z&15)<<8));
     }
 
     void schedule(boolean fluid,int kind,Pos at,int priority) {
         var c=chunk(at.x,at.z);
-        if(c!=null) (fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
+        if(c!=null&&!c.imposter)(fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
     }
 
     boolean hasBlockTick(int kind,Pos at) {
@@ -613,6 +659,15 @@ final class FeatureRegion {
         blockEntityTags(chunk);
         var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post, chunk.properties, chunk.wide);
         var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);
+        if(chunk.savedBiomes!=null)for(int i=0;i<chunk.savedBiomes.size();i++)
+            terrain.column().restoreSection(chunk.level.minY()+16*i,null,chunk.savedBiomes.get(i));
+        if(chunk.savedHeights)for(var kind:WorldChunk.Heightmap.values()){
+            var heights=chunk.finalHeights[kind.ordinal()];
+            if(heights==null)continue;
+            var words=new BitStorage(32-Integer.numberOfLeadingZeros(chunk.level.height()),256);
+            for(int i=0;i<256;i++)words.set(i,heights[i]-chunk.level.minY());
+            terrain.column().setHeightWords(kind,words.words());
+        }
         return new Decorated(terrain, new SavedChunkTicks.Queues(
                 protoTicks(chunk.blocksScheduled), protoTicks(chunk.fluidsScheduled)));
     }

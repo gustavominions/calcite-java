@@ -54,6 +54,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     private final CalciteV1EndpointSession.Services services;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final CalciteV1ConnectionPosts connectionPosts = new CalciteV1ConnectionPosts();
+    private calcite.plugin.CalciteV1ConfigurationChannels channels=new calcite.plugin.CalciteV1ConfigurationChannels();
     private long nextSubscription, now, lastTick = -1;
     private boolean tickOpen;
     private boolean started, busy, closed;
@@ -75,13 +76,14 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         CalciteV1ModuleSession module = null;
         try {
             module = CalciteV1ModuleSession.open(id, granted, features, factory,
-                    new CalciteV1EventRegistration.Binding(nextSubscription, Map.of()), services);
+                    new CalciteV1EventRegistration.Binding(nextSubscription, Map.of(),channels), services);
             module.session().bindConnectionPosts(connectionPosts);
             var result = module.session().load(tick);
             now = tick;
             if (result.status() >= 0) {
                 var plan = module.session().registrations().orElseThrow();
                 nextSubscription = plan.nextSubscription();
+                channels=channels.with(plan);
                 plugins.put(id, new Loaded(module, plan));
                 module = null;
             }
@@ -255,6 +257,26 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             }
             return cancelled;
         }finally{busy=false;}
+    }
+
+    public List<String> configurationChannelNames(){return channels.names();}
+    public boolean configurationPayload(CalciteV1AdmissionView.Net connection,String name,byte[] payload,long tick){
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid configuration payload phase");
+        var route=channels.find(name);
+        if(route==null)return false;
+        var loaded=plugins.get(route.plugin());
+        if(loaded==null)return true;
+        busy=true;
+        try{
+            now=tick;loaded.endpoint().configurationPayload(connection,route.index(),payload,tick);
+        }catch(RuntimeException failure){
+            if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+            plugins.remove(route.plugin());
+            try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+            System.err.println("plugin "+route.plugin()+" failed: "+failure);
+        }finally{busy=false;}
+        return true;
     }
 
     public boolean listensForConfigurationStart(){

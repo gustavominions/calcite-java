@@ -255,6 +255,8 @@ final class OnlineServer {
         var update = PinnedStockRecipeUpdate.compose(PinnedStockRecipeProperties.load(opts.assets.resolve("recipe-properties.tsv"), registry),
                 PinnedStockStonecutter.load(opts.assets.resolve("stonecutter.tsv")));
         var catalog = PinnedStockRecipeBook.load(opts.assets.resolve("recipe-book.tsv"));
+        var learnableRecipes=catalog.recipes().stream().filter(recipe->!recipe.special())
+                .map(calcite.wire.PlayerRecipeBook.Recipe::key).toList();
         var publications = new LiveBlockPublications();
         var rate = new TickRate();
         var properties=settings(Path.of("server.properties"));
@@ -428,6 +430,8 @@ final class OnlineServer {
                     }
                     @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
                             calcite.wire.PlayCommandSuggestions.Request request) {
+                        var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
+                        if(recipe.isPresent())return recipe.orElseThrow();
                         return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,

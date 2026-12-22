@@ -469,7 +469,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 161, 170, 174, 196, 198 -> 2;
-            case 4, 17, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 171, 187 -> 3;
+            case 4, 17, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 129, 171, 187 -> 3;
             case 18, 66, 69, 70, 77, 98, 203, 204 -> 4;
             default -> CalciteV1HostServices.Wire.arity(id);
         };
@@ -544,6 +544,7 @@ public final class CalciteV1Core implements AutoCloseable {
                         : taskRecords == null ? CalciteV1.UNSUPPORTED : taskRecords.cancel(task);
             }
             case 109 -> densityPoint(memory, args[0], (int) args[1], (int) args[2], (int) args[3], args[4]);
+            case 129 -> registerConfigChannel(memory,args[0],args[1],(int)args[2]);
             case 135 -> take(memory, args[0], args[1]);
             case 144 -> playerEntity(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
@@ -859,6 +860,13 @@ public final class CalciteV1Core implements AutoCloseable {
         var result = registration.subscribe(event, (int) priority, features);
         if (result.status() == CalciteV1.OK) writeWord(memory, outputPtr, result.raw());
         return result.status();
+    }
+
+    private int registerConfigChannel(byte[] memory,long ptr,long length,int states){
+        if(registration==null)return CalciteV1.WRONG_PHASE;
+        if(!fits(memory,ptr,length))return BAD_ARGUMENT;
+        try{return registration.registerChannel(decodeUtf8(memory,ptr,length),(int)length,states);}
+        catch(CharacterCodingException invalid){return BAD_UTF8;}
     }
 
     private boolean missingConsoleCapability() {

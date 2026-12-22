@@ -14,10 +14,11 @@ import java.util.function.ToIntFunction;
 public final class CalciteV1EventRegistration {
     static final long PLUGIN_EVENT_BASE = 65536, U32_MAX = 0xffff_ffffL;
     private static final int EVENT_FEATURE = 10, EFFECT_BYTES = 8 * 1_048_576, EFFECT_OVERHEAD = 256;
-    private static final int DENIED = -10, NOT_FOUND = -9, CONFLICT = -12, BUDGET_EXCEEDED = -15;
+    private static final int BAD_ARGUMENT=-1, DENIED = -10, NOT_FOUND = -9, CONFLICT = -12, BUDGET_EXCEEDED = -15;
     private CalciteV1EventRegistration() {}
 
-    public record Binding(long nextSubscription, Map<Long, String> liveCustomEventOwners) {
+    public record Binding(long nextSubscription, Map<Long, String> liveCustomEventOwners,CalciteV1ConfigurationChannels configChannels) {
+        public Binding(long nextSubscription,Map<Long,String> owners){this(nextSubscription,owners,null);}
         public Binding {
             if (nextSubscription < 0 || nextSubscription > U32_MAX) throw new IllegalArgumentException("subscription counter");
             liveCustomEventOwners = Map.copyOf(liveCustomEventOwners);
@@ -26,10 +27,12 @@ public final class CalciteV1EventRegistration {
         }
     }
 
-    public record Plan(String plugin, Map<Long, Integer> eventMasks, long nextSubscription) {
+    public record Plan(String plugin, Map<Long, Integer> eventMasks, long nextSubscription,List<String> configChannels) {
+        public Plan(String plugin,Map<Long,Integer> events,long next){this(plugin,events,next,List.of());}
         public Plan {
             Objects.requireNonNull(plugin);
             eventMasks = Map.copyOf(eventMasks);
+            configChannels=List.copyOf(configChannels);
             if (nextSubscription < 0 || nextSubscription > U32_MAX) throw new IllegalArgumentException("subscription counter");
             for (var item : eventMasks.entrySet())
                 if (!validEvent(item.getKey()) || item.getValue() == 0 || (item.getValue() & ~0xf) != 0)
@@ -159,6 +162,9 @@ public final class CalciteV1EventRegistration {
     static final class Stage {
         private final String plugin;
         private final Map<Long, String> customOwners;
+        private final CalciteV1ConfigurationChannels configChannels;
+        private final java.util.LinkedHashSet<String> channelNames=new java.util.LinkedHashSet<>();
+        private int channelBytes;
         private final Map<Long, Integer> eventMasks = new HashMap<>();
         private long next;
         private int budget = EFFECT_BYTES;
@@ -167,6 +173,8 @@ public final class CalciteV1EventRegistration {
             this.plugin = Objects.requireNonNull(plugin);
             this.customOwners = binding.liveCustomEventOwners();
             this.next = binding.nextSubscription();
+            this.configChannels=binding.configChannels();
+            if(configChannels!=null)channelBytes=configChannels.payloadBytes();
         }
 
         Subscription subscribe(long event, int priority, long features) {
@@ -187,7 +195,24 @@ public final class CalciteV1EventRegistration {
             return new Subscription(CalciteV1.OK, CalciteV1.Handle.make(14, next++, 1).raw());
         }
 
-        Plan plan() { return new Plan(plugin, eventMasks, next); }
+        int registerChannel(String value,int bytes,int states){
+            if(configChannels==null)return CalciteV1.UNSUPPORTED;
+            if(bytes>budget-EFFECT_OVERHEAD)return BUDGET_EXCEEDED;
+            budget-=EFFECT_OVERHEAD+bytes;
+            String name;
+            try{name=calcite.wire.ConfigurationPackets.id(value);}
+            catch(calcite.wire.ProtocolException invalid){return BAD_ARGUMENT;}
+            if(states==0||(states&~28)!=0)return BAD_ARGUMENT;
+            if(CalciteV1ConfigurationChannels.RESERVED.contains(name))return CONFLICT;
+            if(states!=8)return CalciteV1.UNSUPPORTED;
+            if(configChannels.find(name)!=null)return CONFLICT;
+            if(channelNames.contains(name))return CalciteV1.OK;
+            int cost=name.length()+(channelBytes==0?0:1);
+            if(cost>1048576-channelBytes)return BUDGET_EXCEEDED;
+            channelBytes+=cost;channelNames.add(name);
+            return CalciteV1.OK;
+        }
+        Plan plan() { return new Plan(plugin,eventMasks,next,List.copyOf(channelNames)); }
         private static Subscription error(int status) { return new Subscription(status, 0); }
     }
 }

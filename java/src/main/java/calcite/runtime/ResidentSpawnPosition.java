@@ -1,0 +1,31 @@
+package calcite.runtime;
+
+import java.io.IOException;
+import java.util.zip.GZIPInputStream;
+
+/** Calx on-ground placement for the seven resident stock types, before entity-box collision. */
+final class ResidentSpawnPosition {
+    // Floor/empty bits are intersected across shulker lid and moving-piston shapes.
+    // Where the live shape could change the answer we reject, rather than assume a closed lid.
+    private static final int COUNT=37840;
+    private static final byte[] STATES=load();
+    private ResidentSpawnPosition(){}
+    private static byte[] load(){
+        var resource=ResidentSpawnPosition.class.getResourceAsStream("/calcite/world/resident-spawn-states-26.4.1.bin.gz");
+        if(resource==null)throw new IllegalStateException("missing resident spawn states");
+        try(var in=new GZIPInputStream(resource)){
+            var bytes=in.readNBytes(COUNT+1);
+            if(bytes.length!=COUNT)throw new IOException("invalid resident spawn state count");
+            return bytes;
+        }catch(IOException error){throw new ExceptionInInitializerError(error);}
+    }
+    static boolean allows(String type,int floor,int feet,int head){
+        int shift=switch(type){
+            case "minecraft:cow","minecraft:pig","minecraft:chicken","minecraft:sheep","minecraft:mooshroom","minecraft:zombie" -> 0;
+            case "minecraft:blaze" -> 2;
+            default -> -1;
+        };
+        if(shift<0||floor<0||floor>=COUNT||feet<0||feet>=COUNT||head<0||head>=COUNT)return false;
+        return (STATES[floor]&(1<<shift))!=0&&(STATES[feet]&(2<<shift))!=0&&(STATES[head]&(2<<shift))!=0;
+    }
+}

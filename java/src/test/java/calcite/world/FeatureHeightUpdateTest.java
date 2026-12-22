@@ -15,6 +15,7 @@ public final class FeatureHeightUpdateTest {
                 carvers=System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if(features==null||surface==null||carvers==null)StandaloneSkip.missing("feature facts, surface assets and carver assets");
         var facts=FeatureFacts.open(Path.of(features));
+        savedImposter(facts);
         var level=new NoiseTerrain.Level(-16,16);
         var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
         var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
@@ -51,5 +52,26 @@ public final class FeatureHeightUpdateTest {
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
         if(body.length!=56560||!digest.equals("4685f190d1f4174a9986b59ecd498336b43f2417f4765a65f9db0732df0c210e"))
             throw new AssertionError("shared ore transcript differs from faf2c24c: "+digest);
+    }
+
+    // carry_on.calx::imposter_writes: regular feature writes count without changing the live neighbor.
+    private static void savedImposter(FeatureFacts facts){
+        var level=new NoiseTerrain.Level(0,16);
+        var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(new NoiseTerrain.Chunk(level,
+                new int[4096],new int[256],new int[256],List.of(List.of())))).toList();
+        var body=chunks.get(4);
+        var region=new FeatureRegion(0,0,facts,chunks,42,null,null,0,16);
+        var at=new FeatureRegion.Pos(7,0,7);
+        int stone=SurfaceAssets.state("minecraft:stone"),gold=SurfaceAssets.state("minecraft:gold_block");
+        region.set(at,stone,3);
+        body.imposter=true;
+        assert region.set(at,gold,3)&&region.state(at)==stone;
+        region.addEntity(at,new calcite.wire.NbtCodec.CompoundTag(Map.of()));
+        region.mark(at);region.schedule(false,stone,at,0);
+        assert !region.hasBlockTick(stone,at)&&body.entities.isEmpty()&&body.post.getFirst().isEmpty();
+        // Direct section writes require an owner-side mutation log; do not pretend they're read-only.
+        try{region.direct(at,gold);throw new AssertionError("unsupported imposter mutation was dropped");}
+        catch(UnsupportedOperationException e){assert e.getMessage().contains("imposter");}
+        assert region.section(at)==stone;
     }
 }

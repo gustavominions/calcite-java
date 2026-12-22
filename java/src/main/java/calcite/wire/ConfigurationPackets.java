@@ -66,7 +66,7 @@ public final class ConfigurationPackets {
         return new PacketWriter().varInt(id);
     }
 
-    static String id(String value) throws ProtocolException {
+    public static String id(String value) throws ProtocolException {
         int colon = value.indexOf(':');
         String namespace = colon < 0 ? "" : value.substring(0, colon);
         String path = colon < 0 ? value : value.substring(colon + 1);
@@ -177,6 +177,11 @@ public final class ConfigurationPackets {
     public static byte[] writeBrand(PacketRegistry.Direction direction, String brand) throws ProtocolException {
         return header(direction, "custom_payload").string(id("minecraft:brand"), MAX_STR).string(brand, MAX_STR)
                 .toByteArray();
+    }
+
+    public static byte[] writeCustomPayload(PacketRegistry.Direction direction,String name,byte[] bytes)throws ProtocolException{
+        if(bytes.length>(direction==SERVERBOUND?32767:1048576))throw new ProtocolException("custom payload too large");
+        return header(direction,"custom_payload").string(id(name),MAX_STR).raw(bytes).toByteArray();
     }
 
     public static CustomPayload readCustomPayload(PacketRegistry.Direction direction, byte[] packet) throws ProtocolException {

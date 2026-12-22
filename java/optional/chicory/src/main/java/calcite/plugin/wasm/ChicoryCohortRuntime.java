@@ -24,7 +24,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     private final Map<Long, UUID> identities = new HashMap<>();
     private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
     private long nextPlayer = 1;
-    private volatile boolean configurationStart;
+    private volatile boolean configurationStart,configurationChannels;
     private ChicoryPluginHost host;
     private CalciteV1DataService data;
     private Set<String> stockRoots;
@@ -41,7 +41,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     public ChicoryCohortRuntime(List<ChicoryPluginHost.Module> modules, Path dataRoot,
             PreparedCohortService.AfterTick next, Function<String, CalciteV1WorldBlocks.World> worldLevels) {
         this.modules = List.copyOf(modules);
-        configurationStart=!modules.isEmpty();
+        configurationStart=configurationChannels=!modules.isEmpty();
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
         this.worldLevels = worldLevels;
@@ -135,6 +135,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         }
         host.start(tick);
         configurationStart=host.listensForConfigurationStart();
+        configurationChannels=!host.configurationChannelNames().isEmpty();
     }
 
     @Override public void beforeTick(long tick) throws IOException {
@@ -401,6 +402,18 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         return next.allowConsumption(player,item);
     }
 
+    @Override public boolean hasConfigurationChannels(){return configurationChannels||next.hasConfigurationChannels();}
+    @Override public List<String> configurationChannelNames(){
+        var own=host.configurationChannelNames();var rest=next.configurationChannelNames();
+        if(rest.isEmpty())return own;
+        if(own.isEmpty())return rest;
+        var names=new LinkedHashSet<>(own);
+        for(var name:rest)if(!names.add(name))throw new IllegalStateException("duplicate configuration channel: "+name);
+        return List.copyOf(names);
+    }
+    @Override public void configurationPayload(CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException{
+        if(host==null||!host.configurationPayload(connection,channel,bytes,tick))next.configurationPayload(connection,channel,bytes);
+    }
     @Override public boolean listensForConfigurationStart(){return configurationStart||next.listensForConfigurationStart();}
     @Override public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile)throws IOException{
         if(host!=null && configurationStart)host.configurationStarted(connection,profile,tick);

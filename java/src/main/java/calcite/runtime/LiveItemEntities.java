@@ -56,6 +56,7 @@ public final class LiveItemEntities {
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
+        default boolean spawnPosition(String type,calcite.game.BlockPos at){return false;}
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
         default int light(calcite.game.BlockPos at,boolean sky){return 15;}
@@ -73,6 +74,8 @@ public final class LiveItemEntities {
         default boolean mobDrops(){return true;}
         default void ignite(calcite.game.BlockPos hit,calcite.game.FlowingFluid.Direction face)throws IOException {}
         default void graze(SheepGrazing.Change change,calcite.game.BlockPos at)throws IOException {}
+        // A detached world without fluid geometry keeps the saved distance.
+        default double residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){return prior;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();

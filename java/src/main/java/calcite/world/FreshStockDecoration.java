@@ -66,6 +66,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
+    private final boolean savedTerrain;
     private final LegacyTerrainBlender.Region blendRegion;
     private int terrainNext, decorationNext;
     private boolean failed, taken;
@@ -122,6 +123,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         for(var document:documents) if(byPosition.putIfAbsent(document.position(),document)!=null)
             throw new IllegalArgumentException("duplicate saved generation neighbor");
         saved=Map.copyOf(byPosition);
+        savedTerrain=saved.containsKey(center)&&LegacyProtoCompletion.terrain(saved.get(center));
         blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
@@ -137,6 +139,16 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(center,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
+        if(savedTerrain){
+            if(structureCheck!=null)throw new UnsupportedOperationException("saved terrain with structures requires placement handoff");
+            for(var pos:required)if(!pos.equals(center)){
+                var doc=saved.get(pos);
+                if(doc==null||!SavedTerrainColumns.full(doc))throw new UnsupportedOperationException("saved terrain needs FULL dependency at "+pos);
+                var be=doc.tag().children().get("block_entities");
+                if(be!=null&&!(be instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty()))
+                    throw new UnsupportedOperationException("saved terrain needs an imposter block-entity handoff at "+pos);
+            }
+        }
         int limit=30_000_000>>4;
         for(var pos:required) if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
             throw new IllegalArgumentException("feature cohort crosses the world boundary");
@@ -170,7 +182,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var document=saved.get(pos);
                 requireSupportedSaved(document);
                 NoiseTerrain.Chunk base;
-                if(document!=null&&SavedTerrainColumns.full(document)) {
+                if(savedTerrain||document!=null&&SavedTerrainColumns.full(document)) {
                     base=SavedTerrainColumns.terrain(document,level);
                 } else if(saved.isEmpty()) {
                     if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
@@ -184,7 +196,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     else if(retro!=null) base=terrain.blendedRetrogen(pos.x(),pos.z(),level,retro,null,filter,blender,this::biome);
                     else base=terrain.blendedChunk(pos.x(),pos.z(),level,null,filter,blender,this::biome);
                 }
-                chunks.put(pos,new FeatureRegion.Chunk(base));
+                var body=new FeatureRegion.Chunk(base);
+                if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
+                chunks.put(pos,body);
                 terrainNext++;
                 return true;
             }
@@ -261,7 +275,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return quarts.computeIfAbsent(pos,p->{
             var doc=saved.get(p);
             requireSupportedSaved(doc);
-            if(doc!=null&&SavedTerrainColumns.full(doc)) return SavedTerrainColumns.quarts(doc,level);
+            if(doc!=null&&(SavedTerrainColumns.full(doc)||savedTerrain&&p.equals(center)))return SavedTerrainColumns.quarts(doc,level);
             var blender=blender(p);
             boolean retro=retrogen(doc);
             if(retro&&!rerunsBiomes(doc)) return SavedTerrainColumns.quarts(doc,level);
@@ -306,8 +320,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return false;
     }
 
-    private static void requireSupportedSaved(ChunkNbtDocument document) {
-        if(document==null||SavedTerrainColumns.full(document)||retrogen(document)) return;
+    private void requireSupportedSaved(ChunkNbtDocument document) {
+        if(document==null||SavedTerrainColumns.full(document)||retrogen(document)
+                ||savedTerrain&&center.equals(document.position()))return;
         String status=document.status().orElse("").replace("minecraft:","");
         if(!java.util.Set.of("empty","structure_starts","structure_references","biomes","noise_biomes").contains(status))
             throw new UnsupportedOperationException("saved terrain requires an unsupported generation status at "+document.position()+": "+status);

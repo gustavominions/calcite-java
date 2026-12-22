@@ -301,10 +301,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var bounds=bounds(spec);
         int min=bounds.minY(),max=bounds.maxY();
         var grazingEdits=hooks instanceof LiveSimulationHooks live?live.world():null;
-        items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
+        var physics=new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
                 grazingEdits,()->timeline.rules==null||timeline.rules.flag("mob_griefing"),
-                ()->timeline.rules==null||timeline.rules.flag("mob_drops")),
-                storage,ids,java.util.UUID::randomUUID);
+                ()->timeline.rules==null||timeline.rules.flag("mob_drops"));
+        if(hooks instanceof LiveSimulationHooks live)physics.residentFluids(live.currents());
+        items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
         items.spawnRules(()->timeline.rules==null||timeline.rules.flag("spawn_mobs"),
                 ()->timeline.rules==null||timeline.rules.flag("spawn_monsters"));
         if(hooks instanceof LiveSimulationHooks live)live.stations().drops((pos,stacks)->{

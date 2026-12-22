@@ -131,6 +131,7 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
+        double fallDistance;
         float lastHurt;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
@@ -161,6 +162,10 @@ final class LiveResidentMobs {
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
+            fallDistance=switch(fields.get("fall_distance")){
+                case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
+                case null, default->EntityNumbers.intOr(fields.get("fall_distance"),0);
+            };
             noGravity=EntityNumbers.byteOr(fields.get("NoGravity"),0)!=0;
             invulnerable=EntityNumbers.byteOr(fields.get("Invulnerable"),0)!=0;
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
@@ -226,6 +231,7 @@ final class LiveResidentMobs {
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
+            f.put("fall_distance",new DoubleTag(fallDistance));
             f.put("Rotation",new ResidentRotation(yaw,pitch).save());
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
@@ -619,7 +625,10 @@ final class LiveResidentMobs {
             if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
-            m.pos=moved.position();m.ground=moved.onGround();
+            var next=moved.position();
+            var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
+            m.fallDistance=world.residentFall(m.box(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
+            m.pos=next;m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             tickAnimal(m,owner);

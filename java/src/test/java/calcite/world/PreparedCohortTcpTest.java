@@ -127,6 +127,9 @@ public final class PreparedCohortTcpTest {
             var observer=new PreparedCohortService.AfterTick(){
                 @Override public PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
                         PlayCommandSuggestions.Request request) {
+                    if(request.command().startsWith("/recipe "))return calcite.command.StockRecipeArguments.suggestions(
+                            request,player.id().equals(A)?2:0,List.of("minecraft:oak_planks","minecraft:stone"))
+                            .orElseGet(()->PlayCommandSuggestions.empty(request));
                     return new PlayCommandSuggestions.Response(request.id(),9,1,
                             player.id().equals(A)?List.of("quest"):List.of());
                 }
@@ -186,6 +189,20 @@ public final class PreparedCohortTcpTest {
                             seen=true;
                         }
                         SavedWorldTcpAdmissionTest.require(seen,"missing command suggestions");
+                    }
+                    var recipeRequest=new PlayCommandSuggestions.Request(74,"/recipe give @s oak");
+                    first.client().send(recipeRequest.encode());second.client().send(recipeRequest.encode());
+                    for(var peer:List.of(first,second)) {
+                        var response=peer==first?new PlayCommandSuggestions.Response(74,16,3,List.of("minecraft:oak_planks")):
+                                PlayCommandSuggestions.empty(recipeRequest);
+                        boolean seen=false;
+                        for(int i=0;i<128&&!seen;i++) {
+                            byte[] body=peer.readAndObserve();
+                            if(!name(body).equals("command_suggestions"))continue;
+                            SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(body,response.encode()),"recipe suggestion permission differs");
+                            seen=true;
+                        }
+                        SavedWorldTcpAdmissionTest.require(seen,"missing recipe suggestions");
                     }
                     first.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("group")));
                     for(var peer:List.of(first,second)) {

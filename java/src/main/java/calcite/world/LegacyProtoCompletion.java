@@ -57,17 +57,31 @@ final class LegacyProtoCompletion {
         return seen.contains("terrain")&&seen.contains("features");
     }
 
+    static boolean terrain(ChunkNbtDocument doc){
+        var f=doc.tag().children();
+        if(!"terrain".equals(path(f.get("status")))||!(f.get("DataVersion") instanceof IntTag v)
+                ||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1||!emptyStructures(f.get("structures")))return false;
+        for(String key:List.of("retrogen","below_zero_retrogen","UpgradeData","blending_data","carving_mask"))
+            if(f.containsKey(key))return false;
+        for(String key:List.of("block_entities","entities","block_ticks","fluid_ticks"))if(!emptyList(f.get(key)))return false;
+        if(f.containsKey("isLightOn")&&!(f.get("isLightOn") instanceof ByteTag b&&b.value()==0))return false;
+        if(f.get("PostProcessing")!=null&&(!(f.get("PostProcessing") instanceof ListTag sections)
+                ||sections.elements().stream().anyMatch(section->!emptyList(section))))return false;
+        return doc.sections().stream().noneMatch(sec->sec.tag().children().containsKey("BlockLight")||sec.tag().children().containsKey("SkyLight"));
+    }
+
     static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||fields.containsKey("retrogen")||!emptyList(fields.get("entities")))return false;
         String stage=path(fields.get("status"));
+        if(stage.equals("features")&&(!emptyStructures(fields.get("structures"))||!emptyList(fields.get("block_entities"))))return false;
         if(!stage.equals("spawn")){
             // A saved light stage still needs its generator's original-mob step unless it is known to do nothing.
             if(!emptySpawnStep||fields.containsKey("UpgradeData")||fields.containsKey("below_zero_retrogen")
                     ||fields.containsKey("carving_mask")||fields.containsKey("blending_data"))return false;
             Tag flag=fields.get("isLightOn");
-            if(stage.equals("initialize_light")){
+            if(stage.equals("initialize_light")||stage.equals("features")){
                 if(flag!=null&&(!(flag instanceof ByteTag b)||b.value()!=0))return false;
                 // Don't seed a fresh light step with untrusted layers from an unfinished save.
                 for(var section:doc.sections())if(section.tag().children().containsKey("BlockLight")
@@ -96,7 +110,7 @@ final class LegacyProtoCompletion {
     /** Preserve source fields and section extensions while replacing generated terrain and light. */
     static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
                                   SavedChunkFeed.Dimension dimension)throws IOException {
-        if(!supported(source))throw new IOException("unsupported legacy protochunk");
+        if(!supported(source)&&!terrain(source))throw new IOException("unsupported saved protochunk");
         var generated=result.document();
         if(!source.position().equals(generated.position())||!result.entities().isEmpty()
                 ||!emptyStructures(generated.tag().children().get("structures")))

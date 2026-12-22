@@ -1,0 +1,127 @@
+// Run from the pinned Calx checkout: copy this file into src/test/, then run calx run on it.
+// gzip -n -9 -c resident-spawn-states.bin produces the Java resource.
+module test.resident_spawn_states
+import test.support.hostile.{load_vanilla_data}
+import std.fs.{write as write_bytes}
+import world.natural.{Natural, SpawnLevel, SpawnPlace, StartAt, spawn_position_ok}
+import worldgen.providers.{IntProvider}
+import worldgen.facts.{Facts}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+struct Near {
+    ground: u32
+    dynamic: bool
+}
+
+impl SpawnLevel for Near {
+    fn spawn_lid_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return self.dynamic
+    }
+    fn spawn_lid_progress(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return if self.dynamic { 1.0f32 } else { 0.0f32 }
+    }
+    fn spawn_moving_whole(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return self.dynamic
+    }
+    fn spawn_owner(self, x: i32, z: i32) -> u32 {
+        _ = z
+        _ = x
+        return 1
+    }
+
+    fn spawn_state(self, x: i32, y: i32, z: i32) -> u32 {
+        _ = x + y + z
+        return if y == 0 { self.ground } else { 0u32 }
+    }
+
+    fn chunk_state(self, x: i32, y: i32, z: i32) -> u32 {
+        _ = x + y + z
+        return 0
+    }
+
+    fn surface(self, kind: i32, x: i32, z: i32) -> i32 {
+        _ = kind + x + z
+        return 0
+    }
+
+    fn biome(mut self, x: i32, y: i32, z: i32) -> i32 {
+        _ = x + y + z
+        return 0
+    }
+
+    fn noise_biome(self, qx: i32, qy: i32, qz: i32) -> i32 {
+        _ = qx + qy + qz
+        return 0
+    }
+
+    fn light(self, sky: bool, x: i32, y: i32, z: i32) -> i32 {
+        _ = sky
+        _ = x + y + z
+        return 0
+    }
+
+    fn entities_tick(self, chunk_x: i32, chunk_z: i32) -> bool {
+        _ = chunk_x + chunk_z
+        return true
+    }
+
+    fn inhabited_at(self, chunk_x: i32, chunk_z: i32) -> i64? {
+        _ = chunk_x + chunk_z
+        return some(0)
+    }
+
+    fn players_near(mut self, chunk_x: i32, chunk_z: i32) -> bool {
+        _ = chunk_z
+        _ = chunk_x
+        return true
+    }
+
+    fn starts_at(mut self, x: i32, y: i32, z: i32) -> List<StartAt> {
+        _ = (x, y, z)
+        return List<StartAt>()
+    }
+}
+
+
+pub fn main() {
+    let v = load_vanilla_data()
+    let reg = v.registries.value.copy()
+    let bi = reg.find_builtin(String("block"))!
+    let fi = reg.find_builtin(String("fluid"))!
+    let ei = reg.find_builtin(String("entity_type"))!
+    let f = Facts.new(reg.builtin[bi].copy(), reg.builtin[fi].copy(), BlockStates.new([1],[1],1))!
+    let nat = Natural.new(f.copy())!
+    let place = SpawnPlace {
+        min_y: -64, sea_level: 63, seed: 1, peaceful: false, thundering: false, sky_darken: 0,
+        min_x: -29999984.0, max_x: 29999984.0, min_z: -29999984.0, max_z: 29999984.0,
+        respawn: none, players: [], light_test: IntProvider.Constant(0), block_light_limit: 0, slime_chances: []
+    }
+    var mask = List<u8>()
+    var mismatches = 0
+    for ix in 0..f.table.len() {
+        var combined: i32 = 0
+        var ordinary: i32 = 0
+        for name in ["cow","pig","chicken","sheep","mooshroom","zombie","blaze"] {
+            let kind = reg.builtin[ei].id(Identifier { namespace: "minecraft", path: String(name) })!
+            var both = 0
+            for moving in [false,true] {
+                let lvl = Near { ground: ix, dynamic: moving }
+                let ground = spawn_position_ok(nat, place, lvl, kind, 0, 1, 0)
+                let empty = nat.empty_spawn_block(lvl, 0, 0, 0, kind)
+                let bits = (if ground { 1 } else { 0 }) + (if empty { 2 } else { 0 })
+                if not moving { both = bits }
+                else if both != bits { mismatches += 1 }
+                both &= bits
+            }
+            if name == "cow" { ordinary = both }
+            if name == "blaze" { combined = ordinary | (both << 2) }
+            else if both != ordinary { panic("unexpected spawn group for {name} at {ix}") }
+        }
+        mask.push(u8.wrap(combined))
+    }
+    write_bytes(String("resident-spawn-states.bin"), mask)!
+    println("{f.table.len()} states, {mismatches} type/state pairs differ with a moving shape")
+}

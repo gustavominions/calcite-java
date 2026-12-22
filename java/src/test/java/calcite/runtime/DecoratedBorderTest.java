@@ -137,7 +137,11 @@ public final class DecoratedBorderTest {
                         TICKS,FreshStockLighting::project);
                 overlappingPasses(root,overworld,true);
                 if(System.getenv("CALCITE_TEST_SURFACE_ASSETS")!=null&&System.getenv("CALCITE_TEST_CARVER_ASSETS")!=null
-                        &&System.getenv("CALCITE_TEST_FEATURE_FACTS")!=null)productionRetrogen(root,world,overworld);
+                        &&System.getenv("CALCITE_TEST_FEATURE_FACTS")!=null){
+                    productionSaved(root,world,overworld,"retrogen");
+                    productionSaved(root,world,overworld,"terrain");
+                    productionSaved(root,world,overworld,"features");
+                }
             }
         }finally{try(var paths=Files.walk(root)){
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
@@ -258,8 +262,9 @@ public final class DecoratedBorderTest {
         return doc.withTag(new CompoundTag(fields));
     }
 
-    private static void productionRetrogen(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk)throws Exception{
-        var at=new ChunkPos(78,78);
+    private static void productionSaved(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk,String stage)throws Exception{
+        boolean retro=stage.equals("retrogen"),features=stage.equals("features");
+        var at=retro?new ChunkPos(78,78):new ChunkPos(0,0);
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var registries=VanillaWorldRegistries.v26_4_1();
         int marker=registries.blockStates().decode(new StringTag("minecraft:gold_block"));
@@ -270,11 +275,23 @@ public final class DecoratedBorderTest {
                 registries.biomes().decode(new StringTag("minecraft:the_void")));
         var inputs=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(at,1));
         for(var p:inputs){
-            var document=p.equals(at)?proto(at):ChunkNbtDocument.createFull(p,-4);
+            var document=retro&&p.equals(at)?proto(at):ChunkNbtDocument.createFull(p,-4);
             var fields=new LinkedHashMap<>(document.tag().children());
+            if(!retro&&p.equals(at)){
+                fields.put("status",new StringTag("minecraft:"+stage));fields.put("fixture:kept",new IntTag(73));
+                if(!features){
+                    var heights=new BitStorage(9,256);heights.set(5,149);
+                    fields.put("Heightmaps",new CompoundTag(Map.of("WORLD_SURFACE",new NbtCodec.LongArrayTag(heights.words()))));
+                }
+            }
             var layers=new ArrayList<NbtCodec.Tag>();
             for(int y=-4;y<20;y++){
                 var layer=p.equals(at)&&y==4?section:ChunkSectionNbt.create(y);
+                if(!retro&&p.equals(at)&&!features){
+                    var resolved=new RuntimePalette(RuntimePalette.Kind.BIOMES,registries.biomes().size(),quiet.get(0));
+                    if(y==4)resolved.set(3,6,5,registries.biomes().decode(new StringTag("minecraft:beach")));
+                    layer=layer.withPalette(RuntimePalette.Kind.BIOMES,registries.biomes(),resolved);
+                }
                 layers.add(layer.withPalette(RuntimePalette.Kind.NOISE_BIOMES,registries.biomes(),quiet).tag());
             }
             fields.put("sections",new ListTag(10,layers));
@@ -287,8 +304,42 @@ public final class DecoratedBorderTest {
                 SurfaceAssets.open(Path.of(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))),
                 CarverAssets.open(Path.of(System.getenv("CALCITE_TEST_CARVER_ASSETS"))),
                 Path.of(System.getenv("CALCITE_TEST_FEATURE_FACTS")),null);
+        if(stage.equals("terrain")){
+            var near=new ChunkPos(at.x()+1,at.z());
+            try(var region=AnvilRegionFile.open(folder,near.regionX(),near.regionZ(),true)){
+                var neighbor=ChunkNbtDocument.read(region.read(near).orElseThrow());
+                var source=ChunkNbtDocument.read(region.read(at).orElseThrow());
+                var held=new AtomicBoolean(true);
+                var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,held,generator,null);
+                while(resume.cohort().advance()){}
+                var result=resume.cohort().take().orElseThrow();
+                var changed=new LinkedHashMap<>(neighbor.tag().children());
+                changed.put("fixture:other",new IntTag(1));
+                neighbor.withTag(new CompoundTag(changed)).writeTo(region,AnvilCompression.DEFLATE,12);
+                try{resume.finish().save(result);throw new AssertionError("stale terrain neighborhood published");}
+                catch(IOException e){assert e.getMessage().contains("neighborhood changed"):e;}
+                assert Arrays.equals(source.bytes(),region.read(at).orElseThrow());
+                changed.put("status",new StringTag("minecraft:terrain"));
+                neighbor.withTag(new CompoundTag(changed)).writeTo(region,AnvilCompression.DEFLATE,12);
+                try{disk.readForTicket(at,held,generator,null);throw new AssertionError("neighbor terrain was silently skipped");}
+                catch(UnsupportedOperationException e){assert e.getMessage().contains("FULL dependency"):e;}
+                neighbor.writeTo(region,AnvilCompression.DEFLATE,12);
+                changed=new LinkedHashMap<>(source.tag().children());
+                changed.put("entities",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:pig"))))));
+                var unresolved=source.withTag(new CompoundTag(changed));
+                unresolved.writeTo(region,AnvilCompression.DEFLATE,12);
+                try{disk.readForTicket(at,held,generator,null);throw new AssertionError("unresolved proto mob was discarded");}
+                catch(IOException e){assert e.getMessage().contains("unsupported"):e;}
+                assert Arrays.equals(unresolved.bytes(),region.read(at).orElseThrow());
+                source.writeTo(region,AnvilCompression.DEFLATE,12);
+            }
+        }
         var graph=new ChunkDistanceManager();var bounds=new SavedChunkFeed.Dimension(-64,24,true);
         var jobs=new Jobs();var before=capture(root);
+        Map<ChunkPos,java.nio.ByteBuffer> siblings=new HashMap<>();
+        if(!retro)for(var p:inputs)if(!p.equals(at))try(var region=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ())){
+            siblings.put(p,java.nio.ByteBuffer.wrap(region.read(p).orElseThrow()));
+        }
         try(var chunks=new TicketedStockChunks(graph,disk,generator,jobs,true,TICKS,()->0L,bounds,p->{},e->{})){
             add(graph,at,34);assert chunks.advance(at,true);jobs.next();
             assert !chunks.advance(at,false)&&chunks.ready(at).isEmpty()&&capture(root).equals(before);
@@ -300,9 +351,26 @@ public final class DecoratedBorderTest {
         assert result.tag().children().get("fixture:kept").equals(new IntTag(73));
         assert result.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates())
                 .orElseThrow().get(3,6,5)==marker;
-        assert result.section(-4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates())
-                .orElseThrow().get(8,0,8)!=0;
-        System.out.println("retrogen: saved Overworld marker retained above Y=0; real noise, features and light below");
+        var floor=result.section(-4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates());
+        if(retro)assert floor.orElseThrow().get(8,0,8)!=0;
+        else{
+            // Native void_start_platform decorates at minY + 3. FEATURES already ran; TERRAIN hasn't.
+            int actual=floor.map(palette->palette.get(8,3,8)).orElse(0);
+            assert actual==(features?0:registries.blockStates().decode(new StringTag("minecraft:cobblestone"))):actual;
+            if(!features){
+                var heights=(CompoundTag)result.tag().children().get("Heightmaps");
+                assert new BitStorage(9,256,((NbtCodec.LongArrayTag)heights.children().get("WORLD_SURFACE")).value()).get(5)==149;
+                assert result.section(4).orElseThrow().palette(RuntimePalette.Kind.BIOMES,registries.biomes()).orElseThrow()
+                        .get(3,6,5)==registries.biomes().decode(new StringTag("minecraft:beach"));
+            }
+            for(var entry:siblings.entrySet()){
+                var p=entry.getKey();
+                try(var region=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ())){
+                    assert entry.getValue().equals(java.nio.ByteBuffer.wrap(region.read(p).orElseThrow())):"changed FULL imposter "+p;
+                }
+            }
+        }
+        System.out.println(stage+": saved Overworld marker retained; audited real generator + light");
     }
 
     private static void overlappingPasses(Path root,TicketedStockChunks.Storage disk,boolean retrogen)throws Exception{

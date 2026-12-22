@@ -868,6 +868,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held)throws IOException {
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
+                boolean fromTerrain;
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
@@ -898,7 +899,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         save(at,original,promoted,permitted);
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
-                    if(!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
+                    fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&LegacyProtoCompletion.terrain(normalized)
+                            &&emptySpawn.test(at)&&!flag(expectedSettings.children().getOrDefault("generate_structures",
+                                expectedSettings.children().get("generate_features")),true);
+                    if(!fromTerrain&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
                     neighborhood=neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
                             .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
@@ -912,6 +916,12 @@ public final class SavedWorldStart implements AutoCloseable {
                     var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds());
                     synchronized(SavedWorldStart.this) {
                         if(!permitted.get())return Optional.empty();
+                        if(fromTerrain){
+                            var now=neighbors(at);
+                            if(now.size()!=neighborhood.size())throw new IOException("saved terrain neighborhood changed");
+                            for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),neighborhood.get(i).bytes()))
+                                throw new IOException("saved terrain neighborhood changed");
+                        }
                         readForPoi.put(original,normalized.sections());
                         normalizedForPoi.put(original,normalized);
                         save(at,original,completed,permitted);

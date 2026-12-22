@@ -199,7 +199,9 @@ public final class StockCommandTree {
             case "vec3" -> 61;
             default -> throw new IllegalStateException("unsupported projected argument");
         };
-        return new CommandTreePacket.Argument(spec.name(),parser,spec.properties(),Optional.empty());
+        Optional<CommandTreePacket.Suggestion> suggestion=spec.parser().equals("resource")&&spec.name().equals("recipe")
+                ?Optional.of(new CommandTreePacket.Suggestion(0,List.of())):Optional.empty();
+        return new CommandTreePacket.Argument(spec.name(),parser,spec.properties(),suggestion);
     }
 
     private static int copyNamedTimeNode(ArrayList<CommandTreePacket.Node> nodes,int id) {

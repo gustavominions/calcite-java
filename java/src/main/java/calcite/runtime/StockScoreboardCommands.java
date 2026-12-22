@@ -158,16 +158,11 @@ public final class StockScoreboardCommands {
             if(score==null||locked(score)||!str(entry.getValue(),"CriteriaName","dummy").equals("trigger"))continue;
             String name=entry.getKey();
             String lower=name.toLowerCase(java.util.Locale.ROOT);
-            boolean matches=false;
-            for(int at=0;at>=0&&at<=lower.length();) {
-                if(lower.startsWith(remaining,at)){matches=true;break;}
-                int next=lower.indexOf('_',at);
-                at=next<0?-1:next+1;
-            }
-            if(matches&&!name.equals(typed))choices.add(name);
+            if(calcite.command.StockSuggestionMatches.part(remaining,lower)&&!name.equals(typed))choices.add(name);
         }
         choices.sort(String.CASE_INSENSITIVE_ORDER.thenComparing(java.util.Comparator.naturalOrder()));
-        if(choices.size()>256)choices.subList(256,choices.size()).clear();
+        if(choices.size()>calcite.wire.PlayCommandSuggestions.MAX_SUGGESTIONS)
+            choices.subList(calcite.wire.PlayCommandSuggestions.MAX_SUGGESTIONS,choices.size()).clear();
         return new calcite.wire.PlayCommandSuggestions.Response(request.id(),prefix,typed.length(),choices);
     }
 

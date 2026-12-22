@@ -4,6 +4,9 @@ The optional module also provides the online cohort runtime through `ServiceLoad
 Put the module and its Chicory dependencies on the server classpath, then use
 `--play ... --wasm-plugin ID=FILE` for each explicitly approved module. The
 online entry grants events, commands and persistence with the core feature.
+The backend factory and compatibility provider share the stock chunk event host.
+A metered Wasm fixture reads the event chunk on first FULL and on unload; the previous callback's handle is stale, and reading does not grant permission to save plugin data.
+
 The provider rejects oversized modules and unsupported command parsers. The
 command tree is projected for each player at join. World mutation and regional
 task ownership remain incomplete.

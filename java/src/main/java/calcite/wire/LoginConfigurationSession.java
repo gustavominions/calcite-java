@@ -55,6 +55,12 @@ public final class LoginConfigurationSession {
     @FunctionalInterface public interface ConfigurationStartObserver {
         void started(LoginPackets.Profile profile) throws IOException;
     }
+    public interface ConfigurationChannelObserver {
+        List<String> channelNames() throws IOException;
+        void received(String name,byte[] payload) throws IOException;
+    }
+    private ConfigurationChannelObserver channelObserver;
+    public void observeConfigurationChannels(ConfigurationChannelObserver observer){channelObserver=Objects.requireNonNull(observer);}
     private ConfigurationStartObserver startObserver;
     public void observeConfigurationStart(ConfigurationStartObserver observer){startObserver=Objects.requireNonNull(observer);}
     private ResourcePackObserver resourcePackObserver = reply -> {};
@@ -719,6 +725,13 @@ public final class LoginConfigurationSession {
                              Optional<VelocityForwarding.Address> address) throws IOException {
         int offer=configuration.opening.size()-1;
         for(int i=0;i<offer;i++)channel.send(configuration.opening.get(i));
+        Set<String> channels=Set.of();
+        if(channelObserver!=null){
+            var names=channelObserver.channelNames();
+            channels=Set.copyOf(names);
+            if(!channels.isEmpty())channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,"minecraft:register",
+                    String.join("\0",names).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        }
         if(startObserver!=null)startObserver.started(profile);
         channel.send(configuration.opening.get(offer));
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
@@ -742,6 +755,7 @@ public final class LoginConfigurationSession {
                             throw invalid;
                         }
                     }
+                    if(channels.contains(message.channel()))channelObserver.received(message.channel(),message.bytes());
                 }
                 case "pong" -> ConfigurationPackets.readPong(packet);
                 case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(packet);

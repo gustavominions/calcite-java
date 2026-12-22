@@ -158,7 +158,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         if (services != null && services.customEvents() != null) {
             var owners = new java.util.HashMap<>(registration.liveCustomEventOwners());
             owners.putAll(services.customEvents().liveOwners());
-            binding = new CalciteV1EventRegistration.Binding(registration.nextSubscription(), owners);
+            binding = new CalciteV1EventRegistration.Binding(registration.nextSubscription(), owners,registration.configChannels());
         }
         var staged = new CalciteV1EventRegistration.Stage(plugin, binding);
         Result result = run(Phase.LOAD, 0, 0, EMPTY, hooks.load(), staged, tick);
@@ -318,6 +318,12 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         };
         return run(Phase.CALL, 0, CalciteV1EventRegistration.target(57, priority, subscriptions),
                 frame, hooks.call(), null, tick, new RegionBinding(directory, new CalciteV1AdmissionView(region, null), state));
+    }
+
+    public Result configurationPayload(CalciteV1AdmissionView.Net connection,int channel,byte[] bytes,long tick){
+        require(State.LOADED);
+        if(connection.protocolState()!=3||channel<0||bytes.length>32767)throw new IllegalArgumentException("invalid configuration payload");
+        return run(Phase.CALL,3,channel,bytes,hooks.call(),null,tick,new RegionBinding(null,new CalciteV1AdmissionView(null,connection),null));
     }
 
     public Result configurationStarted(CalciteV1AdmissionView.Net connection, calcite.wire.LoginPackets.Profile profile,

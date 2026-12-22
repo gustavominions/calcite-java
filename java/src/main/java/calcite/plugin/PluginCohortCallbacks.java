@@ -74,6 +74,11 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return plugins.listens(block ? "player_move_block" : "player_move") || next.listensForMovement(block);
     }
 
+    @Override public boolean hasConfigurationChannels(){return next.hasConfigurationChannels();}
+    @Override public List<String> configurationChannelNames(){return next.configurationChannelNames();}
+    @Override public void configurationPayload(CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException{
+        next.configurationPayload(connection,channel,bytes);
+    }
     @Override public boolean listensForConfigurationStart(){return next.listensForConfigurationStart();}
     @Override public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile)throws IOException{
         next.configurationStarted(connection,profile);

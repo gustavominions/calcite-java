@@ -107,7 +107,9 @@ public final class ConfigurationPluginHostTcpTest {
         });
         try {
             SavedWorldStartTest.setUp(root);
-            var runtime=new CalciteV1CohortRuntime(List.of(module),root.resolve("plugins"),(tick,players)->!stop.get());
+            var channels=new ConfigurationChannelFixture();
+            var modules=new java.util.ArrayList<>(channels.modules());modules.add(module);
+            var runtime=new CalciteV1CohortRuntime(modules,root.resolve("plugins"),(tick,players)->!stop.get());
             try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,100,5000,2);
                 var executor=Executors.newSingleThreadExecutor()){
                 var address=listener.boundAddress();
@@ -141,9 +143,19 @@ public final class ConfigurationPluginHostTcpTest {
                             socket.setSoTimeout(5000);
                             var client=new SavedWorldTcpAdmissionTest.Client(socket);
                             client.readConfigurationOpening(PLAYER,address.getPort(),new UUID(99,99),SERVER,host);
+                            var announce=ConfigurationPackets.readCustomPayload(PacketRegistry.Direction.CLIENTBOUND,client.read());
+                            check(announce.channel().equals("minecraft:register") && java.util.Arrays.equals(announce.bytes(),
+                                    "lanes:alpha\0lanes:beta".getBytes(java.nio.charset.StandardCharsets.UTF_8)),"ordered channel announcement");
                             check(starts.poll(5,TimeUnit.SECONDS)!=null,"missing start after authenticated opening");
                             release.add(true);
                             check(ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,client.read()).size()==1,"missing offer after callback");
+                            var direction=PacketRegistry.Direction.SERVERBOUND;
+                            var raw=new byte[]{0,-1,64,0,-128};
+                            client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:unknown",raw));
+                            client.send(ConfigurationPackets.writeCustomPayload(direction,"minecraft:register","lanes:unknown".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                            client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:beta",raw));
+                            client.send(ConfigurationPackets.writeCustomPayload(direction,"lanes:alpha",new byte[0]));
+                            channels.check("beta",1,raw);channels.check("alpha",0,new byte[0]);
                             client.send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(
                                     UUID.randomUUID(),ConfigurationPackets.ResourcePackAction.ACCEPTED)));
                             var info=notices.poll(5,TimeUnit.SECONDS);

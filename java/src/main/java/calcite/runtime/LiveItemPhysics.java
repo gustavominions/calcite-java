@@ -18,6 +18,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private final TicketedStockLevel level;
     private final MovementShapeCatalog shapes;
     private final int minY,maxY;
+    private calcite.game.FluidCurrents.Blocks residentFluids;
     private final LivePlayWorld grazingEdits;
     private final java.util.function.BooleanSupplier mobGriefing,mobDrops;
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
@@ -39,6 +40,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
+    void residentFluids(calcite.game.FluidCurrents.Blocks cells){residentFluids=Objects.requireNonNull(cells);}
+    @Override public double residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
+        return residentFluids==null?LiveItemEntities.World.super.residentFall(box,ask,moved,prior,land)
+                :ResidentFallContact.after(residentFluids,box,ask,moved,prior,land);
+    }
     @Override public int minimumY(){return minY;}
     @Override public java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){
         var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
@@ -91,6 +97,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 return state.isPresent()?shapes.byState(state.getAsInt()).boxes():java.util.List.of(new Aabb(0,0,0,1,1,1));
             }
         },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+    }
+    @Override public boolean spawnPosition(String type,BlockPos at){
+        // Read a single resident column. An unheld column or unclassified appended state cannot spawn.
+        try{
+            var column=level.editable(new ChunkPos(at.x()>>4,at.z()>>4));
+            if(column.isEmpty())return false;
+            var blocks=column.orElseThrow().world();int x=at.x()&15,y=at.y(),z=at.z()&15;
+            if(y<=blocks.minY()||y>=blocks.maxYExclusive()-1)return false;
+            return ResidentSpawnPosition.allows(type,blocks.block(x,y-1,z),blocks.block(x,y,z),blocks.block(x,y+1,z));
+        }catch(IOException invalid){throw new IllegalStateException("could not read resident spawn column",invalid);}
     }
     @Override public boolean canStand(BlockPos at,double width,double height){
         double r=width/2;

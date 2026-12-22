@@ -156,6 +156,9 @@ public final class PreparedCohortService {
         }
         default void resourcePackStatus(Player player, calcite.wire.ConfigurationPackets.ResourcePackReply reply)
                 throws IOException {}
+        default boolean hasConfigurationChannels(){return false;}
+        default List<String> configurationChannelNames(){return List.of();}
+        default void configurationPayload(calcite.plugin.CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException {}
         default boolean listensForConfigurationStart(){return false;}
         default void configurationStarted(calcite.plugin.CalciteV1AdmissionView.Net connection,
                 calcite.wire.LoginPackets.Profile profile)throws IOException {}
@@ -514,6 +517,15 @@ public final class PreparedCohortService {
                         try{
                             var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
                                     policy.compressionThreshold(),policy.verifyAddress());
+                            if(afterTick.hasConfigurationChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
+                                public List<String> channelNames()throws IOException{
+                                    return configurationResult(configurationEvents,afterTick::configurationChannelNames);
+                                }
+                                public void received(String channel,byte[] bytes)throws IOException{
+                                    var snapshot=slot.directPeer(policy.compressionThreshold());
+                                    configurationTurn(configurationEvents,()->afterTick.configurationPayload(snapshot,channel,bytes));
+                                }
+                            });
                             if(afterTick.listensForConfigurationStart())session.observeConfigurationStart(profile->{
                                 var snapshot=slot.directPeer(policy.compressionThreshold());
                                 configurationTurn(configurationEvents,()->afterTick.configurationStarted(snapshot,profile));
@@ -1113,13 +1125,16 @@ public final class PreparedCohortService {
 
     @FunctionalInterface private interface ConfigurationTurn {void run()throws IOException;}
     private static void configurationTurn(ConcurrentLinkedQueue<Runnable> events,ConfigurationTurn turn)throws IOException {
-        var done=new CompletableFuture<Void>();
+        configurationResult(events,()->{turn.run();return null;});
+    }
+    private static <T> T configurationResult(ConcurrentLinkedQueue<Runnable> events,Callable<T> turn)throws IOException{
+        var done=new CompletableFuture<T>();
         events.add(()->{
             if(done.isDone())return;
-            try{turn.run();done.complete(null);}
+            try{done.complete(turn.call());}
             catch(Throwable error){done.completeExceptionally(error);}
         });
-        try{done.get(10,TimeUnit.SECONDS);}
+        try{return done.get(10,TimeUnit.SECONDS);}
         catch(InterruptedException error){
             done.cancel(false);Thread.currentThread().interrupt();throw new IOException("configuration callback interrupted",error);
         }catch(ExecutionException|TimeoutException error){

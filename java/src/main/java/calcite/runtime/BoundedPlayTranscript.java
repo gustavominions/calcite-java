@@ -606,6 +606,10 @@ public final class BoundedPlayTranscript {
         }
         void emit(List<byte[]> bodies)throws IOException{
             if(bodies.isEmpty())return;
+            enqueue(session==null?bodies:session.saved.blockDeltas(bodies));
+        }
+        private void enqueue(List<byte[]> bodies)throws IOException{
+            if(bodies.isEmpty())return;
             if(replayInput!=null){
                 if(outputObserver!=null)for(byte[] body:bodies)outputObserver.accept(body);
                 return;
@@ -901,7 +905,7 @@ public final class BoundedPlayTranscript {
                         // Only a stable Play reader can interpret these IDs without the owner.
                         int id=new PacketReader(p).varInt();
                         if(id==LATENCY){
-                            e.emit(List.of(latencyPong(p)));
+                            e.enqueue(List.of(latencyPong(p)));
                             continue;
                         }
                         if(id==PONG){
@@ -1329,7 +1333,7 @@ public final class BoundedPlayTranscript {
             e.reloadRequested=false;e.reconfiguring=true;e.reconfigurationBegan=now;
             // The old client sender and its reads retire; membership and its world graph do not.
             if(e.session.distance!=null)e.session.saved.close();
-            e.liveness.reconfigure(now);e.emit(machine.begin().packets());
+            e.liveness.reconfigure(now);e.enqueue(machine.begin().packets());
         }
         if(now-e.reconfigurationBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
         for(int i=0;i<inboundCount;i++){
@@ -1346,7 +1350,7 @@ public final class BoundedPlayTranscript {
                 }
             }
             var step=machine.receive(packet);
-            e.emit(step.packets());
+            e.enqueue(step.packets());
             if(step.closeKey().isPresent()){
                 e.stopInput(new ProtocolException(step.closeKey().orElseThrow()));finish(e,CloseReason.REJECTED_PACKET);return;
             }

@@ -4,6 +4,8 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.wire.PacketReader;
+import calcite.wire.PacketRegistry;
+import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketWriter;
 import calcite.wire.ProtocolException;
 import java.util.Arrays;
@@ -92,6 +94,46 @@ public final class StockChunkBlockView {
         int view=shown[id-STATES];
         if(view<0)throw new ProtocolException("no approved stock representation for block state "+id);
         return fallback.getOrDefault(view,view);
+    }
+
+    private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
+            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event");
+
+    private static int packet(String name) {
+        int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
+        if(id<0)throw new IllegalStateException("missing Play packet "+name);
+        return id;
+    }
+
+    /** Outbound Play deltas only. The initial FULL was already projected before entering its reader cache. */
+    public byte[] projectDelta(byte[] body) throws ProtocolException {
+        var in=new PacketReader(body);
+        int id=in.varInt();
+        if(id==BLOCK_EVENT) {
+            in.i64();in.u8();in.u8();
+            int type=in.varInt();
+            if(type<0||type>=STOCK.blockTypeCount())throw new ProtocolException("custom block event requires a block type view");
+            return body;
+        }
+        if(id!=BLOCK_UPDATE&&id!=TRANSIENT&&id!=SECTION_UPDATE&&id!=LEVEL_EVENT)return body;
+        var out=new PacketWriter(body.length).varInt(id);
+        if(id==LEVEL_EVENT) {
+            int kind=in.i32();
+            if(kind!=2001&&kind!=2014&&kind!=3008)return body;
+            out.i32(kind).i64(in.i64()).i32(clientState(in.i32()));
+        } else {
+            out.i64(in.i64());
+            if(id==SECTION_UPDATE) {
+                int n=in.count(4096);
+                out.varInt(n);
+                for(int i=0;i<n;i++) {
+                    long packed=in.varLong(),state=packed>>>12;
+                    if(state>Integer.MAX_VALUE)throw new ProtocolException("section block state outside registry");
+                    out.varLong(((long)clientState((int)state)<<12)|(packed&4095));
+                }
+            } else out.varInt(clientState(in.varInt()));
+        }
+        return out.raw(in.bytes(in.remaining())).toByteArray();
     }
 
     ChunkPacket project(ChunkPacket source) throws ProtocolException {
