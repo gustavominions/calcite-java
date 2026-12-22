@@ -92,6 +92,9 @@ public final class CalciteV1Core implements AutoCloseable {
     private byte[] kept;
     private byte[] connectionWrite;
     private int connectionWriteCost;
+    private CalciteV1ConnectionPosts connectionPosts;
+    private ArrayList<CalciteV1ConnectionPosts.Write> regionWrites;
+    void bindConnectionPosts(CalciteV1ConnectionPosts posts){connectionPosts=posts;}
     private int logBytes;
     private int logLines;
     private boolean active = true;
@@ -828,8 +831,17 @@ public final class CalciteV1Core implements AutoCloseable {
         } catch (CharacterCodingException e) {
             return BAD_UTF8;
         }
+        if (id != 87 && !fits(memory, args[5], args[6])) return BAD_ARGUMENT;
+        if (owner == 2 && CalciteV1PlayerView.playerEntityHandle(new CalciteV1.Handle(key))) {
+            // A player's live entity and player handle name one UUID-backed record.
+            if (!playerDirectoryAvailable()) return CalciteV1.UNSUPPORTED;
+            var player = playerView.session(invocation.token().scope(),
+                    CalciteV1AdmissionView.kindOf(key, CalciteV1PlayerView.PLAYER_KIND));
+            if (player == null) return STALE_HANDLE;
+            key = player.identity().handle();
+            owner = 1;
+        }
         if (id == 87) return sessionRecords.remove(owner, key, life, name);
-        if (!fits(memory, args[5], args[6])) return BAD_ARGUMENT;
         if (id == 86) return sessionRecords.write(owner, key, life, name, memory, args[5], args[6]);
         SessionRead result = sessionRecords.read(owner, key, life, name);
         return result.status() < 0 ? result.status() : give(memory, args[5], args[6], result.bytes());
@@ -1344,7 +1356,8 @@ public final class CalciteV1Core implements AutoCloseable {
     private int connectionAccess(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length,boolean writing){
         if(Thread.currentThread()!=owner||!active||!invocation.token().equals(token))return CalciteV1.STALE_CONTEXT;
         boolean net=token.scope()==CalciteV1.Scope.NET.code();
-        if(!net&&(writing||token.scope()!=CalciteV1.Scope.REGION.code()))return CalciteV1.WRONG_SCOPE;
+        if(!net&&token.scope()!=CalciteV1.Scope.REGION.code())return CalciteV1.WRONG_SCOPE;
+        if(!net&&writing&&connectionPosts==null)return CalciteV1.WRONG_SCOPE;
         if((invocation.features()&1)==0)return CalciteV1.UNSUPPORTED;
         if(!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND))return BAD_HANDLE;
         if(memory==null||!fits(memory,ptr,length))return BAD_ARGUMENT;
@@ -1371,25 +1384,39 @@ public final class CalciteV1Core implements AutoCloseable {
         if(net==null)return STALE_HANDLE;
         if(net.state()==null)return CalciteV1.UNSUPPORTED;
         if(!net.state().live())return STALE_HANDLE;
-        byte[] data=connectionWrite==null?net.state().get(new String(pluginId,StandardCharsets.UTF_8)):connectionWrite;
+        byte[] data=connectionWrite;
+        if(regionWrites!=null)for(int i=regionWrites.size()-1;i>=0;i--){
+            var write=regionWrites.get(i);
+            if(write.target()==net.state()){data=write.bytes();break;}
+        }
+        if(data==null)data=net.state().get(new String(pluginId,StandardCharsets.UTF_8));
         return data==null?STALE_HANDLE:give(memory,ptr,capacity,data);
     }
     public int connectionStateWrite(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length){
         int status=connectionAccess(token,raw,memory,ptr,length,true);
         if(status!=CalciteV1.OK)return status;
-        var state=admission.net().state();
+        var net=connectionView(token,raw);
+        if(net==null)return STALE_HANDLE;
+        var state=net.state();
         if(state==null)return CalciteV1.UNSUPPORTED;
         if(!state.live())return STALE_HANDLE;
         if(length>262144)return BAD_ARGUMENT;
         int cost=256+(int)length;
         if(cost>8*1048576-connectionWriteCost)return BUDGET_EXCEEDED;
         connectionWriteCost+=cost;
-        connectionWrite=length==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+length));
+        byte[] copy=Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+length));
+        if(token.scope()==CalciteV1.Scope.NET.code())connectionWrite=copy;
+        else{
+            if(regionWrites==null)regionWrites=new ArrayList<>();
+            regionWrites.add(new CalciteV1ConnectionPosts.Write(state,copy));
+        }
         return CalciteV1.OK;
     }
     void finishConnectionState(boolean accept){
         if(accept&&connectionWrite!=null)admission.net().state().commit(new String(pluginId,StandardCharsets.UTF_8),connectionWrite);
+        if(accept&&regionWrites!=null)connectionPosts.add(new String(pluginId,StandardCharsets.UTF_8),regionWrites);
         connectionWrite=null;
+        regionWrites=null;
     }
 
     private int connectionPlayer(byte[] memory, long raw, long ptr) {
@@ -1557,6 +1584,8 @@ public final class CalciteV1Core implements AutoCloseable {
         active = false;
         storageHandle = 0;
         connectionWrite = null;
+        regionWrites = null;
+        connectionPosts = null;
         kept = null;
         output = new byte[0];
         error = new byte[0];

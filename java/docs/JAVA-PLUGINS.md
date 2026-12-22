@@ -17,6 +17,11 @@ follow world name and chunk coordinates, not a handle index. Call `forgetChunk`
 on unload or `forgetWorld` when removing a world: session records go away,
 saved records survive. This does not load chunks or grant chunk tasks/messages.
 
+In data calls 85–87, a live player entity handle returned by `player_entity`
+also names that player's records. Both owner types use the same UUID key;
+the alias requires the invocation's live player directory. It does not
+make cached profiles, disconnected handles or non-player entities live.
+
 ## Example Java plugin
 
 Implement `calcite.plugin.CalcitePlugin`, build with JDK 21, and list the fully

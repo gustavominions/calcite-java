@@ -47,38 +47,41 @@ public final class WholeRegions<C> implements TickLoop.Phases {
      * All callbacks borrow the same live state on the first tick's owner thread. A failed
      * callback may have changed that state, so the scheduler cannot safely resume it.
      */
-    private <T> T step(Phase expected,Phase next,IoAction<T> action)throws IOException{
+    private <T> T step(Phase expected,Phase next,String name,IoAction<T> action)throws IOException{
         synchronized(this){
             if((owner!=null&&owner!=Thread.currentThread())||phase!=expected)
                 throw new IllegalStateException("whole-owner phase "+phase+" cannot enter "+expected);
             if(owner==null)owner=Thread.currentThread();
             phase=Phase.BUSY;
         }
-        boolean completed=false;
+        boolean completed=false,accepted=false;
+        var profile=TickPhaseEvent.start(name);
         try{
             T result=action.run();
             completed=true;
+            if(profile!=null)accepted=!(result instanceof Boolean value)||value;
             return result;
         }finally{
             synchronized(this){phase=completed?next:Phase.FAILED;}
+            if(profile!=null)profile.complete(accepted);
         }
     }
     private boolean runPackets(long now)throws IOException{
-        boolean accepted=step(Phase.IDLE,Phase.GLOBAL,()->work.packets(live,now));
+        boolean accepted=step(Phase.IDLE,Phase.GLOBAL,"packets",()->work.packets(live,now));
         if(!accepted)synchronized(this){phase=Phase.IDLE;}
         return accepted;
     }
     private void runGlobal(long now)throws IOException{
-        step(Phase.GLOBAL,Phase.WORLD,()->{work.global(live,now);return null;});
+        step(Phase.GLOBAL,Phase.WORLD,"global",()->{work.global(live,now);return null;});
     }
     private void runWorld(long now)throws IOException{
-        step(Phase.WORLD,Phase.BARRIER,()->{work.world(live,now);return null;});
+        step(Phase.WORLD,Phase.BARRIER,"world",()->{work.world(live,now);return null;});
     }
     private void runBarrier()throws IOException{
-        step(Phase.BARRIER,Phase.FINISH,()->{publish(work.barrier(live));return null;});
+        step(Phase.BARRIER,Phase.FINISH,"barrier",()->{publish(work.barrier(live));return null;});
     }
     private void runFinish(long now)throws IOException{
-        step(Phase.FINISH,Phase.IDLE,()->{work.finish(live,now);return null;});
+        step(Phase.FINISH,Phase.IDLE,"finish",()->{work.finish(live,now);return null;});
     }
     /** Execute one accepted whole-owner turn, preserving checked storage failures for the host. */
     public boolean tick(long now) throws IOException {

@@ -53,6 +53,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     private final Thread owner = Thread.currentThread();
     private final CalciteV1EndpointSession.Services services;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    private final CalciteV1ConnectionPosts connectionPosts = new CalciteV1ConnectionPosts();
     private long nextSubscription, now, lastTick = -1;
     private boolean tickOpen;
     private boolean started, busy, closed;
@@ -75,6 +76,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         try {
             module = CalciteV1ModuleSession.open(id, granted, features, factory,
                     new CalciteV1EventRegistration.Binding(nextSubscription, Map.of()), services);
+            module.session().bindConnectionPosts(connectionPosts);
             var result = module.session().load(tick);
             now = tick;
             if (result.status() >= 0) {
@@ -115,6 +117,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         try {
             now = lastTick = tick;
             tickOpen = true;
+            connectionPosts.drain(plugins::containsKey);
             var deliveries = new ArrayList<Delivery>();
             byte[] frame = tickFrame(gameTime);
             deliveries.addAll(dispatch(TICK_START, frame, tick));
@@ -636,7 +639,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
                 }
             }
             return List.copyOf(results);
-        } finally { busy = false; closed = true; }
+        } finally { connectionPosts.clear(); busy = false; closed = true; }
     }
 
     private static Delivery delivery(String plugin, int kind, long target, CalciteV1EndpointSession.Result result) {

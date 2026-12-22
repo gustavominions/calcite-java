@@ -340,6 +340,7 @@ public final class PreparedCohortService {
         void closeOwner(boolean serverStop){
             if(closed||owner==null)return;
             closed=true;
+            pluginState.close();
             try{
                 if(serverStop)owner.closeForServerStop();else owner.close();
             }catch(RuntimeException error){ownerFailed=true;failure=error;}

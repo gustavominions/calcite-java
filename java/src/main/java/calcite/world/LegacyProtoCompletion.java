@@ -16,6 +16,13 @@ final class LegacyProtoCompletion {
         if(value.startsWith("minecraft:"))return value.substring(10);
         return value.indexOf(':')<0?value:"";
     }
+    static boolean hasSavedStarts(ChunkNbtDocument doc){
+        var fields=doc.tag().children();
+        if(STAGES.contains(path(fields.get("status"))))return true;
+        if(!"empty".equals(path(fields.get("status")))||!(fields.get("retrogen") instanceof CompoundTag retro))return false;
+        var parsed=ChunkNbtSnapshot.savedRetrogen(retro);
+        return parsed!=null&&parsed.children().get("has_below_zero_retrogen") instanceof ByteTag below&&below.value()!=0;
+    }
     private static boolean emptyList(Tag tag) {
         return tag==null||tag instanceof ListTag l&&l.elements().isEmpty();
     }

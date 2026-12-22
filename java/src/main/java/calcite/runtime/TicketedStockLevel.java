@@ -23,6 +23,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final Thread owner=Thread.currentThread();
     private final ChunkDistanceManager graph=new ChunkDistanceManager(this::entityDemandChanged);
     private final TicketedStockChunks chunks;
+    private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
     private java.util.function.Consumer<calcite.world.LiveChunkEditor.Edit> lightPublished=ignored->{};
     private boolean lightBound;
     private record Player(ChunkPos position,boolean holds) {}
@@ -140,8 +141,17 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(column.isEmpty())return false;
             var index=column.orElseThrow().originalDocument().stockStructures();
             for(long key:index.references(name)) {
-                var start=chunks.editable(ChunkPos.unpack(key));
-                if(start.isPresent()&&start.orElseThrow().originalDocument().stockStructures().contains(name,at.x(),at.y(),at.z(),piece,padding))return true;
+                var startPos=ChunkPos.unpack(key);
+                var held=chunks.editable(startPos);
+                var starts=held.isPresent()?held.orElseThrow().originalDocument().stockStructures():fetchedStarts.get(startPos);
+                if(starts==null){
+                    starts=chunks.savedStarts(startPos).orElse(null);
+                    if(starts!=null){
+                        if(fetchedStarts.size()>=256)fetchedStarts.clear();
+                        fetchedStarts.put(startPos,starts);
+                    }
+                }
+                if(starts!=null&&starts.contains(name,at.x(),at.y(),at.z(),piece,padding))return true;
             }
             return false;
         } catch(IOException invalid){throw new IllegalStateException("could not read structure references",invalid);}
@@ -311,6 +321,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.advance(at,start);
     }
     private void becameFull(ChunkPos at) {
+        fetchedStarts.remove(at);
         if (fullAt.put(at.pack(),++bodyClock) != null) leftFull(at);
         blockBodiesDirty=true;
     }

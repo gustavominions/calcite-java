@@ -21,7 +21,9 @@ public final class FlatSavedBorderTest {
     private static final SavedChunkTicks TICKS=new SavedChunkTicks(NAMES,NAMES);
 
     private enum Source {
-        FLAT("minecraft:overworld",CENTER,true), NETHER("fixture:deep",CENTER,false),
+        FLAT("minecraft:overworld",CENTER,true), NETHER("fixture:deep",new ChunkPos(-48,-48),true),
+        NETHER_PACK("fixture:deep",new ChunkPos(45,44),false), OVERRIDDEN_NETHER("fixture:deep",CENTER,false),
+        OVERWORLD("minecraft:overworld",CENTER,true), OVERWORLD_PACK("minecraft:overworld",new ChunkPos(45,44),false),
         END("minecraft:the_end",CENTER,true), OVERRIDDEN_END("minecraft:the_end",CENTER,false),
         DEBUG_CLEAR("fixture:deep",new ChunkPos(-48,-48),true), DEBUG_GRID("fixture:deep",new ChunkPos(-3,-3),false);
         final String dimension; final ChunkPos center; final boolean supported;
@@ -33,19 +35,52 @@ public final class FlatSavedBorderTest {
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("flat-saved-border");
         try {
+            String bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
+            if(bundle!=null)checkStockChanceBound(Path.of(bundle));
             check(root.resolve("unlit"),"initialize_light",Source.FLAT,false);
             check(root.resolve("lit"),"light",Source.FLAT,false);
             check(root.resolve("missing"),"initialize_light",Source.FLAT,true);
-            check(root.resolve("noise"),"light",Source.NETHER,false);
+            // With seed 42 the first floats are 0.15427148 at (-48,-48), 0.66594225 at (48,48),
+            // and 0.00747174 at (45,44). A prospective pack must not become a silent no-op.
+            check(root.resolve("nether"),"initialize_light",Source.NETHER,false);
+            check(root.resolve("nether-pack"),"light",Source.NETHER_PACK,false);
+            check(root.resolve("overworld"),"light",Source.OVERWORLD,false);
+            check(root.resolve("overworld-missing"),"initialize_light",Source.OVERWORLD,true);
+            check(root.resolve("overworld-pack"),"initialize_light",Source.OVERWORLD_PACK,false);
             check(root.resolve("end"),"initialize_light",Source.END,false);
             check(root.resolve("debug"),"initialize_light",Source.DEBUG_CLEAR,false);
             check(root.resolve("debug-grid"),"light",Source.DEBUG_GRID,false);
-            if(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT")!=null)
+            if(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT")!=null){
                 check(root.resolve("overridden"),"light",Source.OVERRIDDEN_END,false);
+                check(root.resolve("pack-biome"),"light",Source.OVERRIDDEN_NETHER,false);
+            }
         }finally{try(var paths=Files.walk(root)){
             for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
         }}
-        System.out.println("FlatSavedBorderTest: flat, stock End and empty debug grid; persisted border light and unsupported spawn guards");
+        System.out.println("FlatSavedBorderTest: flat, stock noise spawn decisions and empty debug grid; persisted border light and unsupported spawn guards");
+    }
+
+    // Verify the bound that lets the storage path decide without resolving any potentially missing biome.
+    private static void checkStockChanceBound(Path serverBundle)throws Exception{
+        int biomes=0,types=0;
+        try(var bundle=new java.util.zip.ZipFile(serverBundle.toFile());
+            var jar=new java.util.zip.ZipInputStream(bundle.getInputStream(
+                    Objects.requireNonNull(bundle.getEntry("META-INF/versions/26.4.1/server-26.4.1.jar"))))){
+            for(var e=jar.getNextEntry();e!=null;e=jar.getNextEntry()){
+                var name=e.getName();
+                boolean biome=name.startsWith("data/minecraft/worldgen/biome/");
+                if(!name.endsWith(".json")||!biome&&!name.startsWith("data/minecraft/dimension_type/"))continue;
+                var row=(Map<?,?>)calcite.data.JsonReader.parseTree(new String(jar.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+                var attrs=(Map<?,?>)row.get("attributes");
+                var chance=attrs==null?null:attrs.get("minecraft:gameplay/creature_world_gen_spawn_probability");
+                if(biome){
+                    biomes++;
+                    assert chance==null||chance instanceof calcite.data.JsonReader.NumberToken n
+                            &&Float.parseFloat(n.text())<=0.1f:name;
+                }else{types++;assert chance==null:name;}
+            }
+        }
+        assert biomes==68&&types==4:biomes+"/"+types;
     }
 
     private static void check(Path root,String stage,Source source,boolean missing)throws Exception{
@@ -53,8 +88,9 @@ public final class FlatSavedBorderTest {
         String id=source.dimension;
         var center=source.center;
         boolean flat=source==Source.FLAT, debug=source==Source.DEBUG_CLEAR||source==Source.DEBUG_GRID;
-        boolean override=source==Source.OVERRIDDEN_END, allowed=source.supported;
-        if(debug){
+        boolean overworld=source==Source.OVERWORLD||source==Source.OVERWORLD_PACK;
+        boolean override=source==Source.OVERRIDDEN_END||source==Source.OVERRIDDEN_NETHER, allowed=source.supported;
+        if(debug||overworld){
             var file=root.resolve("data/minecraft/world_gen_settings.dat");
             Named named;
             try(var in=new GZIPInputStream(Files.newInputStream(file))){named=NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS);}
@@ -62,20 +98,29 @@ public final class FlatSavedBorderTest {
             var data=new LinkedHashMap<>(((CompoundTag)envelope.get("data")).children());
             var dimensions=new LinkedHashMap<>(((CompoundTag)data.get("dimensions")).children());
             var stem=new LinkedHashMap<>(((CompoundTag)dimensions.get(id)).children());
-            stem.put("generator",new CompoundTag(Map.of("type",new StringTag("minecraft:debug"))));
+            stem.put("generator",debug?new CompoundTag(Map.of("type",new StringTag("minecraft:debug")))
+                    :new CompoundTag(Map.of("type",new StringTag("minecraft:noise"),"settings",new StringTag("minecraft:overworld"),
+                            "biome_source",new CompoundTag(Map.of("type",new StringTag("minecraft:fixed"),"biome",new StringTag("minecraft:plains"))))));
             dimensions.put(id,new CompoundTag(stem));data.put("dimensions",new CompoundTag(dimensions));envelope.put("data",new CompoundTag(data));
             try(var out=new java.util.zip.GZIPOutputStream(Files.newOutputStream(file))){
                 out.write(NbtCodec.writeNamed(new Named(named.name(),new CompoundTag(envelope))));
             }
         }
         if(override){
-            var pack=Files.createDirectories(root.resolve("datapacks/end-mobs"));
-            Files.writeString(pack.resolve("pack.mcmeta"),"{\"pack\":{\"description\":\"end mobs\",\"min_format\":129,\"max_format\":129}}");
-            var resources=Files.createDirectories(pack.resolve("data/minecraft/worldgen/noise_settings"));
-            Files.writeString(resources.resolve("end.json"),"{\"disable_mob_generation\":false}");
+            var pack=Files.createDirectories(root.resolve("datapacks/spawn-changes"));
+            Files.writeString(pack.resolve("pack.mcmeta"),"{\"pack\":{\"description\":\"spawn changes\",\"min_format\":129,\"max_format\":129}}");
+            if(source==Source.OVERRIDDEN_NETHER){
+                var dir=Files.createDirectories(pack.resolve("data/minecraft/worldgen/biome"));
+                Files.writeString(dir.resolve("plains.json"),"""
+                        {"has_precipitation":false,"temperature":0.5,"downfall":0,"effects":{"water_color":"#3463ab"},"carvers":[],"features":[]}
+                        """);
+            }else{
+                var dir=Files.createDirectories(pack.resolve("data/minecraft/worldgen/noise_settings"));
+                Files.writeString(dir.resolve("end.json"),"{\"disable_mob_generation\":false}");
+            }
         }
         var folder=root.resolve("dimensions/"+id.replace(':','/')+"/region");
-        var bounds=flat?new SavedChunkFeed.Dimension(-64,24,true):new SavedChunkFeed.Dimension(0,16,false);
+        var bounds=flat||overworld?new SavedChunkFeed.Dimension(-64,24,true):new SavedChunkFeed.Dimension(0,16,false);
         int y=bounds.minY()>>4;boolean init=stage.equals("initialize_light");
         try(var region=AnvilRegionFile.open(folder,center.regionX(),center.regionZ(),false)){
             for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){

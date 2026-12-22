@@ -52,6 +52,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     public interface Storage {
+        /** Read only a saved start index; never promote a proto or publish a generated column. */
+        default Optional<calcite.world.SavedStructureIndex> savedStarts(ChunkPos at)throws IOException{return Optional.empty();}
         /** Read-only absence check. Unlike load with a generator this must never finish a saved protochunk. */
         default Optional<BorderProbe> borderProbe(){return Optional.empty();}
         /** Read only an existing full column, including its saved tick queues. */
@@ -533,6 +535,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty()))return Optional.empty();
         if(current.full.document()==null)throw new IOException("stock chunk has no source document");
         return lighting.column(position);
+    }
+
+    Optional<calcite.world.SavedStructureIndex> savedStarts(ChunkPos at)throws IOException {
+        check();return storage.savedStarts(at);
     }
 
     LiveChunkLighting lighting(){check();return lighting;}

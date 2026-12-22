@@ -56,7 +56,9 @@ public final class SavedStructureIndex {
                 &&z>=b.minZ()-padding&&z<=b.maxZ()+padding;
     }
 
-    static SavedStructureIndex read(ChunkPos pos,Tag tag) {
+    static SavedStructureIndex read(ChunkPos pos,Tag tag) {return read(pos,tag,true);}
+    static SavedStructureIndex readStarts(ChunkPos pos,Tag tag) {return read(pos,tag,false);}
+    private static SavedStructureIndex read(ChunkPos pos,Tag tag,boolean includeReferences) {
         if(!(tag instanceof CompoundTag root)) return EMPTY;
         if(!(root.children().get("starts") instanceof CompoundTag st && !st.children().isEmpty())
                 && !(root.children().get("References") instanceof CompoundTag refs && !refs.children().isEmpty()))return EMPTY;
@@ -69,7 +71,7 @@ public final class SavedStructureIndex {
                 throw new IllegalArgumentException("Multiple entries with same key: "+name);
         }
         var refs=new HashMap<String,List<Long>>();
-        if(root.children().get("References") instanceof CompoundTag held) for(var entry:vanillaEntries(held)) {
+        if(includeReferences&&root.children().get("References") instanceof CompoundTag held) for(var entry:vanillaEntries(held)) {
             String name=stock(entry.getKey());
             if(name==null || !(entry.getValue() instanceof LongArrayTag a))continue;
             long[] keys=a.value(); int near=0;

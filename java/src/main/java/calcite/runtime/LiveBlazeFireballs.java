@@ -21,7 +21,7 @@ final class LiveBlazeFireballs {
         final double power;
         Vec3 pos,velocity;
         float yaw,pitch;
-        boolean leftOwner;
+        boolean leftOwner,inWater;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;
@@ -71,9 +71,8 @@ final class LiveBlazeFireballs {
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();balls.put(uuid,ball);return true;
     }
     void launch(int attacker,UUID owner,Vec3 pos,Vec3 direction,float yaw,float pitch,boolean audible)throws IOException{
-        double length=Math.sqrt(direction.x()*direction.x()+direction.y()*direction.y()+direction.z()*direction.z());
-        var velocity=length<1e-5?new Vec3(0,0,0):
-                new Vec3(direction.x()/length*.1,direction.y()/length*.1,direction.z()/length*.1);
+        var unit=unit(unit(direction));
+        var velocity=new Vec3(unit.x()*.1,unit.y()*.1,unit.z()*.1);
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||balls.containsKey(uuid))throw new IOException("invalid small fireball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),pos,velocity,.1);
@@ -91,10 +90,10 @@ final class LiveBlazeFireballs {
         for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
             var old=ball.velocity;
-            double length=Math.sqrt(old.x()*old.x()+old.y()*old.y()+old.z()*old.z());
-            double inertia=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER?.8:.95;
-            double scale=(length<1e-5?1:1+ball.power/length)*inertia;
-            var velocity=new Vec3(old.x()*scale,old.y()*scale,old.z()*scale);
+            var unit=unit(old);
+            double inertia=ball.inWater?.8F:.95F;
+            var velocity=new Vec3((old.x()+unit.x()*ball.power)*inertia,
+                    (old.y()+unit.y()*ball.power)*inertia,(old.z()+unit.z()*ball.power)*inertia);
             var end=new Vec3(ball.pos.x()+velocity.x(),ball.pos.y()+velocity.y(),ball.pos.z()+velocity.z());
             var block=world.traceProjectile(ball.pos,end);
             double nearest=block==null||block.missed()?Double.POSITIVE_INFINITY:fraction(ball.pos,end,block.point());
@@ -121,11 +120,15 @@ final class LiveBlazeFireballs {
             }
             if(!from.equals(to))activate.at(to);
             ball.pos=end;ball.velocity=velocity;
-            double horizontal=Math.hypot(velocity.x(),velocity.z());
-            if(length>1e-5){
-                ball.yaw=turn(ball.yaw,(float)Math.toDegrees(Math.atan2(velocity.x(),velocity.z())));
-                ball.pitch=turn(ball.pitch,(float)Math.toDegrees(Math.atan2(velocity.y(),horizontal)));
+            double vx=velocity.x(),vy=velocity.y(),vz=velocity.z();
+            if(vx*vx+vy*vy+vz*vz!=0){
+                double horizontal=Math.sqrt(vx*vx+vz*vz);
+                float yTo=ResidentRotation.direction(vz,vx)+90F;
+                float xTo=pitch(ResidentRotation.direction(horizontal,vy)-90F);
+                ball.yaw=turn(ball.yaw,yTo);
+                ball.pitch=pitch(turn(ball.pitch,xTo));
             }
+            ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;
             if(!ball.leftOwner){
                 var ownerBox=mobs.ownerBox(ball.owner);
                 ball.leftOwner=ownerBox==null||!ownerBox.intersects(new calcite.game.Aabb(
@@ -134,6 +137,11 @@ final class LiveBlazeFireballs {
             dirty.add(from);dirty.add(to);
         }
     }
+    private static Vec3 unit(Vec3 v){
+        double length=Math.sqrt(v.x()*v.x()+v.y()*v.y()+v.z()*v.z());
+        return length<1e-5F?new Vec3(0,0,0):new Vec3(v.x()/length,v.y()/length,v.z()/length);
+    }
+    private static float pitch(float angle){return Math.clamp(angle%360F,-90F,90F);}
     private static double fraction(Vec3 a,Vec3 b,Vec3 p){
         double x=b.x()-a.x(),y=b.y()-a.y(),z=b.z()-a.z(),n=x*x+y*y+z*z;
         return n==0?0:Math.max(0,Math.min(1,((p.x()-a.x())*x+(p.y()-a.y())*y+(p.z()-a.z())*z)/n));

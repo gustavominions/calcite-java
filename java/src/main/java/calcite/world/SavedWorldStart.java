@@ -657,9 +657,22 @@ public final class SavedWorldStart implements AutoCloseable {
         if(kind.equals("minecraft:debug"))return at->!DebugWorldGeneration.hasDisplayEntities(at);
         // Of the seven stock 26.4.1 noise settings only end.json sets disable_mob_generation.
         String path="worldgen/noise_settings/end.json";
-        boolean end=kind.equals("minecraft:noise")&&identifier(text(generator.children().get("settings"))).equals("minecraft:end")
-                &&dataPacks.includesStock("minecraft",path)&&dataPacks.resource("minecraft",path).isEmpty();
-        return at->end;
+        if(!kind.equals("minecraft:noise"))return at->false;
+        String noise=identifier(text(generator.children().get("settings")));
+        if(noise.equals("minecraft:end")){
+            boolean end=dataPacks.includesStock("minecraft",path)&&dataPacks.resource("minecraft",path).isEmpty();
+            return at->end;
+        }
+        String type=identifier(text(stem.children().get("type")));
+        if(!(type.equals(OVERWORLD)&&noise.equals(OVERWORLD)||type.equals(NETHER)&&noise.equals("minecraft:nether"))
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())return at->false;
+        long seed=longValue(settings.children().get("seed"),true);
+        return at->{
+            // Even nonempty creature lists cannot start a pack above the largest stock biome chance.
+            var random=WorldgenRandom.legacy(0);
+            random.setDecorationSeed(seed,at.x()<<4,at.z()<<4);
+            return random.nextFloat()>=0.1f;
+        };
     }
 
     /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
@@ -690,6 +703,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             };
             private ChunkNbtDocument generationInput(byte[] bytes,ChunkPos at)throws IOException {
+                var doc=normalizedInput(bytes,at);
+                if(!doc.position().equals(at))throw new IOException("generation input position differs from its slot: "+at);
+                return doc;
+            }
+            private ChunkNbtDocument normalizedInput(byte[] bytes,ChunkPos at)throws IOException {
                 var doc=ChunkNbtDocument.read(bytes);
                 int version=integer(doc.tag().children().get("DataVersion"),-1);
                 if(version>ChunkNbtDocument.DATA_VERSION_26_4_1)
@@ -711,8 +729,19 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw new IOException("cannot normalize generation input at "+at,failure);
                     }
                 }
-                if(!doc.position().equals(at))throw new IOException("generation input position differs from its slot: "+at);
                 return doc;
+            }
+            public Optional<SavedStructureIndex> savedStarts(ChunkPos at)throws IOException {
+                synchronized(SavedWorldStart.this){
+                    check();
+                    var raw=VoidChunkFrontier.read(region,at);
+                    if(raw.isEmpty())return Optional.empty();
+                    var document=normalizedInput(raw.orElseThrow(),at);
+                    if(!LegacyProtoCompletion.hasSavedStarts(document))return Optional.empty();
+                    // relocation keeps the saved piece boxes; this lookup never writes the chunk.
+                    try{return Optional.of(SavedStructureIndex.readStarts(at,document.tag().children().get("structures")));}
+                    catch(IllegalArgumentException invalid){return Optional.empty();} // a duplicate start invalidates the read
+                }
             }
             public java.util.List<ChunkNbtDocument> neighbors(ChunkPos center)throws IOException {
                 synchronized(SavedWorldStart.this){

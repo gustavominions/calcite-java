@@ -9,20 +9,38 @@ import java.util.List;
 import java.util.Objects;
 
 /** Ordered block facts and Anvil names for one generation registry. Biomes remain stock. */
-public record GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.Registry names) {
-    public GeneratedBlockRegistry {
-        Objects.requireNonNull(properties); Objects.requireNonNull(names);
+public final class GeneratedBlockRegistry {
+    private final ChunkProperties properties;
+    private final ChunkSectionNbt.Registry names;
+    private final LightStates light;
+
+    public GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.Registry names) {
+        this(properties,names,null);
+    }
+
+    private GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.Registry names,LightStates light) {
+        this.properties=Objects.requireNonNull(properties);
+        this.names=Objects.requireNonNull(names);
+        this.light=light;
         if(names.size()!=properties.stateCount() || names.decode(new StringTag("minecraft:air"))!=0)
             throw new IllegalArgumentException("generated state facts and names do not match");
     }
+    public ChunkProperties properties() { return properties; }
+    public ChunkSectionNbt.Registry names() { return names; }
+
+    LightStates lighting() {
+        if(light==null) throw new IllegalArgumentException("generated registry lacks light facts");
+        return light;
+    }
     private static final class Stock {
         static final GeneratedBlockRegistry VALUE=new GeneratedBlockRegistry(
-                ChunkProperties.vanilla26_4_1(),VanillaWorldRegistries.v26_4_1().blockStates());
+                ChunkProperties.vanilla26_4_1(),VanillaWorldRegistries.v26_4_1().blockStates(),LightStates.vanilla26_4_1());
     }
     public static GeneratedBlockRegistry stock() { return Stock.VALUE; }
 
     /** One already-resolved state, in registry order. Its exact canonical disk name is the durable identity. */
-    public record State(Tag name,ChunkProperties.CustomState facts) {
+    public record State(Tag name,ChunkProperties.CustomState facts,LightStates.CustomState light) {
+        public State(Tag name,ChunkProperties.CustomState facts) { this(name,facts,null); }
         public State { Objects.requireNonNull(name); Objects.requireNonNull(facts); }
     }
 
@@ -33,6 +51,7 @@ public record GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.
         if(states.isEmpty()) return stock;
         int base=stock.names.size();
         var facts=new ArrayList<ChunkProperties.CustomState>(states.size());
+        var light=new ArrayList<LightStates.CustomState>();
         var ids=new HashMap<Tag,Integer>();
         for(var state:states) {
             Tag id=state.name();
@@ -49,6 +68,7 @@ public record GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.
             if(ids.putIfAbsent(state.name(),Math.addExact(base,facts.size()))!=null)
                 throw new IllegalArgumentException("duplicate generated block state");
             facts.add(state.facts());
+            if(state.light()!=null) light.add(state.light());
         }
         return new GeneratedBlockRegistry(stock.properties.withAppendedStates(facts),new ChunkSectionNbt.Registry() {
             public int size() { return Math.addExact(base,states.size()); }
@@ -57,7 +77,7 @@ public record GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.
                 Integer id=ids.get(value);
                 return id==null?stock.names.decode(value):id;
             }
-        });
+        },light.size()==states.size()?stock.light.withAppendedStates(light):null);
     }
 
     /** Read just the blocks and their current surface/floor for a generation neighbor; never requeue saved ticks. */

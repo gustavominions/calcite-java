@@ -63,6 +63,16 @@ public final class SavedChunkFeed {
         return new SavedChunkFeed(regionFolder, dimension, ChunkProperties.vanilla26_4_1(), names.blockStates(), names.biomes(), projection);
     }
 
+    /** Owner-side storage view with no client projection or raw packet. Always requires saved FULL and light. */
+    public record StoredColumn(WorldChunk world, List<NibbleLayer> sky, List<NibbleLayer> block, ChunkNbtDocument document) {}
+
+    public static Optional<StoredColumn> readStored(Path regionFolder, Dimension dimension, ChunkPos position,
+                                                    GeneratedBlockRegistry registry) throws IOException {
+        var feed=new SavedChunkFeed(regionFolder,dimension,registry.properties(),registry.names(),
+                VanillaWorldRegistries.v26_4_1().biomes(),(chunk,entity)->Optional.empty());
+        return feed.readLoaded(position,false).map(c->new StoredColumn(c.world(),c.sky(),c.block(),c.originalDocument()));
+    }
+
     public Optional<ChunkPacket> read(ChunkPos position) throws IOException {
         return readLoaded(position, false).map(LoadedChunk::packet);
     }

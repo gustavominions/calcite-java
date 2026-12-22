@@ -12,6 +12,8 @@ final class ConnectionLifecycleFixture {
     private final Set<Long> configuring=new HashSet<>(),joinedHandles=new HashSet<>(),retired=new HashSet<>();
     private final java.util.Map<Long,Long> present=new java.util.HashMap<>();
     private int joins;
+    private volatile int postChecks;
+    int postChecks(){return postChecks;}
     int joined(){return joins;}
     CalciteV1CohortRuntime.Module module(){
         return new CalciteV1CohortRuntime.Module("connection-test",1,1,()->new CalciteV1PluginRuntime.Module(){
@@ -27,7 +29,15 @@ final class ConnectionLifecycleFixture {
             public int onCall(CalciteV1.ContextToken t,int kind,long target,int length,CalciteV1Core api)throws Exception{
                 var frame=new byte[length];equal(api.dispatch(6,t,frame,0,length),length);
                 var data=((NbtCodec.CompoundTag)NbtCodec.readNetwork(frame)).children();
-                if(target==57){
+                if(target==57 && t.scope()==CalciteV1.Scope.REGION.code()){
+                    long player=((NbtCodec.LongTag)data.get("player")).value();
+                    long handle=present.get(player);
+                    var bytes=new byte[8];
+                    equal(api.connectionStateRead(t,handle,bytes,0,8),8);
+                    if(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getLong()!=~handle)
+                        throw new AssertionError("deferred state not delivered to its connection");
+                    postChecks++;
+                }else if(target==57){
                     long handle=((NbtCodec.LongTag)data.get("connection")).value();
                     if(!configuring.add(handle))throw new AssertionError("reused configuration handle");
                     var bytes=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(handle).array();
@@ -39,6 +49,7 @@ final class ConnectionLifecycleFixture {
                         equal(api.dispatch(38,t,bytes,player,0),-3);
                         long closed=present.remove(player);
                         equal(api.connectionStateRead(t,closed,bytes,0,8),-3);
+                        equal(api.connectionStateWrite(t,closed,bytes,0,8),-3);
                         retired.add(closed);
                         return 0;
                     }
@@ -51,7 +62,14 @@ final class ConnectionLifecycleFixture {
                     equal(api.connectionStateRead(t,handle,bytes,0,8),8);
                     if(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getLong()!=handle)
                         throw new AssertionError("wrong connection state");
-                    equal(api.connectionStateWrite(t,handle,bytes,0,8),CalciteV1.WRONG_SCOPE);
+                    equal(api.connectionStateWrite(t,handle,bytes,0,0),0);
+                    equal(api.connectionStateRead(t,handle,bytes,0,8),0);
+                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putLong(~handle);
+                    equal(api.connectionStateWrite(t,handle,bytes,0,8),0);
+                    java.util.Arrays.fill(bytes,(byte)0);
+                    equal(api.connectionStateRead(t,handle,bytes,0,8),8);
+                    if(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getLong()!=~handle)
+                        throw new AssertionError("missing shadow of final write");
                     equal(api.connectionInfo(t,CalciteV1AdmissionView.CURRENT_CONNECTION,bytes,0,8),-3);
                     int n=api.connectionInfo(t,handle,new byte[0],0,0);
                     if(n<=0)throw new AssertionError("no play snapshot: "+n);

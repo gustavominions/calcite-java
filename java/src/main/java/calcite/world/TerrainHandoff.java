@@ -33,13 +33,17 @@ public final class TerrainHandoff {
 
         /** Encode one generated section without inventing lighting, a full chunk status or a disk write. */
         public ChunkSectionNbt storageSection(int sectionY,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
-            if(registry.properties()!=properties) throw new IllegalArgumentException("generated section registry differs");
+            requireRegistry(registry);
             var biomes=VanillaWorldRegistries.v26_4_1().biomes();
             var section=column.copySectionPalettes(ChunkSectionNbt.create(sectionY),registry.names(),biomes);
             if(!keepNoiseBiomes) return section;
             var quart=RuntimePalette.unpack(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),
                     quarts.get(sectionY-(column.minY()>>4)));
             return section.withPalette(RuntimePalette.Kind.NOISE_BIOMES,biomes,quart);
+        }
+
+        void requireRegistry(GeneratedBlockRegistry registry) {
+            if(registry.properties()!=properties) throw new IllegalArgumentException("generated section registry differs");
         }
 
         public ChunkPos position() { return pos; }

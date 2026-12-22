@@ -136,6 +136,10 @@ public final class CalciteV1PlayerView {
         return null;
     }
 
+    static boolean playerEntityHandle(CalciteV1.Handle handle) {
+        return handle.isKind(2) && handle.index() < FIRST_CACHED;
+    }
+
     boolean hasEntities(){return entities!=null;}
     EntityLoan entity(long raw){return entities==null?null:entities.find(raw);}
 

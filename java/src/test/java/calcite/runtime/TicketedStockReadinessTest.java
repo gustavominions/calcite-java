@@ -9,7 +9,9 @@ import calcite.game.Vec3;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
+import calcite.world.ChunkNbtDocument;
 import calcite.world.ChunkPacket;
+import calcite.world.SavedChunkFeed;
 import calcite.world.ChunkPos;
 import calcite.world.FreshStockLighting;
 import calcite.world.LevelData;
@@ -34,7 +36,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class TicketedStockReadinessTest {
     private static final ChunkPos CENTER=new ChunkPos(0,0),VIEW_ONLY=new ChunkPos(40,-40);
-    private static final ChunkPacket.Light LIGHT=ChunkPacket.Light.fromLayers(List.of(),List.of());
     private static final SavedChunkTicks.Queues EMPTY=new SavedChunkTicks.Queues(List.of(),List.of());
     private static final SavedChunkTicks.Names NAMES=new SavedChunkTicks.Names() {
         public String name(int kind){return "minecraft:air";}
@@ -364,11 +365,29 @@ public final class TicketedStockReadinessTest {
 
     static TicketedStockLevel level() {return level(EMPTY);}
 
+    static TicketedStockLevel levelWithoutDocument() {
+        var light=ChunkPacket.Light.fromLayers(List.of(),List.of());
+        return level(new TicketedStockChunks.Storage() {
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos) {
+                return Optional.of(new FreshStockLighting.Full(
+                        new ChunkPacket(pos,List.of(),new byte[0],List.of(),light),EMPTY));
+            }
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,
+                    AtomicBoolean permit) {
+                throw new AssertionError("readiness proof must not publish");
+            }
+        });
+    }
+
     private static TicketedStockLevel level(SavedChunkTicks.Queues center) {
         var source=new TicketedStockChunks.Storage() {
-            public Optional<FreshStockLighting.Full> load(ChunkPos pos) {
-                return Optional.of(new FreshStockLighting.Full(new ChunkPacket(pos,List.of(),new byte[0],List.of(),LIGHT),
-                        pos.equals(CENTER)?center:EMPTY));
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos) throws IOException {
+                var doc=ChunkNbtDocument.createFull(pos,-4);
+                var tags=new java.util.LinkedHashMap<>(doc.tag().children());
+                tags.put("isLightOn",new ByteTag((byte)1));
+                doc=doc.withTag(new CompoundTag(tags));
+                var decoded=SavedChunkFeed.decodeStock(doc,new SavedChunkFeed.Dimension(-64,24,true));
+                return Optional.of(new FreshStockLighting.Full(decoded.packet(),pos.equals(CENTER)?center:EMPTY,doc));
             }
             public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit) {
                 throw new AssertionError("readiness proof must not publish");

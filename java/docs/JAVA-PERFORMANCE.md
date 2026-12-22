@@ -88,3 +88,13 @@ the input-frame stream hash, and the adapter's own version metadata.
    require the improvement to survive noise before declaring parity.
 4. Never mark a missing workload as passing or compare a development stub
    with a full upstream system to claim the port is faster.
+
+## Live tick phase sampling
+
+The Java whole-owner loop exposes `calcite.TickPhase` as a JFR event. Enable
+that event in a recording to measure packets, global, world, barrier, and
+finish separately. A rejected packet phase or failed callback has
+`accepted=false`; no later phases are recorded for that turn. Disabled
+recordings do not allocate a phase event. This is a Java profiling boundary
+inspired by upstream CAL-2866, not a reader/writer for the native capture
+format or a claim of split-region profiling parity.

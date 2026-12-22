@@ -145,7 +145,8 @@ public final class PreparedCohortTcpTest {
                 }
             };
             var lifecycle=new ConnectionLifecycleFixture();
-            var runtime=new calcite.plugin.CalciteV1CohortRuntime(List.of(lifecycle.module()),root.resolve("plugins"),observer);
+            var records=new PlayerEntityRecordFixture(cold);
+            var runtime=new calcite.plugin.CalciteV1CohortRuntime(List.of(lifecycle.module(),records.module()),root.resolve("plugins"),observer);
             var drive=service.submit(()->PreparedCohortService.run(listener,root,registries,verifier,policy,
                     (ack,placed)->view,runtime));
             try(var a=new Socket();var b=new Socket();var witness=new Socket();var duplicate=new Socket();var reconnect=new Socket()) {
@@ -163,6 +164,10 @@ public final class PreparedCohortTcpTest {
                     observePeer(second,A,first.entity());
                     checkJoin(first,cold?A_MOVED:A_START,cold?16:0,cold?7:0);
                     checkJoin(second,B_START,0,0);
+                    var playAck=ConfigurationPackets.writeResourcePackReply(MinecraftProtocol.State.PLAY,
+                            new ConfigurationPackets.ResourcePackReply(new UUID(0,7),ConfigurationPackets.ResourcePackAction.ACCEPTED));
+                    first.client().send(playAck);second.client().send(playAck);
+                    SavedWorldTcpAdmissionTest.until(()->lifecycle.postChecks()==2);
                     first.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("group")));
                     for(var peer:List.of(first,second)) {
                         int seen=0;
@@ -234,6 +239,7 @@ public final class PreparedCohortTcpTest {
                 stop.set(true);
                 var result=drive.get(20,TimeUnit.SECONDS);
                 SavedWorldTcpAdmissionTest.equal(lifecycle.joined(),cold?2:4);
+                SavedWorldTcpAdmissionTest.equal(records.joins(),cold?2:4);
                 SavedWorldTcpAdmissionTest.require(result.exits().stream().filter(e->e.saved()&&e.failure().isEmpty()).count()==(cold?2:4),
                         "verified Play sessions must save independently: "+result.exits());
                 if(!cold)SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->!e.saved()&&e.failure().isPresent()),

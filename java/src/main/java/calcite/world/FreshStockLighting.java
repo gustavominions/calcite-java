@@ -21,19 +21,9 @@ public final class FreshStockLighting {
 
     public static Generated finish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,
                                    SavedChunkTicks tickCodec,long gameTime) {
-        Objects.requireNonNull(center);Objects.requireNonNull(decorated);
-        var columns=new LinkedHashMap<ChunkPos,WorldChunk>();
-        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
-            var at=new ChunkPos(Math.addExact(center.x(),dx),Math.addExact(center.z(),dz));
-            var column=Objects.requireNonNull(decorated.get(at),"missing decorated neighbor");
-            if(!at.equals(column.terrain().position()))throw new IllegalArgumentException("decorated column position mismatch");
-            columns.put(at,column.terrain().column());
-        }
-        var light=WorldLighting.initializeFreshNeighborhood(center,columns,sky);
-        light.propagateChunk(center);
-        light.runLightUpdates();
+        var registry=GeneratedBlockRegistry.stock();
+        var light=settle(center,decorated,sky,registry);
         var column=decorated.get(center);
-        if(!light.settledFreshCenter(column.terrain()))throw new IllegalStateException("fresh chunk lighting did not settle");
         var projected=new ArrayList<ChunkPacket.BlockEntity>();
         for(var entity:column.blockEntities()) {
             var f=entity.children();
@@ -43,9 +33,42 @@ public final class FreshStockLighting {
                 throw new IllegalArgumentException("fresh block entity has invalid coordinates");
             project(center,entity).ifPresent(projected::add);
         }
-        var packet=ChunkPacket.fromWorld(center,columns.get(center),light.lightData(center),projected);
-        var document=save(column,light,Objects.requireNonNull(tickCodec),gameTime);
+        var packet=ChunkPacket.fromWorld(center,column.terrain().column(),light.lightData(center),projected);
+        var document=save(column,light,Objects.requireNonNull(tickCodec),gameTime,registry,false);
         return new Generated(new Full(packet,column.ticks()),document,column.entities(),column.pois());
+    }
+
+    /** A lit terrain document and its sidecars. No packet or negotiated client registry is implied. */
+    public record Storage(ChunkNbtDocument document,List<CompoundTag> entities,Map<Integer,PoiChunkData.Section> pois) {
+        public Storage { Objects.requireNonNull(document);entities=List.copyOf(entities);pois=Map.copyOf(pois); }
+    }
+
+    public static Storage finishStorage(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,
+                                        SavedChunkTicks tickCodec,long gameTime,GeneratedBlockRegistry registry) {
+        var light=settle(center,decorated,sky,registry);
+        var column=decorated.get(center);
+        var document=save(column,light,Objects.requireNonNull(tickCodec),gameTime,registry,true);
+        return new Storage(document,column.entities(),column.pois());
+    }
+
+    private static WorldLighting settle(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,
+                                        boolean sky,GeneratedBlockRegistry registry) {
+        Objects.requireNonNull(center);Objects.requireNonNull(decorated);
+        if(decorated.size()!=9)throw new IllegalArgumentException("expected nine decorated columns");
+        var columns=new LinkedHashMap<ChunkPos,WorldChunk>();
+        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
+            var at=new ChunkPos(Math.addExact(center.x(),dx),Math.addExact(center.z(),dz));
+            var column=Objects.requireNonNull(decorated.get(at),"missing decorated neighbor");
+            if(!at.equals(column.terrain().position()))throw new IllegalArgumentException("decorated column position mismatch");
+            column.terrain().requireRegistry(registry);
+            columns.put(at,column.terrain().column());
+        }
+        var light=WorldLighting.initializeFreshNeighborhood(center,columns,sky,registry.lighting());
+        light.propagateChunk(center);
+        light.runLightUpdates();
+        var column=decorated.get(center);
+        if(!light.settledFreshCenter(column.terrain()))throw new IllegalStateException("fresh chunk lighting did not settle");
+        return light;
     }
 
     /** Project saved block entity data into the chunk packet's public update tag. */
@@ -92,7 +115,7 @@ public final class FreshStockLighting {
     }
 
     private static ChunkNbtDocument save(FreshStockDecoration.Column column,WorldLighting light,
-                                         SavedChunkTicks ticks,long gameTime) {
+                                         SavedChunkTicks ticks,long gameTime,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
         var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();
         var sections=new ArrayList<Tag>();
         int bottom=world.minY()>>4;
@@ -101,7 +124,7 @@ public final class FreshStockLighting {
             var sky=light.dataForPacket(true,at).filter(layer->!layer.isEmpty()).orElse(null);
             var block=light.dataForPacket(false,at).filter(layer->!layer.isEmpty()).orElse(null);
             if(y>=bottom&&y<bottom+world.sectionCount()){
-                var section=terrain.storageSection(y,GeneratedBlockRegistry.stock(),false);
+                var section=terrain.storageSection(y,registry,keepNoiseBiomes);
                 sections.add(section.withLight(true,sky).withLight(false,block).tag());
             }else if(sky!=null||block!=null){
                 sections.add(ChunkSectionNbt.create(y).withLight(true,sky).withLight(false,block).tag());

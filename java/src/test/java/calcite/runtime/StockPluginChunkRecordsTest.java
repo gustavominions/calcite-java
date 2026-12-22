@@ -133,7 +133,7 @@ public final class StockPluginChunkRecordsTest {
         var ticket = new TicketSavedData.Restored(POS,new Ticket(Type.UNKNOWN,33));
         var spawn = new LiveItemEntities.NaturalSpawn(7,new UUID(1,2),"minecraft:pig",new Vec3(-31,65,49),0,10,false);
         keeper.expected = document(POS).bytes();
-        try (var over=snapshotLevel(); var nether=TicketedStockReadinessTest.level()) {
+        try (var over=snapshotLevel(); var nether=TicketedStockReadinessTest.levelWithoutDocument()) {
             over.restoreTickets(List.of(ticket)); nether.restoreTickets(List.of(ticket));
             TicketedStockReadinessTest.install(over,POS); TicketedStockReadinessTest.install(nether,POS);
             var module = new CalciteV1CohortRuntime.Module("keeper",17,1,()->keeper);
