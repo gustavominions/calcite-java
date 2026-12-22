@@ -18,6 +18,7 @@ public final class WireSelfTest {
         primitives();
         handshakeHosts();
         frame();
+        sharedFrames();
         login();
         crypto();
         configuration();
@@ -47,6 +48,44 @@ public final class WireSelfTest {
                 && info.details().typedHost().equals("play.example.com") && info.details().port() == 25565
                 && info.protocolVersion() == 779 && info.intent() == MinecraftProtocol.Intent.TRANSFER, "host and markers");
         check(raw.equals(copy.hostName()) && Arrays.equals(bytes,copy.encode()), "observing must preserve the raw handshake");
+    }
+
+    private static void sharedFrames() throws Exception {
+        byte[] small = {3, 1, 4}, big = new byte[4096];
+        Arrays.fill(big, (byte)42);
+        var bodies = List.of(small,big);
+        check(SharedPlayPackets.forRecipients(bodies,1) == bodies, "single recipient uses ordinary framing");
+        var group = (SharedPlayPackets)SharedPlayPackets.forRecipients(bodies,2);
+        var expected = List.of(small.clone(),big.clone());
+        small[0] = 5; big[0] = 90; group.get(1)[0] = 65;
+        check(group.byteSize() == 4099, "shared group budget is uncompressed body size");
+        class Capture extends ByteArrayOutputStream {
+            final java.util.ArrayList<byte[]> writes = new java.util.ArrayList<>();
+            int flushes;
+            @Override public void write(byte[] bytes) { writes.add(bytes); writeBytes(bytes); }
+            @Override public void flush() { flushes++; }
+        }
+        var a = new Capture(); var b = new Capture();
+        group.writeTo(new TcpFrameCodec(32),a);
+        group.writeTo(new TcpFrameCodec(32),b);
+        check(a.writes.size() == 2 && b.writes.size() == 2 && a.flushes == 2 && b.flushes == 2, "one shared frame per packet");
+        for (int i = 0; i < 2; i++) check(a.writes.get(i) == b.writes.get(i), "frame not reused");
+        for (int threshold : new int[]{32, -1, 0, 8192}) {
+            var codec = new TcpFrameCodec(threshold);
+            var regular = new Capture(); var shared = new Capture();
+            for (byte[] body : expected) codec.write(regular,body);
+            group.writeTo(codec,shared);
+            check(Arrays.equals(regular.toByteArray(),shared.toByteArray()) && shared.flushes == 2, "wire framing " + threshold);
+            var input = new ByteArrayInputStream(shared.toByteArray());
+            for (byte[] body : expected) check(Arrays.equals(codec.read(input),body), "decoded body " + threshold);
+            check(codec.read(input) == null, "no extra frames");
+        }
+        try {
+            group.writeTo(new TcpFrameCodec(32,32,32),new Capture());
+            throw new AssertionError("shared frames ignored a recipient limit");
+        } catch (ProtocolException expectedLimit) {
+            check(expectedLimit.getMessage().equals("invalid packet length 4096"), "wrong packet budget");
+        }
     }
 
     private static void primitives() throws Exception {

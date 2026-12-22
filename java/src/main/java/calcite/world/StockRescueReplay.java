@@ -20,8 +20,8 @@ import java.util.Map;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /**
- * Explicit offline replay on a private copy with inline records, into existing or new regions.
- * No startup caller, archival, rollback, or crash-atomic guarantee. Keep the original and journals.
+ * Anvil journal replay for offline copies and exclusive startup. Each affected region is staged
+ * separately; replay is not an atomic transaction across regions.
  */
 final class StockRescueReplay implements AutoCloseable {
     private final Path world;
@@ -162,8 +162,14 @@ final class StockRescueReplay implements AutoCloseable {
             files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, prior)));
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
+        var checkedDimensions = new java.util.HashSet<Path>();
         for (var batch : plan.regions()) {
             Path folder = resolveTarget(world, batch.folder());
+            if (batch.folder().startsWith("dimensions/") && checkedDimensions.add(folder.getParent())) {
+                var storage = folder.getParent().resolve("storage");
+                if (replayDirectories(world, storage, false) && attributesIfPresent(storage.resolve("pin.txt")) != null)
+                    throw new IOException("the journal has Anvil records for pinned world " + world.relativize(folder.getParent()));
+            }
             boolean folderExists = replayDirectories(world, folder, false);
             // Open each affected region read-only before any writes, including after later folders.
             var entries = new LinkedHashMap<RegionTarget, List<RescueJournalPlan.RegionEdit>>();

@@ -11,7 +11,17 @@ import java.util.Set;
 final class OreFeatures {
     @FunctionalInterface private interface Rule { boolean accepts(int state,int y,WorldgenRandom r); }
     private record Target(Rule rule,int state) {}
-    private record Sphere(double x,double y,double z,double radius) {}
+    static final class Scratch {
+        double[] spheres=new double[0];
+        int[] lower=new int[0],upper=new int[0];
+
+        void prepare(int count,int columns) {
+            if(spheres.length<count*4) spheres=new double[count*4];
+            if(lower.length<columns) { lower=new int[columns]; upper=new int[columns]; }
+            Arrays.fill(lower,0,columns,Integer.MAX_VALUE);
+            Arrays.fill(upper,0,columns,Integer.MIN_VALUE);
+        }
+    }
     private static final int[][] SIDES={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final float PI=3.1415927f;
@@ -98,48 +108,62 @@ final class OreFeatures {
         for(int x=bx;x<bx+side&&!inGround;x++) for(int z=bz;z<bz+side;z++)
             if(by<=w.height(WorldChunk.Heightmap.OCEAN_FLOOR_WG,x,z)) { inGround=true; break; }
         if(!inGround||size==0) return false;
-        var spheres=new Sphere[size];
+        var scratch=w.oreScratch();
+        scratch.prepare(size,side*side);
+        double[] spheres=scratch.spheres;
         double max=0d;
         for(int i=0;i<size;i++) {
             float age=(float)i/(float)size,fAngle=PI*age;
             double scale=r.nextDouble()*(double)size/16d;
             float sin=SINE[(int)((long)(fAngle*TRIG+.5d)&65535)];
             double radius=((double)(sin+1f)*scale+1d)/2d;
-            spheres[i]=new Sphere(x0+age*(x1-x0),y0+age*(y1-y0),z0+age*(z1-z0),radius);
+            int index=i<<2;
+            spheres[index]=x0+age*(x1-x0); spheres[index+1]=y0+age*(y1-y0);
+            spheres[index+2]=z0+age*(z1-z0); spheres[index+3]=radius;
             max=Math.max(max,radius);
         }
         double dx=x1-x0,dy=y1-y0,dz=z1-z0,step=Math.sqrt(dx*dx+dy*dy+dz*dz)/size;
-        for(int i=0;i<size-1;i++) {
-            var first=spheres[i]; if(first==null) continue;
-            for(int j=i+1;j<size;j++) {
-                var next=spheres[j]; if(next==null) continue;
-                double distance=(j-i)*step,delta=first.radius-next.radius;
-                if(delta*delta>distance*distance) {
-                    if(delta<=0d) { spheres[i]=null; break; }
-                    spheres[j]=null;
+        prune(spheres,size,step,max);
+        int[] lower=scratch.lower,upper=scratch.upper;
+        int lowY=w.level().minY(),highY=w.level().topExclusive()-1;
+        int firstX=side,lastX=-1,firstZ=side,lastZ=-1;
+        for(int at=0;at<size*4;at+=4) {
+            double radius=spheres[at+3]; if(radius<0) continue;
+            double sx=spheres[at],sy=spheres[at+1]-.5d,sz=spheres[at+2];
+            if(sy+radius<=lowY||sy-radius>=highY)continue;
+            int xMin=Math.max(bx,(int)Math.floor(sx-radius)),zMin=Math.max(bz,(int)Math.floor(sz-radius));
+            int xMax=Math.min(bx+side-1,(int)Math.floor(sx+radius)),zMax=Math.min(bz+side-1,(int)Math.floor(sz+radius));
+            if(xMin>xMax||zMin>zMax)continue;
+            firstX=Math.min(firstX,xMin-bx); lastX=Math.max(lastX,xMax-bx);
+            firstZ=Math.min(firstZ,zMin-bz); lastZ=Math.max(lastZ,zMax-bz);
+            double squared=radius*radius,zBias=.5d-sz;
+            for(int x=xMin;x<=xMax;x++) {
+                double ddx=x+.5d-sx,remX=squared-ddx*ddx;
+                if(remX<=0d)continue;
+                int zLo=zMin,zHi=zMax;
+                if(zMax-zMin>=8) {
+                    double hz=Math.sqrt(remX);
+                    zLo=Math.max(zLo,(int)Math.floor(sz-.5d-hz)-1);
+                    zHi=Math.min(zHi,(int)Math.floor(sz-.5d+hz)+1);
                 }
-                if(distance>max) break;
-            }
-        }
-        int[] lower=new int[side*side],upper=new int[side*side];
-        Arrays.fill(lower,Integer.MAX_VALUE);Arrays.fill(upper,Integer.MIN_VALUE);
-        for(var sphere:spheres) if(sphere!=null) {
-            int xMin=Math.max(bx,(int)Math.floor(sphere.x-sphere.radius)),zMin=Math.max(bz,(int)Math.floor(sphere.z-sphere.radius));
-            int xMax=Math.min(bx+side-1,Math.max(xMin,(int)Math.floor(sphere.x+sphere.radius)));
-            int zMax=Math.min(bz+side-1,Math.max(zMin,(int)Math.floor(sphere.z+sphere.radius)));
-            for(int x=xMin;x<=xMax;x++) for(int z=zMin;z<=zMax;z++) {
-                double ddx=x+.5d-sphere.x,ddz=z+.5d-sphere.z,v=sphere.radius*sphere.radius-ddx*ddx-ddz*ddz;
-                if(v<=0d) continue;
-                double half=Math.sqrt(v);
-                int lo=Math.max(w.level().minY(),(int)Math.floor((sphere.y-.5d)-half)+1);
-                int hi=Math.min(w.level().topExclusive()-1,(int)Math.ceil((sphere.y-.5d)+half)-1);
-                if(lo>hi) continue;
-                int i=(x-bx)*side+z-bz;
-                lower[i]=Math.min(lower[i],lo); upper[i]=Math.max(upper[i],hi);
+                for(int z=zLo;z<=zHi;z++) {
+                    double ddz=z+zBias,v=remX-ddz*ddz;
+                    if(v<=0d)continue;
+                    int i=(x-bx)*side+z-bz;
+                    if(lower[i]!=Integer.MAX_VALUE) {
+                        double guard=v*1.000001d,dl=sy-(lower[i]-1),dh=upper[i]+1-sy;
+                        if((lower[i]<=lowY||dl>0d&&dl*dl>guard)
+                                &&(upper[i]>=highY||dh>0d&&dh*dh>guard))continue;
+                    }
+                    double half=Math.sqrt(v);
+                    int lo=Math.max(lowY,(int)Math.floor(sy-half)+1);
+                    int hi=Math.min(highY,(int)Math.ceil(sy+half)-1);
+                    if(lo<=hi) { lower[i]=Math.min(lower[i],lo); upper[i]=Math.max(upper[i],hi); }
+                }
             }
         }
         boolean placed=false;
-        for(int x=0;x<side;x++) for(int z=0;z<side;z++) {
+        for(int x=firstX;x<=lastX;x++) for(int z=firstZ;z<=lastZ;z++) {
             int i=x*side+z;
             if(lower[i]==Integer.MAX_VALUE) continue;
             for(int y=lower[i];y<=upper[i];y++) {
@@ -148,6 +172,56 @@ final class OreFeatures {
             }
         }
         return placed;
+    }
+
+    // Collinear spheres: strict nesting is visible from their two endpoints.
+    // Defer removals so a near-tie can fall back to the pairwise test.
+    static void prune(double[] spheres,int size,double step,double max) {
+        if(size<2)return;
+        if(step==0) {
+            for(int i=3;i<size*4;i+=4) if(spheres[i]<max)spheres[i]=-1;
+            return;
+        }
+        double epsilon=1e-9*(max+size*step+1);
+        long kill=0;
+        boolean ambiguous=false;
+        double right=Double.NEGATIVE_INFINITY;
+        for(int i=0;i<size;i++) {
+            double end=i*step+spheres[(i<<2)+3],diff=right-end;
+            if(diff>epsilon)kill|=1L<<i;
+            else if(diff< -epsilon)right=end;
+            else { ambiguous=true; break; }
+        }
+        double left=Double.POSITIVE_INFINITY;
+        for(int i=size-1;i>=0&&!ambiguous;i--) {
+            double end=i*step-spheres[(i<<2)+3],diff=end-left;
+            if(diff>epsilon)kill|=1L<<i;
+            else if(diff< -epsilon)left=end;
+            else ambiguous=true;
+        }
+        if(!ambiguous) {
+            while(kill!=0) {
+                spheres[(Long.numberOfTrailingZeros(kill)<<2)+3]=-1;
+                kill&=kill-1;
+            }
+            return;
+        }
+        double inv=1d/step;
+        for(int i=0;i<size-1;i++) {
+            int a=(i<<2)+3;
+            double ra=spheres[a]; if(ra<=0)continue;
+            int limit=i+(int)Math.min(size-i,Math.floor(Math.max(ra,max-ra)*inv)+2);
+            double distance=step;
+            for(int j=i+1;j<limit;j++,distance+=step) {
+                int b=(j<<2)+3;
+                double rb=spheres[b]; if(rb<=0)continue;
+                double delta=ra-rb;
+                if(delta*delta>distance*distance) {
+                    if(delta<=0) { spheres[a]=-1; break; }
+                    spheres[b]=-1;
+                }
+            }
+        }
     }
 
     private boolean at(FeatureRegion w,WorldgenRandom r,Pos p,boolean direct) {

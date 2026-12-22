@@ -115,7 +115,15 @@ public final class PreparedCohortTcpTest {
         try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,200,30000,4);
             var service=Executors.newSingleThreadExecutor()) {
             var address=listener.boundAddress();
+            var group=List.of(new PlayChatPresentation.SystemMessage(new StringTag("short"),false).encode(),
+                    new PlayChatPresentation.SystemMessage(new StringTag("shared ".repeat(300)),false).encode());
             var observer=new PreparedCohortService.AfterTick(){
+                public Optional<List<byte[]>> command(PreparedCohortService.Player sender,String command,
+                        List<PreparedCohortService.Player> current,PreparedCohortService.CommandAccess access)throws java.io.IOException {
+                    if(!command.equals("group"))return Optional.empty();
+                    access.broadcast(group);
+                    return Optional.of(List.of());
+                }
                 public boolean continuePlaying(long tick,List<PreparedCohortService.Player> current){
                     players.set(current);return !stop.get();
                 }
@@ -144,6 +152,17 @@ public final class PreparedCohortTcpTest {
                     observePeer(second,A,first.entity());
                     checkJoin(first,cold?A_MOVED:A_START,cold?16:0,cold?7:0);
                     checkJoin(second,B_START,0,0);
+                    first.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("group")));
+                    for(var peer:List.of(first,second)) {
+                        int seen=0;
+                        for(int i=0;i<128&&seen<group.size();i++) {
+                            byte[] body=peer.readAndObserve();
+                            if(!name(body).equals("system_chat"))continue;
+                            SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(body,group.get(seen++)), "broadcast bytes or order");
+                        }
+                        SavedWorldTcpAdmissionTest.require(seen==group.size(),"missing shared play frame");
+                    }
+                    System.out.println("Shared Play: ordered short and 2 KiB broadcast read by two encrypted peers");
                     if(cold){
                         a.shutdownOutput();b.shutdownOutput();
                         SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),A)&&!contains(players.get(),B));

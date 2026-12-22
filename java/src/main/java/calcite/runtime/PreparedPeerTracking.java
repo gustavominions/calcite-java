@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.wire.SharedPlayPackets;
+
 import calcite.wire.PackedVelocity;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayEquipmentPackets;
@@ -55,7 +57,8 @@ final class PreparedPeerTracking {
         if(entries.isEmpty())return;
         var update=List.of(PlayPlayerListPacket.writeUpdate(
                 new PlayPlayerListPacket.Update(PlayPlayerListPacket.LATENCY,entries)));
-        for(var owner:owners)owner.sendPeer(update);
+        var group=SharedPlayPackets.forRecipients(update,owners.size());
+        for(var owner:owners)owner.sendPeer(group);
     }
 
     interface PeerView<P> {

@@ -5,6 +5,7 @@ import calcite.wire.NbtCodec;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -62,7 +63,15 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                            CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
                            CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks,
                            CalciteV1Registry registry, CalciteV1Providers providers,
-                           CalciteV1CustomEvents.Host customEvents, CalciteV1HostServices.Factory hostServices) {
+                           CalciteV1CustomEvents.Host customEvents, CalciteV1HostServices.Factory hostServices,
+                           Map<String,String> language) {
+        public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
+                        CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
+                        CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks,
+                        CalciteV1Registry registry, CalciteV1Providers providers,
+                        CalciteV1CustomEvents.Host customEvents, CalciteV1HostServices.Factory hostServices) {
+            this(permissions,data,tasks,worldLifecycle,commands,worldBlocks,registry,providers,customEvents,hostServices,Map.of());
+        }
         public Services(CalciteV1PermissionService permissions, CalciteV1DataService data,
                         CalciteV1GlobalTaskService tasks, WorldLifecycleBinding worldLifecycle,
                         CalciteV1Commands commands, CalciteV1WorldBlocks worldBlocks,
@@ -89,6 +98,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             this(permissions, data, tasks, worldLifecycle, commands, null);
         }
         public Services {
+            language = Map.copyOf(language);
             Objects.requireNonNull(permissions); Objects.requireNonNull(data); Objects.requireNonNull(tasks);
         }
     }
@@ -539,6 +549,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                      tasks==null?null:tasks.records(), worldView,
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
+            if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (hostLoan != null) core.bindHostServices(hostLoan);
             if (commands != null) core.bindCommands(commands);

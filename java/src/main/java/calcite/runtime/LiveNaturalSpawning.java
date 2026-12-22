@@ -72,10 +72,11 @@ final class LiveNaturalSpawning {
             if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
                     ||category.equals("creature")&&time%400!=0)continue;
             int cap=category.equals("monster")?70:10;
-            long count=mobs.count(category,settings)+untouched.applyAsLong(category);
+            var population=mobs.population(category,settings);
+            long count=population.size()+untouched.applyAsLong(category);
             int limit=cap*tracked.size()/289;
             int[] local=new int[players.size()];
-            for(var mob:mobs.population(category,settings))
+            for(var mob:population)
                 chargeLocal(local,players,ChunkPos.containing(mob.x(),mob.z()));
             for(var chunk:chunks){
                 if(count>=limit)break;

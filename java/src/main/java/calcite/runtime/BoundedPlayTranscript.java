@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.wire.SharedPlayPackets;
+
 import calcite.game.AuthoritativeMovement;
 import calcite.game.PlayMotionBinding;
 import calcite.wire.AuthenticatedPlayChat;
@@ -66,6 +68,9 @@ public final class BoundedPlayTranscript {
     public interface PacketChannel {
         byte[] receive() throws IOException; // null = a clean frame-boundary EOF
         void send(byte[] body) throws IOException;
+        default void sendShared(SharedPlayPackets packets) throws IOException {
+            for(byte[] body:packets)send(body);
+        }
         default boolean resourcePackRequired(){return false;}
         /** Must unblock receive, without closing the writer unless the transport itself failed. */
         void stopReading() throws IOException;
@@ -605,8 +610,10 @@ public final class BoundedPlayTranscript {
                 if(outputObserver!=null)for(byte[] body:bodies)outputObserver.accept(body);
                 return;
             }
-            long bytes=0;for(byte[] p:bodies)bytes+=p.length;
-            if(outboundBytes.addAndGet(bytes)>EGRESS_BYTE_LIMIT||!outbound.offer(new Output(List.copyOf(bodies),bytes))){
+            long bytes=0;
+            if(bodies instanceof SharedPlayPackets shared)bytes=shared.byteSize();
+            else {for(byte[] p:bodies)bytes+=p.length;bodies=List.copyOf(bodies);}
+            if(outboundBytes.addAndGet(bytes)>EGRESS_BYTE_LIMIT||!outbound.offer(new Output(bodies,bytes))){
                 outboundBytes.addAndGet(-bytes);
                 throw new IOException("Play transcript egress limit exceeded");
             }
@@ -930,7 +937,10 @@ public final class BoundedPlayTranscript {
         try{
             while((!e.finished&&e.terminal==null)||!e.outbound.isEmpty()){
                 var group=e.outbound.poll(20,TimeUnit.MILLISECONDS);
-                if(group!=null)try{for(byte[] p:group.bodies)e.channel.send(p);}
+                if(group!=null)try{
+                    if(group.bodies instanceof SharedPlayPackets shared)e.channel.sendShared(shared);
+                    else for(byte[] p:group.bodies)e.channel.send(p);
+                }
                 finally{e.outboundBytes.addAndGet(-group.bytes);}
             }
             var terminal=e.terminal;

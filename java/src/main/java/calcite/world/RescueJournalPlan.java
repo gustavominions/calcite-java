@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 
 import static calcite.wire.NbtCodec.*;
 
-/** Detached stock format-2 replay plan for stock world files and inline terrain/entity records. */
+/** Detached stock format-2 replay plan for world files and Anvil terrain, entity and dimension POI records. */
 final class RescueJournalPlan {
     private static final int VERSION = MinecraftProtocol.DATA_VERSION;
     private static final int FILE_RECORD = 1;
@@ -55,7 +55,7 @@ final class RescueJournalPlan {
         boolean saver() { return prefix.equals("journal"); }
     }
 
-    private enum Kind { LEVEL, PLAYER, SAVED, PROGRESS, TERRAIN, ENTITIES }
+    private enum Kind { LEVEL, PLAYER, SAVED, PROGRESS, TERRAIN, ENTITIES, POI }
     private record Target(Kind kind, UUID player, String folder, ChunkPos position) {}
     private record Seen(Target target, long tick, byte[] payload) {}
 
@@ -137,6 +137,8 @@ final class RescueJournalPlan {
             var value = entry.getValue();
             var target = value.target;
             if (target.position == null) files.add(new FileWrite(entry.getKey(),value.payload));
+            else if (target.kind == Kind.POI && value.payload.length == 0)
+                throw new IOException("cannot delete Anvil POI record: " + entry.getKey());
             else if (target.kind == Kind.ENTITIES || value.payload.length != 0)
                 grouped.computeIfAbsent(target.folder, ignored -> new ArrayList<>())
                         .add(new RegionEdit(target.position,value.payload));
@@ -170,12 +172,18 @@ final class RescueJournalPlan {
                 String last = parts[parts.length - 1];
                 var column = COLUMN.matcher(last);
                 String dir = parts[parts.length - 2];
-                if (column.matches() && (dir.equals("region") || dir.equals("entities"))) {
+                Kind kind = switch (dir) {
+                    case "region" -> Kind.TERRAIN;
+                    case "entities" -> Kind.ENTITIES;
+                    case "poi" -> parts[0].equals("dimensions") ? Kind.POI : null;
+                    default -> null;
+                };
+                if (column.matches() && kind != null) {
                     try {
                         var pos = new ChunkPos(Integer.parseInt(column.group(1)),Integer.parseInt(column.group(2)));
                         // The stock writer emits one spelling for each destination.
                         if (last.equals("c." + pos.x() + "." + pos.z() + ".chunk"))
-                            return new Target(dir.equals("region") ? Kind.TERRAIN : Kind.ENTITIES,null,
+                            return new Target(kind,null,
                                     key.substring(0,key.length() - last.length() - 1),pos);
                     } catch (NumberFormatException bad) {
                         throw new IOException("chunk position out of range",bad);
@@ -236,6 +244,10 @@ final class RescueJournalPlan {
                         !new IntTag(target.position.z()).equals(fields.get("zPos")) ||
                         !(fields.get("LastUpdate") instanceof LongTag))
                     throw new IOException("terrain position or LastUpdate does not match");
+            }
+            case POI -> {
+                if (!(fields.get("Sections") instanceof CompoundTag))
+                    throw new IOException("POI Sections is not a compound");
             }
             case ENTITIES -> {
                 if (!(fields.get("Position") instanceof IntArrayTag at) ||

@@ -34,9 +34,7 @@ public final class BiomeZoom {
         for(int i=0;i<8;i++) {
             int rx=(i>>2)&1, ry=(i>>1)&1, rz=i&1;
             int qx=px+rx, qy=py+ry, qz=pz+rz;
-            long state=mix(seed,qx);
-            state=mix(state,qy); state=mix(state,qz);
-            state=mix(state,qx); state=mix(state,qy); state=mix(state,qz);
+            long state=cornerState(qx,qy,qz);
             double dx=fx-rx+fiddle(state);
             state=mix(state,seed);
             double dy=fy-ry+fiddle(state);
@@ -58,15 +56,71 @@ public final class BiomeZoom {
         if ((minY&15)!=0 || minY < -2032 || sections<1 || sections>254 || minY+sections*16>2032)
             throw new IllegalArgumentException("invalid chunk vertical range");
         var result=new ArrayList<RuntimePalette>(sections);
+        int x0=chunk.x()<<4,z0=chunk.z()<<4;
+        // At MIN_VALUE, subtracting two jumps between disconnected quart ranges.
+        var grid=x0==Integer.MIN_VALUE || z0==Integer.MIN_VALUE ? null : new SectionDistances(x0,z0);
         for(int section=0;section<sections;section++) {
-            int x0=chunk.x()*16, y0=minY+section*16, z0=chunk.z()*16;
+            int y0=minY+section*16;
+            if(grid!=null) grid.prepare(y0,section!=0);
             int biome=biome(source,x0,y0,z0);
             var palette=new RuntimePalette(RuntimePalette.Kind.BIOMES,biomeCount,biome);
             for(int y=0;y<16;y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++)
-                palette.set(x,y,z,biome(source,x0+x,y0+y,z0+z));
+                palette.set(x,y,z,grid==null?biome(source,x0+x,y0+y,z0+z):grid.biome(source,x,y,z));
             result.add(palette);
         }
         return List.copyOf(result);
+    }
+
+    private long cornerState(int x,int y,int z) {
+        long s=mix(seed,x);
+        s=mix(s,y); s=mix(s,z); s=mix(s,x); s=mix(s,y);
+        return mix(s,z);
+    }
+
+    // Six lattice coordinates per axis cover the five quart cells intersecting a section.
+    private final class SectionDistances {
+        private static final int SIDE=6, STRIDE=24;
+        private final double[] squares=new double[SIDE*SIDE*SIDE*STRIDE];
+        private final int baseX,baseZ;
+        private int baseY;
+
+        SectionDistances(int x,int z) { baseX=(x-2)>>2; baseZ=(z-2)>>2; }
+
+        void prepare(int blockY,boolean reuse) {
+            baseY=(blockY-2)>>2;
+            for(int x=0;x<SIDE;x++) for(int z=0;z<SIDE;z++) {
+                int col=(x*SIDE+z)*SIDE*STRIDE;
+                if(reuse) System.arraycopy(squares,col+4*STRIDE,squares,col,2*STRIDE);
+                for(int y=reuse?2:0;y<SIDE;y++) {
+                    int ptr=col+y*STRIDE;
+                    long state=cornerState(baseX+x,baseY+y,baseZ+z);
+                    distances(ptr,fiddle(state));
+                    state=mix(state,seed); distances(ptr+8,fiddle(state));
+                    state=mix(state,seed); distances(ptr+16,fiddle(state));
+                }
+            }
+        }
+
+        void distances(int ptr,double jitter) {
+            for(int i=0;i<4;i++) {
+                double f=i*0.25, low=f+jitter, high=(f-1.0)+jitter;
+                squares[ptr+i]=low*low; squares[ptr+4+i]=high*high;
+            }
+        }
+
+        int biome(QuartSource source,int x,int y,int z) {
+            int qx=(x+2)>>2,qy=(y+2)>>2,qz=(z+2)>>2;
+            int col=((qx*SIDE+qz)*SIDE+qy)*STRIDE;
+            int fx=(x+2)&3,fy=(y+2)&3,fz=(z+2)&3,best=0;
+            double least=Double.POSITIVE_INFINITY;
+            for(int k=0;k<8;k++) {
+                int rx=k>>2,ry=(k>>1)&1,rz=k&1;
+                int ptr=col+((rx*SIDE+rz)*SIDE+ry)*STRIDE;
+                double d=(squares[ptr+rx*4+fx]+squares[ptr+8+ry*4+fy])+squares[ptr+16+rz*4+fz];
+                if(d<least) { least=d; best=k; }
+            }
+            return source.biome(baseX+qx+(best>>2),baseY+qy+((best>>1)&1),baseZ+qz+(best&1));
+        }
     }
 
     private static long mix(long state,long delta) { return state*(state*MULTIPLIER+INCREMENT)+delta; }

@@ -159,7 +159,12 @@ final class LiveResidentMobs {
             aiRandom=new Random(uuid.getLeastSignificantBits() ^ uuid.getMostSignificantBits());
             if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),6000+growthRandom.nextInt(6000));
         }
-        ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
+        private ChunkPos currentColumn;
+        ChunkPos column(){
+            int x=((int)Math.floor(pos.x()))>>4,z=((int)Math.floor(pos.z()))>>4;
+            if(currentColumn==null||currentColumn.x()!=x||currentColumn.z()!=z)currentColumn=new ChunkPos(x,z);
+            return currentColumn;
+        }
         boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
         boolean noAi(){return (flags&1)!=0;}
         boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
@@ -172,7 +177,20 @@ final class LiveResidentMobs {
             return namedPersistent||(growth!=null?growth.persistent():EntityNumbers.byteOr(f.get("PersistenceRequired"),0)!=0)
                     ||f.containsKey("Leash")||f.containsKey("leash")||f.containsKey("Vehicle");
         }
-        Aabb box(){double w=width()/2;return new Aabb(pos.x()-w,pos.y(),pos.z()-w,pos.x()+w,pos.y()+height(),pos.z()+w);}
+        private Vec3 boundsPosition;
+        private boolean boundsBaby;
+        private Aabb bounds;
+        Aabb box(){
+            boolean baby=baby();
+            if(boundsPosition!=pos||boundsBaby!=baby){
+                double half=(baby?type.babyWidth():type.width())/2;
+                double height=baby?type.babyHeight():type.height();
+                bounds=new Aabb(pos.x()-half,pos.y(),pos.z()-half,pos.x()+half,pos.y()+height,pos.z()+half);
+                boundsPosition=pos;
+                boundsBaby=baby;
+            }
+            return bounds;
+        }
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
@@ -261,10 +279,6 @@ final class LiveResidentMobs {
         mobs.put(uuid,m);dirty.add(m.column());return true;
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
-    long count(String category,StockSpawnSettings settings){
-        return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
-                &&!m.persistent()).count();
-    }
     List<Vec3> population(String category,StockSpawnSettings settings){
         return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
                 &&!m.persistent()).map(m->m.pos).toList();
@@ -343,13 +357,14 @@ final class LiveResidentMobs {
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand){
         var mode=player.profile().mode();
-        if(player.loaded()&&!player.awaitingTeleport()&&player.profile().body().alive()
-                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
-            nearbyPlayers.put(id,new Player(entity,player.position(),player.box(),mainHand,offHand));
-        if(player.loaded()&&!player.awaitingTeleport()&&player.profile().body().alive()
-                &&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE
-                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
-            players.put(id,new Player(entity,player.position(),player.box(),mainHand,offHand));
+        if(!player.loaded()||player.awaitingTeleport()||!player.profile().body().alive()
+                ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
+            nearbyPlayers.remove(id);players.remove(id);return;
+        }
+        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand);
+        nearbyPlayers.put(id,seen);
+        if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
+        else players.put(id,seen);
     }
     void forgetPlayer(int entity){
         players.values().removeIf(player->player.entity()==entity);

@@ -68,6 +68,11 @@ final class FeatureRegion {
     private final QuartBiomes biomes;
     private BlockBiomes blockBiomes;
     private final List<Poi> poi=new ArrayList<>();
+    private OreFeatures.Scratch oreScratch;
+    OreFeatures.Scratch oreScratch() {
+        if(oreScratch==null) oreScratch=new OreFeatures.Scratch();
+        return oreScratch;
+    }
     private int placementBudget=1<<20;
     private FeatureSchedule placementSchedule;
     private String placementName;

@@ -59,14 +59,29 @@ public final class TcpFrameCodec {
 
     public void write(OutputStream out, byte[] packet) throws IOException {
         Objects.requireNonNull(out);
+        byte[] envelope = checkedEnvelope(packet);
+        out.write(new PacketWriter(3).varInt(envelope.length).toByteArray());
+        out.write(envelope);
+    }
+
+    boolean sameFraming(TcpFrameCodec other) {
+        return threshold == other.threshold && maxFrameBytes == other.maxFrameBytes
+                && maxInflatedBytes == other.maxInflatedBytes;
+    }
+
+    byte[] frame(byte[] packet) throws ProtocolException {
+        byte[] envelope = checkedEnvelope(packet);
+        return new PacketWriter(envelope.length + 3).varInt(envelope.length).raw(envelope).toByteArray();
+    }
+
+    private byte[] checkedEnvelope(byte[] packet) throws ProtocolException {
         Objects.requireNonNull(packet);
         if (packet.length == 0 || packet.length > maxInflatedBytes) {
             throw new ProtocolException("invalid packet length " + packet.length);
         }
         byte[] envelope = encodeEnvelope(packet);
         if (envelope.length > maxFrameBytes) throw new ProtocolException("frame exceeds configured budget");
-        out.write(new PacketWriter(3).varInt(envelope.length).toByteArray());
-        out.write(envelope);
+        return envelope;
     }
 
     private byte[] encodeEnvelope(byte[] packet) throws ProtocolException {

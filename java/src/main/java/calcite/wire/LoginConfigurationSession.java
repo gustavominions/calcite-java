@@ -436,6 +436,7 @@ public final class LoginConfigurationSession {
         }
         public byte[] receive() throws IOException { return channel.receive(); }
         public void send(byte[] body) throws IOException { channel.send(body); }
+        public void sendShared(SharedPlayPackets bodies) throws IOException { channel.sendShared(bodies); }
         public void stopReading() throws IOException {
             if (!channel.ended&&readStopped.compareAndSet(false,true)) stop.stopReading();
         }
@@ -507,11 +508,18 @@ public final class LoginConfigurationSession {
             return channel.inbound.read(channel.input);
         }
         @Override public void send(byte[] body) throws IOException {
+            claimWriter();
+            channel.send(body);
+        }
+        private void sendShared(SharedPlayPackets bodies) throws IOException {
+            claimWriter();
+            bodies.writeTo(channel.outbound, channel.output);
+        }
+        private void claimWriter() {
             var caller=Thread.currentThread();
             if (ended || writer.get()!=caller && !writer.compareAndSet(null,caller))
                 throw new IllegalStateException("Play channel send is outside its owning writer");
             if (ended) throw new IllegalStateException("Play conversation has ended");
-            channel.send(body);
         }
     }
 

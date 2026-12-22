@@ -32,10 +32,12 @@ final class ResidentTurns<T> {
         for(var id:order) {
             var old=placed.get(id);
             var resident=old.resident();
-            var now=new Section(column.apply(resident),section.applyAsInt(resident));
-            if(!old.section().equals(now)) {
-                leave(id,old.section());
-                enter(id,resident,now);
+            var previous=old.section();
+            var nowColumn=column.apply(resident);
+            int y=section.applyAsInt(resident);
+            if(previous.y()!=y||!previous.column().equals(nowColumn)) {
+                leave(id,previous);
+                enter(id,resident,new Section(nowColumn,y));
             }
         }
         residents.forEach((id,resident)->{

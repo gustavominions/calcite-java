@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.random.RandomGenerator;
 
@@ -55,6 +56,14 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
                        java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps)throws IOException {
+        this(assets, wireRegistry, publications, publish, runsNormally, broadcastConsoleToOps, false);
+    }
+
+    Map<String,String> pluginLanguage() { return spawnEnvironment.language(); }
+
+    OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
+                       BiConsumer<String,LiveChunkEditor.Edit> publish,
+                       java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage)throws IOException {
         this.publish=publish;
         this.publications=java.util.Objects.requireNonNull(publications);
         this.runsNormally=java.util.Objects.requireNonNull(runsNormally);
@@ -68,7 +77,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         advancements = calcite.runtime.StockAdvancementCatalog.load(bundle, wireRegistry);
         blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
         spawnSettings = calcite.runtime.StockSpawnSettings.load(bundle);
-        spawnEnvironment = calcite.world.EnvironmentOracle.open(bundle);
+        spawnEnvironment = calcite.world.EnvironmentOracle.open(bundle,loadLanguage);
         miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));

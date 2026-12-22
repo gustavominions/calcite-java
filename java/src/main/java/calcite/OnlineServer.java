@@ -258,7 +258,7 @@ final class OnlineServer {
                 seconds(properties,"command-spam-threshold-seconds"));
         var broadcast=properties.get("broadcast-console-to-ops");
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
-                rate::runs,broadcast==null||Boolean.parseBoolean(broadcast));
+                rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty());
         if (opts.createSeed != null || opts.createFlatSeed != null) {
             if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest);
             else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed,opts.bonusChest);
@@ -512,7 +512,7 @@ final class OnlineServer {
                         }
                     }
                     // Retain the existing WebAssembly plugin data location across upgrades.
-                    callbacks=new calcite.plugin.CalciteV1CohortRuntime(modules,opts.world.resolve("wasm-plugin-data"),callbacks);
+                    callbacks=new calcite.plugin.CalciteV1CohortRuntime(modules,opts.world.resolve("wasm-plugin-data"),callbacks,null,factory.pluginLanguage());
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, count.get(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),

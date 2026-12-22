@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.wire.SharedPlayPackets;
+
 import calcite.game.AuthoritativeMovement;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
@@ -636,13 +638,14 @@ public final class PreparedCohortService {
                                         }
                                         @Override public void broadcast(List<byte[]> packets) {
                                             check();
-                                            for(var target:owners.values())target.sendPeer(packets);
+                                            sendGroup(owners.values(),packets);
                                         }
                                         @Override public void sendTo(List<UUID> players,byte[] packet) {
                                             check();
+                                            var group=SharedPlayPackets.forRecipients(List.of(packet),players.size());
                                             for(var id:new java.util.LinkedHashSet<>(players)){
                                                 var target=owners.get(id);
-                                                if(target!=null)target.sendPeer(List.of(packet));
+                                                if(target!=null)target.sendPeer(group);
                                             }
                                         }
                                         @Override public void deliverSigned(
@@ -667,9 +670,10 @@ public final class PreparedCohortService {
                                         @Override public PinnedVanillaRegistrySnapshot registries(){check();return registries;}
                                         @Override public void notifyAdmins(UUID source,byte[] packet) {
                                             check();
+                                            var group=SharedPlayPackets.forRecipients(List.of(packet),present.size()-1);
                                             for(var p:present)if(!p.id().equals(source)&&afterTick.operatorLevel(p.id())>0){
                                                 var target=owners.get(p.id());
-                                                if(target!=null)target.sendPeer(List.of(packet));
+                                                if(target!=null)target.sendPeer(group);
                                             }
                                         }
                                         @Override public boolean give(List<UUID> targets,calcite.wire.ScalarItemStacks.Stack item,
@@ -740,13 +744,13 @@ public final class PreparedCohortService {
                                             check();
                                             var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
                                                     new calcite.wire.PlayLevelInfoPackets.TickingState(state.rate(),state.frozen())));
-                                            for(var target:owners.values())target.sendPeer(packet);
+                                            sendGroup(owners.values(),packet);
                                             freezeSent.set(policy.rate().freezeRevision());
                                         }
                                         @Override public void tickingStep(int steps) {
                                             check();
                                             var packet=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingStep(steps));
-                                            for(var target:owners.values())target.sendPeer(packet);
+                                            sendGroup(owners.values(),packet);
                                         }
                                     };
                                     try{return validated==null?afterTick.command(player(source),command,List.copyOf(present),access)
@@ -947,14 +951,14 @@ public final class PreparedCohortService {
                         sendClockChanges(ticketed.getNow(null).drainClockUpdates(registries),live,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainBorderUpdates(),gates,afterTick);
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
-                        if(difficulty.isPresent())for(var owner:live)owner.sendPeer(List.of(difficulty.orElseThrow()));
+                        if(difficulty.isPresent())sendGroup(live,List.of(difficulty.orElseThrow()));
                     }
                     long freezeRevision=policy.rate().freezeRevision();
                     if(freezeSent.getAndSet(freezeRevision)!=freezeRevision){
                         var rate=policy.rate().snapshot();
                         var state=List.of(calcite.wire.PlayLevelInfoPackets.writeTickingState(
                                 new calcite.wire.PlayLevelInfoPackets.TickingState(rate.rate(),rate.frozen())));
-                        for(var owner:live)owner.sendPeer(state);
+                        sendGroup(live,state);
                     }
                     tracking.update(live);
                     var players=new ArrayList<Player>();
@@ -1124,10 +1128,17 @@ public final class PreparedCohortService {
         return actions.allowPlayer(id)&&actions.operatorLevel(id)>0;
     }
 
+    private static void sendGroup(java.util.Collection<PreparedWorldPlay> recipients,List<byte[]> packets) {
+        var group=SharedPlayPackets.forRecipients(packets,recipients.size());
+        for(var owner:recipients)owner.sendPeer(group);
+    }
+
     private static void broadcastActive(Gates gates,AfterTick actions,List<byte[]> packets) {
-        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+        var slots=gates.snapshot();
+        var group=SharedPlayPackets.forRecipients(packets,slots.size());
+        for(var slot:slots)if(slot.owner!=null&&!slot.closed&&!slot.finished
                 &&actions.allowPlayer(slot.owner.peerId())&&slot.owner.peerState().isPresent())
-            slot.owner.sendPeer(packets);
+            slot.owner.sendPeer(group);
     }
 
     static void runWorldPhase(TicketedWorld world,long number,java.util.function.Consumer<List<byte[]>> broadcastAge)

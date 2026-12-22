@@ -37,6 +37,31 @@ public final class BiomeZoomTest {
             int wanted=zoom.biome(source,-32+x,-64+i*16+y,48+z);
             if(palettes.get(i).get(x,y,z)!=wanted) throw new AssertionError("section coordinate order");
         }
-        System.out.println("BiomeZoomTest: 60,000 vanilla quart corners and 8,192 upscaled block positions");
+        // Corners 0 and 6 have exactly the same minimum at this block.
+        var tied=BiomeZoom.forObfuscatedSeed(880397L);
+        var choices=tied.upscale((x,y,z)->x==0&&y==0&&z==0?1:0,new ChunkPos(0,0),0,1,2);
+        if(choices.getFirst().get(4,4,2)!=1) throw new AssertionError("lost the first tied quart");
+        for(var pos: new ChunkPos[]{new ChunkPos(0,0),new ChunkPos(-2920,8371),
+                new ChunkPos(134217727,-134217727),new ChunkPos(-134217728,0),new ChunkPos(0,-134217728)}) {
+            checkCallbacks(zoom,pos,-64,7);
+            checkCallbacks(BiomeZoom.forObfuscatedSeed(Long.MIN_VALUE),pos,1984,3);
+        }
+        System.out.println("BiomeZoomTest: 60,000 vanilla quart corners and 204,850 ordered section lookups");
+    }
+
+    private static void checkCallbacks(BiomeZoom zoom,ChunkPos pos,int min,int sections) {
+        int[] calls={0}, expected=new int[sections*4096];
+        var palettes=zoom.upscale((qx,qy,qz)->{
+            int sequence=calls[0]++, section=sequence/4097, block=sequence%4097-1;
+            int at=Math.max(0,block);
+            var scalar=zoom.corner((pos.x()<<4)+(at&15),min+section*16+(at>>8),(pos.z()<<4)+((at>>4)&15));
+            if(qx!=scalar.x() || qy!=scalar.y() || qz!=scalar.z()) throw new AssertionError("quart callback "+sequence);
+            int value=(sequence*97+qx*31+qy*17+qz)&255;
+            if(block>=0) expected[section*4096+block]=value;
+            return value;
+        },pos,min,sections,256);
+        if(calls[0]!=sections*4097) throw new AssertionError("unexpected source call count: "+calls[0]);
+        for(int i=0;i<expected.length;i++)
+            if(palettes.get(i>>12).get(i&4095)!=expected[i]) throw new AssertionError("stateful palette "+i);
     }
 }

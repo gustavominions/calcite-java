@@ -19,6 +19,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
 
     private final List<Module> modules;
     private final Path dataRoot;
+    private final Map<String,String> language;
     private final PreparedCohortService.AfterTick next;
     private final Function<String, CalciteV1WorldBlocks.World> worldLevels;
     private PreparedCohortService.TicketedWorld openedWorld;
@@ -45,6 +46,13 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     /** Supply the live, owner-confined stock levels to enable regional world reads. */
     public CalciteV1CohortRuntime(List<Module> modules, Path dataRoot,
             PreparedCohortService.AfterTick next, Function<String, CalciteV1WorldBlocks.World> worldLevels) {
+        this(modules,dataRoot,next,worldLevels,Map.of());
+    }
+
+    public CalciteV1CohortRuntime(List<Module> modules, Path dataRoot,
+            PreparedCohortService.AfterTick next, Function<String, CalciteV1WorldBlocks.World> worldLevels,
+            Map<String,String> language) {
+        this.language = Map.copyOf(language);
         this.modules = List.copyOf(modules);
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
@@ -138,7 +146,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         var services = new CalciteV1EndpointSession.Services(permissions, data,
                 new CalciteV1GlobalTaskService(65536), null, commands, blocks, null, null, null,
                 openedWorld == null ? null : new CalciteV1WorldPlayerServices(openedWorld,
-                        new CalciteV1PlayerMessages(() -> messages, new CalciteV1PlayerControls(() -> playerControls))));
+                        new CalciteV1PlayerMessages(() -> messages, new CalciteV1PlayerControls(() -> playerControls))),language);
         host = new CalciteV1CohortHost(services);
         for (var module : modules) {
             try {

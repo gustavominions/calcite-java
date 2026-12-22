@@ -196,6 +196,9 @@ public final class CalciteV1Core implements AutoCloseable {
         providerStage = Objects.requireNonNull(stage);
     }
 
+    private Map<String,String> language = Map.of();
+    void bindLanguage(Map<String,String> language) { this.language = language; }
+
     void bindCommands(CalciteV1Commands.Loan loan) {
         requireActive();
         if (commands != null) throw new IllegalStateException("commands already bound");
@@ -563,7 +566,7 @@ public final class CalciteV1Core implements AutoCloseable {
             if (!fits(memory, args[2], args[3])) return BAD_ARGUMENT;
             byte[] encoded = args[1] == 0 ? new byte[0]
                     : Arrays.copyOfRange(memory, (int) args[0], (int) (args[0] + args[1]));
-            try { result = utf8(CalciteV1Text.plain(encoded)); }
+            try { result = utf8(CalciteV1Text.plain(encoded, language)); }
             catch (IOException invalid) { return BAD_ARGUMENT; }
         }
         return give(memory, args[2], args[3], result);

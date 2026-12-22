@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.wire.SharedPlayPackets;
+
 import calcite.game.AnimalGrowth;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BlockRaycast;
@@ -809,6 +811,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 var channel = new BoundedPlayTranscript.PacketChannel() {
                     @Override public byte[] receive() throws IOException { return peer.receive(); }
                     @Override public void send(byte[] body) throws IOException { peer.send(body); }
+                    @Override public void sendShared(SharedPlayPackets packets) throws IOException { peer.sendShared(packets); }
                     @Override public void stopReading() throws IOException { peer.stopReading(); }
                     @Override public boolean resourcePackRequired(){return peer.resourcePackRequired();}
                 };
