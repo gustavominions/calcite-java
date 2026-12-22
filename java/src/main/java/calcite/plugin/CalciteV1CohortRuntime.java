@@ -72,6 +72,10 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         next.bindPluginPlayers(players);
     }
 
+    private calcite.plugin.CalciteV1ConnectionPosts.Sink payloadSink;
+    @Override public void bindPluginPayloads(calcite.plugin.CalciteV1ConnectionPosts.Sink sink){
+        payloadSink=Objects.requireNonNull(sink);next.bindPluginPayloads(sink);
+    }
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
         if (owner == null) owner = Thread.currentThread();
         if (owner != Thread.currentThread() || stopped || host != null || openedWorld != null)
@@ -154,7 +158,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 new CalciteV1GlobalTaskService(65536), null, commands, blocks, null, null, null,
                 openedWorld == null ? null : new CalciteV1WorldPlayerServices(openedWorld,
                         new CalciteV1PlayerMessages(() -> messages, new CalciteV1PlayerControls(() -> playerControls))),language);
-        host = new CalciteV1CohortHost(services);
+        host = new CalciteV1CohortHost(services,payloadSink);
         for (var module : modules) {
             try {
                 var result = host.loadTrusted(module.id(), module.granted(), module.features(), module.factory(), tick);

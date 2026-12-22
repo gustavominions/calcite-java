@@ -749,6 +749,14 @@ public final class BoundedPlayTranscript {
     }
 
     /** A failed recipient never fails the source player or the shared world turn. */
+    /** Unlike entity tracking, a payload in play does not wait for a dimension teleport ACK. */
+    void emitPluginPayload(calcite.wire.ConfigurationPackets.CustomPayload payload){
+        bindOwner();
+        var e=lease.get();if(e==null||e.session==null||!e.canTrack())return;
+        try{e.emit(List.of(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,payload.channel(),payload.bytes())));}
+        catch(IOException failed){e.stopInput(failed);}
+    }
+
     boolean emitPreparedPeer(List<byte[]> bodies){
         var e=activePreparedPlay();
         if(e==null)return false;

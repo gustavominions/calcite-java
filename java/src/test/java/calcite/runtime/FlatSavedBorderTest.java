@@ -14,11 +14,7 @@ import java.util.zip.GZIPInputStream;
 
 public final class FlatSavedBorderTest {
     private static final ChunkPos CENTER=new ChunkPos(48,48);
-    private static final SavedChunkTicks.Names NAMES=new SavedChunkTicks.Names(){
-        public String name(int kind){throw new AssertionError(kind);}
-        public int id(String name){throw new AssertionError(name);}
-    };
-    private static final SavedChunkTicks TICKS=new SavedChunkTicks(NAMES,NAMES);
+    private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
 
     private enum Source {
         FLAT("minecraft:overworld",CENTER,true), NETHER("fixture:deep",new ChunkPos(-48,-48),true),
@@ -132,6 +128,9 @@ public final class FlatSavedBorderTest {
                 if(p.equals(center)){
                     fields.put("status",new StringTag("minecraft:"+stage));
                     fields.put("fixture:unchanged",new IntTag(1729));
+                    fields.put("block_ticks",new ListTag(10,List.of(new CompoundTag(Map.of("i",new StringTag("minecraft:stone"),
+                            "x",new IntTag(center.x()<<4),"y",new IntTag(8),"z",new IntTag(center.z()<<4),
+                            "t",new IntTag(19),"p",new IntTag(-1))))));
                     if(init){
                         var states=VanillaWorldRegistries.v26_4_1().blockStates();
                         var blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,states.size(),states.decode(new StringTag("minecraft:air")));
@@ -197,6 +196,8 @@ public final class FlatSavedBorderTest {
                     assert saved.status().orElseThrow().equals("minecraft:full");
                     assert saved.tag().children().get("fixture:unchanged").equals(new IntTag(1729));
                     assert saved.tag().children().get("isLightOn").equals(new ByteTag((byte)1));
+                    var tick=storage.load(center).orElseThrow().ticks().blocks().getFirst();
+                    assert tick.delay()==(init?0:19)&&tick.priority()==-1;
                     if(init){
                         assert saved.section(y).orElseThrow().light(false).orElseThrow().get(15,8,8)==14;
                         var east=storage.load(new ChunkPos(center.x()+1,center.z())).orElseThrow().document();

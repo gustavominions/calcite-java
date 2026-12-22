@@ -162,6 +162,11 @@ public final class StockPlayVitals {
         hurt=PlayerHurt.read(null,status);ticks=0;
     }
     byte[] experiencePacket(){check();return PlayRespawnPackets.writeExperience(status.experience());}
+    java.util.Optional<byte[]> setPluginFood(int food,float saturation) {
+        check();
+        if(!status.setFood(food,saturation))return java.util.Optional.empty();
+        return status.pollHealth(true).map(PlayRespawnPackets::writeHealth);
+    }
     public byte[] healthPacket(){check();return PlayRespawnPackets.writeHealth(new PlayRespawnPackets.Health(
             status.health(),status.food(),status.saturation()));}
     /** Detach only the fields owned here. Other player state stays with the save owner. */

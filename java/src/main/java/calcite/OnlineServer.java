@@ -461,6 +461,18 @@ final class OnlineServer {
                         var particles=calcite.runtime.StockParticleCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access);
                         if(particles.isPresent())return particles;
+                        if(command.startsWith("random ")) {
+                            var names=calcite.runtime.StockChatNames.context(java.util.Objects.requireNonNull(scoreboard.get()).chatData(),
+                                    players,p->Optional.empty());
+                            var random=calcite.runtime.StockRandomCommand.execute(command,permission,commandFeedback.get(),
+                                    names.player(player).orElse(new calcite.wire.NbtCodec.StringTag(player.name())),
+                                    new calcite.runtime.StockRandomCommand.Access(){
+                                        public Optional<calcite.world.SavedRandomSequences> sequences(){return world.randomSequences();}
+                                        public java.util.OptionalInt random(int bound){return world.commandRandom(player.dimension(),bound);}
+                                        public void broadcast(List<byte[]> packets)throws IOException{access.broadcast(packets);}
+                                    });
+                            if(random.isPresent())return random;
+                        }
                         var dialog=calcite.runtime.StockDialogCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access.registries(),access);
                         if(dialog.isPresent())return dialog;

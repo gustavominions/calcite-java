@@ -19,11 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
 public final class DecoratedBorderTest {
-    private static final SavedChunkTicks.Names NAMES=new SavedChunkTicks.Names(){
-        public int id(String name){throw new AssertionError(name);}
-        public String name(int id){throw new AssertionError(id);}
-    };
-    private static final SavedChunkTicks TICKS=new SavedChunkTicks(NAMES,NAMES);
+    private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(0,16,false);
 
     public static void main(String[] args)throws Exception{
@@ -140,9 +136,10 @@ public final class DecoratedBorderTest {
                         &&System.getenv("CALCITE_TEST_FEATURE_FACTS")!=null){
                     productionSaved(root,world,overworld,"retrogen");
                     productionSaved(root,world,overworld,"terrain");
+                    productionSaved(root,world,overworld,"terrain-ticks");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
-                    productionSaved(root,world,overworld,"features");
+                    productionSaved(root,world,overworld,"features-ticks");
                 }
             }
         }finally{try(var paths=Files.walk(root)){
@@ -264,10 +261,14 @@ public final class DecoratedBorderTest {
         return doc.withTag(new CompoundTag(fields));
     }
 
+    private static CompoundTag tick(String kind,int x,int delay,int priority){
+        return new CompoundTag(Map.of("i",new StringTag(kind),"x",new IntTag(x),"y",new IntTag(70),
+                "z",new IntTag(5),"t",new IntTag(delay),"p",new IntTag(priority)));
+    }
     private static void productionSaved(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk,String stage)throws Exception{
         boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
-        String status=stage.startsWith("terrain")?"terrain":stage;
-        boolean retro=status.equals("retrogen"),features=status.equals("features");
+        String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
+        boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         var at=retro?new ChunkPos(78,78):new ChunkPos(0,0);
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var registries=VanillaWorldRegistries.v26_4_1();
@@ -283,6 +284,11 @@ public final class DecoratedBorderTest {
             var fields=new LinkedHashMap<>(document.tag().children());
             if(!retro&&p.equals(at)){
                 fields.put("status",new StringTag("minecraft:"+status));fields.put("fixture:kept",new IntTag(73));
+                if(ticks){
+                    fields.put("block_ticks",new ListTag(10,List.of(tick("minecraft:pointed_dripstone",2,13,-1),
+                            tick("minecraft:stone",7,88,3),tick("minecraft:pointed_dripstone",2,41,1))));
+                    fields.put("fluid_ticks",new ListTag(10,List.of(tick("minecraft:water",6,4,0),tick("minecraft:lava",3,7,-3))));
+                }
                 if(!features){
                     var heights=new BitStorage(9,256);heights.set(5,149);
                     fields.put("Heightmaps",new CompoundTag(Map.of("WORLD_SURFACE",new NbtCodec.LongArrayTag(heights.words()))));
@@ -382,6 +388,15 @@ public final class DecoratedBorderTest {
         }
         var result=disk.load(at).orElseThrow().document();
         assert result.status().orElseThrow().equals("minecraft:full")&&!result.tag().children().containsKey("retrogen");
+        if(ticks){
+            assert result.tag().children().get("block_ticks").equals(new ListTag(10,List.of(tick("minecraft:pointed_dripstone",2,0,-1),
+                    tick("minecraft:stone",7,0,3),tick("minecraft:pointed_dripstone",2,0,1))));
+            assert result.tag().children().get("fluid_ticks").equals(new ListTag(10,List.of(tick("minecraft:water",6,0,0),
+                    tick("minecraft:lava",3,0,-3))));
+            int state=registries.blockStates().decode(new StringTag("minecraft:pointed_dripstone"));
+            assert state!=registries.blockTypeId("minecraft:pointed_dripstone");
+            assert disk.load(at).orElseThrow().ticks().blocks().getFirst().kind()==state;
+        }
         assert result.tag().children().get("fixture:kept").equals(new IntTag(73));
         assert result.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates())
                 .orElseThrow().get(3,6,5)==marker;

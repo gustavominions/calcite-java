@@ -11,20 +11,30 @@ final class LiveShulkerLids {
     private static final byte CLOSED=0,OPENING=1,OPEN=2,CLOSING=3;
     static final class Lid {
         int viewers; byte phase; float previous,progress;
-        final LinkedHashSet<Integer> events=new LinkedHashSet<>();
+        void event(int count){
+            viewers=count;
+            if(count==0)phase=CLOSING;else if(count==1)phase=OPENING;
+        }
         void tick(){
-            for(int count:events){
-                viewers=count;
-                if(count==0)phase=CLOSING;else if(count==1)phase=OPENING;
-            }
-            events.clear();
             previous=progress;
             if(phase==OPENING){progress+=.1F;if(progress>=1){progress=1;phase=OPEN;}}
             else if(phase==CLOSING){progress-=.1F;if(progress<=0){progress=0;phase=CLOSED;}}
         }
         float observed(){return previous+(progress-previous);}
     }
-    private final Map<BlockPos,Lid> live=new HashMap<>();
+    private record Event(BlockPos pos,Lid lid,int block,int count) {}
+    private final Map<BlockPos,Lid> live=new LinkedHashMap<>();
+    private final LinkedHashSet<Event> events=new LinkedHashSet<>();
+    private LiveBlockPublications output;
+    private String dimension;
+    private java.util.random.RandomGenerator random;
+    private java.util.function.LongSupplier soundSeed;
+    private java.util.function.ObjIntConsumer<BlockPos> neighbors=(p,s)->{};
+    void feedback(LiveBlockPublications out,String dim,java.util.random.RandomGenerator random,java.util.function.LongSupplier soundSeed){
+        this.output=Objects.requireNonNull(out);this.dimension=Objects.requireNonNull(dim);
+        this.random=Objects.requireNonNull(random);this.soundSeed=Objects.requireNonNull(soundSeed);
+    }
+    void neighbors(java.util.function.ObjIntConsumer<BlockPos> update){neighbors=Objects.requireNonNull(update);}
     private final TicketedStockLevel level;
     private boolean registered;
     LiveShulkerLids(TicketedStockLevel level){this.level=level;}
@@ -43,22 +53,55 @@ final class LiveShulkerLids {
     }
     Runnable opened(BlockPos p){
         if(!registered){level.onFullExit(this::unload);registered=true;}
-        var lid=live.computeIfAbsent(p,k->new Lid());lid.events.add(++lid.viewers);
-        return ()->{if(live.get(p)==lid&&lid.viewers>0)lid.events.add(--lid.viewers);};
+        var lid=live.computeIfAbsent(p,k->new Lid());
+        int block=VanillaWorldRegistries.v26_4_1().blockType(level.block(p).orElseThrow());
+        count(p,lid,block,true);
+        return ()->{if(live.get(p)==lid&&lid.viewers>0)count(p,lid,block,false);};
     }
-    void tick(Set<BlockPos.ChunkPos> ticking){
-        for(var it=live.entrySet().iterator();it.hasNext();){
-            var entry=it.next();if(!ticking.contains(entry.getKey().chunk()))continue;
-            var lid=entry.getValue();lid.tick();if(lid.phase==CLOSED&&lid.viewers==0)it.remove();
+    private void count(BlockPos p,Lid lid,int block,boolean opening){
+        int n=opening?++lid.viewers:--lid.viewers;
+        events.add(new Event(p,lid,block,n));
+        if(output!=null&&(opening?n==1:n<=0))
+            output.shulkerSound(dimension,p,opening,random.nextFloat()*.1F+.9F,soundSeed.getAsLong());
+    }
+    void runEvents(Set<BlockPos.ChunkPos> ticking){
+        for(var it=events.iterator();it.hasNext();){
+            var e=it.next();
+            if(!ticking.contains(e.pos.chunk()))continue;
+            it.remove();
+            if(live.get(e.pos)!=e.lid)continue;
+            int s=level.block(e.pos).orElse(-1);
+            if(s<0||VanillaWorldRegistries.v26_4_1().blockType(s)!=e.block)continue;
+            e.lid.event(e.count);
+            if(output!=null)output.shulkerEvent(dimension,e.pos,e.block,e.count);
         }
     }
+    void animate(Set<BlockPos.ChunkPos> ticking){
+        // A neighbor notification can replace or unload a different lid.
+        for(var p:List.copyOf(live.keySet())){
+            var lid=live.get(p);if(lid==null||!ticking.contains(p.chunk()))continue;
+            byte phase=lid.phase;lid.tick();
+            if((phase==OPENING&&(lid.previous==0||lid.progress==1))
+                    ||(phase==CLOSING&&(lid.previous==1||lid.progress==0))){
+                int state=level.block(p).orElse(-1);
+                if(state>=0)neighbors.accept(p,state);
+            }
+            if(lid.phase==CLOSED&&lid.viewers==0)live.remove(p,lid);
+        }
+    }
+    void tick(Set<BlockPos.ChunkPos> ticking){runEvents(ticking);animate(ticking);}
     boolean present(){return !live.isEmpty();}
     void changed(long pos,int before,int after){
         if(!ResidentSpawnPosition.lidded(before))return;
         var registry=VanillaWorldRegistries.v26_4_1();
-        if(!ResidentSpawnPosition.lidded(after)||registry.blockType(before)!=registry.blockType(after))live.remove(BlockPos.unpack(pos));
+        if(!ResidentSpawnPosition.lidded(after)||registry.blockType(before)!=registry.blockType(after)){
+            var p=BlockPos.unpack(pos);live.remove(p);events.removeIf(e->e.pos.equals(p));
+        }
     }
-    void unload(calcite.world.ChunkPos chunk){live.keySet().removeIf(p->(p.x()>>4)==chunk.x()&&(p.z()>>4)==chunk.z());}
+    void unload(calcite.world.ChunkPos chunk){
+        Predicate<BlockPos> retired=p->(p.x()>>4)==chunk.x()&&(p.z()>>4)==chunk.z();
+        live.keySet().removeIf(retired);events.removeIf(e->retired.test(e.pos));
+    }
     private static final int[][] STEPS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
     private static int[] direction(int state){
         String name=VanillaWorldRegistries.v26_4_1().commandText(state);

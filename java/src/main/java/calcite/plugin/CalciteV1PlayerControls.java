@@ -33,7 +33,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         return new Loan(invocation, players, admission);
     }
 
-    private record Change(UUID player, PlayJoinPackets.GameMode mode, PlayJoinPackets.Abilities abilities) {}
+    private interface Change { void apply(PreparedCohortService.PluginPlayers sink) throws IOException; }
     private final class Loan implements CalciteV1HostServices.Loan {
         private final Thread thread = Thread.currentThread();
         private final CalciteV1.Invocation invocation;
@@ -55,7 +55,11 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
             if (id == 37 || id >= 68 && id <= 70) return inventory(id, args);
-            if (id != 34 && id != 145 && id != 146) return Reply.status(CalciteV1.UNSUPPORTED);
+            if (id != 34 && id != 145 && id != 146 && id != 188) return Reply.status(CalciteV1.UNSUPPORTED);
+            int food = id == 188 ? (int)args.get(1).bits() : 0;
+            float saturation = id == 188 ? args.get(2).f32() : 0;
+            if (id == 188 && (food < 0 || food > 20 || !(saturation >= 0 && saturation <= food)))
+                return Reply.status(-1);
             int scope = invocation.token().scope();
             if (scope != CalciteV1.Scope.REGION.code() || players == null || admission == null)
                 return Reply.status(CalciteV1.WRONG_PHASE);
@@ -65,6 +69,13 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             var sink = owners.get();
             if (sink == null) return Reply.status(CalciteV1.UNSUPPORTED);
             UUID uuid = player.identity().uuid();
+            if (id == 188) {
+                if (!(sink instanceof PreparedCohortService.PluginFoodPlayers) || player.food() < 0)
+                    return Reply.status(CalciteV1.UNSUPPORTED);
+                if (changes.size() >= 8 * 1024 * 1024 / 256) return Reply.status(-15);
+                changes.add(owner -> ((PreparedCohortService.PluginFoodPlayers)owner).food(uuid,food,saturation));
+                return Reply.status(0);
+            }
             var state = projected.get(uuid);
             if (state == null) state = sink.abilities(uuid).orElse(null);
             if (state == null) return Reply.status(-3);
@@ -85,7 +96,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
                 projected.put(uuid, new PlayJoinPackets.Abilities(standard.invulnerable(), flying, standard.mayFly(),
                         standard.instantBuild(), state.flyingSpeed(), state.walkingSpeed()));
                 modes.put(uuid, mode);
-                changes.add(new Change(uuid, next, null));
+                changes.add(owner -> owner.mode(uuid,next));
             } else {
                 var data = args.get(1).layout();
                 int flags = data.getInt(); float fly = data.getFloat(), walk = data.getFloat();
@@ -98,7 +109,9 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
                         || Float.compare(next.walkingSpeed(), state.walkingSpeed()) != 0)
                     return Reply.status(CalciteV1.UNSUPPORTED);
                 projected.put(uuid, next);
-                changes.add(new Change(uuid, null, next));
+                changes.add(owner -> {
+                    if (!owner.abilities(uuid,next)) throw new IllegalStateException("staged player abilities rejected");
+                });
             }
             return Reply.status(0);
         }
@@ -145,11 +158,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             var sink = owners.get();
             if (sink == null && !changes.isEmpty()) throw new IllegalStateException("player owner retired");
             try {
-                for (var change : changes) {
-                    if (change.mode() != null) sink.mode(change.player(), change.mode());
-                    else if (!sink.abilities(change.player(), change.abilities()))
-                        throw new IllegalStateException("staged player abilities rejected");
-                }
+                for (var change : changes) change.apply(sink);
             } catch (IOException e) { throw new UncheckedIOException(e); }
         }
         @Override public void close() {

@@ -204,8 +204,13 @@ public final class ConfigurationPackets {
     }
 
     public static byte[] writeTags(List<RegistryTags> registries) throws ProtocolException {
+        return writeTags(CONFIGURATION,registries);
+    }
+
+    public static byte[] writeTags(State state,List<RegistryTags> registries) throws ProtocolException {
+        if(state!=CONFIGURATION&&state!=State.PLAY)throw new IllegalArgumentException("not a tag update state");
         sized(registries.size());
-        var w = header(CLIENTBOUND, "update_tags").varInt(registries.size());
+        var w = header(state,CLIENTBOUND, "update_tags").varInt(registries.size());
         for (RegistryTags registry : registries) {
             sized(registry.tags().size());
             w.string(id(registry.registry()), MAX_STR).varInt(registry.tags().size());
@@ -224,7 +229,12 @@ public final class ConfigurationPackets {
     }
 
     public static List<RegistryTags> readTags(byte[] packet) throws ProtocolException {
-        var r = expect(packet, CLIENTBOUND, "update_tags");
+        return readTags(CONFIGURATION,packet);
+    }
+
+    public static List<RegistryTags> readTags(State state,byte[] packet) throws ProtocolException {
+        if(state!=CONFIGURATION&&state!=State.PLAY)throw new IllegalArgumentException("not a tag update state");
+        var r = expect(state,packet, CLIENTBOUND, "update_tags");
         int n = sized(r.count(MAX_REGISTRY_ENTRIES));
         var registries = new ArrayList<RegistryTags>(Math.min(n, 1024));
         for (int i = 0; i < n; i++) {

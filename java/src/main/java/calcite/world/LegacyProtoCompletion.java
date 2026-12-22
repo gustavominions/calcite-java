@@ -63,11 +63,32 @@ final class LegacyProtoCompletion {
                 ||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1||!emptyStructures(f.get("structures")))return false;
         for(String key:List.of("retrogen","below_zero_retrogen","UpgradeData","blending_data","carving_mask"))
             if(f.containsKey(key))return false;
-        for(String key:List.of("block_entities","entities","block_ticks","fluid_ticks"))if(!emptyList(f.get(key)))return false;
+        for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
+        if(!tickRows(doc))return false;
         if(f.containsKey("isLightOn")&&!(f.get("isLightOn") instanceof ByteTag b&&b.value()==0))return false;
         if(f.get("PostProcessing")!=null&&(!(f.get("PostProcessing") instanceof ListTag sections)
                 ||sections.elements().stream().anyMatch(section->!emptyList(section))))return false;
         return doc.sections().stream().noneMatch(sec->sec.tag().children().containsKey("BlockLight")||sec.tag().children().containsKey("SkyLight"));
+    }
+
+    private static final Set<String> TICK_FIELDS=Set.of("i","x","y","z","p","t");
+    private static boolean tickRows(ChunkNbtDocument doc){
+        var fields=doc.tag().children();
+        int count=0;
+        for(String k:List.of("block_ticks","fluid_ticks")){
+            if(emptyList(fields.get(k)))continue;
+            if(!(fields.get(k) instanceof ListTag list)||list.elementType()!=10)return false;
+            count+=list.elements().size();
+            for(var entry:list.elements()){
+                if(!(entry instanceof CompoundTag row)||!TICK_FIELDS.equals(row.children().keySet()))return false;
+                for(String n:List.of("x","y","z","p","t"))if(!(row.children().get(n) instanceof IntTag))return false;
+            }
+        }
+        if(count==0)return true;
+        try{
+            var queues=SavedChunkTicks.WORLDGEN.read(doc.position(),doc.tag());
+            return queues.blocks().size()+queues.fluids().size()==count;
+        }catch(IllegalArgumentException invalid){return false;}
     }
 
     static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep) {
@@ -85,6 +106,7 @@ final class LegacyProtoCompletion {
                     ||fields.containsKey("carving_mask")||fields.containsKey("blending_data"))return false;
             Tag flag=fields.get("isLightOn");
             if(stage.equals("initialize_light")||stage.equals("features")){
+                if(!tickRows(doc))return false;
                 if(flag!=null&&(!(flag instanceof ByteTag b)||b.value()!=0))return false;
                 // Don't seed a fresh light step with untrusted layers from an unfinished save.
                 for(var section:doc.sections())if(section.tag().children().containsKey("BlockLight")
@@ -110,7 +132,21 @@ final class LegacyProtoCompletion {
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));
         updated.remove("entities");
+        String stage=path(fields.get("status"));
+        if((stage.equals("features")||stage.equals("initialize_light"))
+                &&(!emptyList(fields.get("block_ticks"))||!emptyList(fields.get("fluid_ticks")))){
+            // Native resumes unlit saves through RegionChunk, which does not keep the old delays.
+            // A lit LIGHT or SPAWN save loads its queues directly instead.
+            var codec=SavedChunkTicks.WORLDGEN;
+            var before=codec.read(doc.position(),doc.tag());
+            var tags=codec.pack(0,new SavedChunkTicks.Queues(zeroDelay(before.blocks()),zeroDelay(before.fluids()))).children();
+            for(String k:List.of("block_ticks","fluid_ticks"))updated.put(k,tags.get(k));
+        }
         return Optional.of(doc.withTag(new CompoundTag(updated)));
+    }
+
+    private static List<calcite.game.ScheduledBlockTicks.Saved> zeroDelay(List<calcite.game.ScheduledBlockTicks.Saved> ticks){
+        return ticks.stream().map(t->new calcite.game.ScheduledBlockTicks.Saved(t.kind(),t.position(),0,t.priority())).toList();
     }
 
     /** Preserve source fields and section extensions while replacing generated terrain and light. */
@@ -164,8 +200,9 @@ final class LegacyProtoCompletion {
             }
             fields.put("sections",new ListTag(10,sections));
             fields.put("block_entities",new ListTag(oldEntities.isEmpty()?0:10,new ArrayList<Tag>(oldEntities)));
+            boolean carriedTerrain=terrain(source);
             for(String key:List.of("block_ticks","fluid_ticks"))
-                fields.put(key,mergeTicks(fields.get(key),fresh.get(key)));
+                fields.put(key,carriedTerrain?fresh.get(key):mergeTicks(fields.get(key),fresh.get(key)));
             fields.put("PostProcessing",mergePost(fields.get("PostProcessing"),fresh.get("PostProcessing")));
             for(String key:List.of("Heightmaps","isLightOn","status")) {
                 if(!fresh.containsKey(key))throw new IOException("missing generated field "+key);

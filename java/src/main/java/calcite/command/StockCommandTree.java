@@ -129,6 +129,7 @@ public final class StockCommandTree {
         addExecute(nodes,children);
         addSelected(nodes,children,1405,id->true);
         addSelected(nodes,children,1899,id->true);
+        addOperatorRandom(nodes,children);
         var recipe=java.util.Set.of(2026,2027,2028,2029,2030,2031,2032,2033);
         addSelected(nodes,children,2025,recipe::contains);
         var loot=java.util.Set.of(1852,1853,1864,1865,1866,1867,1868);
@@ -193,10 +194,12 @@ public final class StockCommandTree {
             case "entity" -> 12;
             case "entity_anchor" -> 13;
             case "float" -> 15;
+            case "int_range" -> 23;
             case "integer" -> 24;
             case "item_stack" -> 28;
             case "particle" -> 40;
             case "resource" -> 43;
+            case "resource_location" -> 44;
             case "rotation" -> 47;
             case "swizzle" -> 53;
             case "vec3" -> 61;
@@ -205,6 +208,26 @@ public final class StockCommandTree {
         Optional<CommandTreePacket.Suggestion> suggestion=spec.parser().equals("resource")&&spec.name().equals("recipe")
                 ?Optional.of(new CommandTreePacket.Suggestion(0,List.of())):Optional.empty();
         return new CommandTreePacket.Argument(spec.name(),parser,spec.properties(),suggestion);
+    }
+
+    private static void addOperatorRandom(ArrayList<CommandTreePacket.Node> nodes,List<Integer> children) {
+        int random=children.stream().filter(id->nodes.get(id).kind().equals(new CommandTreePacket.Literal("random")))
+                .findFirst().orElseThrow();
+        var root=nodes.get(random);
+        var expanded=new ArrayList<>(root.children());
+        for(int action:root.children()) {
+            var node=nodes.get(action);
+            if(!(node.kind() instanceof CommandTreePacket.Literal literal))continue;
+            int sequence=literal.name().equals("value")?2011:2014;
+            int range=node.children().getFirst();
+            var rangeNode=nodes.get(range);
+            var more=new ArrayList<>(rangeNode.children());
+            more.add(appendSelected(nodes,sequence,id->true,true));
+            nodes.set(range,new CommandTreePacket.Node(rangeNode.kind(),rangeNode.executable(),rangeNode.restricted(),
+                    more,rangeNode.redirect()));
+        }
+        expanded.add(appendSelected(nodes,2015,id->true,true));
+        nodes.set(random,new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),expanded,root.redirect()));
     }
 
     private static int copyNamedTimeNode(ArrayList<CommandTreePacket.Node> nodes,int id) {
@@ -327,7 +350,7 @@ public final class StockCommandTree {
     private static List<Integer> eligibleChildren(CommandGrammar.Node node,int permission) {
         return node.children().stream().filter(child->Pinned.GRAMMAR.nodes.get(child).level()<=permission)
                 .filter(child->node!=Pinned.GRAMMAR.nodes.getFirst()||
-                        List.of("help","list","trigger").contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
+                        List.of("help","list","trigger","random").contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
     }
 
     private static String usageText(int id) {
@@ -343,7 +366,7 @@ public final class StockCommandTree {
         copied.put(id,new Visible(children,target));
         for(int child:node.children()) {
             if(Pinned.GRAMMAR.nodes.get(child).level()>permission)continue;
-            if(id==0&&!List.of("help","list","trigger").contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
+            if(id==0&&!List.of("help","list","trigger","random").contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
             children.add(child);
             copy(child,permission,copied);
         }

@@ -121,7 +121,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private final Services services;
     private State state = State.NEW;
     private CalciteV1ConnectionPosts connectionPosts;
-    void bindConnectionPosts(CalciteV1ConnectionPosts posts){require(State.NEW);connectionPosts=Objects.requireNonNull(posts);}
+    public void bindConnectionPosts(CalciteV1ConnectionPosts posts){require(State.NEW);connectionPosts=Objects.requireNonNull(posts);}
     private byte[] targets = EMPTY;
     private CalciteV1EventRegistration.Plan plan;
     private CalciteV1Registry.Stage registryView;
@@ -613,7 +613,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
             if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
-            if (scope==CalciteV1.Scope.REGION && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
+            if (scope!=CalciteV1.Scope.NET && phase==Phase.CALL && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (hostLoan != null) core.bindHostServices(hostLoan);
             if (commands != null) core.bindCommands(commands);

@@ -38,6 +38,20 @@ final class FeatureRegion {
     record Tick(int kind,Pos pos,int priority) {}
     record Decorated(TerrainHandoff.Unlit terrain, SavedChunkTicks.Queues ticks) {}
     private record TickKey(int kind,Pos pos) {}
+    static final class TickQueue {
+        private final List<Tick> rows=new ArrayList<>();
+        private final Set<TickKey> keys=new java.util.HashSet<>();
+        boolean isEmpty(){return rows.isEmpty();}
+        int size(){return rows.size();}
+        List<Tick> values(){return java.util.Collections.unmodifiableList(rows);}
+        boolean has(int kind,Pos p){return keys.contains(new TickKey(kind,p));}
+        void schedule(Tick tick){if(keys.add(new TickKey(tick.kind,tick.pos)))rows.add(tick);}
+        void restore(Saved tick){
+            var p=tick.position();var pos=new Pos(p.x(),p.y(),p.z());
+            // Read every saved row in list order; subsequent new ticks use ProtoChunkTicks' deduplication.
+            rows.add(new Tick(tick.kind(),pos,tick.priority()));keys.add(new TickKey(tick.kind(),pos));
+        }
+    }
     private record BlockEntity(Tag data,boolean real) {}
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     static final int AIR=SurfaceAssets.state("minecraft:air"),VOID=SurfaceAssets.state("minecraft:void_air");
@@ -89,7 +103,7 @@ final class FeatureRegion {
         List<RuntimePalette> savedBiomes;
         boolean savedHeights;
         final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
-        final Map<TickKey,Tick> blocksScheduled=new LinkedHashMap<>(),fluidsScheduled=new LinkedHashMap<>();
+        final TickQueue blocksScheduled=new TickQueue(),fluidsScheduled=new TickQueue();
         final List<Tag> entities=new ArrayList<>();
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
@@ -107,6 +121,11 @@ final class FeatureRegion {
         }
         void restoreSaved(ChunkNbtDocument document,boolean readOnly){
             imposter=readOnly;
+            if(!readOnly){
+                var ticks=SavedChunkTicks.WORLDGEN.read(document.position(),document.tag());
+                ticks.blocks().forEach(blocksScheduled::restore);
+                ticks.fluids().forEach(fluidsScheduled::restore);
+            }
             var reg=VanillaWorldRegistries.v26_4_1().biomes();
             var blockBiomes=new ArrayList<RuntimePalette>();
             for(int y=level.minY()>>4;y<level.topExclusive()>>4;y++){
@@ -244,7 +263,7 @@ final class FeatureRegion {
         private static String attributeId(Tag tag) {
             return tag instanceof CompoundTag compound&&compound.children().get("id") instanceof StringTag name?name.value():"";
         }
-        private void writeTicks(DataOutputStream out,Map<TickKey,Tick> ticks) throws IOException {
+        private void writeTicks(DataOutputStream out,TickQueue ticks) throws IOException {
             out.writeInt(ticks.size());
             for(var value:ticks.values()) {
                 out.writeInt(value.kind); writePos(out,value.pos); out.writeInt(value.priority);
@@ -631,12 +650,12 @@ final class FeatureRegion {
 
     void schedule(boolean fluid,int kind,Pos at,int priority) {
         var c=chunk(at.x,at.z);
-        if(c!=null&&!c.imposter)(fluid?c.fluidsScheduled:c.blocksScheduled).putIfAbsent(new TickKey(kind,at),new Tick(kind,at,priority));
+        if(c!=null&&!c.imposter)(fluid?c.fluidsScheduled:c.blocksScheduled).schedule(new Tick(kind,at,priority));
     }
 
     boolean hasBlockTick(int kind,Pos at) {
         var c=chunk(at.x,at.z);
-        return c!=null&&c.blocksScheduled.containsKey(new TickKey(kind,at));
+        return c!=null&&c.blocksScheduled.has(kind,at);
     }
 
     /** Materializes an unstructured column after all contributing feature passes, without ticking it. */
@@ -672,8 +691,8 @@ final class FeatureRegion {
                 protoTicks(chunk.blocksScheduled), protoTicks(chunk.fluidsScheduled)));
     }
 
-    private static List<Saved> protoTicks(Map<TickKey, Tick> ticks) {
-        // ProtoChunkTicks has deduped these in placement order. Its saved delay is always zero.
+    private static List<Saved> protoTicks(TickQueue ticks) {
+        // Newly scheduled rows are deduped. All proto rows pack with zero delay.
         return ticks.values().stream().map(t -> new Saved(t.kind,
                 new calcite.game.BlockPos(t.pos.x, t.pos.y, t.pos.z), 0, t.priority)).toList();
     }

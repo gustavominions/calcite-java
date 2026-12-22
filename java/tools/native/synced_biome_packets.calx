@@ -3,6 +3,7 @@
 module test.synced_biome_packets
 import plugin.abi_v1.{REGISTRY_BIOME}
 import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.common.{ClientboundUpdateTags}
 import protocol.configuration.{ClientboundRegistryData}
 import protocol.play.{ClientboundLevelChunkWithLight,ClientboundChunksBiomes}
 import protocol.state.{State}
@@ -53,20 +54,40 @@ pub fn main() {
     assert(swap.remap.set_for_client(h.server_remap, REGISTRY_BIOME,[0u8,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0])==0)
     var fallback=ConnHooks()
     assert(fallback.remap.set_fallback_for_client(REGISTRY_BIOME,[0u8,0,0,0,21,0,0,0,1,0,0,0,21,0,0,0])==0)
-    var cfg=Writer.new()
-    cfg.varint(ClientboundRegistryData.id(State.Configuration))
-    cfg.string(String("minecraft:worldgen/biome"), 32767)
-    cfg.count(513)
-    for i in 0..513 {
-        if i==0 { cfg.string(String("minecraft:plains"),32767) } else { cfg.string("test:b{i}",32767) }
-        cfg.bool(i==1 or i==512)
-        if i==1 or i==512 { cfg.raw([10,1,0,1,122,5,1,0,1,97,5,0]) }
+    for complete in [false,true] {
+        let label=if complete { String("config-all") } else { String("config") }
+        var cfg=Writer.new()
+        cfg.varint(ClientboundRegistryData.id(State.Configuration))
+        cfg.string(String("minecraft:worldgen/biome"), 32767)
+        cfg.count(513)
+        for i in 0..513 {
+            if i==0 { cfg.string(String("minecraft:plains"),32767) } else { cfg.string("test:b{i}",32767) }
+            cfg.bool(complete or i==1 or i==512)
+            if i==1 or i==512 { cfg.raw([10,1,0,1,122,5,1,0,1,97,5,0]) } else if complete { cfg.raw([10,0]) }
+        }
+        let config=cfg.into_bytes()
+        write_file("{label}-in",config.copy())!
+        write_file("{label}-server",client_packet(ConnHooks(),h,State.Configuration,config.copy(),none,none)!)!
+        write_file("{label}-swap",client_packet(swap,h,State.Configuration,config.copy(),none,none)!)!
+        write_file("{label}-fallback",client_packet(fallback,h,State.Configuration,config,none,none)!)!
     }
-    let config=cfg.into_bytes()
-    write_file("config-in",config.copy())!
-    write_file("config-server",client_packet(ConnHooks(),h,State.Configuration,config.copy(),none,none)!)!
-    write_file("config-swap",client_packet(swap,h,State.Configuration,config.copy(),none,none)!)!
-    write_file("config-fallback",client_packet(fallback,h,State.Configuration,config,none,none)!)!
+    for phase in [State.Configuration,State.Play] {
+        let name=if phase==State.Play { String("tags-play") } else { String("tags-config") }
+        var w=Writer.new()
+        w.varint(ClientboundUpdateTags.id(phase))
+        w.count(3)
+        for registry in ["minecraft:item","minecraft:worldgen/biome","test:worldgen/biome"] {
+            w.string(registry,32767);w.count(2)
+            w.string(String("test:empty"),32767);w.count(0)
+            w.string(String("test:dupes"),32767);w.count(7)
+            for n in [1,21,0,512,21,1,5] { w.varint(n) }
+        }
+        let raw=w.into_bytes()
+        write_file("{name}-in",raw.copy())!
+        write_file("{name}-server",client_packet(ConnHooks(),h,phase,raw.copy(),none,none)!)!
+        write_file("{name}-swap",client_packet(swap,h,phase,raw.copy(),none,none)!)!
+        write_file("{name}-fallback",client_packet(fallback,h,phase,raw,none,none)!)!
+    }
     for full in [true,false] {
         let name=if full { String("full") } else { String("biomes") }
         let orig=mixed(full,9,0)

@@ -59,6 +59,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
     private record Loaded(ChicoryEndpoint endpoint, CalciteV1EventRegistration.Plan plan) {}
     private final Thread owner = Thread.currentThread();
     private final CalciteV1EndpointSession.Services services;
+    private final calcite.plugin.CalciteV1ConnectionPosts connectionPosts;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private calcite.plugin.CalciteV1ConfigurationChannels channels=new calcite.plugin.CalciteV1ConfigurationChannels();
     private long nextSubscription, now, lastTick = -1;
@@ -66,7 +67,9 @@ public final class ChicoryPluginHost implements AutoCloseable {
     private boolean started, busy, closed;
 
     /** The caller owns the services and must use them on this thread. */
-    public ChicoryPluginHost(CalciteV1EndpointSession.Services services) {
+    public ChicoryPluginHost(CalciteV1EndpointSession.Services services){this(services,null);}
+    public ChicoryPluginHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink){
+        connectionPosts=new calcite.plugin.CalciteV1ConnectionPosts(()->channels,sink);
         this.services = Objects.requireNonNull(services);
     }
 
@@ -81,6 +84,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
         try {
             endpoint = ChicoryEndpoint.general(module.id(), module.wasm(), module.granted(), module.features(),
                     new CalciteV1EventRegistration.Binding(nextSubscription, Map.of(),channels), services);
+            endpoint.bindConnectionPosts(connectionPosts);
             var result = endpoint.load(tick);
             now = tick;
             if (result.status() >= 0) {
@@ -122,6 +126,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
         try {
             now = lastTick = tick;
             tickOpen = true;
+            connectionPosts.drain(plugins::containsKey);
             var deliveries = new ArrayList<Delivery>();
             byte[] frame = tickFrame(gameTime);
             deliveries.addAll(dispatch(TICK_START, frame, tick));
@@ -666,7 +671,7 @@ public final class ChicoryPluginHost implements AutoCloseable {
                 } finally { loaded.endpoint().close(); }
             }
             return List.copyOf(results);
-        } finally { busy = false; closed = true; }
+        } finally { connectionPosts.clear(); busy = false; closed = true; }
     }
 
     private static Delivery delivery(String plugin, int kind, long target, ChicoryEndpoint.Result result) {

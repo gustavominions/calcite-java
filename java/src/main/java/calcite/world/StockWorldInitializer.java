@@ -62,33 +62,7 @@ public final class StockWorldInitializer {
         var generator = StockWorldGeneration.open(settings, OVERWORLD, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, NETHER, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, END, surfaces, carvers, facts, structures);
-        var registry = VanillaWorldRegistries.v26_4_1();
-        var ticks = new SavedChunkTicks(new SavedChunkTicks.Names() {
-            public String name(int id) {
-                String text = registry.commandText(id);
-                int bracket = text.indexOf('[');
-                return bracket < 0 ? text : text.substring(0, bracket);
-            }
-            public int id(String name) {
-                try { return registry.blockStates().decode(new StringTag(name)); }
-                catch (IllegalArgumentException unknown) { return -1; }
-            }
-        }, new SavedChunkTicks.Names() {
-            public String name(int id) {
-                return switch (id) {
-                    case 1 -> "minecraft:water";
-                    case 2 -> "minecraft:lava";
-                    default -> throw new IllegalArgumentException("unknown fluid tick");
-                };
-            }
-            public int id(String name) {
-                return switch (name) {
-                    case "minecraft:water", "minecraft:flowing_water" -> 1;
-                    case "minecraft:lava", "minecraft:flowing_lava" -> 2;
-                    default -> -1;
-                };
-            }
-        });
+        var ticks = SavedChunkTicks.stockOwner();
         Path stage = Files.createTempDirectory(parent, ".calcite-world-");
         try {
             Path metadata = Files.createDirectories(stage.resolve("data/minecraft"));

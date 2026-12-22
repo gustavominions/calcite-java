@@ -1312,11 +1312,54 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!events.dirty())return;
                 var publication=new SavePublication();
                 try {
-                    image=WorldTimeFiles.writeFunctionSchedule(image,events.packed(),stages->{
+                    image=WorldTimeFiles.writeSavedData(image,events.packed(),stages->{
                         rescueStages(stages);
                         publication.part=SaveWriteUncertain.Part.WORLD_TIME;
                     });
                     events.pack();
+                } catch(IOException|RuntimeException failure) {
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+    }
+
+    /** Own the stock unkeyed random-sequence data alongside the other saved world data. */
+    public synchronized StockRandomSequenceSave prepareStockRandomSequences()throws IOException {
+        active();requireKnownSave();
+        var path=directory("data/minecraft",true).resolve("random_sequences.dat");
+        var image=WorldTimeFiles.Image.capture(path);
+        try {
+            var values=SavedRandomSequences.load(commandSeed(),image.bytes()==null?Optional.empty():
+                    Optional.of(readData(path,true,"random_sequences")));
+            image.verify();
+            return new StockRandomSequenceSave(image,values);
+        } catch(IllegalArgumentException invalid) {
+            throw new IOException("invalid saved random sequences",invalid);
+        }
+    }
+
+    public final class StockRandomSequenceSave {
+        private WorldTimeFiles.Image image;
+        private final SavedRandomSequences values;
+        private boolean accessed;
+        private StockRandomSequenceSave(WorldTimeFiles.Image image,SavedRandomSequences values){
+            this.image=image;this.values=values;
+        }
+        public SavedRandomSequences values(){accessed=true;return values;}
+        public void checkpoint()throws IOException {
+            synchronized(SavedWorldStart.this) {
+                active();requireKnownSave();
+                if(!accessed||!values.dirty())return;
+                var publication=new SavePublication();
+                try {
+                    image=WorldTimeFiles.writeSavedData(image,values.packed(),stages->{
+                        rescueStages(stages);
+                        publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+                    });
+                    values.checkpointed();
                 } catch(IOException|RuntimeException failure) {
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);

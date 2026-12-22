@@ -1,6 +1,9 @@
 package calcite.runtime;
 
+import calcite.game.Vec3;
 import calcite.wire.PlayBlockActionPackets;
+import calcite.wire.PlayBlockEventPacket;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.PlaySoundPackets;
 import calcite.wire.PlayParticlePackets;
@@ -25,17 +28,17 @@ import java.util.function.Consumer;
 /** Coalesces persisted block and light changes until the cohort's next publication phase. */
 public final class LiveBlockPublications {
     private record ColumnKey(String dimension, ChunkPos position) {}
-    record Packet(String dimension,ChunkPos column,boolean light,byte[] body,BlockPos effect,double radius) {
+    record Packet(String dimension,ChunkPos column,boolean light,byte[] body,Vec3 effect,double radius) {
         Packet(String dimension,ChunkPos column,boolean light,byte[] body) { this(dimension,column,light,body,null,0); }
     }
     @FunctionalInterface interface Audience {
         boolean sees(String dimension,ChunkPos column,boolean light);
     }
     @FunctionalInterface interface EffectAudience {
-        boolean sees(String dimension,BlockPos pos,double radius);
+        boolean sees(String dimension,Vec3 pos,double radius);
     }
     static List<byte[]> packetsFor(List<Packet> changes,Audience audience) {
-        return packetsFor(changes,audience,(dimension,pos,radius)->audience.sees(dimension,pos.chunk(),false));
+        return packetsFor(changes,audience,(dimension,pos,radius)->audience.sees(dimension,ChunkPos.containing(pos.x(),pos.z()),false));
     }
     static List<byte[]> packetsFor(List<Packet> changes,Audience audience,EffectAudience effects) {
         var bodies=new ArrayList<byte[]>();
@@ -47,6 +50,13 @@ public final class LiveBlockPublications {
     private final LinkedHashMap<ColumnKey,Column> columns=new LinkedHashMap<>();
     private final ArrayList<Packet> effects=new ArrayList<>();
     private Thread owner;
+    /** ServerLevel's level-sound seed advances independently of pitch and world RNG. */
+    public static java.util.function.LongSupplier soundSeeds(){
+        return new java.util.function.LongSupplier(){
+            private long state;
+            public long getAsLong(){return RegionCounters.mix(state+=RegionCounters.GOLDEN);}
+        };
+    }
 
     private static final class Column {
         ChunkPacket.Light light;
@@ -60,11 +70,32 @@ public final class LiveBlockPublications {
         return edit -> publish(dimension, edit);
     }
 
+    private static Vec3 center(BlockPos pos){return new Vec3(pos.x()+.5,pos.y()+.5,pos.z()+.5);}
+
+    void shulkerEvent(String dimension,calcite.game.BlockPos pos,int block,int count){
+        checkOwner();
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        try{
+            effects.add(new Packet(dimension,at.chunk(),false,PlayBlockEventPacket.fromHeard(at,1,count,block).encode(),
+                    new Vec3(at.x(),at.y(),at.z()),64));
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
+    void shulkerSound(String dimension,calcite.game.BlockPos pos,boolean open,float pitch,long seed){
+        checkOwner();
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        int id=ScalarItemStacks.builtin().stockSoundId("minecraft:block.shulker_box."+(open?"open":"close"));
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.BLOCKS,
+                PlaySoundPackets.Position.fromBlocks(at.x()+.5,at.y()+.5,at.z()+.5),.5F,pitch,seed);
+        try{effects.add(new Packet(dimension,at.chunk(),false,sound.encode(),center(at),16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     /** Queue a level event for players close enough to receive it. */
     public void levelEvent(String dimension,calcite.game.BlockPos pos,int id,int data) {
         checkOwner();
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
-        effects.add(new Packet(dimension,at.chunk(),false,PlayDiggingBinding.levelEvent(id,pos,data,false),at,64));
+        effects.add(new Packet(dimension,at.chunk(),false,PlayDiggingBinding.levelEvent(id,pos,data,false),center(at),64));
     }
     /** Queue a positional block sound with vanilla's volume-dependent hearing range. */
     public void sound(String dimension,calcite.game.BlockPos pos,String id,float volume,float pitch,long seed) {
@@ -75,7 +106,7 @@ public final class LiveBlockPublications {
                 PlaySoundPackets.Source.BLOCKS,PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),
                 volume,pitch,seed);
         try {
-            effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),at,16*Math.max(1,volume)));
+            effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),center(at),16*Math.max(1,volume)));
         } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
     /** Queue a level particle packet for nearby players. */
@@ -83,7 +114,7 @@ public final class LiveBlockPublications {
         checkOwner();
         var at=new BlockPos((int)Math.floor(update.x()),(int)Math.floor(update.y()),(int)Math.floor(update.z()));
         try {
-            effects.add(new Packet(dimension,at.chunk(),false,update.encode(),at,update.overrideLimiter()?512:32));
+            effects.add(new Packet(dimension,at.chunk(),false,update.encode(),center(at),update.overrideLimiter()?512:32));
         } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
     /** Coalesce a block notification with the ordinary edited-block publications. */

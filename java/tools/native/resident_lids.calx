@@ -1,7 +1,9 @@
 // Real Calx block events and animation on a ticketed flat level.
 module test.resident_lids
-import world.containers.{shulker_tick}
-import server.level.{Level, SPAWN_RADIUS}
+import world.containers.{opening, shulker_tick, start_open, stop_open}
+import world.event_source.{EventSource}
+import random.taped.{TapedRandom}
+import server.level.{Heard, Level, SPAWN_RADIUS}
 import world.chunk.{BlockStates}
 import world.pos.{ChunkPos}
 import world.flat.{FlatBlocks, FlatChunk, FlatWorld}
@@ -124,5 +126,27 @@ pub fn main() {
         let o = lvl.openers(8, -60, 8)
         let n = lvl.spawn_lid_progress(8, -60, 8).to_bits()
         println("{o.status} {n}")
+    }
+    let other = with(f, "blue_shulker_box", "facing", "west")
+    set(mut lvl, 8, 8, 4, box, "first box")
+    set(mut lvl, 12, 8, 4, other, "second box")
+    let a = opening(f, mut lvl, String("ShulkerBoxBlock"), box, 8, 8, 4, false)! else panic("first menu")
+    let b = opening(f, mut lvl, String("ShulkerBoxBlock"), other, 12, 8, 4, false)! else panic("second menu")
+    _ = lvl.take_heard()
+    lvl.set_random(TapedRandom.new(42))
+    start_open(f, mut lvl, a, 4.5, EventSource {})!
+    start_open(f, mut lvl, b, 4.5, EventSource {})!
+    start_open(f, mut lvl, a, 4.5, EventSource {})!
+    stop_open(f, mut lvl, a, EventSource {})!
+    lvl.run_block_events()
+    stop_open(f, mut lvl, a, EventSource {})!
+    stop_open(f, mut lvl, b, EventSource {})!
+    lvl.run_block_events()
+    for h in lvl.take_heard() {
+        match h {
+            Heard.Sound(s) => println("sound {s.sound} {s.x} {s.y} {s.z} {s.volume} {s.pitch.to_bits()} {s.seed} {s.source}"),
+            Heard.Block(e) => println("event {e.x} {e.y} {e.z} {e.b0} {e.b1} {e.block}"),
+            _ => {},
+        }
     }
 }

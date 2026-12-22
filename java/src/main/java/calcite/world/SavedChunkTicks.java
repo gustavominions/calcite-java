@@ -31,6 +31,34 @@ public final class SavedChunkTicks {
         }
     }
 
+    /** The detached generator stores registry block ordinals, not the live owner's default states. */
+    static final SavedChunkTicks WORLDGEN=new SavedChunkTicks(new Names(){
+        public String name(int id){return VanillaWorldRegistries.v26_4_1().blockName(id);}
+        public int id(String name){return VanillaWorldRegistries.v26_4_1().blockTypeId(name);}
+    },new Names(){
+        private final List<String> names=List.of("minecraft:empty","minecraft:water","minecraft:lava");
+        public String name(int id){return names.get(id);}
+        public int id(String name){return names.indexOf(name);}
+    });
+
+    /** The stock simulation works with default block-state IDs after loading by registry name. */
+    public static SavedChunkTicks stockOwner(){
+        var registry=VanillaWorldRegistries.v26_4_1();
+        return new SavedChunkTicks(new Names(){
+            public String name(int kind){return registry.blockName(registry.blockType(kind));}
+            public int id(String name){
+                try{return registry.blockStates().decode(new StringTag(name));}catch(IllegalArgumentException unknown){return -1;}
+            }
+        },new Names(){
+            public String name(int kind){return switch(kind){
+                case 1->"minecraft:water";case 2->"minecraft:lava";default->throw new IllegalArgumentException("unknown fluid tick");
+            };}
+            public int id(String name){return switch(name){
+                case "minecraft:water","minecraft:flowing_water"->1;case "minecraft:lava","minecraft:flowing_lava"->2;default->-1;
+            };}
+        });
+    }
+
     private final Names blocks, fluids;
 
     public SavedChunkTicks(Names blocks, Names fluids) {

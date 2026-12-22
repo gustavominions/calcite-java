@@ -154,6 +154,16 @@ public final class PlayerStatus {
         this.saturation = Math.min(Math.max(this.saturation + saturation, 0F), (float) food);
     }
 
+    /** Set the two plugin-owned food fields without resetting exhaustion or the food timer. */
+    public boolean setFood(int food, float saturation) {
+        if (food < 0 || food > 20 || !(saturation >= 0 && saturation <= food))
+            throw new IllegalArgumentException("invalid food status");
+        if (this.food == food && this.saturation == saturation) return false;
+        this.food = food;
+        this.saturation = saturation;
+        return true;
+    }
+
     public void tickRegeneration(int tick, boolean peaceful, boolean regenerates, float maxHealth) {
         if (!peaceful || !regenerates) return;
         if (tick % 20 == 0) {

@@ -42,12 +42,16 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         fluids = new LiveFluidWorld(world, shapes, fluidFacts, effects, random, water, lava, fastLava, waterSources, lavaSources);
         currents = new LiveFluidCurrents(world, fluids);
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
+        world.lids.neighbors(blocks::lidChanged);
         randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
     }
     private void publish(Consumer<LiveChunkEditor.Edit> published, LiveChunkEditor.Edit edit) {
         int flags = world.updateFlags();
         if ((flags & 2) != 0) published.accept(edit);
         blocks.changed(edit, flags);
+    }
+    public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
+        world.lids.feedback(out,dimension,random,seeds);
     }
     public LivePlayWorld world() { return world; }
     /** Bind the shared stock recipe catalog before the dimension starts ticking. */

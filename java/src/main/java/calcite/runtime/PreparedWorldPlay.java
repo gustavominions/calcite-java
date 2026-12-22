@@ -227,6 +227,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return Optional.of(List.copyOf(slots));
     }
 
+    void setPluginFood(int food,float saturation) {
+        bindOwner();
+        if(entry==null||vitals==null||!play.hasActivePreparedPlay())return;
+        vitals.setPluginFood(food,saturation).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+    }
+
     Optional<PlayJoinPackets.Abilities> pluginAbilities() {
         bindOwner();
         if(entry==null||!play.hasActivePreparedPlay()||pluginAbilityState==null)return Optional.empty();
@@ -2153,17 +2159,20 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var p=entry.motion().snapshot().position();
         return StockParticleCommand.inRange(x,y,z,p.x(),p.y(),p.z(),32*32);
     }
-    boolean seesEffect(String dimension,calcite.world.BlockPos pos,double radius) {
+    boolean seesEffect(String dimension,calcite.game.Vec3 pos,double radius) {
         bindOwner();
         if(entry==null||!currentDimension(entry.join().dimension()).equals(dimension))return false;
         var at=entry.motion().snapshot().position();
-        double dx=at.x()-(pos.x()+.5),dy=at.y()-(pos.y()+.5),dz=at.z()-(pos.z()+.5);
+        double dx=at.x()-pos.x(),dy=at.y()-pos.y(),dz=at.z()-pos.z();
         return dx*dx+dy*dy+dz*dz<radius*radius;
     }
 
     boolean entityInLevel(){bindOwner();return play.preparedEntityInLevel();}
     boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}
     void sendChunksAtBarrier(){bindOwner();if(entry!=null)play.sendPreparedChunksAtBarrier();}
+    void sendPluginPayload(calcite.wire.ConfigurationPackets.CustomPayload payload){
+        bindOwner();if(entry!=null)play.emitPluginPayload(payload);
+    }
     boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}
     boolean sendSystemChat(byte[] body){bindOwner();return play.emitPreparedSystemChat(body);}
 

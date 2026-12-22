@@ -1,10 +1,15 @@
 package calcite.world;
 
 import calcite.wire.ConfigurationPackets;
+import calcite.wire.MinecraftProtocol.State;
+import calcite.wire.NbtCodec;
+import calcite.wire.PacketReader;
+import calcite.wire.PacketRegistry;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.wire.ProtocolException;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -17,10 +22,11 @@ public final class SyncedBiomeView implements ChunkSectionNbt.Registry {
     private final Map<String,Integer> ids;
     private final Map<Integer,Integer> map;
     private final int widen;
+    private final boolean fallback;
     public enum Connection { INHERIT, PERMUTATION, FALLBACK }
 
-    private SyncedBiomeView(List<String> names,Map<String,Integer> ids,Map<Integer,Integer> map,int widen) {
-        this.names=names;this.ids=ids;this.map=map;this.widen=widen;
+    private SyncedBiomeView(List<String> names,Map<String,Integer> ids,Map<Integer,Integer> map,int widen,boolean fallback) {
+        this.names=names;this.ids=ids;this.map=map;this.widen=widen;this.fallback=fallback;
     }
 
     /**
@@ -30,12 +36,20 @@ public final class SyncedBiomeView implements ChunkSectionNbt.Registry {
      */
     public static SyncedBiomeView bind(int packEntries,byte[] original,byte[] sent,Map<Integer,Integer> server,
                                        Connection mode,Map<Integer,Integer> connection) throws IOException {
+        var view=fromSource(packEntries,original,server,mode,connection);
+        var projected=view.registryPacket(original);
+        if(!ConfigurationPackets.readRegistry(projected).equals(ConfigurationPackets.readRegistry(sent)))
+            throw new ProtocolException("recipient biome registry does not match the selected map");
+        return view;
+    }
+
+    /** Choose and validate a recipient layout before sending either compact or complete configuration data. */
+    public static SyncedBiomeView fromSource(int packEntries,byte[] original,Map<Integer,Integer> server,
+                                             Connection mode,Map<Integer,Integer> connection) throws IOException {
         var source=ConfigurationPackets.readRegistry(original);
-        var target=ConfigurationPackets.readRegistry(sent);
-        if(!source.id().equals("minecraft:worldgen/biome")||!source.id().equals(target.id()))
-            throw new ProtocolException("expected matching biome registry packets");
+        if(!source.id().equals("minecraft:worldgen/biome"))throw new ProtocolException("expected biome registry");
         var entries=source.entries();int n=entries.size();
-        if(packEntries<1||packEntries>n||target.entries().size()!=n)
+        if(packEntries<1||packEntries>n)
             throw new ProtocolException("incompatible synchronized biome counts");
         var srv=Map.copyOf(server);var conn=Map.copyOf(connection);Objects.requireNonNull(mode);
         validate(srv,n,true);validate(conn,n,mode!=Connection.FALLBACK);
@@ -46,14 +60,57 @@ public final class SyncedBiomeView implements ChunkSectionNbt.Registry {
         for(int i=0;i<n;i++) {
             var from=entries.get(i);
             if(ids.put(from.id(),i)!=null)throw new ProtocolException("duplicate synchronized biome "+from.id());
-            int at=fallback?i:map.getOrDefault(i,i);
-            if(!from.equals(target.entries().get(at)))
-                throw new ProtocolException("recipient biome registry does not match the selected map at "+i);
         }
         if(!ids.containsKey("minecraft:plains"))throw new ProtocolException("missing plains biome");
         int total=bits(n);
         return new SyncedBiomeView(entries.stream().map(ConfigurationPackets.RegistryEntry::id).toList(),Map.copyOf(ids),
-                map,total>8&&total>bits(packEntries)?total:0);
+                map,total>8&&total>bits(packEntries)?total:0,fallback);
+    }
+
+    /** Move complete encoded entries, including omission flags and original NBT field order. */
+    public byte[] registryPacket(byte[] packet) throws IOException {
+        var r=new PacketReader(packet);
+        int id=r.varInt();
+        if(id!=PacketRegistry.id(State.CONFIGURATION,PacketRegistry.Direction.CLIENTBOUND,"registry_data")
+                ||!ConfigurationPackets.id(r.string(32767)).equals("minecraft:worldgen/biome")||r.count(65536)!=size())
+            throw new ProtocolException("biome registry packet layout changed");
+        int header=r.position();
+        int[] start=new int[size()],end=new int[size()];
+        for(int i=0;i<size();i++) {
+            int at=fallback?i:client(i);start[at]=r.position();
+            if(!ConfigurationPackets.id(r.string(32767)).equals(names.get(i)))throw new ProtocolException("biome registry names changed");
+            if(r.bool())NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS);
+            end[at]=r.position();
+        }
+        r.finish();
+        if(fallback||!remapped())return packet;
+        var out=new java.io.ByteArrayOutputStream(packet.length);
+        out.write(packet,0,header);
+        for(int i=0;i<size();i++)out.write(packet,start[i],end[i]-start[i]);
+        return out.toByteArray();
+    }
+
+    /** Native update_tags: fallbacks deduplicate *after* translation, preserving first appearance per tag. */
+    public byte[] tagPacket(State state,byte[] packet)throws ProtocolException {
+        if(!remapped())return packet;
+        var groups=new ArrayList<ConfigurationPackets.RegistryTags>();
+        boolean changed=false;
+        for(var group:ConfigurationPackets.readTags(state,packet)) {
+            if(!group.registry().equals("minecraft:worldgen/biome")){groups.add(group);continue;}
+            var tags=new ArrayList<ConfigurationPackets.TagIds>();
+            for(var tag:group.tags()) {
+                var values=new ArrayList<Integer>(tag.ids().size());
+                var seen=fallback?new HashSet<Integer>():null;
+                for(int id:tag.ids()) {
+                    int mapped=client(id);
+                    if(seen==null||seen.add(mapped))values.add(mapped);
+                }
+                changed|=!values.equals(tag.ids());
+                tags.add(new ConfigurationPackets.TagIds(tag.name(),values));
+            }
+            groups.add(new ConfigurationPackets.RegistryTags(group.registry(),tags));
+        }
+        return changed?ConfigurationPackets.writeTags(state,groups):packet;
     }
 
     private static void validate(Map<Integer,Integer> pairs,int n,boolean permutation) throws ProtocolException {

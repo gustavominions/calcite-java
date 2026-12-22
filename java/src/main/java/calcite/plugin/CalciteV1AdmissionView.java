@@ -89,7 +89,7 @@ public final class CalciteV1AdmissionView {
                 clientChannels.add(name);
             }
         }
-        synchronized boolean announced(String name){return !closed&&clientChannels!=null&&clientChannels.contains(name);}
+        public synchronized boolean announced(String name){return !closed&&clientChannels!=null&&clientChannels.contains(name);}
         @Override public synchronized void close(){closed=true;values=null;outgoing=null;clientChannels=null;}
     }
 

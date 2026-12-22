@@ -560,35 +560,40 @@ public final class LiveItemEntities {
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=strike.dealt()>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};
-        if(lethal&&!target.baby()&&(!strike.fall()||world.mobDrops())){
+        if(lethal&&!target.baby()&&world.mobDrops()){
+            boolean playerKill=attacker!=null||strike.recentPlayer();
             var loot=new ArrayList<Stack>();
             java.util.function.BiConsumer<String,Integer> add=(name,count)->{
                 if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
             };
-            int experience;
             switch(target.type()){
-                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));experience=strike.fall()?0:1+random.nextInt(3);}
-                case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));experience=strike.fall()?0:1+random.nextInt(3);}
+                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));}
+                case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));}
                 case "minecraft:sheep" -> {
                     var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
                             "light_gray","cyan","purple","blue","brown","green","red","black");
                     if(!target.sheared())add.accept(colors.get(target.color())+"_wool",1);
-                    add.accept("mutton",1+random.nextInt(2));experience=strike.fall()?0:1+random.nextInt(3);
+                    add.accept("mutton",1+random.nextInt(2));
                 }
-                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept("chicken",1);experience=strike.fall()?0:1+random.nextInt(3);}
-                case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));experience=5;}
-                case "minecraft:blaze" -> {add.accept("blaze_rod",random.nextInt(2));experience=10;}
+                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept("chicken",1);}
+                case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));}
+                case "minecraft:blaze" -> {if(playerKill)add.accept("blaze_rod",random.nextInt(2));}
                 default -> throw new IllegalArgumentException("unsupported resident");
             }
+            int experience=!playerKill?0:switch(target.type()){
+                case "minecraft:zombie" -> 5;
+                case "minecraft:blaze" -> 10;
+                default -> strike.jockey()?10:1+random.nextInt(3);
+            };
             var block=new calcite.game.BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
             drops=prepareBlockDrops(block,loot,random).orElse(null);
             if(drops==null)return null;
-            if(!strike.fall())xp=prepareExperience(at,experience);
+            if(experience>0)xp=prepareExperience(at,experience);
         }
         var reserved=drops;var award=xp;
         return ()->{
             check();float health=mobs.damage(strike,source);
-            if(attacker!=null&&health>0)mobs.hurtBy(target.uuid(),attacker);
+            if(attacker!=null)mobs.hurtBy(target.uuid(),attacker);
             if(health<=0&&reserved!=null){reserved.commit();award.run();}
             pendingTransfers=true;
         };

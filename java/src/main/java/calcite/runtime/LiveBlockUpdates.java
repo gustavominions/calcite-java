@@ -180,6 +180,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
         }
     }
+    private static final Direction[] SHAPE_ORDER={Direction.WEST,Direction.EAST,Direction.NORTH,Direction.SOUTH,Direction.DOWN,Direction.UP};
+    void lidChanged(BlockPos pos,int state){
+        for(var d:SHAPE_ORDER)neighbors.shape(d.move(pos),d.opposite(),state,3,512);
+        neighbors.around(pos,blockKind(state),pos,null,null);
+    }
     void pistonNotify(BlockPos pos) {
         neighbors.around(pos,blockKind(read(pos)),pos,null,null);
     }

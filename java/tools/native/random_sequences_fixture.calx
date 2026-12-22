@@ -1,0 +1,18 @@
+/// Named stock random sequence identity and first eight draws.
+module random_sequences_fixture
+import world.random_sequences.{sequence_of}
+pub fn main() {
+    for seed in [42i64,-7i64,0i64] {
+        for name in [String("minecraft:quest"),String("demo:other")] {
+            var rng=sequence_of(seed,some(name.copy()))
+            let (lo,hi)=rng.seeds()
+            var line="{seed}\t{name}\t{lo}\t{hi}"
+            for _ in 0..8 {
+                line.push_str("\t{rng.next_int_below(1000)}")
+            }
+            let (l,h)=rng.seeds()
+            line.push_str("\t{l}\t{h}")
+            println(line)
+        }
+    }
+}

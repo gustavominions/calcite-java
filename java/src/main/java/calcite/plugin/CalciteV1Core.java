@@ -94,7 +94,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private ArrayList<calcite.wire.ConfigurationPackets.CustomPayload> payloadSends;
     private int connectionWriteCost;
     private CalciteV1ConnectionPosts connectionPosts;
-    private ArrayList<CalciteV1ConnectionPosts.Write> regionWrites;
+    private ArrayList<CalciteV1ConnectionPosts.Post> deferredPosts;
     void bindConnectionPosts(CalciteV1ConnectionPosts posts){connectionPosts=posts;}
     private int logBytes;
     private int logLines;
@@ -172,6 +172,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private ClockRandom clockRandom;
     private long storageHandle;
     private CalciteV1HostServices hostServices;
+    private final Map<Long, byte[]> projectedFood = new HashMap<>();
     private final Map<Long, Integer> projectedModes = new HashMap<>();
 
     /** Bind owner-thread services for routes outside the locally installed loans. */
@@ -509,6 +510,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 40 -> entitySnapshot(memory,args[0],args[1],args[2]);
             case 174 -> connectionPlayer(memory, args[0], args[1]);
             case 187 -> playerFood(memory, args[0], args[1], args[2]);
+            case 188 -> playerSetFood(memory,args);
             case 198 -> playerSelectedSlot(memory, args[0], args[1]);
             case 51 -> worldByName(memory, args[0], args[1], args[2]);
             case 52 -> worldName(memory, args[0], args[1], args[2]);
@@ -871,25 +873,31 @@ public final class CalciteV1Core implements AutoCloseable {
         try{name=decodeUtf8(memory,ptr,len);}
         catch(CharacterCodingException invalid){return BAD_UTF8;}
         if(!fits(memory,data,size)||size>1048576)return BAD_ARGUMENT;
-        if(invocation.token().scope()!=CalciteV1.Scope.NET.code()||admission==null||admission.net()==null)
-            return CalciteV1.UNSUPPORTED;
-        var peer=admission.net();
-        if(peer.protocolState()!=MinecraftProtocol.State.CONFIGURATION.ordinal()&&peer.protocolState()!=CalciteV1AdmissionView.PLAY)return CalciteV1.WRONG_PHASE;
-        if(peer.channels()==null||peer.state()==null)return CalciteV1.UNSUPPORTED;
+        boolean net=invocation.token().scope()==CalciteV1.Scope.NET.code();
+        var peer=net&&admission!=null?admission.net():null;
+        var channels=net?(peer==null?null:peer.channels()):connectionPosts==null?null:connectionPosts.channels();
+        if(channels==null||net&&peer.state()==null)return CalciteV1.UNSUPPORTED;
         long cost=256+len+size;
         if(cost>8*1048576-connectionWriteCost)return BUDGET_EXCEEDED;
         connectionWriteCost+=(int)cost;
         try{name=calcite.wire.ConfigurationPackets.id(name);}
         catch(calcite.wire.ProtocolException invalid){return NOT_FOUND;}
-        var route=peer.channels().find(name);
+        var route=channels.find(name);
         if(route==null)return NOT_FOUND;
         if(!route.plugin().equals(new String(pluginId,StandardCharsets.UTF_8)))return DENIED;
-        if((connection!=peer.liveConnection()&&connection!=CalciteV1AdmissionView.CURRENT_CONNECTION)
-                ||!peer.state().live())return STALE_HANDLE;
-        if(!route.open(peer.protocolState()))return CalciteV1.WRONG_PHASE;
-        if(payloadSends==null)payloadSends=new ArrayList<>();
-        payloadSends.add(new calcite.wire.ConfigurationPackets.CustomPayload(name,
-                Arrays.copyOfRange(memory,(int)data,(int)(data+size))));
+        if(net){
+            if((connection!=peer.liveConnection()&&connection!=CalciteV1AdmissionView.CURRENT_CONNECTION)
+                    ||!peer.state().live())return STALE_HANDLE;
+            if(!route.open(peer.protocolState()))return CalciteV1.WRONG_PHASE;
+        }else if(new CalciteV1.Handle(connection).generation()==0)return STALE_HANDLE;
+        var payload=new calcite.wire.ConfigurationPackets.CustomPayload(name,Arrays.copyOfRange(memory,(int)data,(int)(data+size)));
+        if(net){
+            if(payloadSends==null)payloadSends=new ArrayList<>();
+            payloadSends.add(payload);
+        }else{
+            if(deferredPosts==null)deferredPosts=new ArrayList<>();
+            deferredPosts.add(new CalciteV1ConnectionPosts.Payload(connection,payload));
+        }
         return CalciteV1.OK;
     }
 
@@ -1117,10 +1125,19 @@ public final class CalciteV1Core implements AutoCloseable {
         var player=playerView.session(invocation.token().scope(),raw);
         if(player==null)return STALE_HANDLE;
         if(admission==null||!admission.owns(player))return CalciteV1AdmissionView.OUT_OF_REGION;
+        var pending=projectedFood.get(raw);
+        if(pending!=null)return give(memory,ptr,capacity,pending);
         if(player.food()<0)return CalciteV1.UNSUPPORTED;
         byte[] bytes=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(player.food()).putFloat(player.saturation()).array();
         return give(memory,ptr,capacity,bytes);
+    }
+
+    private int playerSetFood(byte[] memory,long[] args) {
+        int result=CalciteV1HostServices.Wire.dispatch(this,hostServices,188,memory,args);
+        if(result==CalciteV1.OK)projectedFood.put(args[0],ByteBuffer.allocate(8)
+                .order(ByteOrder.LITTLE_ENDIAN).putInt((int)args[1]).putInt((int)args[2]).array());
+        return result;
     }
 
     private int playerEntity(byte[] memory,long raw,long ptr) {
@@ -1424,9 +1441,8 @@ public final class CalciteV1Core implements AutoCloseable {
         if(net.state()==null)return CalciteV1.UNSUPPORTED;
         if(!net.state().live())return STALE_HANDLE;
         byte[] data=connectionWrite;
-        if(regionWrites!=null)for(int i=regionWrites.size()-1;i>=0;i--){
-            var write=regionWrites.get(i);
-            if(write.target()==net.state()){data=write.bytes();break;}
+        if(deferredPosts!=null)for(int i=deferredPosts.size()-1;i>=0;i--){
+            if(deferredPosts.get(i) instanceof CalciteV1ConnectionPosts.Write w&&w.target()==net.state()){data=w.bytes();break;}
         }
         if(data==null)data=net.state().get(new String(pluginId,StandardCharsets.UTF_8));
         return data==null?STALE_HANDLE:give(memory,ptr,capacity,data);
@@ -1446,8 +1462,8 @@ public final class CalciteV1Core implements AutoCloseable {
         byte[] copy=Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+length));
         if(token.scope()==CalciteV1.Scope.NET.code())connectionWrite=copy;
         else{
-            if(regionWrites==null)regionWrites=new ArrayList<>();
-            regionWrites.add(new CalciteV1ConnectionPosts.Write(state,copy));
+            if(deferredPosts==null)deferredPosts=new ArrayList<>();
+            deferredPosts.add(new CalciteV1ConnectionPosts.Write(state,copy));
         }
         return CalciteV1.OK;
     }
@@ -1455,9 +1471,9 @@ public final class CalciteV1Core implements AutoCloseable {
         if(accept&&payloadSends!=null)admission.net().state().publishPayloads(admission.net().protocolState(),payloadSends);
         payloadSends=null;
         if(accept&&connectionWrite!=null)admission.net().state().commit(new String(pluginId,StandardCharsets.UTF_8),connectionWrite);
-        if(accept&&regionWrites!=null)connectionPosts.add(new String(pluginId,StandardCharsets.UTF_8),regionWrites);
+        if(accept&&deferredPosts!=null)connectionPosts.add(new String(pluginId,StandardCharsets.UTF_8),deferredPosts);
         connectionWrite=null;
-        regionWrites=null;
+        deferredPosts=null;
     }
 
     private int connectionPlayer(byte[] memory, long raw, long ptr) {
@@ -1626,7 +1642,7 @@ public final class CalciteV1Core implements AutoCloseable {
         storageHandle = 0;
         connectionWrite = null;
         payloadSends = null;
-        regionWrites = null;
+        deferredPosts = null;
         connectionPosts = null;
         kept = null;
         output = new byte[0];

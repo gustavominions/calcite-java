@@ -16,6 +16,7 @@ public final class FeatureHeightUpdateTest {
         if(features==null||surface==null||carvers==null)StandaloneSkip.missing("feature facts, surface assets and carver assets");
         var facts=FeatureFacts.open(Path.of(features));
         savedImposter(facts);
+        carriedTicks(facts);
         var level=new NoiseTerrain.Level(-16,16);
         var base=new NoiseTerrain.Chunk(level,new int[4096],new int[256],new int[256],List.of(List.of()));
         var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(base)).toList();
@@ -52,6 +53,21 @@ public final class FeatureHeightUpdateTest {
         String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
         if(body.length!=56560||!digest.equals("4685f190d1f4174a9986b59ecd498336b43f2417f4765a65f9db0732df0c210e"))
             throw new AssertionError("shared ore transcript differs from faf2c24c: "+digest);
+    }
+
+    private static void carriedTicks(FeatureFacts facts){
+        var level=new NoiseTerrain.Level(0,16);
+        var chunks=IntStream.range(0,9).mapToObj(i->new FeatureRegion.Chunk(new NoiseTerrain.Chunk(level,
+                new int[4096],new int[256],new int[256],List.of(List.of())))).toList();
+        var region=new FeatureRegion(0,0,facts,chunks,42,null,null,0,16);
+        var stone=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:stone");
+        var at=new FeatureRegion.Pos(1,0,2);
+        var saved=new calcite.game.ScheduledBlockTicks.Saved(stone,new calcite.game.BlockPos(1,0,2),37,-1);
+        var body=chunks.get(4);
+        body.blocksScheduled.restore(saved);body.blocksScheduled.restore(saved);
+        assert region.hasBlockTick(stone,at);
+        region.schedule(false,stone,at,3);region.schedule(false,stone,at.move(1,0,0),2);
+        assert body.blocksScheduled.values().stream().map(FeatureRegion.Tick::priority).toList().equals(List.of(-1,-1,2));
     }
 
     // carry_on.calx::imposter_writes: regular feature writes count without changing the live neighbor.

@@ -116,6 +116,21 @@ public final class LoginConfigurationTest {
         }
     }
 
+    public static void checkRecipientConfiguration(LoginConfigurationSession.Configuration config,
+            List<ConfigurationPackets.KnownPack> packs,boolean accept,byte[] registry,byte[] tags)throws Exception {
+        var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),config,SERVER_SESSION_ID,20,true);
+        try(var fixture=new Fixture(flow)) {
+            var client=fixture.client;
+            client.begin(false);client.awaitEncryption();client.awaitConfiguration(20,packs);
+            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,accept?packs:List.of()));
+            check(Arrays.equals(client.receive(),registry),"recipient registry_data wire mismatch");
+            check(Arrays.equals(client.receive(),tags),"recipient update_tags wire mismatch");
+            check(Arrays.equals(client.receive(),ConfigurationPackets.finish()),"recipient finish");
+            client.send(ConfigurationPackets.acceptedFinish());
+            check(fixture.result.get(4,TimeUnit.SECONDS).acceptedAllKnownPacks()==accept,"known-pack outcome");
+        }
+    }
+
     private static void offeredServerLinks() throws Exception {
         var config = new LoginConfigurationSession.Configuration("calcite", List.of("minecraft:vanilla"), PACKS,
                 List.of(), TAGS, List.of(), Optional.empty(), ServerLinkPacketsTest.fixture());

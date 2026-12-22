@@ -128,6 +128,10 @@ public final class PreparedCohortService {
         boolean mode(UUID player, calcite.wire.PlayJoinPackets.GameMode mode) throws IOException;
         boolean abilities(UUID player, calcite.wire.PlayJoinPackets.Abilities abilities) throws IOException;
     }
+    /** Only a stock player owner with a writable food state implements this service. */
+    public interface PluginFoodPlayers extends PluginPlayers {
+        void food(UUID player,int food,float saturation);
+    }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** Runs on the world owner after signature validation. Signed text remains immutable. */
@@ -144,6 +148,7 @@ public final class PreparedCohortService {
         default Optional<ReplayInputTape> inputTape(){return Optional.empty();}
         /** Called once on the tick owner after opening the shared world, before the first tick. */
         default void bindPluginMessages(PluginMessages messages) {}
+        default void bindPluginPayloads(calcite.plugin.CalciteV1ConnectionPosts.Sink sink) {}
         default void bindPluginPlayers(PluginPlayers players) {}
         default void worldOpened(TicketedWorld world)throws IOException {}
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
@@ -239,6 +244,8 @@ public final class PreparedCohortService {
         default void bindFunctionRunner(FunctionRunner runner) {}
         default Optional<calcite.world.SavedScheduledFunctions> scheduledFunctions(){return Optional.empty();}
         default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
+        default Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.empty();}
+        default java.util.OptionalInt commandRandom(String dimension,int bound){return java.util.OptionalInt.empty();}
         default calcite.world.StockGameRules stockGameRules() {
             throw new UnsupportedOperationException("game rules are unavailable");
         }
@@ -842,6 +849,15 @@ public final class PreparedCohortService {
                     number=current.completedTicks()+1;
                     if(!messagesBound){
                         Thread pluginOwner=Thread.currentThread();
+                        afterTick.bindPluginPayloads((handle,payload)->{
+                            if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign network owner");
+                            for(var slot:gates.snapshot()){
+                                if(slot.handle!=handle)continue;
+                                if(slot.owner!=null&&!slot.closed&&!slot.finished&&slot.pluginState.announced(payload.channel()))
+                                    slot.owner.sendPluginPayload(payload);
+                                break;
+                            }
+                        });
                         afterTick.bindPluginMessages(new PluginWorldMessages(){
                             @Override public boolean send(UUID id,byte[] packet){
                                 if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
@@ -876,7 +892,7 @@ public final class PreparedCohortService {
                             }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
                             Thread pluginOwner=Thread.currentThread();
-                            afterTick.bindPluginPlayers(new PluginPlayers() {
+                            afterTick.bindPluginPlayers(new PluginFoodPlayers() {
                                 private PreparedWorldPlay find(UUID id) {
                                     if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign player owner");
                                     for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
@@ -888,6 +904,9 @@ public final class PreparedCohortService {
                                 }
                                 @Override public Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID id) {
                                     var player=find(id);return player==null?Optional.empty():player.pluginInventory();
+                                }
+                                @Override public void food(UUID id,int food,float saturation){
+                                    var player=find(id);if(player!=null)player.setPluginFood(food,saturation);
                                 }
                                 @Override public boolean mode(UUID id,calcite.wire.PlayJoinPackets.GameMode mode)throws IOException {
                                     var player=find(id);return player!=null&&player.changeGameMode(mode);

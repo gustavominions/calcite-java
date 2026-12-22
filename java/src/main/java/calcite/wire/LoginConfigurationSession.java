@@ -1,5 +1,7 @@
 package calcite.wire;
 
+import calcite.world.SyncedBiomeView;
+
 import javax.crypto.CipherInputStream;
 import javax.crypto.CipherOutputStream;
 import java.io.EOFException;
@@ -140,6 +142,7 @@ public final class LoginConfigurationSession {
         private final boolean resourcePackRequired;
         private final byte[] resourcePack, resourcePackInPlay;
         private final PinnedVanillaRegistrySnapshot checkedVanilla;
+        private final boolean biomeIdsBound;
 
         public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags) throws IOException {
@@ -162,7 +165,7 @@ public final class LoginConfigurationSession {
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags, List<Conduct> conduct,
                              Optional<ConfigurationPackets.ResourcePackOffer> resourcePack, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            this.checkedVanilla=null;
+            this.checkedVanilla=null;biomeIdsBound=false;
             this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
             this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
             this.resourcePackInPlay=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,resourcePack.get()):null;
@@ -215,7 +218,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(PinnedVanillaRegistrySnapshot snapshot, String brand, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            checkedVanilla=snapshot.verifiedExport()?snapshot:null;
+            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;
             offeredPacks=snapshot.knownPacks();
             var links = List.copyOf(serverLinks);
             opening = opening(brand, List.of("minecraft:vanilla"), snapshot.offerPacket(), links);
@@ -231,7 +234,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(Configuration base,List<Conduct> conduct,
                 Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
-            checkedVanilla=base.checkedVanilla;
+            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;
             offeredPacks=base.offeredPacks;
             knownRegistryPackets=base.knownRegistryPackets;
             fullRegistryPackets=base.fullRegistryPackets;
@@ -256,6 +259,36 @@ public final class LoginConfigurationSession {
         public Configuration withServerOptions(List<Conduct> conduct,
                 Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
             return new Configuration(this,conduct,pack,List.copyOf(links));
+        }
+
+        public record BiomeRecipient(Configuration configuration,SyncedBiomeView view) {}
+
+        /** Explicit per-recipient choice, never an implicit change to a shared server configuration. */
+        public BiomeRecipient withBiomeIds(int packEntries,Map<Integer,Integer> server,
+                                          SyncedBiomeView.Connection mode,Map<Integer,Integer> connection)throws IOException {
+            if(biomeIdsBound)throw new IllegalStateException("start from the unprojected server configuration");
+            int index=-1;
+            for(int i=0;i<fullRegistryPackets.size();i++) {
+                var r=new PacketReader(fullRegistryPackets.get(i));r.varInt();
+                if(!ConfigurationPackets.id(r.string(32767)).equals("minecraft:worldgen/biome"))continue;
+                if(index!=-1)throw new ProtocolException("duplicate biome registry");
+                index=i;
+            }
+            if(index<0)throw new ProtocolException("missing biome registry");
+            var view=SyncedBiomeView.fromSource(packEntries,fullRegistryPackets.get(index),server,mode,connection);
+            var full=new ArrayList<>(fullRegistryPackets);
+            var compact=new ArrayList<>(knownRegistryPackets);
+            full.set(index,view.registryPacket(full.get(index)));
+            compact.set(index,view.registryPacket(compact.get(index)));
+            return new BiomeRecipient(new Configuration(this,List.copyOf(compact),List.copyOf(full),
+                    view.tagPacket(CONFIGURATION,tags)),view);
+        }
+
+        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags) {
+            biomeIdsBound=true;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
+            offeredPacks=base.offeredPacks;opening=base.opening;linksInPlay=base.linksInPlay;conduct=base.conduct;
+            resourcePackRequired=base.resourcePackRequired;resourcePack=base.resourcePack;resourcePackInPlay=base.resourcePackInPlay;
+            knownRegistryPackets=compact;fullRegistryPackets=full;this.tags=tags;
         }
 
         public boolean resourcePackRequired(){return resourcePackRequired;}

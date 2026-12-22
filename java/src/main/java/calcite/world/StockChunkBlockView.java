@@ -114,7 +114,7 @@ public final class StockChunkBlockView {
     }
 
     private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
-            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes");
+            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes"),TAGS=packet("update_tags");
 
     private static int packet(String name) {
         int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
@@ -126,6 +126,7 @@ public final class StockChunkBlockView {
     public byte[] projectDelta(byte[] body) throws ProtocolException {
         var in=new PacketReader(body);
         int id=in.varInt();
+        if(id==TAGS&&biomes!=null)return biomes.tagPacket(MinecraftProtocol.State.PLAY,body);
         if(id==CHUNKS_BIOMES) {
             var out=new PacketWriter(body.length).varInt(id);
             int n=in.count(in.remaining());

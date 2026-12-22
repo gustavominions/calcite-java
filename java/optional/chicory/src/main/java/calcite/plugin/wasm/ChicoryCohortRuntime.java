@@ -47,6 +47,10 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
         this.worldLevels = worldLevels;
     }
 
+    private calcite.plugin.CalciteV1ConnectionPosts.Sink payloadSink;
+    @Override public void bindPluginPayloads(calcite.plugin.CalciteV1ConnectionPosts.Sink sink){
+        payloadSink=Objects.requireNonNull(sink);next.bindPluginPayloads(sink);
+    }
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
         if (owner == null) owner = Thread.currentThread();
         if (owner != Thread.currentThread() || stopped || host != null || openedWorld != null)
@@ -124,7 +128,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
                         entry.getValue(), entry.getKey())).toList(), Map.of(), null));
         var services = new CalciteV1EndpointSession.Services(permissions, data,
                 new CalciteV1GlobalTaskService(65536), null, commands, blocks);
-        host = new ChicoryPluginHost(services);
+        host = new ChicoryPluginHost(services,payloadSink);
         for (var module : modules) {
             try {
                 var result = host.loadTrusted(module, tick);

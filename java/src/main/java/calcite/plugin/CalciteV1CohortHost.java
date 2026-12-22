@@ -53,14 +53,16 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     private final Thread owner = Thread.currentThread();
     private final CalciteV1EndpointSession.Services services;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
-    private final CalciteV1ConnectionPosts connectionPosts = new CalciteV1ConnectionPosts();
+    private final CalciteV1ConnectionPosts connectionPosts;
     private calcite.plugin.CalciteV1ConfigurationChannels channels=new calcite.plugin.CalciteV1ConfigurationChannels();
     private long nextSubscription, now, lastTick = -1;
     private boolean tickOpen;
     private boolean started, busy, closed;
 
     /** The caller owns the services and must use them on this thread. */
-    public CalciteV1CohortHost(CalciteV1EndpointSession.Services services) {
+    public CalciteV1CohortHost(CalciteV1EndpointSession.Services services){this(services,null);}
+    public CalciteV1CohortHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink){
+        connectionPosts=new calcite.plugin.CalciteV1ConnectionPosts(()->channels,sink);
         this.services = Objects.requireNonNull(services);
     }
 

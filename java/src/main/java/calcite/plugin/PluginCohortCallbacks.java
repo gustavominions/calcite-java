@@ -31,6 +31,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         this.presence = new PluginPlayerPresence(plugins);
     }
 
+    @Override public void bindPluginPayloads(CalciteV1ConnectionPosts.Sink sink){next.bindPluginPayloads(sink);}
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
         next.worldOpened(world);
     }

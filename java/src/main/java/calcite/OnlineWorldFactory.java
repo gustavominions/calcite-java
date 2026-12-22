@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.random.RandomGenerator;
 
@@ -81,35 +82,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
-        // Use default block-state IDs as stable block-kind IDs within this owner.
-        var blocks = new SavedChunkTicks.Names() {
-            public String name(int kind) {
-                String text = registry.commandText(kind);
-                int bracket = text.indexOf('[');
-                return bracket < 0 ? text : text.substring(0, bracket);
-            }
-            public int id(String name) {
-                try { return registry.blockStates().decode(new StringTag(name)); }
-                catch (IllegalArgumentException unknown) { return -1; }
-            }
-        };
-        var fluids = new SavedChunkTicks.Names() {
-            public String name(int kind) {
-                return switch (kind) {
-                    case 1 -> "minecraft:water";
-                    case 2 -> "minecraft:lava";
-                    default -> throw new IllegalArgumentException("unknown fluid kind");
-                };
-            }
-            public int id(String name) {
-                return switch (name) {
-                    case "minecraft:water", "minecraft:flowing_water" -> 1;
-                    case "minecraft:lava", "minecraft:flowing_lava" -> 2;
-                    default -> -1;
-                };
-            }
-        };
-        ticks = new SavedChunkTicks(blocks, fluids);
+        ticks = SavedChunkTicks.stockOwner();
     }
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
@@ -118,6 +91,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var rules = save.stockGameRules();
         var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
         var scheduleSave = save.prepareStockFunctionSchedule();
+        var sequenceSave=save.prepareStockRandomSequences();
         var schedule = scheduleSave.events();
         var functionRunner = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld.FunctionRunner>();
         java.util.function.Consumer<calcite.world.SavedScheduledFunctions.Callback> runFunction = callback -> {
@@ -137,6 +111,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
             specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {
                 // Effects with no client transport remain local until an audience is bound.
+                var soundSeeds=calcite.runtime.LiveBlockPublications.soundSeeds();
                 var effects = new LiveFluidWorld.Effects() {
                     public void destroyWithDrops(BlockPos pos, int limit) {
                         // Live displacement reserves drops and replaces the block together.
@@ -147,7 +122,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     public void event(BlockPos pos, int id, int data) { publications.levelEvent(dimension,pos,id,data); }
                     public void sound(BlockPos pos, String id) { sound(pos,id,1,1); }
                     public void sound(BlockPos pos,String id,float volume,float pitch) {
-                        publications.sound(dimension,pos,id,volume,pitch,levelRandom.nextLong());
+                        publications.sound(dimension,pos,id,volume,pitch,soundSeeds.getAsLong());
                     }
                     public void blockChanged(BlockPos pos) {
                         owner.liveHooks().ifPresent(live -> {
@@ -161,6 +136,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         1, 2, realm.type().equals("minecraft:the_nether"),
                         !realm.type().equals("minecraft:the_nether"), false, levelRandom, effects,
                         edit -> publish.accept(dimension, edit));
+                live.bindShulkerFeedback(publications,dimension,levelRandom,soundSeeds);
                 live.bindStations(crafting.stations());
                 return live;
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
@@ -177,6 +153,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         }
         return new PreparedCohortService.TicketedWorld() {
             private boolean postReload=true;
+            @Override public Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.of(sequenceSave.values());}
+            @Override public java.util.OptionalInt commandRandom(String dimension,int bound){
+                var random=levelRandoms.get(dimension);
+                return random==null?java.util.OptionalInt.empty():java.util.OptionalInt.of(random.nextInt(bound));
+            }
             public void bindFunctionRunner(FunctionRunner runner) {
                 if(!functionRunner.compareAndSet(null,java.util.Objects.requireNonNull(runner)))
                     throw new IllegalStateException("function runner already bound");
@@ -279,6 +260,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
                     scheduleSave.checkpoint();
+                    sequenceSave.checkpoint();
                     world.checkpointChunks();
                     world.checkpointEntities();
                     world.checkpointTickets();
@@ -296,6 +278,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var finalBorders=save.borderSettings();
                 try(world){save.checkpointStockPois();}
                 scheduleSave.checkpoint();
+                sequenceSave.checkpoint();
                 clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty,finalWeather,finalBorders);
             }
         };

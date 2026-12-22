@@ -3,6 +3,9 @@ package calcite.world;
 import calcite.runtime.SavedChunkViewSource;
 import calcite.runtime.StockBlockDeltaViewTest;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.LoginConfigurationSession;
+import calcite.wire.LoginConfigurationTest;
+import calcite.wire.ConfigurationPackets;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketWriter;
 import calcite.wire.ProtocolException;
@@ -29,13 +32,24 @@ public final class SyncedBiomeViewTest {
         var f=nativeRows();var reg=GeneratedBlockRegistry.stock();var stock=StockChunkBlockView.of(reg,Map.of());
         var folder=Files.createTempDirectory("synced-biome-view");var pos=new ChunkPos(0,0);
         var dim=new SavedChunkFeed.Dimension(0,1,false);
+        var pack=new ConfigurationPackets.KnownPack("minecraft","core","26.4.1");var packs=List.of(pack);
+        var values=ConfigurationPackets.readRegistry(f.get("config-in")).entries().stream()
+                .map(e->new LoginConfigurationSession.RegistryValue(e.id(),e.data()==null?new CompoundTag(Map.of()):e.data(),e.data()==null?pack:null)).toList();
+        var base=new LoginConfigurationSession.Configuration("calcite",List.of("minecraft:vanilla"),packs,
+                List.of(new LoginConfigurationSession.Registry("minecraft:worldgen/biome",values)),ConfigurationPackets.readTags(f.get("tags-config-in")));
         byte[] disk=null;
         try {
             for(var mode:SyncedBiomeView.Connection.values()) {
                 String key=switch(mode){case INHERIT->"server";case PERMUTATION->"swap";case FALLBACK->"fallback";};
                 var map=switch(mode){case INHERIT->Map.<Integer,Integer>of();case PERMUTATION->Map.of(0,1,1,0);case FALLBACK->Map.of(0,21,1,21);};
                 var biomes=SyncedBiomeView.bind(512,f.get("config-in"),f.get("config-"+key),SERVER,mode,map);
-                var view=stock.withSyncedBiomes(biomes);
+                var policy=base.withBiomeIds(512,SERVER,mode,map);
+                try {policy.configuration().withBiomeIds(512,SERVER,mode,map);throw new AssertionError("accepted double projection");}
+                catch(IllegalStateException expected){}
+                for(boolean accept:List.of(true,false))
+                    LoginConfigurationTest.checkRecipientConfiguration(policy.configuration(),packs,accept,
+                            f.get((accept?"config-":"config-all-")+key),f.get("tags-config-"+key));
+                var view=stock.withSyncedBiomes(policy.view());
                 var in=ChunkPacket.decode(f.get("full-in"));
                 check(Arrays.equals(view.project(in).encode(),f.get("full-"+key)),"native FULL "+mode);
                 check(Arrays.equals(view.projectDelta(f.get("biomes-in")),f.get("biomes-"+key)),"native chunks_biomes "+mode);
@@ -67,11 +81,13 @@ public final class SyncedBiomeViewTest {
                 }
                 data.finish();
                 byte[] full=loaded.encode();
-                StockBlockDeltaViewTest.checkPublication(reader,List.of(full,f.get("biomes-in")),List.of(full,f.get("biomes-"+key)));
+                StockBlockDeltaViewTest.checkPublication(reader,List.of(full,f.get("biomes-in"),f.get("tags-play-in")),
+                        List.of(full,f.get("biomes-"+key),f.get("tags-play-"+key)));
                 // Ordinary, unbound connections cannot inherit a configured recipient's IDs.
                 try{SavedChunkFeed.forStockClient(folder,dim,view);throw new AssertionError("custom registry in stock reader");}
                 catch(IllegalArgumentException expected){}
             }
+            LoginConfigurationTest.checkRecipientConfiguration(base,packs,true,f.get("config-in"),f.get("tags-config-in"));
             try(var file=AnvilRegionFile.openReadOnly(folder,0,0)){check(Arrays.equals(file.read(pos).orElseThrow(),disk),"saved names rewritten");}
             try{SavedChunkFeed.forStockClient(folder,dim,stock).read(pos);throw new AssertionError("unknown biome leaked");}catch(IOException expected){}
             try{stock.projectDelta(f.get("biomes-in"));throw new AssertionError("stock accepted global registry");}catch(ProtocolException expected){}
@@ -85,7 +101,7 @@ public final class SyncedBiomeViewTest {
             var packet=new PacketWriter().varInt(id).varInt(1).i64(0).byteArray(sections.toByteArray(),10000).toByteArray();
             check(Arrays.equals(packet,same.projectDelta(packet)),"passthrough global padding");
         } finally {try(var files=Files.walk(folder)){for(var path:files.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
-        System.out.println("synced biomes: 3 native config layouts, 6 native Play bodies, 12288 saved cells, 3 real writer groups; ordinary stock rejected unknown biomes");
+        System.out.println("synced biomes: 7 encrypted configuration exchanges, 9 native Play bodies, 12288 saved cells, 3 real writer groups; ordinary stock rejected unknown biomes");
     }
     @FunctionalInterface private interface Check {void run() throws Exception;}
     private static void reject(Check c)throws Exception{try{c.run();throw new AssertionError("invalid config accepted");}catch(ProtocolException expected){}}

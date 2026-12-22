@@ -200,8 +200,18 @@ public final class PreparedCohortTcpTest {
                     checkJoin(second,B_START,0,0);
                     var playAck=ConfigurationPackets.writeResourcePackReply(MinecraftProtocol.State.PLAY,
                             new ConfigurationPackets.ResourcePackReply(new UUID(0,7),ConfigurationPackets.ResourcePackAction.ACCEPTED));
-                    first.client().send(playAck);second.client().send(playAck);
-                    SavedWorldTcpAdmissionTest.until(()->lifecycle.postChecks()==2);
+                    var advertised="lanes:echo".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    for(int turn=0;turn<2;turn++){
+                        var receiver=turn==0?first:second;var silent=turn==0?second:first;
+                        receiver.client().send(PlayChannelFixture.packet("minecraft:register",advertised));
+                        silent.client().send(PlayChannelFixture.packet("minecraft:unregister",advertised));
+                        receiver.client().send(playAck);silent.client().send(playAck);
+                        for(int marker=1;marker<=3;marker++)expectChannel(receiver,new byte[]{(byte)marker});
+                        // Its own immediate echo is a fence after the other connection's three deferred packets.
+                        silent.client().send(PlayChannelFixture.packet("lanes:echo",new byte[]{-7}));
+                        expectChannel(silent,new byte[]{-7});
+                    }
+                    SavedWorldTcpAdmissionTest.until(()->lifecycle.postChecks()==4);
                     var request=new PlayCommandSuggestions.Request(73,"/trigger q");
                     first.client().send(request.encode());second.client().send(request.encode());
                     for(var peer:List.of(first,second)) {
@@ -343,6 +353,17 @@ public final class PreparedCohortTcpTest {
             }
         }
         SavedWorldTcpAdmissionTest.require(synced,"other peer did not receive accepted movement");
+    }
+
+    private static void expectChannel(Peer peer,byte[] expected)throws Exception{
+        for(int i=0;i<128;i++){
+            var body=peer.readAndObserve();if(!name(body).equals("custom_payload"))continue;
+            var reply=ConfigurationPackets.readCustomPayload(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,body);
+            SavedWorldTcpAdmissionTest.require(reply.channel().equals("lanes:echo")&&java.util.Arrays.equals(reply.bytes(),expected),
+                    "deferred payload out of order or delivered to unannounced receiver");
+            return;
+        }
+        throw new AssertionError("deferred payload did not arrive");
     }
 
     private static boolean contains(List<PreparedCohortService.Player> players,UUID id){

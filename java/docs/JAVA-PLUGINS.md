@@ -121,6 +121,10 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `player_set_food` (188) requires `world_write` on the player's region.
+  A successful write is immediately visible to `player_food` (187) in the same
+  callback but only changes stock vitals and sends health after the callback commits.
+  A change to saturation alone is sent too; exhaustion and the food timer are retained.
 - Stock `player_particles` (167) queues a protocol-779 particle packet for its one live,
   region-owned recipient and publishes only on callback success. Stock `world_particles`
   (57) requires the emitter point to belong to the calling region. On commit it sends

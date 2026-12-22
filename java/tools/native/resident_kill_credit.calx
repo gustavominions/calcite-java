@@ -1,0 +1,83 @@
+// Copy to src/test/ in the pinned Calx checkout; stdout is the Java fixture (without its header).
+module test.resident_kill_credit
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.chunk.{BlockStates}
+import world.damage.{Damage}
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts, Shown}
+import world.mob.{COW, Mob}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+struct Bare {}
+impl Wearing for Bare {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7)
+    let variants=MobFacts.vanilla(4,[1],[2])
+    var kind=0u32
+    for i in 0..kinds.len(){if kinds[i]=="cow"{kind=u32.wrap(i)}}
+    let who=(1i64,2i64)
+    var player=Damage.of(lf.damage,"player_attack")
+    player.player=some(who)
+    let fall=Damage.of(lf.damage,"fall")
+    for count in [0,1,2,3,99,100,101,102]{
+        for memory in [-1,0,1,2,100]{
+            for drops in [false,true]{
+                var cow=Mob.made(lf,variants,COW,kind,9,155,0.5,5.0,0.5)
+                if memory<0{_ = cow.living.blame(lf,lf.damage,player)}
+                else{cow.living.hurt_by_player=some(who);cow.living.hurt_by_player_memory=memory}
+                cow.mob_drops=drops
+                for _ in 0..count{cow.living.living_tick_end(0,List<Follower>())}
+                cow.die_outside(Bare(),fall)
+                for e in cow.living.shown{
+                    if let Shown.Died(death)=e{
+                        let owner=if death.killed_by==some(who){1}else{0}
+                        let eligible=if death.player_killed{1}else{0}
+                        let award=if death.reward_drawn{1}else{0}
+                        let loot=if death.loot!=none{1}else{0}
+                        let do_drops=if drops{1}else{0}
+                        println("{memory} {count} {do_drops} {cow.living.hurt_by_player_memory} {owner} {eligible} {award} {loot}")
+                    }
+                }
+            }
+        }
+    }
+}

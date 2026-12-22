@@ -99,7 +99,7 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,boolean fall) {}
+    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,boolean fall,boolean recentPlayer,boolean jockey) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
@@ -132,6 +132,7 @@ final class LiveResidentMobs {
         int damageCooldown,fireTicks;
         double fallDistance;final StockLanding.Attributes landing;
         float lastHurt;
+        UUID lastPlayer;int playerMemory;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
         LiveItemEntities.ResidentSound eggSound;
@@ -161,6 +162,8 @@ final class LiveResidentMobs {
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
+            lastPlayer=calcite.game.EntityUuids.read(fields.get("last_hurt_by_player"));
+            playerMemory=EntityNumbers.intOr(fields.get("last_hurt_by_player_memory_time"),0);
             landing=StockLanding.residentAttributes(original);
             fallDistance=switch(fields.get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
@@ -236,6 +239,12 @@ final class LiveResidentMobs {
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(fireTicks>0||f.containsKey("Fire"))f.put("Fire",new ShortTag((short)fireTicks));
+            if(lastPlayer!=null){
+                f.put("last_hurt_by_player",LiveItemEntities.uuidTag(lastPlayer));
+                f.put("last_hurt_by_player_memory_time",new IntTag(playerMemory));
+            }else{
+                f.remove("last_hurt_by_player");f.remove("last_hurt_by_player_memory_time");
+            }
             if(noAi())f.put("NoAI",new ByteTag((byte)1));else f.remove("NoAI");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             f.put("Invulnerable",new ByteTag((byte)(invulnerable?1:0)));
@@ -354,7 +363,9 @@ final class LiveResidentMobs {
     Aabb ownerBox(UUID uuid){var mob=mobs.get(uuid);return mob==null?null:mob.box();}
     void hurtBy(UUID victim,UUID attacker){
         var mob=mobs.get(victim);
-        if(mob==null||attacker==null||mob.health<=0||!mob.hostile())return;
+        if(mob==null||attacker==null)return;
+        mob.lastPlayer=attacker;mob.playerMemory=100;
+        if(mob.health<=0||!mob.hostile())return;
         retarget(mob,attacker);
         for(var ally:mobs.values()){
             if(ally!=mob&&ally.health>0&&ally.name.equals(mob.name)&&ally.target==null
@@ -566,6 +577,8 @@ final class LiveResidentMobs {
                 }
                 m.fireTicks--;
             }
+            // baseTick forgets the player on the turn after the counter reaches zero.
+            if(m.playerMemory>0)m.playerMemory--;else m.lastPlayer=null;
             if(m.health<=0){
                 dirty.add(from);
                 if(++m.death>=20){
@@ -989,7 +1002,7 @@ final class LiveResidentMobs {
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
         float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
         if(!fall&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
-        return new Strike(target,amount,dealt,timing,fall);
+        return new Strike(target,amount,dealt,timing,fall,m.playerMemory>0,m.jockey);
     }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
         for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));

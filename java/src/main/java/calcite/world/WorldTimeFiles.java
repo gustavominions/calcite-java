@@ -388,7 +388,7 @@ final class WorldTimeFiles {
         }
     }
 
-    static Image writeFunctionSchedule(Image source,CompoundTag data,StagedWitness observer)throws IOException {
+    static Image writeSavedData(Image source,CompoundTag data,StagedWitness observer)throws IOException {
         source.verify();
         String name="";
         CompoundTag root;

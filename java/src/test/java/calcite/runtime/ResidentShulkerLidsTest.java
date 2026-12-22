@@ -6,6 +6,9 @@ import calcite.game.ChunkTickets.*;
 import calcite.game.MovementShapeCatalog;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayContainerPackets;
+import calcite.wire.PlayBlockEventPacket;
+import calcite.wire.PlaySoundPackets;
+import calcite.wire.ScalarItemStacks;
 import calcite.world.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -17,6 +20,7 @@ public final class ResidentShulkerLidsTest {
     private static final String[] DIR={"down","up","north","south","west","east"};
     private static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final BlockPos BOX=new BlockPos(4,8,8),BLOCKED=new BlockPos(12,8,8);
+    private static final BlockPos FIRST=new BlockPos(8,8,4),SECOND=new BlockPos(12,8,4);
     private static final Set<BlockPos.ChunkPos> TICK=Set.of(BOX.chunk());
     private static final String[] TYPES={"pig","chicken","sheep","cow","mooshroom","zombie","blaze"};
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
@@ -30,8 +34,8 @@ public final class ResidentShulkerLidsTest {
         var states=R.blockStates();var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,states.size(),0);
         var column=new WorldChunk(0,16,ChunkProperties.vanilla26_4_1());
         var ent=new ArrayList<Tag>();var cells=new LinkedHashMap<BlockPos,Integer>();
-        for(var pos:List.of(BOX,BLOCKED)){
-            cells.put(pos,state("red_shulker_box","east"));
+        for(var pos:List.of(BOX,BLOCKED,FIRST,SECOND)){
+            cells.put(pos,state(pos.equals(FIRST)?"shulker_box":pos.equals(SECOND)?"blue_shulker_box":"red_shulker_box",pos.equals(SECOND)?"west":"east"));
             cells.put(pos.offset(0,-1,0),id("stone"));cells.put(pos.offset(1,-1,0),id("stone"));
             ent.add(new CompoundTag(Map.of("id",new StringTag("minecraft:shulker_box"),"x",new IntTag(pos.x()),
                     "y",new IntTag(pos.y()),"z",new IntTag(pos.z()))));
@@ -48,6 +52,40 @@ public final class ResidentShulkerLidsTest {
     }
     private static void close(StockPlayInventoryOwner player,int id)throws Exception{
         player.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(id),ignored->{});
+    }
+    private static void feedback(LivePlayWorld owner)throws Exception{
+        var packets=new LiveBlockPublications();var random=new Random(42);
+        var alice=new StockPlayInventoryOwner(null,0,()->true);var bob=new StockPlayInventoryOwner(null,0,()->true);
+        var other=new StockPlayInventoryOwner(null,0,()->true);String dim="minecraft:overworld";
+        owner.lids.feedback(packets,dim,random,LiveBlockPublications.soundSeeds());
+        check(open(alice,owner,FIRST)&&open(other,owner,SECOND)&&open(bob,owner,FIRST),"two box owners");
+        close(bob,1);owner.lids.runEvents(Set.of());
+        var result=new ArrayList<>(packets.drain());check(result.size()==2,"only opening sounds before eligible block events");
+        owner.lids.runEvents(TICK);result.addAll(packets.drain());
+        close(alice,1);close(other,1);owner.lids.runEvents(TICK);result.addAll(packets.drain());
+        // Running Calx: duplicate same-tick 1 is not requeued after 2, even across another box.
+        int[] x={8,12,8,12,8,12,8,12},count={-1,-1,1,1,2,-1,1,0};
+        int[] pitches={1064896143,1063767207,1064821753};
+        long[] seeds={-2152535657050944081L,7960286522194355700L,487617019471545679L};
+        int sounds=0;check(result.size()==8,"native eight heard packets");
+        for(int i=0;i<8;i++){
+            var publication=result.get(i);var at=publication.effect();
+            check(publication.dimension().equals(dim),"dimension");
+            if(count[i]==-1){
+                var sound=(PlaySoundPackets.At)PlaySoundPackets.decode(publication.body());
+                var id=ScalarItemStacks.builtin().stockSoundId("minecraft:block.shulker_box."+(sounds<2?"open":"close"));
+                check(sound.holder().equals(new PlaySoundPackets.Registered(id))&&sound.source()==PlaySoundPackets.Source.BLOCKS
+                        &&sound.volume()==.5F&&Float.floatToRawIntBits(sound.pitch())==pitches[sounds]&&sound.seed()==seeds[sounds],"sound "+i);
+                check(sound.position().equals(PlaySoundPackets.Position.fromBlocks(x[i]+.5,8.5,4.5))
+                        &&at.equals(new calcite.game.Vec3(x[i]+.5,8.5,4.5))&&publication.radius()==16,"sound range "+i);
+                sounds++;
+            }else{
+                var block=PlayBlockEventPacket.decode(publication.body());
+                check(block.first()==1&&block.second()==count[i]&&block.blockId()==(x[i]==8?745:757)
+                        &&block.position().equals(new calcite.world.BlockPos(x[i],8,4)),"event "+i);
+                check(at.equals(new calcite.game.Vec3(x[i],8,4))&&publication.radius()==64,"event origin "+i);
+            }
+        }
     }
     private static void states(){
         int boxes=0;
@@ -80,6 +118,7 @@ public final class ResidentShulkerLidsTest {
             var spectator=new StockPlayInventoryOwner(null,0,()->true);spectator.withMode(()->Mode.SPECTATOR);
             check(!open(a,owner,BLOCKED),"blocked lid");check(open(spectator,owner,BLOCKED),"spectator menu");close(spectator,1);
             check(!owner.lids.present(),"spectator did not animate");
+            var changes=new ArrayList<Integer>();owner.lids.neighbors((p,s)->{check(p.equals(BOX),"wrong changed lid");changes.add(s);});
             var digest=MessageDigest.getInstance("SHA-256");
             for(int tick=0;tick<35;tick++){
                 if(tick==0||tick==18)check(open(a,owner,BOX),"first opener");
@@ -102,10 +141,13 @@ public final class ResidentShulkerLidsTest {
             String hex=HexFormat.of().formatHex(digest.digest());
             check(hex.equals("4377592e97b80eabcc98b3f1e7cac27801b31b28707d52fef9f7c1c9e2a42ad6"),"35 native opener ticks: "+hex);
             check(!owner.lids.present(),"closed entry retained");
+            check(changes.size()==4&&changes.stream().allMatch(v->v==state("red_shulker_box","east")),"start/end neighbor updates: "+changes.size());
+            owner.lids.neighbors((pos,state)->{});
+            feedback(owner);
             check(open(a,owner,BOX),"pre-unload opener");owner.lids.tick(TICK);
             level.close();check(!owner.lids.present(),"FULL release retained stale opener");
             close(a,3);check(!owner.lids.present(),"stale menu reactivated retired lid");
         }
-        System.out.println("shulker spawn: 102 stock states, 7 resident types, 35 native opener ticks and retirement");
+        System.out.println("shulker spawn: 102 stock states, 7 resident types, 35 native opener ticks, 8 native heard packets and retirement");
     }
 }

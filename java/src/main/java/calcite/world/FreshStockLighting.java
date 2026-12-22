@@ -34,8 +34,10 @@ public final class FreshStockLighting {
             project(center,entity).ifPresent(projected::add);
         }
         var packet=ChunkPacket.fromWorld(center,column.terrain().column(),light.lightData(center),projected);
-        var document=save(column,light,Objects.requireNonNull(tickCodec),gameTime,registry,false);
-        return new Generated(new Full(packet,column.ticks()),document,column.entities(),column.pois());
+        var document=save(column,light,SavedChunkTicks.WORLDGEN,gameTime,registry,false);
+        // The wire/storage identity is the registry name. The server uses its own kind numbers.
+        var owned=Objects.requireNonNull(tickCodec).read(center,document.tag());
+        return new Generated(new Full(packet,owned),document,column.entities(),column.pois());
     }
 
     /** A lit terrain document and its sidecars. No packet or negotiated client registry is implied. */
@@ -47,7 +49,8 @@ public final class FreshStockLighting {
                                         SavedChunkTicks tickCodec,long gameTime,GeneratedBlockRegistry registry) {
         var light=settle(center,decorated,sky,registry);
         var column=decorated.get(center);
-        var document=save(column,light,Objects.requireNonNull(tickCodec),gameTime,registry,true);
+        var document=save(column,light,registry==GeneratedBlockRegistry.stock()?SavedChunkTicks.WORLDGEN:Objects.requireNonNull(tickCodec),
+                gameTime,registry,true);
         return new Storage(document,column.entities(),column.pois());
     }
 

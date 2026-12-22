@@ -4,10 +4,10 @@ import calcite.wire.NbtCodec.*;
 import java.util.UUID;
 
 /** UUIDUtil's four-integer entity reference, including partial reads of longer arrays. */
-final class EntityUuids {
+public final class EntityUuids {
     private EntityUuids() {}
 
-    static UUID read(Tag tag) {
+    public static UUID read(Tag tag) {
         var values = new int[4];
         switch (tag) {
             case IntArrayTag array -> {
