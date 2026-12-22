@@ -447,7 +447,19 @@ public final class SavedWorldTcpAdmissionTest {
             configure(profile,port,CLAIMED,SERVER);
         }
         void configure(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId)throws Exception{
-            send(new MinecraftProtocol.Handshake(779,"localhost",port,MinecraftProtocol.Intent.LOGIN).encode());
+            enterConfiguration(profile,port,claimedId,sessionId,"localhost");
+            send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of())); // full data, not a compact reference-only reply
+            int entries=0;
+            for(var expected:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER){
+                var received=ConfigurationPackets.readRegistry(read());equal(received.id(),expected);
+                require(received.entries().stream().allMatch(row->row.data()!=null),"full registry entries carried no data");
+                entries+=received.entries().size();
+            }
+            equal(entries,601);
+            require(!ConfigurationPackets.readTags(read()).isEmpty(),"actual synchronized tags");
+        }
+        void enterConfiguration(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId,String host)throws Exception{
+            send(new MinecraftProtocol.Handshake(779,host,port,MinecraftProtocol.Intent.LOGIN).encode());
             send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),claimedId)));
             var k=LoginPackets.readServerKey(read());var pair=SessionCrypto.generateKey();
             var crypto=SessionCrypto.derive(779,k.salt(),true,false,pair,profile.name(),k.publicKey(),k.serverId());
@@ -461,15 +473,6 @@ public final class SavedWorldTcpAdmissionTest {
             equal(ConfigurationPackets.readCustomPayload(CLIENTBOUND,read()).channel(),"minecraft:brand");
             equal(ConfigurationPackets.readEnabledFeatures(read()),List.of("minecraft:vanilla"));
             equal(ConfigurationPackets.readKnownPacks(CLIENTBOUND,read()).size(),1);
-            send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of())); // full data, not a compact reference-only reply
-            int entries=0;
-            for(var expected:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER){
-                var received=ConfigurationPackets.readRegistry(read());equal(received.id(),expected);
-                require(received.entries().stream().allMatch(row->row.data()!=null),"full registry entries carried no data");
-                entries+=received.entries().size();
-            }
-            equal(entries,601);
-            require(!ConfigurationPackets.readTags(read()).isEmpty(),"actual synchronized tags");
         }
     }
     static final List<String> PLAY_ORDER=List.of(

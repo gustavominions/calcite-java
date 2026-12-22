@@ -154,6 +154,10 @@ public final class PreparedCohortService {
                 throws IOException {}
         default void configurationResourcePackStatus(long connection,
                 calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {}
+        default void configurationResourcePackStatus(calcite.plugin.CalciteV1AdmissionView.Net connection,
+                calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
+            configurationResourcePackStatus(connection.liveConnection(), reply);
+        }
         /** Runs on the world owner for a paired, in-range player interaction. */
         default void interacted(Interaction interaction)throws IOException {}
         /** Let cancellable plugin adapters settle the interaction before gameplay changes. */
@@ -493,9 +497,12 @@ public final class PreparedCohortService {
                                 long sequence=slot.sequence;
                                 long handle=calcite.plugin.CalciteV1.Handle.make(9,sequence & 0xffff_ffffL,
                                         (int)(sequence >>> 32) + 1).raw();
+                                var snapshot=calcite.plugin.CalciteV1AdmissionView.Net.directConfiguration(
+                                        handle,connection.handshakeInfo().orElseThrow(),connection.peerAddress(),
+                                        policy.compressionThreshold());
                                 configurationEvents.add(()->{
                                     if(done.isDone())return;
-                                    try { afterTick.configurationResourcePackStatus(handle,reply); done.complete(null); }
+                                    try { afterTick.configurationResourcePackStatus(snapshot,reply); done.complete(null); }
                                     catch (Throwable failure) { done.completeExceptionally(failure); }
                                 });
                                 try { done.get(10,TimeUnit.SECONDS); }

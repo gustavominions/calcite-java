@@ -46,6 +46,8 @@ public final class ClimateRouter {
         private TerrainNoise.Volume bulk;
         private BlendAccess blendAccess;
         private int epoch;
+        private final StockFindTop.Source findTopNodes=this::call;
+        private float[] findTopScratch;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
             generation = new int[nodes]; x = new int[nodes]; y = new int[nodes]; z = new int[nodes];
@@ -297,9 +299,16 @@ public final class ClimateRouter {
             }
             case "top" -> {
                 int src=integer(n.get(1)), bound=integer(n.get(2)), low=integer(n.get(3)), cell=integer(n.get(4));
+                var plan=StockFindTop.compile(data.nodes,src);
                 yield (c,x,y,z)->{
                     int top=(int)Math.floor(c.call(bound,x,0,z)/(float)cell)*cell;
                     if(top<=low) return low;
+                    if(plan!=null && c.blendAccess==null) {
+                        if(c.findTopScratch==null) c.findTopScratch=new float[StockFindTop.SCRATCH];
+                        plan.prepare(c.findTopNodes,c.findTopScratch,x,z);
+                        for(int by=top;by>=low;by-=cell) if(plan.at(c.findTopScratch,by)>0f) return by;
+                        return low;
+                    }
                     for(int by=top;by>=low;by-=cell) if(c.call(src,x,by,z)>0f) return by;
                     return low;
                 };

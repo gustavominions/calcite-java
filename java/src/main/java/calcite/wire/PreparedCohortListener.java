@@ -134,6 +134,7 @@ public final class PreparedCohortListener implements AutoCloseable {
         private final Socket socket;
         private boolean used,loginAdmitted;
         private volatile MinecraftProtocol.HandshakeInfo handshakeInfo;
+        public InetSocketAddress peerAddress(){return (InetSocketAddress) socket.getRemoteSocketAddress();}
         public Optional<MinecraftProtocol.HandshakeInfo> handshakeInfo(){return Optional.ofNullable(handshakeInfo);}
         private long pendingKey;
         private Connection(Socket socket,long key){this.socket=socket;this.pendingKey=key;}

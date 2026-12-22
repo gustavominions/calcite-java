@@ -73,9 +73,11 @@ final class GeodeDecoration {
             int dx=which==0||which==2?span:0,dz=which==1||which==2?span:0;
             crackPoints=List.of(p.move(dx,7,dz),p.move(dx,5,dz),p.move(dx,1,dz));
         }
+        var box=shellBounds(p,min,max,points,rest,noise.range(),noiseAmount,outerThreshold);
         var budding=new ArrayList<Pos>();
         for(int z=min;z<=max;z++) for(int y=min;y<=max;y++) for(int x=min;x<=max;x++) {
             world.placementStep();
+            if(box!=null&&!box.contains(x,y,z))continue;
             var at=p.move(x,y,z);
             double noisy=(double)noise.sample(at.x(),at.y(),at.z())*noiseAmount,shell=0;
             for(int i=0;i<points.size();i++) shell+=inverse(distance2(at,points.get(i),rest.get(i)))+noisy;
@@ -114,6 +116,40 @@ final class GeodeDecoration {
             }
         }
         return true;
+    }
+
+    record Bounds(int x0,int y0,int z0,int x1,int y1,int z1) {
+        boolean contains(int x,int y,int z) {
+            return x>=x0&&x<=x1&&y>=y0&&y<=y1&&z>=z0&&z<=z1;
+        }
+    }
+
+    // Outside this box even the largest possible noise leaves the shell below the outer layer.
+    static Bounds shellBounds(Pos origin,int lo,int hi,List<Pos> points,List<Integer> offsets,
+                              TerrainNoise.Range range,double multiplier,double outer) {
+        int n=points.size();
+        if(n==0||n>16||hi-lo+1>64||hi<lo)return null;
+        double magnitude=Math.max(Math.abs(range.min()),Math.abs(range.max()))*Math.abs(multiplier)*1.0001+1e-6;
+        double gap=outer-n*magnitude;
+        if(!Double.isFinite(magnitude)||!(gap>1e-9))return null;
+        double ratio=n/gap,coarse=ratio*ratio;
+        if(!Double.isFinite(coarse))return null;
+        int x0=hi+1,y0=hi+1,z0=hi+1,x1=lo-1,y1=lo-1,z1=lo-1;
+        for(int i=0;i<n;i++) {
+            double effective=coarse-Math.max(0,offsets.get(i));
+            if(effective<0)continue;
+            int radius=(int)Math.min(100000,Math.sqrt(effective))+1;
+            var pt=points.get(i);
+            int x=pt.x()-origin.x(),y=pt.y()-origin.y(),z=pt.z()-origin.z();
+            x0=Math.min(x0,x-radius);x1=Math.max(x1,x+radius);
+            y0=Math.min(y0,y-radius);y1=Math.max(y1,y+radius);
+            z0=Math.min(z0,z-radius);z1=Math.max(z1,z+radius);
+        }
+        var box=new Bounds(Math.max(lo,x0),Math.max(lo,y0),Math.max(lo,z0),
+                Math.min(hi,x1),Math.min(hi,y1),Math.min(hi,z1));
+        if(box.x0>box.x1||box.y0>box.y1||box.z0>box.z1)return box;
+        if((long)(box.x1-box.x0+1)*(box.y1-box.y0+1)*(box.z1-box.z0+1)>98304)return null;
+        return box.x0==lo&&box.x1==hi&&box.y0==lo&&box.y1==hi&&box.z0==lo&&box.z1==hi?null:box;
     }
 
     private void safe(FeatureRegion world,Pos at,int state) {

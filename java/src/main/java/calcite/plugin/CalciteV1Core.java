@@ -1304,6 +1304,23 @@ public final class CalciteV1Core implements AutoCloseable {
         return CalciteV1.OK;
     }
 
+    /** Current NET callback snapshot. Binary ABI 1.3 slot 212 is not negotiated by this host. */
+    public int connectionInfo(CalciteV1.ContextToken token, long raw, byte[] memory, long ptr, long capacity) {
+        if (Thread.currentThread() != owner || !active || !invocation.token().equals(token)) return CalciteV1.STALE_CONTEXT;
+        if (token.scope() != CalciteV1.Scope.NET.code()) return CalciteV1.WRONG_SCOPE;
+        if ((invocation.features() & 1) == 0) return CalciteV1.UNSUPPORTED;
+        if (memory == null || !fits(memory, ptr, capacity)) return BAD_ARGUMENT;
+        if (!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND)) return BAD_HANDLE;
+        if (admission == null || admission.net() == null) return CalciteV1.WRONG_PHASE;
+        var net = admission.net();
+        if (raw != net.liveConnection() && raw != CalciteV1AdmissionView.CURRENT_CONNECTION) return STALE_HANDLE;
+        try {
+            return give(memory, ptr, capacity, net.infoBytes());
+        } catch (IOException invalid) {
+            return INTERNAL;
+        }
+    }
+
     private int connectionPlayer(byte[] memory, long raw, long ptr) {
         if (!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND)) return BAD_HANDLE;
         if (!fits(memory, ptr, Long.BYTES)) return BAD_ARGUMENT;

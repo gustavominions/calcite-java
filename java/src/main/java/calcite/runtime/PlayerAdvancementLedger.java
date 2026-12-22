@@ -18,6 +18,8 @@ import java.util.Set;
 final class PlayerAdvancementLedger {
     private final StockAdvancementCatalog catalog;
     private final LinkedHashMap<String,Object> document=new LinkedHashMap<>();
+    private final Map<String,String> savedKeys=new java.util.HashMap<>();
+    private final Map<String,List<StockAdvancementCatalog.Listener>> listening=new java.util.HashMap<>();
     private List<Stack> lastInventory;
     private boolean tickChecked;
     private boolean changed;
@@ -31,12 +33,38 @@ final class PlayerAdvancementLedger {
             if(loaded.data() instanceof Map<?,?> m)for(var e:m.entrySet())
                 if(!e.getKey().equals("DataVersion"))document.put((String)e.getKey(),e.getValue());
         }
+        for(String key:document.keySet()){
+            String id=key.indexOf(':')<0?"minecraft:"+key:key.startsWith(":")?"minecraft"+key:key;
+            savedKeys.putIfAbsent(id,key);
+        }
     }
     record Reward(int experience,List<String> recipes) {}
+    private String key(String id){return document.containsKey(id)?id:savedKeys.getOrDefault(id,id);}
+    private List<StockAdvancementCatalog.Listener> eligible(List<StockAdvancementCatalog.Listener> all){
+        ArrayList<StockAdvancementCatalog.Listener> left=null;
+        for(int i=0;i<all.size();i++){
+            var row=all.get(i);
+            Object saved=document.get(key(row.definition().id()));
+            boolean has=saved instanceof Map<?,?> fields && fields.get("criteria") instanceof Map<?,?> criteria
+                    && criteria.containsKey(row.criterion().name());
+            if(has){if(left==null)left=new ArrayList<>(all.subList(0,i));}
+            else if(left!=null)left.add(row);
+        }
+        return left==null?all:List.copyOf(left);
+    }
+    private List<StockAdvancementCatalog.Listener> listeners(String trigger){
+        return listening.computeIfAbsent(trigger,t->eligible(catalog.triggeredBy("minecraft:"+t)));
+    }
     private List<Reward> event(String trigger,long now,java.util.function.Predicate<Map<?,?>> matches){
+        var rows=listeners(trigger);
+        if(rows.isEmpty())return List.of();
         var rewards=new ArrayList<Reward>();
-        for(var definition:catalog.triggeredBy("minecraft:"+trigger))for(var c:definition.criteria())
-            if(c.trigger().equals("minecraft:"+trigger)&&matches.test(c.conditions()))award(definition,c.name(),now,rewards);
+        boolean claimed=false;
+        for(var row:rows)if(matches.test(row.criterion().conditions())){
+            award(row.definition(),row.criterion().name(),now,rewards);
+            claimed=true;
+        }
+        if(claimed)listening.put(trigger,eligible(rows));
         return rewards;
     }
     List<Reward> tick(long now){
@@ -57,6 +85,7 @@ final class PlayerAdvancementLedger {
         return event("recipe_unlocked",now,c->c.size()==1&&id.equals(c.get("recipes")));
     }
     List<Reward> placed(String state,long now){
+        if(listeners("placed_block").isEmpty())return List.of();
         int bracket=state.indexOf('[');
         String block=bracket<0?state:state.substring(0,bracket);
         var properties=new java.util.HashMap<String,String>();
@@ -84,26 +113,21 @@ final class PlayerAdvancementLedger {
             return type.equals(predicate.get("minecraft:entity_type"));
         });
     }
-    List<Reward> inventory(List<Stack> stacks,long now){
-        if(lastInventory!=null&&lastInventory.equals(stacks))return List.of();
-        lastInventory=new ArrayList<>(stacks);
-        var rewards=new ArrayList<Reward>();
-        for(var definition:catalog.inventory()){
-            for(var c:definition.criteria()){
-                if(c.trigger().equals("minecraft:inventory_changed")&&catalog.inventoryMatches(c,stacks))
-                    award(definition,c.name(),now,rewards);
-            }
+    List<Reward> inventory(calcite.game.PlayerInventory<Stack> inv,long now){
+        if(listeners("inventory_changed").isEmpty())return List.of();
+        if(lastInventory!=null){
+            int slot=5;
+            while(slot<=45&&java.util.Objects.equals(lastInventory.get(slot-5),inv.menuSlot(slot)))slot++;
+            if(slot>45)return List.of();
         }
-        return rewards;
+        var stacks=new ArrayList<Stack>(41);
+        for(int slot=5;slot<=45;slot++)stacks.add(inv.menuSlot(slot));
+        lastInventory=stacks;
+        var current=new StockAdvancementCatalog.InventoryEvent(stacks);
+        return event("inventory_changed",now,c->catalog.inventoryMatches(c,current));
     }
     private void award(StockAdvancementCatalog.Definition d,String criterion,long now,List<Reward> rewards){
-        String key=d.id();
-        if(!document.containsKey(key)) {
-            for(String existing:document.keySet()){
-                String normalized=existing.indexOf(':')<0?"minecraft:"+existing:existing.startsWith(":")?"minecraft"+existing:existing;
-                if(normalized.equals(key)){key=existing;break;}
-            }
-        }
+        String key=key(d.id());
         Object old=document.get(key);
         var fields=new LinkedHashMap<String,Object>();
         if(old instanceof Map<?,?> m)m.forEach((k,v)->fields.put((String)k,v));

@@ -38,6 +38,12 @@ public final class ScheduledBlockTicks {
     public record Owned(ChunkPos chunk, Tick tick) {}
     private record Place(int kind, BlockPos position) {}
     private record Due(long key, Tick head) {}
+    private record Alarm(long key, long at) implements Comparable<Alarm> {
+        @Override public int compareTo(Alarm other) {
+            int time = Long.compare(at, other.at);
+            return time != 0 ? time : Long.compare(key, other.key);
+        }
+    }
 
     private static final class Container {
         private final PriorityQueue<Tick> queue = new PriorityQueue<>(DRAIN_ORDER);
@@ -65,7 +71,8 @@ public final class ScheduledBlockTicks {
     }
 
     private final Map<Long, Container> containers = new HashMap<>();
-    private final Map<Long, Long> next = new ChunkTickTable();
+    private final ChunkTickTable next = new ChunkTickTable();
+    private final PriorityQueue<Alarm> alarms = new PriorityQueue<>();
     private final Set<Long> stalled = new HashSet<>();
 
     public void register(ChunkPos chunk) { register(chunk, List.of()); }
@@ -73,6 +80,7 @@ public final class ScheduledBlockTicks {
     public void register(ChunkPos chunk, List<Saved> saved) {
         long key = chunk.pack();
         containers.put(key, new Container(saved));
+        auditStalled(key);
     }
 
     public Optional<List<Saved>> unload(ChunkPos chunk, long time) {
@@ -156,7 +164,8 @@ public final class ScheduledBlockTicks {
 
     /** Recheck this chunk on the next pass, for example when it enters block-ticking range. */
     public void wakeStalled(ChunkPos chunk) {
-        stalled.remove(chunk.pack());
+        long key = chunk.pack();
+        if (stalled.remove(key)) armKnown(key);
     }
 
     /** Check all due chunks against current readiness. Results retain the owning container. */
@@ -168,29 +177,35 @@ public final class ScheduledBlockTicks {
     public List<Owned> collect(long time, int limit, Set<ChunkPos> ticking, boolean recheckStalled) {
         if (limit < 0) throw new IllegalArgumentException("negative tick limit");
         Objects.requireNonNull(ticking, "ticking");
-        if (recheckStalled) stalled.clear();
-        PriorityQueue<Due> due = new PriorityQueue<>(DUE_ORDER);
-        var entries = next.entrySet().iterator();
-        List<Due> selected = new ArrayList<>();
-        while (entries.hasNext()) {
-            var entry = entries.next();
-            long key = entry.getKey();
-            if (entry.getValue() > time) continue;
+        if (recheckStalled && !stalled.isEmpty()) {
+            for (long key : stalled) armKnown(key);
+            stalled.clear();
+        }
+        if (alarms.isEmpty() || alarms.peek().at() > time) return List.of();
+
+        var selected = new HashMap<Long, Due>();
+        while (!alarms.isEmpty() && alarms.peek().at() <= time) {
+            Alarm alarm = alarms.remove();
+            long key = alarm.key();
+            Long at = next.get(key);
+            if (at == null || at != alarm.at() || selected.containsKey(key)) continue;
             Container c = containers.get(key);
             Tick n = c == null ? null : c.queue.peek();
             if (n == null) {
-                entries.remove();
+                selected.put(key, null);
                 stalled.remove(key);
             } else if (n.trigger() > time) {
-                entry.setValue(n.trigger());
-                stalled.remove(key);
-            } else if (stalled.contains(key)) continue;
-            else if (ticking.contains(ChunkPos.unpack(key))) {
-                selected.add(new Due(key, n));
-                entries.remove();
-            } else stalled.add(key);
+                noteNext(key, n.trigger());
+            } else if (!stalled.contains(key)) {
+                if (ticking.contains(ChunkPos.unpack(key))) selected.put(key, new Due(key, n));
+                else stalled.add(key);
+            }
         }
-        due.addAll(selected);
+        PriorityQueue<Due> due = new PriorityQueue<>(DUE_ORDER);
+        next.takeKeys(selected.keySet(), key -> {
+            Due d = selected.get(key);
+            if (d != null) due.add(d);
+        });
 
         List<Owned> out = new ArrayList<>();
         while (out.size() < limit && !due.isEmpty()) {
@@ -221,6 +236,24 @@ public final class ScheduledBlockTicks {
     private void noteNext(long key, long trigger) {
         next.put(key, trigger);
         stalled.remove(key);
+        arm(key, trigger);
+    }
+
+    private void arm(long key, long trigger) {
+        alarms.add(new Alarm(key, trigger));
+        if (alarms.size() > 4L * next.size() + 64) {
+            alarms.clear();
+            next.forEach((k, at) -> alarms.add(new Alarm(k, at)));
+        }
+    }
+
+    private void armKnown(long key) {
+        Long at = next.get(key);
+        if (at != null) arm(key, at);
+    }
+
+    private void auditStalled(long key) {
+        if (stalled.contains(key)) armKnown(key);
     }
 
     public List<Tick> inArea(BlockPos min, BlockPos max) {
@@ -247,7 +280,10 @@ public final class ScheduledBlockTicks {
             if (after == null) {
                 next.remove(key);
                 stalled.remove(key);
-            } else noteByPosition(after);
+            } else {
+                noteByPosition(after);
+                if (after.position().chunk().pack() != key) auditStalled(key);
+            }
         });
     }
 

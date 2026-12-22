@@ -42,6 +42,17 @@ standby do not trigger this rule. An embedding host can explicitly construct
 `CalciteV1Providers(true)` to retain node defaults on loss; the default is
 false. The stock launcher does not negotiate this optional provider binding.
 
+## Configuration connection info
+
+During a direct online configuration resource-pack callback, a trusted Java
+plugin can read `core.connectionInfo(token, connection, memory, pointer, capacity)`.
+Use the event handle or the current-connection alias. The network NBT compound
+includes `host` (the connection destination) and `typed_host` (the original
+host from the handshake, or the destination if absent). It never includes
+the raw query or markers. This is a NET callback loan, not a connection
+directory for region/global calls or a protocol-translation API. Binary ABI
+slot 212 remains unavailable.
+
 ## Storage workers
 
 An admitted Java `CalciteV1StorageSession.Worker` can call

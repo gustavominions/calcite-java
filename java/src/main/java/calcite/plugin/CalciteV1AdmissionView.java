@@ -2,8 +2,13 @@ package calcite.plugin;
 
 import calcite.runtime.RegionScheduler;
 import calcite.wire.LoginPackets;
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HashMap;
 import java.util.Objects;
 
 /** Trusted read-only per-invocation binding for admission, region state and departure. */
@@ -21,8 +26,50 @@ public final class CalciteV1AdmissionView {
         }
     }
 
-    public record Net(long liveConnection, int protocolState) {
+    /** Immutable facts from the direct online configuration leg, after login options were applied. */
+    public record ConfigurationPeer(int protocol, String host, String typedHost, int port,
+                                    String peerIp, int peerPort, int compressionThreshold) {
+        public ConfigurationPeer {
+            Objects.requireNonNull(host); Objects.requireNonNull(typedHost); Objects.requireNonNull(peerIp);
+        }
+    }
+
+    public record Net(long liveConnection, int protocolState, ConfigurationPeer peer) {
+        public Net(long liveConnection, int protocolState) { this(liveConnection, protocolState, null); }
+
+        public static Net directConfiguration(long handle, MinecraftProtocol.HandshakeInfo handshake,
+                                              InetSocketAddress peer, int compressionThreshold) {
+            var details = handshake.details();
+            return new Net(handle, MinecraftProtocol.State.CONFIGURATION.ordinal(), new ConfigurationPeer(
+                    handshake.protocolVersion(), details.host(), details.typedHost(), details.port(),
+                    peer.getAddress().getHostAddress(), peer.getPort(), compressionThreshold));
+        }
+
+        byte[] infoBytes() throws IOException {
+            // The native snapshot uses java's hash-map traversal, not insertion order.
+            var m = new HashMap<String,NbtCodec.Tag>();
+            m.put("handle", new NbtCodec.LongTag(liveConnection));
+            m.put("protocol", new NbtCodec.IntTag(peer == null ? 0 : peer.protocol()));
+            m.put("server_protocol", new NbtCodec.IntTag(peer == null ? 0 : MinecraftProtocol.PROTOCOL_VERSION));
+            m.put("server_version", new NbtCodec.StringTag(peer == null ? "" : MinecraftProtocol.VERSION_NAME));
+            m.put("state", new NbtCodec.IntTag(protocolState));
+            m.put("online_mode", new NbtCodec.ByteTag((byte)(peer == null ? 0 : 1)));
+            m.put("velocity_forwarding", new NbtCodec.ByteTag((byte)0));
+            m.put("compression_threshold", new NbtCodec.IntTag(peer == null ? -1 : peer.compressionThreshold()));
+            m.put("encrypted", new NbtCodec.ByteTag((byte)(peer == null ? 0 : 1)));
+            m.put("compressed", new NbtCodec.ByteTag((byte)(peer != null && peer.compressionThreshold() >= 0 ? 1 : 0)));
+            m.put("translated", new NbtCodec.ByteTag((byte)0));
+            m.put("host", new NbtCodec.StringTag(peer == null ? "" : peer.host()));
+            m.put("typed_host", new NbtCodec.StringTag(peer == null ? "" : peer.typedHost()));
+            m.put("port", new NbtCodec.IntTag(peer == null ? 0 : peer.port()));
+            m.put("peer_ip", new NbtCodec.StringTag(peer == null ? "" : peer.peerIp()));
+            m.put("peer_port", new NbtCodec.IntTag(peer == null ? 0 : peer.peerPort()));
+            return NbtCodec.writeNetwork(new NbtCodec.CompoundTag(m));
+        }
+
         public Net {
+            if (peer != null && protocolState != MinecraftProtocol.State.CONFIGURATION.ordinal())
+                throw new IllegalArgumentException("direct configuration snapshot outside configuration");
             if (!new CalciteV1.Handle(liveConnection).isKind(CONNECTION_KIND))
                 throw new IllegalArgumentException("not a connection handle");
         }

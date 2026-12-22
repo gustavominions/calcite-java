@@ -1,6 +1,7 @@
 package calcite.game;
 
 import java.util.*;
+import java.util.function.LongConsumer;
 
 /**
  * Primitive chunk-key layout compatible with the vanilla tick table: 3/4 load, Fibonacci mixing,
@@ -41,8 +42,9 @@ final class ChunkTickTable extends AbstractMap<Long,Long> {
         long old=values[i];if(i==n)zero=false;else shift(i,null);
         count--;if(n>minimum && n>16 && count<3*n/16)resize(n/2);return old;
     }
-    private void shift(int hole,List<Long> wrapped){
-        int mask=n-1;
+    private void shift(int hole,List<Long> wrapped){shift(hole,wrapped,null);}
+    private void shift(int hole,List<Long> wrapped,NavigableMap<Integer,Long> ahead){
+        int mask=n-1, from=hole;
         for(;;){
             int last=hole;hole=(hole+1)&mask;
             long key;
@@ -53,9 +55,32 @@ final class ChunkTickTable extends AbstractMap<Long,Long> {
                 if(last<=hole?(last>=home||home>hole):(last>=home && home>hole))break;
                 hole=(hole+1)&mask;
             }
-            if(wrapped!=null && hole<last)wrapped.add(key);
+            if(ahead!=null){
+                if(hole<from && ahead.remove(hole)!=null){
+                    if(last>hole)wrapped.add(key);else ahead.put(last,key);
+                }
+            }else if(wrapped!=null && hole<last)wrapped.add(key);
             keys[last]=key;values[last]=values[hole];
         }
+    }
+    // Remove known keys in iterator order, visiting only their slots and backshifts (#1332).
+    void takeKeys(Collection<Long> chosen, LongConsumer taken){
+        if(chosen.isEmpty())return;
+        var ahead=new TreeMap<Integer,Long>();
+        for(long k:chosen){
+            int i=index(k);
+            if(i>=0)ahead.put(i,k);
+        }
+        var wrapped=new ArrayList<Long>();
+        while(!ahead.isEmpty()){
+            var entry=ahead.pollLastEntry();
+            int i=entry.getKey();
+            if(i==n)zero=false;else shift(i,wrapped,ahead);
+            count--;
+            taken.accept(entry.getValue());
+        }
+        // Keys shifted across the iterator cursor use normal removal (which can shrink).
+        for(long k:wrapped){remove(k);taken.accept(k);}
     }
     private void resize(int larger){
         long[] k2=new long[larger+1],v2=new long[larger+1];int mask=larger-1;

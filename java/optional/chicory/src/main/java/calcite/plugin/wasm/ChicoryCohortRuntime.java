@@ -400,7 +400,12 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
 
     @Override public void configurationResourcePackStatus(long connection,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
-        if (host != null) host.resourcePackStatus(new CalciteV1AdmissionView.Net(connection, 3), reply, tick);
+        configurationResourcePackStatus(new CalciteV1AdmissionView.Net(connection, 3), reply);
+    }
+
+    @Override public void configurationResourcePackStatus(CalciteV1AdmissionView.Net connection,
+            calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
+        if (host != null) host.resourcePackStatus(connection, reply, tick);
         next.configurationResourcePackStatus(connection, reply);
     }
 

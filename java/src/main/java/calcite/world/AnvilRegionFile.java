@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -40,7 +41,8 @@ public final class AnvilRegionFile implements AutoCloseable {
     record FixtureDiagnostic(int severity, String message) {}
     private final FileChannel file;
     private final int[] locations = new int[SLOTS], timestamps = new int[SLOTS];
-    private final BitSet used = new BitSet();
+    private Allocation allocation = new Allocation(new BitSet(), 0);
+    private BitSet externalSlots;
     private final List<String> diagnostics = new ArrayList<>();
     private boolean closed, dirty, failedWrite;
     private ByteBuffer headerBuffer, batchBuffer;
@@ -91,7 +93,7 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
     }
     private void loadHeader() throws IOException {
-        used.set(0, 2);
+        allocation.used.set(0, 2);
         long size = file.size();
         if (size == 0) return;
         if (size < HEADER_BYTES) {
@@ -120,19 +122,19 @@ public final class AnvilRegionFile implements AutoCloseable {
                 else if (count == 0) message = " has an invalid sector at index: " + i + "; size has to be > 0";
                 else if ((long)start * SECTOR_BYTES > size)
                     message = " has an invalid sector at index: " + i + "; sector " + start + " is out of bounds";
-                if (message == null) used.set(start, start + count);
+                if (message == null) allocation.used.set(start, start + count);
                 else {
                     locations[i] = 0;
                     note(1, key + message);
                 }
                 continue;
             }
-            int usedAt = used.nextSetBit(start);
+            int usedAt = allocation.used.nextSetBit(start);
             if (start < 2 || count == 0 || start + count > sectors ||
                     (usedAt >= 0 && usedAt < start + count)) {
                 diagnostics.add("unsafe sector allocation at slot " + i + ": " + start + "+" + count);
                 locations[i] = 0;
-            } else used.set(start, start + count);
+            } else allocation.used.set(start, start + count);
         }
     }
     public synchronized List<String> diagnostics() { return List.copyOf(diagnostics); }
@@ -334,7 +336,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             throws IOException {
         ensureWritable();
         if (chunks.isEmpty()) return;
-        var allocated = (BitSet) used.clone();
+        var allocated = allocation.copy();
         var slots = new BitSet(SLOTS);
         var writes = new ArrayList<Placement>(chunks.size());
         for (var chunk : chunks) {
@@ -347,9 +349,10 @@ public final class AnvilRegionFile implements AutoCloseable {
             int old = locations[slot];
             if (external) checkExternalCodec(chunk.position(), old, compression.id());
             int sectors = external ? 1 : needed;
-            writes.add(new Placement(chunk, slot, allocate(allocated, sectors), sectors, old, external));
+            writes.add(new Placement(chunk, slot, allocated.take(sectors), sectors, old, external));
         }
         try (var sidecars = new Sidecars()) {
+            scanSidecars();
             long oldEnd = file.size();
             for (var write : writes) if (write.external())
                 stageExternal(write.chunk().position(), write.chunk().packed(), sidecars);
@@ -364,9 +367,10 @@ public final class AnvilRegionFile implements AutoCloseable {
             writeHeader();
             sidecars.publish();
             for (var write : writes) {
-                if (!write.external()) Files.deleteIfExists(regionDirectory.resolve(write.chunk().position().externalFilename()));
+                if (write.external()) externalSlots.set(write.slot());
+                else removeSidecar(write.chunk().position(), write.slot());
             }
-            used.or(allocated);
+            allocation = allocated;
             for (var write : writes) release(write.old());
         } catch (IOException failure) {
             failedWrite = true;
@@ -386,8 +390,8 @@ public final class AnvilRegionFile implements AutoCloseable {
         int old = locations[slot];
         if (external) checkExternalCodec(pos, old, compressionId);
         int n = external ? 1 : needed;
-        int start = allocate(used, n);
-        Path externalPath = regionDirectory.resolve(pos.externalFilename());
+        int start = allocation.take(n);
+        scanSidecars();
         try (var sidecars = new Sidecars()) {
             if (external) stageExternal(pos, packed, sidecars);
             writeRecord(packed, compressionId, start, external);
@@ -399,7 +403,8 @@ public final class AnvilRegionFile implements AutoCloseable {
             timestamps[slot] = timestamp;
             writeHeader();
             sidecars.publish();
-            if (!external) Files.deleteIfExists(externalPath);
+            if (external) externalSlots.set(slot);
+            else removeSidecar(pos, slot);
             release(old);
         } catch (IOException failure) {
             // An I/O failure may leave an uncertain partial commit. Reopen before mutating again.
@@ -495,12 +500,13 @@ public final class AnvilRegionFile implements AutoCloseable {
         int slot = checkedSlot(pos);
         int old = locations[slot];
         if (old == 0) return;
+        if (removeExternal) scanSidecars();
         try {
             locations[slot] = 0;
             timestamps[slot] = timestamp;
             dirty = true;
             writeHeader();
-            if(removeExternal)Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
+            if (removeExternal) removeSidecar(pos, slot);
             release(old);
         } catch (IOException failure) {
             failedWrite = true;
@@ -535,24 +541,62 @@ public final class AnvilRegionFile implements AutoCloseable {
         if (!writable) throw new IOException("Anvil region was opened read-only");
         if (!diagnostics.isEmpty()) throw new IOException("refusing to change damaged Anvil header; repair separately");
     }
-    private static int allocate(BitSet occupied, int n) throws IOException {
-        int start = occupied.nextClearBit(2);
-        while (start <= MAX_SECTOR && start + n <= MAX_SECTOR + 1) {
-            int nextUsed = occupied.nextSetBit(start);
-            if (nextUsed < 0 || nextUsed - start >= n) {
-                occupied.set(start, start + n);
-                return start;
+    private static final class Allocation {
+        final BitSet used;
+        int firstFreeWord;
+        Allocation(BitSet used, int firstFreeWord) { this.used = used; this.firstFreeWord = firstFreeWord; }
+        Allocation copy() { return new Allocation((BitSet) used.clone(), firstFreeWord); }
+        int take(int n) throws IOException {
+            int start = used.nextClearBit(firstFreeWord << 6);
+            // A small hole is still available for a later smaller allocation.
+            firstFreeWord = start >>> 6;
+            while (start <= MAX_SECTOR && start + n <= MAX_SECTOR + 1) {
+                int next = used.nextSetBit(start);
+                if (next < 0 || next - start >= n) {
+                    used.set(start, start + n);
+                    return start;
+                }
+                start = used.nextClearBit(next);
             }
-            start = occupied.nextClearBit(nextUsed);
+            throw new IOException("Anvil region ran out of addressable sectors");
         }
-        throw new IOException("Anvil region ran out of addressable sectors");
     }
+
     private void release(int location) {
         if (location != 0) {
             int start = location >>> 8;
-            used.clear(start, start + (location & 255));
+            allocation.used.clear(start, start + (location & 255));
+            allocation.firstFreeWord = Math.min(allocation.firstFreeWord, start >>> 6);
         }
     }
+
+    private void scanSidecars() {
+        if (externalSlots != null) return;
+        externalSlots = new BitSet(SLOTS);
+        // The fixture writer may create sidecars between operations on the same open region.
+        if (fixtureDiagnostics != null) return;
+        try (var paths = Files.newDirectoryStream(regionDirectory, "c.*.mcc")) {
+            for (var path : paths) {
+                String name = path.getFileName().toString();
+                int sep = name.indexOf('.', 2), end = name.length() - 4;
+                if (sep < 0 || sep >= end) continue;
+                try {
+                    int x = Integer.parseInt(name, 2, sep, 10), z = Integer.parseInt(name, sep+1, end, 10);
+                    var pos = new ChunkPos(x,z);
+                    if (pos.regionX() == rx && pos.regionZ() == rz) externalSlots.set(pos.regionIndex());
+                } catch (NumberFormatException ignored) {}
+            }
+        } catch (IOException | DirectoryIteratorException unavailable) {
+            externalSlots.set(0, SLOTS);
+        }
+    }
+
+    private void removeSidecar(ChunkPos pos, int slot) throws IOException {
+        if (fixtureDiagnostics == null && !externalSlots.get(slot)) return;
+        Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
+        externalSlots.clear(slot);
+    }
+
     private void writeHeader() throws IOException {
         if (headerBuffer == null) headerBuffer = ByteBuffer.allocate(HEADER_BYTES);
         ByteBuffer data = headerBuffer.clear();

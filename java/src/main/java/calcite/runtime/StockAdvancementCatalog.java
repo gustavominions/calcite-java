@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipInputStream;
+import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 
 /** Verified stock advancement definitions and supported inventory predicates. */
@@ -35,15 +36,14 @@ public final class StockAdvancementCatalog {
     }
     private final Map<String,Definition> definitions;
     private final Map<String,Set<String>> itemTags;
-    private final List<Definition> inventory;
-    private final Map<String,List<Definition>> triggers;
-    private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {
+    record Listener(Definition definition,Criterion criterion) {}
+    private final Map<String,List<Listener>> triggers;
+    StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {
         definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);
-        inventory=defs.values().stream().filter(d->d.criteria.stream()
-                .anyMatch(c->c.trigger.equals("minecraft:inventory_changed"))).toList();
-        var byTrigger=new HashMap<String,List<Definition>>();
-        for(var d:defs.values())for(String trigger:d.criteria.stream().map(Criterion::trigger).distinct().toList())
-            byTrigger.computeIfAbsent(trigger,k->new ArrayList<>()).add(d);
+        var byTrigger=new HashMap<String,List<Listener>>();
+        for(var d:defs.values())for(var c:d.criteria())
+            byTrigger.computeIfAbsent(c.trigger(),k->new ArrayList<>()).add(new Listener(d,c));
+        byTrigger.replaceAll((k,v)->List.copyOf(v));
         triggers=Map.copyOf(byTrigger);
     }
     public static StockAdvancementCatalog load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
@@ -101,8 +101,7 @@ public final class StockAdvancementCatalog {
         return new StockAdvancementCatalog(defs,tags);
     }
     Definition definition(String id){return definitions.get(id);}
-    List<Definition> inventory(){return inventory;}
-    List<Definition> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
+    List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
     private static int integer(Object value,int fallback){
         if(value instanceof NumberToken n)try{return Integer.parseInt(n.text());}catch(NumberFormatException ignored){}
         return fallback;
@@ -123,15 +122,28 @@ public final class StockAdvancementCatalog {
         if(names instanceof List<?> list)return list.contains(name);
         return false;
     }
-    boolean inventoryMatches(Criterion c,List<Stack> stacks){
-        var cond=c.conditions;
+    static final class InventoryEvent {
+        final List<Stack> stacks;
+        int occupied=-1,full;
+        InventoryEvent(List<Stack> stacks){this.stacks=stacks;}
+        void countSlots(){
+            if(occupied>=0)return;
+            occupied=0;
+            for(var s:stacks)if(s!=null){
+                occupied++;
+                var max=ScalarItemStacks.builtin().effective(s,ScalarItemStacks.Component.MAX_STACK_SIZE);
+                if(s.count()>=(max instanceof ScalarItemStacks.NumberValue n?n.value():1))full++;
+            }
+        }
+    }
+    boolean inventoryMatches(Map<?,?> cond,InventoryEvent inv){
+        var stacks=inv.stacks;
         if(!Set.of("items","slots").containsAll(cond.keySet()))return false;
         if(cond.get("slots") instanceof Map<?,?> slots){
             if(!Set.of("occupied","empty","full").containsAll(slots.keySet()))return false;
-            int occupied=0,full=0;
-            for(var s:stacks)if(s!=null){occupied++;if(s.count()==calcite.wire.ScalarItemStacks.builtin().item(s.item()).maximumStack())full++;}
-            if(!range(slots.get("occupied"),occupied)||!range(slots.get("empty"),stacks.size()-occupied)
-                    ||!range(slots.get("full"),full))return false;
+            inv.countSlots();
+            if(!range(slots.get("occupied"),inv.occupied)||!range(slots.get("empty"),stacks.size()-inv.occupied)
+                    ||!range(slots.get("full"),inv.full))return false;
         }else if(cond.containsKey("slots"))return false;
         if(cond.get("items") instanceof List<?> predicates){
             // Vanilla requires each predicate to match some stack in the inventory.

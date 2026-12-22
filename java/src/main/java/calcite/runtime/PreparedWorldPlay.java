@@ -863,9 +863,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             combat.tick();
             if(advancementLedger!=null && stockInventory!=null) {
                 applyAdvancementRewards(advancementLedger.tick(advancementTime));
-                var stacks=new ArrayList<Stack>();
-                for(int slot=5;slot<=45;slot++)stacks.add(stockInventory.inventory().menuSlot(slot));
-                applyAdvancementRewards(advancementLedger.inventory(stacks,advancementTime));
+                applyAdvancementRewards(advancementLedger.inventory(stockInventory.inventory(),advancementTime));
             }
             vitals.tick(difficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){

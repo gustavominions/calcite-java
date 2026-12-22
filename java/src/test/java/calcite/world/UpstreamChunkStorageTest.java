@@ -14,6 +14,7 @@ public final class UpstreamChunkStorageTest {
     public static void main(String[] args) throws Exception {
         stagedExternalBatch();
         contiguousAppends();
+        firstFitAndSidecars();
         partialRetrogen();
         System.out.println("UpstreamChunkStorageTest: exact append batches, staged sidecars and partial retrogen");
     }
@@ -99,6 +100,64 @@ public final class UpstreamChunkStorageTest {
                 for (var writes : batches) for (var record : writes)
                     assert Arrays.equals(reopened.read(record.position()).orElseThrow(), record.packed());
             }
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+            }
+        }
+    }
+
+    private static void firstFitAndSidecars() throws Exception {
+        var root = Files.createTempDirectory("anvil-fit-");
+        int[] expected = new int[1024];
+        var busy = new java.util.BitSet();
+        busy.set(0,2);
+        var codec = AnvilCompression.STORED;
+        var random = new java.util.Random(3046);
+        var stale = new ChunkPos(-32,-32);
+        var otherRegion = new ChunkPos(0,0);
+        try (var region = AnvilRegionFile.open(root,-1,-1,false)) {
+            // Lazy scan must find an existing orphan, without deleting another region's same slot.
+            Files.write(root.resolve(stale.externalFilename()),new byte[]{0});
+            Files.write(root.resolve(otherRegion.externalFilename()),new byte[]{9});
+            Files.write(root.resolve("c.-32.invalid.mcc"),new byte[]{8});
+            for (int round=0; round<12; round++) {
+                var writes = new ArrayList<AnvilRegionFile.EncodedChunk>();
+                var slots = new java.util.LinkedHashSet<Integer>();
+                if (round == 0) slots.add(0);
+                while (slots.size()<70) slots.add(random.nextInt(160));
+                var before = expected.clone();
+                for (int slot : slots) {
+                    var pos = new ChunkPos(-32+(slot&31),-32+(slot>>5));
+                    int sectors = 1+random.nextInt(5);
+                    int first = 2;
+                    // Deliberately start at the header every time, without a scan hint.
+                    while (true) {
+                        int collision = busy.nextSetBit(first);
+                        if (collision<0 || collision>=first+sectors) break;
+                        first = collision+1;
+                    }
+                    busy.set(first,first+sectors);
+                    expected[slot] = (first<<8)|sectors;
+                    writes.add(new AnvilRegionFile.EncodedChunk(pos,new byte[sectors*4096-5]));
+                }
+                region.writePreflightBatch(writes,codec,round+1);
+                for (int slot : slots) if (before[slot]!=0) {
+                    int old = before[slot]>>>8;
+                    busy.clear(old,old+(before[slot]&255));
+                }
+                try (var in = new java.io.DataInputStream(Files.newInputStream(root.resolve("r.-1.-1.mca")))) {
+                    for (int location : expected) assert in.readInt()==location : "allocator changed first-fit placement";
+                }
+            }
+            assert Files.notExists(root.resolve(stale.externalFilename()));
+            assert Files.readAllBytes(root.resolve(otherRegion.externalFilename()))[0]==9;
+            assert Files.readAllBytes(root.resolve("c.-32.invalid.mcc"))[0]==8;
+            // A sidecar created after the scan is tracked by this handle until clear.
+            region.write(stale,filled(256*4096,42),codec,30);
+            assert Files.size(root.resolve(stale.externalFilename()))==256*4096;
+            region.clear(stale,31);
+            assert Files.notExists(root.resolve(stale.externalFilename()));
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
