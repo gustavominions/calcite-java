@@ -12,8 +12,13 @@ java -ea -cp target/jdk-build/classes:target/jdk-build/test-classes \
 diff -u /tmp/wasm-import-contract.calx.txt /tmp/wasm-import-contract.java.txt
 ```
 
+Repeat the same commands at `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`
+with `--synced` after the Java test class name to compare all 205 declarations
+in the synced ABI 1.1 snapshot. The default Java output keeps the original
+199-row reference; both modes check both catalogs. Neither mode enables an import.
+
 The reference runs the original generated `plugin.wasm_v1.wasm_import`
-and `valkinds` for every one of the 199 known ABI IDs, and checks that
+and `valkinds` for every known ABI ID in the chosen snapshot, and checks that
 out-of-range IDs are absent. Java derives its table from the generated
 logical catalog using the lowering rules in `tools/gen_plugin_abi.calx`.
 The comparison covers exact numeric parameter and result types, context

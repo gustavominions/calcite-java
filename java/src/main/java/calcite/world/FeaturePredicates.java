@@ -3,12 +3,23 @@ package calcite.world;
 import calcite.world.FeatureRegion.Pos;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntPredicate;
 
 /** Detached worldgen predicates compiled once from explicit 26.4.1 placement definitions. */
 final class FeaturePredicates {
     @FunctionalInterface interface Test { boolean at(FeatureRegion world,Pos p); }
     record Offset(int x,int y,int z) {
         Pos move(Pos p) { return p.move(x,y,z); }
+    }
+    private static final IntPredicate ALWAYS=s->true;
+    static final Test TRUE=new Column(0,ALWAYS);
+    private record Column(int dy,IntPredicate accepts) implements Test {
+        public boolean at(FeatureRegion w,Pos p) {
+            return accepts==ALWAYS||accepts.test(w.state(dy==0?p:p.move(0,dy,0)));
+        }
+    }
+    private static Test stateTest(Offset off,IntPredicate accepts) {
+        return off.x==0&&off.z==0?new Column(off.y,accepts):(w,p)->accepts.test(w.state(off.move(p)));
     }
     private static final Offset ZERO=new Offset(0,0,0);
     private static final String[] DIRECTIONS={"down","up","north","south","west","east"};
@@ -26,20 +37,20 @@ final class FeaturePredicates {
         String type=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
         var offset=m.containsKey("offset")?vec(m.get("offset")):ZERO;
         return switch(type) {
-            case "minecraft:true","minecraft:unobstructed" -> (w,p)->true;
+            case "minecraft:true","minecraft:unobstructed" -> TRUE;
             case "minecraft:matching_blocks","minecraft:matching_block_tag" -> {
                 Object key=type.endsWith("_tag")?"#"+SurfaceAssets.text(m.get("tag")):m.get("blocks");
                 var states=Set.copyOf(facts.resolve("block",key));
                 for(var block:states) SurfaceAssets.state(block);
-                yield (w,p)->states.contains(FeatureFacts.block(w.state(offset.move(p))));
+                yield stateTest(offset,s->states.contains(FeatureFacts.block(s)));
             }
             case "minecraft:matching_biomes" -> {
                 var biomes=Set.copyOf(facts.resolve("worldgen/biome",m.get("biomes")));
                 yield (w,p)->biomes.contains(w.biome(p));
             }
             case "minecraft:matching_fluids" -> fluid(m,offset);
-            case "minecraft:solid" -> (w,p)->facts.solid(w.state(offset.move(p)));
-            case "minecraft:replaceable" -> (w,p)->facts.replaceable(w.state(offset.move(p)));
+            case "minecraft:solid" -> stateTest(offset,facts::solid);
+            case "minecraft:replaceable" -> stateTest(offset,facts::replaceable);
             case "minecraft:has_sturdy_face" -> {
                 int face=direction(SurfaceAssets.text(m.get("direction")));
                 yield (w,p)->facts.sturdy(w.state(offset.move(p)),face);
@@ -80,6 +91,53 @@ final class FeaturePredicates {
             }
             default -> throw new UnsupportedOperationException("feature predicate not yet ported: "+type);
         };
+    }
+
+    static Pos scan(FeatureRegion world,Pos start,int direction,int count,Test target,Test allowed) {
+        if(target instanceof Column t&&allowed instanceof Column a) {
+            var chunk=world.chunk(start.x(),start.z());
+            if(chunk!=null)return scanColumn(chunk,start,direction,count,t,a);
+        }
+        Pos p=start;
+        if(!allowed.at(world,p))return null;
+        for(int i=0;i<count;i++) {
+            if(target.at(world,p))return p;
+            p=p.move(0,direction,0);
+            if(world.outside(p.y()))return null;
+            if(!allowed.at(world,p))break;
+        }
+        return target.at(world,p)?p:null;
+    }
+
+    private static Pos scanColumn(FeatureRegion.Chunk chunk,Pos p,int direction,int count,Column t,Column a) {
+        int min=chunk.level.minY(),height=chunk.level.height(),row=((p.z()&15)<<4)|(p.x()&15);
+        int y=p.y(),allowedState=columnState(chunk,row,y+a.dy-min);
+        if(!a.accepts.test(allowedState))return null;
+        int state=a.dy==t.dy?allowedState:columnState(chunk,row,y+t.dy-min);
+        int lo=Math.min(0,Math.min(a.dy,t.dy)),hi=Math.max(0,Math.max(a.dy,t.dy));
+        boolean airPass=a.accepts.test(FeatureRegion.AIR)&&!t.accepts.test(FeatureRegion.AIR);
+        for(int step=0;step<count;) {
+            if(t.accepts.test(state))return new Pos(p.x(),y,p.z());
+            if(airPass) {
+                int low=y+lo-min,high=y+hi-min;
+                if(low>=0&&high<height&&(low>>4)==(high>>4)&&chunk.nonAir[low>>4]==0) {
+                    int skip=Math.min(count-step,direction<0?(low&15):15-(high&15));
+                    y+=direction*skip;step+=skip;
+                    if(step==count)return null;
+                }
+            }
+            y+=direction;step++;
+            if(y<min||y>=min+height)return null;
+            allowedState=columnState(chunk,row,y+a.dy-min);
+            state=a.dy==t.dy?allowedState:columnState(chunk,row,y+t.dy-min);
+            if(!a.accepts.test(allowedState))break;
+        }
+        return t.accepts.test(state)?new Pos(p.x(),y,p.z()):null;
+    }
+
+    private static int columnState(FeatureRegion.Chunk c,int row,int y) {
+        if(y<0||y>=c.level.height())return FeatureRegion.VOID;
+        return c.nonAir[y>>4]==0?FeatureRegion.AIR:c.blocks[(y<<8)|row];
     }
 
     static final class UnknownFluid extends IllegalArgumentException {

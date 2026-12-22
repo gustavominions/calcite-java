@@ -5,26 +5,33 @@ import static calcite.plugin.CalciteV1WasmImportContract.*;
 
 public final class CalciteV1WasmImportContractTest {
     public static void main(String[] args) {
-        equal(199, all().size());
-        System.out.printf("module %s imports=%d%n", MODULE, all().size());
+        if (args.length > 1 || args.length == 1 && !args[0].equals("--synced"))
+            throw new IllegalArgumentException("expected no arguments or --synced");
+        equal(199, CalciteV1Catalog.FUNCTIONS.size());
+        equal(205, CalciteV1SyncedCatalog.FUNCTIONS.size());
+        equal(205, all().size());
+        int referenceCount = args.length == 0 ? 199 : 205;
+        System.out.printf("module %s imports=%d%n", MODULE, referenceCount);
         for (int id = 0; id < all().size(); id++) {
             var f = all().get(id);
             if (f != byId(id).orElseThrow() || f != byName(MODULE, f.name()).orElseThrow())
                 throw new AssertionError("inconsistent dense and named tables");
             equal(id, f.id());
-            equal(CalciteV1Catalog.FUNCTIONS.get(id).name(), f.name());
+            if (id < 199) equal(CalciteV1Catalog.FUNCTIONS.get(id).name(), f.name());
+            equal(CalciteV1SyncedCatalog.FUNCTIONS.get(id).name(), f.name());
             equal("i", f.signature().results());
             var raw = new StringJoiner(",");
             for (int slot = 0; slot < f.signature().parameters().length(); slot++) {
                 long synthetic = 0xfedcba9889abcdefL ^ ((long) slot << 32) ^ slot;
                 raw.add(Long.toUnsignedString(f.argumentBits(slot, synthetic)));
             }
-            System.out.printf("%d %s (%s)->%s wide=%s raw=%s%n", f.id(), f.name(),
+            if (id < referenceCount) System.out.printf("%d %s (%s)->%s wide=%s raw=%s%n", f.id(), f.name(),
                     f.signature().parameters(), f.signature().results(), Long.toUnsignedString(f.wideMask()), raw);
         }
 
         equal(true, byId(-1).isEmpty());
-        equal(true, byId(199).isEmpty());
+        equal(true, CalciteV1Catalog.function(199) == null);
+        equal(true, byId(205).isEmpty());
         equal(true, byId(Integer.MAX_VALUE).isEmpty());
         equal(true, byName("env", "log").isEmpty());
         equal(true, byName("Calcite_v1", "log").isEmpty());
@@ -32,7 +39,7 @@ public final class CalciteV1WasmImportContractTest {
         equal(true, byName(MODULE, "calx_write").isEmpty());
         equal(true, byName(MODULE, "possible_future_import").isEmpty());
         equal(true, byName("calx", "registration").isEmpty());
-        System.out.printf("first unknown id=%d upstream stub status=%d%n", all().size(), CalciteV1.UNSUPPORTED);
+        System.out.printf("first unknown id=%d upstream stub status=%d%n", referenceCount, CalciteV1.UNSUPPORTED);
         simpleShapes();
     }
 

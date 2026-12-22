@@ -244,6 +244,7 @@ final class LiveResidentMobs {
         }
     }
     private final LiveItemEntities.World world;
+    private final NaturalMobDistance.PlayerIndex despawnPlayers=new NaturalMobDistance.PlayerIndex();
     private final IntSupplier ids;
     private final java.util.function.Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
@@ -502,11 +503,24 @@ final class LiveResidentMobs {
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,int difficulty,
               LiveItemEntities owner)throws IOException{
+        tick(active,relisted,Set.of(),activate,difficulty,owner);
+    }
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
+              LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
+        despawnPlayers.clear();
+        if(nearbyPlayers.size()>12&&!mobs.isEmpty()){
+            for(var player:nearbyPlayers.values())despawnPlayers.add(player.position());
+            despawnPlayers.sort();
+        }
         for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
             m.growthParticles=List.of();
             m.eggSound=null;
-            var from=m.column();if(!ticking.contains(from))continue;
+            var from=m.column();
+            if(!ticking.contains(from)){
+                if(listed.contains(from)&&despawn(m,difficulty)){remove(m);dirty.add(from);}
+                continue;
+            }
             m.visualFireShown=m.presentation.visualFire();
             if(m.invulnerableTime>0)m.invulnerableTime--;
             if(m.hurtTime>0)m.hurtTime--;
@@ -806,11 +820,9 @@ final class LiveResidentMobs {
     }
     private boolean despawn(Mob mob,int difficulty){
         double nearest=Double.POSITIVE_INFINITY;
-        for(var player:nearbyPlayers.values()){
-            var p=player.position();
-            double dx=p.x()-mob.pos.x(),dy=p.y()-mob.pos.y(),dz=p.z()-mob.pos.z();
-            nearest=Math.min(nearest,dx*dx+dy*dy+dz*dz);
-        }
+        if(!despawnPlayers.empty())nearest=despawnPlayers.bandDistance(mob.pos);
+        else for(var player:nearbyPlayers.values())
+            nearest=Math.min(nearest,distanceSquared(mob.pos,player.position()));
         boolean persistent=mob.persistent()
                 ||mob.growth!=null&&!plainLifecycle(mob.original.children());
         // Ordinary animals never remove themselves at a distance. Chicken jockeys do.

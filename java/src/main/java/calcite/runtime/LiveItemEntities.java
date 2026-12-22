@@ -659,16 +659,16 @@ public final class LiveItemEntities {
     }
     /** Tick only the owner's entity-ticking columns. */
     public void tick(Collection<ChunkPos> ticking,long gameTime,int difficulty) throws IOException {
-        tickResidents(ticking,List.of(),gameTime,difficulty);
+        tickResidents(ticking,List.of(),Set.of(),gameTime,difficulty);
     }
     void tick(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException {
         check();
         var relisted=listing.entrySet().stream().filter(e->!e.getValue().equals(previousListing.get(e.getKey())))
                 .map(Map.Entry::getKey).toList();
-        tickResidents(ticking,relisted,gameTime,difficulty);
+        tickResidents(ticking,relisted,listing.keySet(),gameTime,difficulty);
         previousListing=Map.copyOf(listing);
     }
-    private void tickResidents(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long gameTime,int difficulty)throws IOException {
+    private void tickResidents(Collection<ChunkPos> ticking,List<ChunkPos> relisted,Set<ChunkPos> listed,long gameTime,int difficulty)throws IOException {
         check();
         var active=new LinkedHashSet<>(ticking);
         for (var pos : active) if (world.available(pos)) activate(pos);
@@ -714,7 +714,7 @@ public final class LiveItemEntities {
         orbs.tick(ticking,relisted,gameTime,this::activate);
         fireworks.tick(ticking,relisted,this::activate);
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
-        mobs.tick(ticking,relisted,this::activate,difficulty,this);
+        mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
         snowballs.tick(ticking,relisted,this::activate);
     }
     private long untouchedCount(String category){

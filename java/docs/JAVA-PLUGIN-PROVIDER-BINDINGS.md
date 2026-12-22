@@ -84,7 +84,9 @@ successful load. Its optional router must perform synchronous, authorized
 subscriber invocations and report their statuses. Without a router, firing is
 denied. The host must provide safe nested service loans for routed calls; the
 ordinary endpoint services permit one active loan at a time. Closing a session
-retires its definitions and subscriptions.
+retires its definitions and subscriptions. A custom `Place` field requires a
+world string, a three-double `pos` and, if present, a two-float `rotation`.
+The same shape is checked in lists and before a subscriber can replace the field.
 
 ## Wasm backend
 

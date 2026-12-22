@@ -59,9 +59,9 @@ public final class TcpFrameCodec {
 
     public void write(OutputStream out, byte[] packet) throws IOException {
         Objects.requireNonNull(out);
-        byte[] envelope = checkedEnvelope(packet);
-        out.write(new PacketWriter(3).varInt(envelope.length).toByteArray());
-        out.write(envelope);
+        byte[] body = wireBody(packet);
+        out.write(frameBuffer(body.length, hasZeroPrefix(packet.length), false));
+        out.write(body);
     }
 
     boolean sameFraming(TcpFrameCodec other) {
@@ -70,36 +70,56 @@ public final class TcpFrameCodec {
     }
 
     byte[] frame(byte[] packet) throws ProtocolException {
-        byte[] envelope = checkedEnvelope(packet);
-        return new PacketWriter(envelope.length + 3).varInt(envelope.length).raw(envelope).toByteArray();
+        byte[] body = wireBody(packet);
+        byte[] frame = frameBuffer(body.length, hasZeroPrefix(packet.length), true);
+        System.arraycopy(body, 0, frame, frame.length - body.length, body.length);
+        return frame;
     }
 
-    private byte[] checkedEnvelope(byte[] packet) throws ProtocolException {
+    private boolean hasZeroPrefix(int length) {
+        return threshold != DISABLED && length < threshold;
+    }
+
+    // A three-byte VarInt at most. For ordinary writes the body follows directly from its own array.
+    private byte[] frameBuffer(int bodyLength, boolean zeroPrefix, boolean includeBody) throws ProtocolException {
+        int length = bodyLength + (zeroPrefix ? 1 : 0);
+        if (length > maxFrameBytes) throw new ProtocolException("frame exceeds configured budget");
+        int headerSize = length < 128 ? 1 : length < 16384 ? 2 : 3;
+        byte[] buffer = new byte[headerSize + (zeroPrefix ? 1 : 0) + (includeBody ? bodyLength : 0)];
+        for (int i = 0; i < headerSize - 1; i++) {
+            buffer[i] = (byte)(length | 0x80);
+            length >>>= 7;
+        }
+        buffer[headerSize - 1] = (byte)length;
+        return buffer;
+    }
+
+    private byte[] wireBody(byte[] packet) throws ProtocolException {
         Objects.requireNonNull(packet);
         if (packet.length == 0 || packet.length > maxInflatedBytes) {
             throw new ProtocolException("invalid packet length " + packet.length);
         }
-        byte[] envelope = encodeEnvelope(packet);
-        if (envelope.length > maxFrameBytes) throw new ProtocolException("frame exceeds configured budget");
-        return envelope;
-    }
-
-    private byte[] encodeEnvelope(byte[] packet) throws ProtocolException {
-        if (threshold == DISABLED) return packet;
-        if (packet.length < threshold) return new PacketWriter(packet.length + 1).varInt(0).raw(packet).toByteArray();
+        if (threshold == DISABLED || hasZeroPrefix(packet.length)) return packet;
         Deflater zlib = new Deflater();
         try {
             zlib.setInput(packet);
             zlib.finish();
             var compressed = new ByteArrayOutputStream(Math.min(packet.length, 8192));
+            int length = packet.length;
+            while (length >= 128) {
+                compressed.write(length | 0x80);
+                length >>>= 7;
+            }
+            compressed.write(length);
+            int prefix = compressed.size();
             byte[] block = new byte[8192];
             while (!zlib.finished()) {
                 int n = zlib.deflate(block);
                 if (n == 0 && !zlib.finished()) throw new ProtocolException("zlib compressor stalled");
-                if ((long) compressed.size() + n > maxFrameBytes) throw new ProtocolException("compressed frame exceeds budget");
+                if ((long) compressed.size() - prefix + n > maxFrameBytes) throw new ProtocolException("compressed frame exceeds budget");
                 compressed.write(block, 0, n);
             }
-            return new PacketWriter(compressed.size() + 5).varInt(packet.length).raw(compressed.toByteArray()).toByteArray();
+            return compressed.toByteArray();
         } finally {
             zlib.end();
         }

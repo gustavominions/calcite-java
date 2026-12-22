@@ -626,7 +626,7 @@ final class FeatureRegion {
         for(var p:poi) { writePos(out,p.pos); out.writeInt(p.before); out.writeInt(p.after); }
     }
 
-    private Chunk chunk(int x,int z) {
+    Chunk chunk(int x,int z) {
         int dx=(x>>4)-cx+1,dz=(z>>4)-cz+1;
         return dx>=0&&dx<3&&dz>=0&&dz<3?chunks.get(dz*3+dx):null;
     }

@@ -178,10 +178,21 @@ public final class CalciteV1CustomEvents {
             case "block_pos", "BlockPos" -> value instanceof IntArrayTag a && a.value().length == 3;
             case "vec3", "Vec3" -> value instanceof ListTag l && l.elements().size() == 3
                     && l.elements().stream().allMatch(v -> v.type() == 6);
+            case "Place" -> placeFits(value);
             case "Uuid" -> value instanceof IntArrayTag a && a.value().length == 4;
             default -> type.startsWith("List<") && type.endsWith(">")
                     ? value instanceof ListTag l && l.elements().stream().allMatch(v -> fits(type.substring(5, type.length()-1), v)) : true;
         };
+    }
+
+    private static boolean placeFits(Tag value) {
+        if (!(value instanceof CompoundTag place)
+                || !(place.children().get("world") instanceof StringTag)
+                || !(place.children().get("pos") instanceof ListTag pos)
+                || pos.elementType() != 6 || pos.elements().size() != 3) return false;
+        var rotation = place.children().get("rotation");
+        return rotation == null || rotation instanceof ListTag angles
+                && angles.elementType() == 5 && angles.elements().size() == 2;
     }
 
     /** Check root names before compound decoding can collapse duplicate keys. */

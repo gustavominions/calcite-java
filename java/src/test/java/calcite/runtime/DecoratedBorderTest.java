@@ -5,10 +5,12 @@ import calcite.game.ChunkTickets.*;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.world.*;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
@@ -66,7 +68,7 @@ public final class DecoratedBorderTest {
                     chunks.reap();workers.next();
                     assert chunks.ready(pos).isEmpty()&&capture(root).equals(before);
 
-                    assert chunks.advance(pos,true);workers.next();
+                    assert !chunks.advance(pos,true);
                     int count=generated.get();
                     add(graph,pos,33);
                     assert chunks.advance(pos,true);workers.next();chunks.advance(pos,false);
@@ -101,11 +103,59 @@ public final class DecoratedBorderTest {
                     chunks.advance(handed,false);
                     assert generated.get()==starts+1&&chunks.ready(handed).isPresent();
                 }
+                reheldWhileFinishing(root,storage,generator,generated);
             }
         }finally{try(var paths=Files.walk(root)){
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
         }}
         System.out.println("DecoratedBorderTest: real ticket queue, read-only border, fenced stale jobs, disk promotion");
+    }
+
+    private static void reheldWhileFinishing(Path root,TicketedStockChunks.Storage disk,
+            TicketedStockChunks.Generate generator,AtomicInteger starts)throws Exception{
+        var at=new ChunkPos(-100,100);
+        var entered=new CountDownLatch(1);
+        var resume=new CountDownLatch(1);
+        var pubs=new AtomicInteger();
+        var firstBody=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        var gate=new TicketedStockChunks.Storage(){
+            public Optional<TicketedStockChunks.BorderProbe> borderProbe(){return disk.borderProbe();}
+            public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{return disk.load(p);}
+            public Optional<FreshStockLighting.Full> load(ChunkPos p,AtomicBoolean permit,TicketedStockChunks.Generate gen)throws IOException {
+                return disk.load(p,permit,gen);
+            }
+            public List<ChunkNbtDocument> neighbors(ChunkPos p)throws IOException{return disk.neighbors(p);}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated body,
+                    AtomicBoolean permit)throws IOException{
+                if(pubs.incrementAndGet()==1){
+                    firstBody.set(body.document().bytes());
+                    entered.countDown();
+                    try { if(!resume.await(10,TimeUnit.SECONDS))throw new IOException("finish was never released"); }
+                    catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+                }else assert Arrays.equals(firstBody.get(),body.document().bytes()) : "retry changed the finished terrain bytes";
+                return disk.publishIfAbsent(p,body,permit);
+            }
+        };
+        var before=capture(root);
+        var graph=new ChunkDistanceManager();
+        var jobs=new Jobs();
+        try(var chunks=new TicketedStockChunks(graph,gate,generator,jobs,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+            add(graph,at,34);assert chunks.advance(at,true);jobs.next();
+            int original=starts.get();
+            add(graph,at,33);assert chunks.advance(at,true);
+            var old=Thread.ofPlatform().start(jobs.pending.removeFirst());
+            try{
+                assert entered.await(10,TimeUnit.SECONDS);
+                remove(graph,at,33);chunks.reap();
+                assert chunks.ready(at).isEmpty()&&capture(root).equals(before);
+                add(graph,at,33);
+                assert !chunks.advance(at,true)&&jobs.pending.isEmpty();
+            }finally{resume.countDown();old.join();}
+            assert capture(root).equals(before)&&disk.load(at).isEmpty();
+            assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
+            assert starts.get()==original : "withdrawn finish lost its held decorated terrain";
+            assert pubs.get()==2&&chunks.ready(at).isPresent()&&disk.load(at).isPresent();
+        }
     }
 
     private static void add(ChunkDistanceManager graph,ChunkPos at,int level){

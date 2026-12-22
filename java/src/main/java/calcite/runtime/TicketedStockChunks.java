@@ -194,7 +194,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!border.job.isDone())return false;
                 try { cached=borderResult(border); }
                 catch(ExecutionException ignored){ /* Check the live FULL path again. */ }
-                borders.remove(position);
+                // Keep the decorated body until its replacement arrives, including across a withdrawn finish.
+                if(cached==null)borders.remove(position);
             }
             var prior=cached;
             var created=new Work(demand);
@@ -225,6 +226,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     current.permitted.set(false);throw current.failure;
                 }else {
                     current.full=full;
+                    borders.remove(position);
                     if(full.document()!=null)installHalo(position,current);
                     flushLighting();
                 }

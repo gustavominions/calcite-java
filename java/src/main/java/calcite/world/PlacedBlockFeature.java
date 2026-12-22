@@ -606,18 +606,12 @@ final class PlacedBlockFeature {
                     case "up" -> 1; case "down" -> -1; default -> throw new IllegalArgumentException("Expected a vertical direction");
                 };
                 var target=predicates.read(m.get("target_condition"));
-                FeaturePredicates.Test allowed=m.containsKey("allowed_search_condition")?predicates.read(m.get("allowed_search_condition")):(w,p)->true;
+                FeaturePredicates.Test allowed=m.containsKey("allowed_search_condition")?predicates.read(m.get("allowed_search_condition")):FeaturePredicates.TRUE;
                 int count=SurfaceAssets.i(m.get("max_steps"));
                 if(count<1||count>32) throw new IllegalArgumentException("feature scan step limit");
                 yield (w,r,p,next)->{
-                    if(!allowed.at(w,p)) return;
-                    for(int i=0;i<count;i++) {
-                        if(target.at(w,p)) { next.visit(p); return; }
-                        p=p.move(0,direction,0);
-                        if(w.outside(p.y())) return;
-                        if(!allowed.at(w,p)) break;
-                    }
-                    if(target.at(w,p)) next.visit(p);
+                    var match=FeaturePredicates.scan(w,p,direction,count,target,allowed);
+                    if(match!=null)next.visit(match);
                 };
             }
             case "minecraft:noise_based_count" -> {
