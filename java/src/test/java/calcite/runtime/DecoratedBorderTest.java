@@ -23,6 +23,7 @@ public final class DecoratedBorderTest {
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(0,16,false);
 
     public static void main(String[] args)throws Exception{
+        stockMarkerKinds();
         var root=Files.createTempDirectory("calcite-decorated-border");
         try{
             SavedWorldStartTest.setUp(root);
@@ -139,6 +140,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"terrain-ticks");
                     productionSaved(root,world,overworld,"terrain-marks");
                     productionSaved(root,world,overworld,"features-marks");
+                    productionSaved(root,world,overworld,"features-marker");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -148,6 +150,41 @@ public final class DecoratedBorderTest {
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
         }}
         System.out.println("DecoratedBorderTest: real ticket queue, read-only border, fenced stale jobs, disk promotion");
+    }
+
+    private static void stockMarkerKinds()throws IOException{
+        var at=new ChunkPos(-3,4);int x=-46,z=68;
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var bounds=new SavedChunkFeed.Dimension(0,1,false);
+        for(String block:List.of("chest","trapped_chest","barrel","dispenser","dropper","enchanting_table","red_wall_banner","comparator","hopper")){
+            String kind="minecraft:"+(block.equals("red_wall_banner")?"banner":block);
+            var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates().size(),0);
+            palette.set(x&15,7,z&15,reg.blockStates().decode(new StringTag("minecraft:"+block)));
+            var source=ChunkNbtDocument.createFull(at,0).withSection(ChunkSectionNbt.create(0).withPalette(
+                    RuntimePalette.Kind.BLOCK_STATES,reg.blockStates(),palette));
+            var row=new HashMap<String,NbtCodec.Tag>();
+            row.put("x",new IntTag(x));row.put("y",new IntTag(7));row.put("z",new IntTag(z));
+            row.put("id",new StringTag("DUMMY"));row.put("keepPacked",new ByteTag((byte)1));
+            var fields=new LinkedHashMap<>(source.tag().children());fields.put("block_entities",new ListTag(10,List.of(new CompoundTag(row))));
+            fields.put("isLightOn",new ByteTag((byte)1));var doc=source.withTag(new CompoundTag(fields));
+            var loaded=SavedChunkFeed.decodeStock(doc,bounds);
+            var after=SavedPendingBlockEntity.afterMarks(doc,loaded.world());
+            if(block.equals("hopper")){
+                assert after.isEmpty()&&loaded.projected().isEmpty();
+                continue;
+            }
+            var nbt=((ListTag)after.orElseThrow().tag().children().get("block_entities")).elements().getFirst();
+            row.put("id",new StringTag(kind));row.put("components",new CompoundTag(Map.of()));row.put("keepPacked",new ByteTag((byte)0));
+            switch(block){
+                case "chest","trapped_chest","barrel","dispenser","dropper" -> row.put("Items",new ListTag(0,List.of()));
+                case "comparator" -> row.put("OutputSignal",new IntTag(0));
+            }
+            assert nbt.equals(new CompoundTag(row)):block;
+            assert loaded.projected().size()==1&&loaded.projected().getFirst().kind()==reg.blockEntityType(kind):block;
+            NbtCodec.Tag publicFields=kind.equals("minecraft:banner")?new CompoundTag(Map.of("components",new CompoundTag(Map.of()))):null;
+            assert Objects.equals(loaded.projected().getFirst().data(),publicFields):block;
+            assert !SavedPendingBlockEntity.waiting(after.get())&&SavedPendingBlockEntity.waiting(doc);
+        }
     }
 
     private static void reheldWhileFinishing(Path root,TicketedStockChunks.Storage disk,
@@ -278,13 +315,15 @@ public final class DecoratedBorderTest {
         boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
-        boolean marks=stage.endsWith("-marks");
+        boolean pending=stage.endsWith("-marker"),marks=stage.endsWith("-marks")||pending;
+        var dummy=new CompoundTag(Map.of("id",new StringTag("DUMMY"),"x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         var at=retro?new ChunkPos(78,78):new ChunkPos(0,0);
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var registries=VanillaWorldRegistries.v26_4_1();
         int marker=registries.blockStates().decode(new StringTag("minecraft:gold_block"));
         var keep=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates().size(),0);
         keep.set(3,6,5,marker);
+        if(pending)keep.set(4,6,5,registries.blockStates().decode(new StringTag("minecraft:chest")));
         if(marks)keep.set(2,3,1,registries.blockStates().decode(new StringTag("minecraft:stone")));
         var section=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),keep);
         var quiet=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registries.biomes().size(),
@@ -295,6 +334,7 @@ public final class DecoratedBorderTest {
             var fields=new LinkedHashMap<>(document.tag().children());
             if(!retro&&p.equals(at)){
                 fields.put("status",new StringTag("minecraft:"+status));fields.put("fixture:kept",new IntTag(73));
+                if(pending)fields.put("block_entities",new ListTag(10,List.of(dummy)));
                 if(ticks){
                     fields.put("block_ticks",new ListTag(10,List.of(tick("minecraft:pointed_dripstone",2,13,-1),
                             tick("minecraft:stone",7,88,3),tick("minecraft:pointed_dripstone",2,41,1))));
@@ -329,6 +369,20 @@ public final class DecoratedBorderTest {
                 SurfaceAssets.open(Path.of(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))),
                 CarverAssets.open(Path.of(System.getenv("CALCITE_TEST_CARVER_ASSETS"))),
                 Path.of(System.getenv("CALCITE_TEST_FEATURE_FACTS")),null);
+        if(pending)try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
+            var original=ChunkNbtDocument.read(file.read(at).orElseThrow());
+            var outsider=new LinkedHashMap<>(dummy.children());outsider.put("x",new IntTag(20));
+            var unsupported=new LinkedHashMap<>(dummy.children());unsupported.put("Items",new ListTag(0,List.of()));
+            var wrongBlock=new LinkedHashMap<>(dummy.children());wrongBlock.put("x",new IntTag(3));
+            for(var bad:List.of(new ListTag(10,List.of(dummy,dummy)),new ListTag(10,List.of(new CompoundTag(outsider))),
+                    new ListTag(10,List.of(new CompoundTag(unsupported))),new ListTag(10,List.of(new CompoundTag(wrongBlock))))){
+                var fields=new LinkedHashMap<>(original.tag().children());fields.put("block_entities",bad);
+                var invalid=original.withTag(new CompoundTag(fields));invalid.writeTo(file,AnvilCompression.DEFLATE,12);
+                assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                assert Arrays.equals(file.read(at).orElseThrow(),invalid.bytes());
+            }
+            original.writeTo(file,AnvilCompression.DEFLATE,12);
+        }
         if(stage.equals("terrain")){
             var near=new ChunkPos(at.x()+1,at.z());
             try(var region=AnvilRegionFile.open(folder,near.regionX(),near.regionZ(),true)){
@@ -433,6 +487,10 @@ public final class DecoratedBorderTest {
             assert state!=registries.blockTypeId("minecraft:pointed_dripstone");
             assert disk.load(at).orElseThrow().ticks().blocks().getFirst().kind()==state;
         }
+        if(pending){
+            var fields=new LinkedHashMap<>(dummy.children());fields.put("keepPacked",new ByteTag((byte)1));
+            assert result.tag().children().get("block_entities").equals(new ListTag(10,List.of(new CompoundTag(fields))));
+        }
         assert result.tag().children().get("fixture:kept").equals(new IntTag(73));
         assert result.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates())
                 .orElseThrow().get(3,6,5)==marker;
@@ -468,13 +526,24 @@ public final class DecoratedBorderTest {
                     assert level.available(pos);
                 }
                 assert disk.load(at).orElseThrow().document().tag().equals(result.tag());
+                if(pending){
+                    var rows=level.view().ready(at).orElseThrow().blockEntities();
+                    assert rows.size()==1&&rows.getFirst().kind()==registries.blockEntityType("minecraft:chest");
+                    assert rows.getFirst().x()==4&&rows.getFirst().y()==70&&rows.getFirst().z()==5&&rows.getFirst().data()==null;
+                }
                 var side=new ChunkPos(at.x()+1,at.z());
                 var beside=disk.load(side).orElseThrow().document().bytes();
                 level.restoreTickets(List.of(new TicketSavedData.Restored(at,new Ticket(Type.ENDER_PEARL,32))));
                 assert level.blocksTicking(at);
                 var consumed=disk.load(at).orElseThrow().document();
                 var expected=new LinkedHashMap<>(result.tag().children());expected.put("PostProcessing",marks(8));
-                assert consumed.tag().equals(new CompoundTag(expected)):"ticking touched more than the ordered marks";
+                if(pending){
+                    var row=new HashMap<>(dummy.children());row.put("id",new StringTag("minecraft:chest"));
+                    row.put("Items",new ListTag(0,List.of()));row.put("components",new CompoundTag(Map.of()));
+                    row.put("keepPacked",new ByteTag((byte)0));expected.put("block_entities",new ListTag(10,List.of(new CompoundTag(row))));
+                    assert level.view().ready(at).orElseThrow().blockEntities().equals(disk.load(at).orElseThrow().packet().blockEntities());
+                }
+                assert consumed.tag().equals(new CompoundTag(expected)):"ticking changed unrelated chunk fields";
                 assert level.fullSnapshot(at).orElseThrow().tag().children().get("PostProcessing").equals(marks(8));
                 assert Arrays.equals(beside,disk.load(side).orElseThrow().document().bytes());
                 var checkpoint=capture(root);level.settleBetweenTicks();assert capture(root).equals(checkpoint);

@@ -1,0 +1,60 @@
+// Copy to src/test/ in the pinned Calx checkout; stdout is the Java fixture (without its header).
+module test.resident_attack_memory
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.damage.{Damage}
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts}
+import world.mob.{COW, Mob}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7)
+    let variants=MobFacts.vanilla(4,[1],[2])
+    var kind=0u32
+    for i in 0..kinds.len(){if kinds[i]=="cow"{kind=u32.wrap(i)}}
+    let who=(1i64,2i64)
+    for attack in [0,1,2,3]{
+        for state in [0,1,2,3,4]{
+            for count in [0,1,99,100,101,103]{
+                var mob=Mob.made(lf,variants,COW,kind,9,155,0.5,5.0,0.5)
+                var d=Damage.of(lf.damage,if attack==0{"player_attack"}else if attack==1{"thrown"}else if attack==2{"fireball"}else{"unattributed_fireball"})
+                if attack==0{d.player=some(who)}else if attack!=3{d.mob=some(who)}
+                _ = mob.living.blame(lf,lf.damage,d)
+                var players=List<Follower>()
+                if state==3 or state==4{
+                    players.push(Follower {id:44,x:4.0,y:5.0,z:6.0,eyes:1.62f32,spectator:true,dead:state==4,uuid:some(who)})
+                }
+                for _ in 0..count{
+                    mob.living.body.tick_count+=1
+                    mob.living.hurt_by_found=if state==1{some(true)}else if state==2{some(false)}else{none}
+                    mob.living.living_tick_end(0,players)
+                }
+                let memory=if mob.living.hurt_by_mob==some(who){1}else{0}
+                let elapsed=if memory==1{mob.living.body.tick_count-mob.living.hurt_by_mob_stamp}else{0}
+                let credit=if mob.living.hurt_by_player==some(who){1}else{0}
+                println("{attack} {state} {count} {memory} {elapsed} {credit} {mob.living.hurt_by_player_memory}")
+            }
+        }
+    }
+}

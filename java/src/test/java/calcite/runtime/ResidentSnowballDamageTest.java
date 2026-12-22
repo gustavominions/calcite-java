@@ -46,7 +46,8 @@ public final class ResidentSnowballDamageTest {
                     o=owner(physics,store);
                 }
                 var before=o.mobViews().getFirst();
-                o.snowballHit(before.entity(),WAY,who!=0?PLAYER:null,who==2);
+                if(who!=0)o.followSnowballs(PLAYER,90,player(who==2?Mode.CREATIVE:Mode.SURVIVAL));
+                o.snowballHit(before.entity(),WAY,PLAYER);
                 var after=o.mobViews().getFirst();o.flush(n,()->{});
                 var f=saved(store).children();int memory=f.get("last_hurt_by_player_memory_time") instanceof IntTag t?t.value():0;
                 eq(Float.floatToRawIntBits(after.health()),Integer.parseInt(v[6]));

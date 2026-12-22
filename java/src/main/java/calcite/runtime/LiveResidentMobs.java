@@ -141,7 +141,7 @@ final class LiveResidentMobs {
         final boolean hadFireResistance;
         double fallDistance;final ResidentAttributes.Fall landing;final double projectileResistance,burningTime;
         float lastHurt;
-        UUID lastPlayer;int playerMemory;
+        UUID lastPlayer,lastLivingAttacker;int playerMemory,ticksSinceAttack;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
         LiveItemEntities.ResidentSound eggSound;
@@ -175,6 +175,8 @@ final class LiveResidentMobs {
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
             lastPlayer=calcite.game.EntityUuids.read(fields.get("last_hurt_by_player"));
             playerMemory=EntityNumbers.intOr(fields.get("last_hurt_by_player_memory_time"),0);
+            lastLivingAttacker=calcite.game.EntityUuids.read(fields.get("last_hurt_by_mob"));
+            ticksSinceAttack=EntityNumbers.intOr(fields.get("ticks_since_last_hurt_by_mob"),0);
             landing=ResidentAttributes.fall(original);
             burningTime=ResidentAttributes.plainBase(fields,"minecraft:burning_time",1,0,1024);
             projectileResistance=ResidentAttributes.plainBase(fields,"minecraft:knockback_resistance",0,-2,1);
@@ -273,6 +275,12 @@ final class LiveResidentMobs {
                 if(kept.isEmpty())f.remove("active_effects");else f.put("active_effects",new ListTag(10,kept));
             }
             if(fireTicks>0||f.containsKey("Fire"))f.put("Fire",new ShortTag((short)fireTicks));
+            if(lastLivingAttacker!=null){
+                f.put("last_hurt_by_mob",LiveItemEntities.uuidTag(lastLivingAttacker));
+                f.put("ticks_since_last_hurt_by_mob",new IntTag(ticksSinceAttack));
+            }else{
+                f.remove("last_hurt_by_mob");f.remove("ticks_since_last_hurt_by_mob");
+            }
             if(lastPlayer!=null){
                 f.put("last_hurt_by_player",LiveItemEntities.uuidTag(lastPlayer));
                 f.put("last_hurt_by_player_memory_time",new IntTag(playerMemory));
@@ -422,9 +430,11 @@ final class LiveResidentMobs {
     List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
     int entityId(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.id;}
     Aabb ownerBox(UUID uuid){var mob=mobs.get(uuid);return mob==null?null:mob.box();}
-    void hurtBy(UUID victim,UUID attacker){
+    void hurtBy(UUID victim,UUID attacker,boolean player){
         var mob=mobs.get(victim);
         if(mob==null||attacker==null)return;
+        mob.lastLivingAttacker=attacker;mob.ticksSinceAttack=0;
+        if(!player)return;
         mob.lastPlayer=attacker;mob.playerMemory=100;
         if(mob.health<=0||!mob.hostile())return;
         retarget(mob,attacker);
@@ -642,6 +652,16 @@ final class LiveResidentMobs {
             }
             // baseTick forgets the player on the turn after the counter reaches zero.
             if(m.playerMemory>0)m.playerMemory--;else m.lastPlayer=null;
+            if(m.lastLivingAttacker!=null){
+                m.ticksSinceAttack++;
+                var player=owner.projectilePlayers.get(m.lastLivingAttacker);
+                var resident=player==null?mobs.get(m.lastLivingAttacker):null;
+                // An unloaded attacker keeps its UUID, even past the usual expiry.
+                if(player!=null||resident!=null){
+                    boolean alive=player!=null?player.alive():resident.health>0;
+                    if(!alive||m.ticksSinceAttack>100)m.lastLivingAttacker=null;
+                }
+            }
             if(m.fireResistance!=null){
                 m.fireResistance.tickDown();
                 if(!m.fireResistance.remaining())m.fireResistance=null;

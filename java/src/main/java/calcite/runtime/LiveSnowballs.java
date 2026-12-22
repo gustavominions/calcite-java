@@ -130,7 +130,7 @@ final class LiveSnowballs {
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
                 if(impactGate.test(event)){
                     ball.pos=hit==null?block.point():hit.point();
-                    if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,shooter==null?null:ball.owner,shooter!=null&&shooter.creative());
+                    if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
                     impact(ball,from);continue;
                 }
             }

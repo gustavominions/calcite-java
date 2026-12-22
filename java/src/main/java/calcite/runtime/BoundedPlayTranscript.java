@@ -596,7 +596,6 @@ public final class BoundedPlayTranscript {
         ConnectionKeepAlive liveness;
         SwingViewer viewer;
         boolean closing, reloadRequested, reconfiguring;
-        long reconfigurationBegan;
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
         Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup,
                  java.util.function.Consumer<byte[]> outputObserver){
@@ -1361,12 +1360,11 @@ public final class BoundedPlayTranscript {
     private void registryTick(Exchange e,long now)throws IOException{
         var plan=e.reload;var machine=plan.machine();
         if(e.reloadRequested){
-            e.reloadRequested=false;e.reconfiguring=true;e.reconfigurationBegan=now;
+            e.reloadRequested=false;e.reconfiguring=true;
             // The old client sender and its reads retire; membership and its world graph do not.
             if(e.session.distance!=null)e.session.saved.close();
-            e.liveness.reconfigure(now);e.enqueue(machine.begin().packets());
+            e.enqueue(machine.begin(now,e.liveness.latencyMillis()).packets());
         }
-        if(now-e.reconfigurationBegan>=ConnectionKeepAlive.PERIOD_MILLIS)throw new ProtocolException(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
         for(int i=0;i<inboundCount;i++){
             var packet=e.inbound.poll();if(packet==null)break;
             observePacket(packet);
@@ -1380,11 +1378,8 @@ public final class BoundedPlayTranscript {
                     if(e.session.commonEvents!=null)e.session.commonEvents.resourcePack(reply);
                 }
             }
-            var step=machine.receive(packet);
-            e.enqueue(step.packets());
-            if(step.closeKey().isPresent()){
-                e.stopInput(new ProtocolException(step.closeKey().orElseThrow()));finish(e,CloseReason.REJECTED_PACKET);return;
-            }
+            var step=machine.receive(packet,now);
+            if(!publishReloadStep(e,step))return;
             if(step.resume().isEmpty())continue;
             var resumed=step.resume().orElseThrow().connection();
             if(!e.authenticated.profile().equals(resumed.profile()))throw new ProtocolException("registry resume changed identity");
@@ -1399,12 +1394,23 @@ public final class BoundedPlayTranscript {
             s.reenter(next,e.latest,s.distance);
             var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
             e.emit(output.withPairings(pairs));
-            e.authenticated=resumed;e.liveness.openListener(now);e.reconfiguring=false;
+            e.authenticated=resumed;e.liveness=new ConnectionKeepAlive(now,resumed.latencyMillis());e.reconfiguring=false;
             announcePlayChannels(e);
             return; // Preserve any pipelined new-Play body for the next ordinary owner tick.
         }
         if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
+        if(!publishReloadStep(e,machine.tick(now)))return;
         if(e.session.orb!=null)e.session.orb.whileConfiguring(e.latest,e.session.view);
+    }
+
+    private static boolean publishReloadStep(Exchange e,RegistryReconfiguration.Step step)throws IOException{
+        if(step.closeKey().isEmpty()){e.enqueue(step.packets());return true;}
+        String key=step.closeKey().orElseThrow();
+        var reason=ConnectionKeepAlive.TIMEOUT_TRANSLATION.equals(key)?CloseReason.KEEP_ALIVE_FAILED:CloseReason.REJECTED_PACKET;
+        e.reported.compareAndSet(null,new ProtocolException(key));
+        e.terminal=new Terminal(step.packets().getLast(),reason);
+        e.stopInput(null);
+        return false;
     }
 
     private static void apply(Exchange e,PlayMotionBinding.Reply reply,TickOutput outputs)throws IOException{

@@ -17,6 +17,33 @@ public final class StockPlayVitals {
     private final Thread owner=Thread.currentThread();
     private final java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode;
     private PlayerStatus status;
+    private final float pluginHealthBase;
+    /** Stock player saves only support live health up to 20. Never guess a modified maximum. */
+    private static float healthBase(CompoundTag saved){
+        float value=20;
+        if(saved!=null&&saved.children().get("attributes") instanceof ListTag attrs)for(var tag:attrs.elements()){
+            if(!(tag instanceof CompoundTag attr)||!(attr.children().get("id") instanceof StringTag name))continue;
+            if(!switch(name.value()){case "minecraft:max_health",":max_health","max_health"->true;default->false;})continue;
+            if(attr.children().get("modifiers") instanceof ListTag mods&&!mods.elements().isEmpty())return Float.NaN;
+            if(!attr.children().containsKey("base"))continue;
+            double base=switch(attr.children().get("base")){
+                case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
+                case IntTag n->n.value();case ShortTag n->n.value();case ByteTag n->n.value();default->Double.NaN;
+            };
+            if(!Double.isFinite(base)||base<1||base>20)return Float.NaN;
+            value=(float)base;
+        }
+        return value;
+    }
+    boolean hasPluginHealthCap(){
+        check();
+        return Float.isFinite(pluginHealthBase)&&StockEquipmentSlots.packetModifiers(effectEquipment.get(),"minecraft:max_health").isEmpty();
+    }
+    void pluginHeal(float amount){
+        check();
+        if(!(amount>=0)||!Float.isFinite(amount))throw new IllegalArgumentException("invalid heal amount");
+        if(hasPluginHealthCap())status.heal(amount,pluginHealthBase);
+    }
     private PlayerHurt hurt;
     private int ticks;
     private boolean pendingPluginXp, includeScore;
@@ -53,6 +80,7 @@ public final class StockPlayVitals {
             java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode)throws ProtocolException {
         this.mode=java.util.Objects.requireNonNull(mode);
         if (saved != null) respawn = PlayerBedSpawn.read(saved.children().get("respawn")).orElse(null);
+        pluginHealthBase=healthBase(saved);
         status=PlayerStatus.read(saved,20);
         if(!Float.isFinite(status.health())||status.health()<0||status.health()>20||
                 !Float.isFinite(status.absorption())||status.absorption()<0)

@@ -6,13 +6,13 @@ import java.util.*;
 
 /** Owner-thread player lookups for this turn's projectiles. */
 final class ResidentProjectilePlayers {
-    record Player(int entity,Aabb box,boolean creative,boolean riding,boolean pickable) {}
+    record Player(int entity,Aabb box,boolean creative,boolean riding,boolean alive,boolean pickable) {}
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
         var mode=player.profile().mode();
         if(player.loaded())
             players.put(id,new Player(entity,player.box(),mode==AuthoritativeMovement.Mode.CREATIVE,
-                    player.profile().posture().riding(),player.profile().body().alive()&&mode!=AuthoritativeMovement.Mode.SPECTATOR));
+                    player.profile().posture().riding(),player.profile().body().alive(),player.profile().body().alive()&&mode!=AuthoritativeMovement.Mode.SPECTATOR));
         else players.remove(id);
     }
     void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}

@@ -228,6 +228,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     record PluginLevelSound(String dimension,Vec3 position,byte[] packet) {}
+    Optional<PreparedCohortService.PluginHealing> pluginHealing(){
+        bindOwner();return entry!=null&&vitals!=null&&play.preparedEntityInLevel()&&vitals.hasPluginHealthCap()
+                ?Optional.of(vitals::pluginHeal):Optional.empty();
+    }
     boolean hasPluginExperience(){bindOwner();return entry!=null&&vitals!=null&&play.hasActivePreparedPlay();}
     PluginLevelSound givePluginExperience(int points,LiveBlockPublications publications)throws ProtocolException {
         if(!hasPluginExperience()||points==0)return null;

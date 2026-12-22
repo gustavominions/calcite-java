@@ -39,7 +39,9 @@ final class LiveNaturalSpawning {
         monsterLight=settings.monsterLight(type);thundering=Objects.requireNonNull(storm);
     }
     int monsterDarkening(long time){
-        if(thundering.getAsBoolean())return 10;
+        return thundering.getAsBoolean()?10:levelDarkening(time);
+    }
+    private int levelDarkening(long time){
         return skyDarkening==null?skyDarken(time):skyDarkening.getAsInt();
     }
     void spawnArea(Predicate<BlockPos> border,BlockPos respawn){
@@ -50,7 +52,7 @@ final class LiveNaturalSpawning {
               ToLongFunction<String> untouched)throws IOException{
         var players=mobs.playerPositions();
         if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
-        int darkening=monsterDarkening(time);
+        int darkening=levelDarkening(time);
         // The natural-spawn ticket tracker covers eight chunks around each player.
         var tracked=new HashSet<ChunkPos>();
         for(var player:players){
@@ -142,12 +144,15 @@ final class LiveNaturalSpawning {
                     if(type==null)break;
                     steps=selected.sample(random);
                 }else if(entries.stream().noneMatch(selected::same))continue;
-                if(!world.spawnPosition(selected.type(),pos)||!world.canSpawnBody(pos,type.width(),type.height()))continue;
-                if(mobs.overlapsSpawn(at,type.width(),type.height()))continue;
-                if(!spawnLightAndGround(selected.type(),pos,difficulty,darkening,random))continue;
+                if(!world.spawnPosition(selected.type(),pos))continue;
+                if(!spawnLightAndGround(selected.type(),pos,difficulty,thundering.getAsBoolean()?10:darkening,random))continue;
+                if(!world.canSpawnBody(pos,type.width(),type.height()))continue;
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
                 float yaw=random.nextFloat()*360;
+                if(!spawnWalkTarget(selected.type(),pos,darkening)
+                        ||!world.spawnFluidFree(at,type.width(),type.height())
+                        ||mobs.overlapsSpawn(at,type.width(),type.height()))continue;
                 LiveResidentMobs.Spawn reserved;
                 if(selected.type().equals("minecraft:zombie")&&difficulty==1){
                     // On Easy the local special multiplier is zero for every age, moon and inhabited time.
@@ -208,6 +213,16 @@ final class LiveNaturalSpawning {
     }
     private static void chargeLocal(int[] counts,List<Vec3> players,ChunkPos chunk){
         for(int i=0;i<players.size();i++)if(nearChunk(players.get(i),chunk))counts[i]++;
+    }
+
+    boolean spawnWalkTarget(String type,BlockPos pos,int skyDarken){
+        boolean monster=type.equals("minecraft:zombie")||type.equals("minecraft:blaze");
+        if(!monster&&(type.equals("minecraft:mooshroom")?world.myceliumBelow(pos):world.grassBelow(pos)))return true;
+        int raw=pos.x() < -30000000||pos.z() < -30000000||pos.x()>=30000000||pos.z()>=30000000
+                ?15:Math.max(world.light(pos,true)-skyDarken,world.light(pos,false));
+        float v=raw/15F,curved=v/(4F-3F*v);
+        float cost=curved+monsterLight.ambient()*(1F-curved)-.5F;
+        return monster?cost<=0:cost>=0;
     }
 
     boolean spawnLightAndGround(String type,BlockPos pos,int difficulty,int darkening,RandomGenerator random){

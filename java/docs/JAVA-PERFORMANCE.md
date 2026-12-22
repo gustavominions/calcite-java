@@ -117,3 +117,28 @@ affinity, input hash, startup and every measured round. It refuses an
 adapter built from a different source/compiler profile. The normal timing
 path does not enable the profiler. Adapter round-trip rates are not
 live-server TPS.
+
+## stock block loot lookup
+
+The 26.4.1 table aliases and no-table entries are resolved by block type at
+load time. A roll no longer formats a block's state as a command string, and
+fixed entry expansions share immutable candidates, rather than creating a
+new closure and list on each draw.
+
+In an A/B/B/A sequence of four fresh JDK 21 JVMs (-Xms256m -Xmx256m),
+`StockLootHotPathBenchmark` warmed each with three 100,000-roll rounds,
+then measured five 200,000-roll rounds. Both implementations loaded the
+same stock jar and registry and rolled identical sequences in eight common
+stock tables. Baseline: `1caa456e`, candidate: this change.
+
+| metric | baseline | candidate |
+|---|---:|---:|
+| median 200k rolls | 125.383 ms | 102.548 ms |
+| median allocated bytes/roll | 1,454.7 | 1,108.7 |
+
+All 20 rounds returned SHA-256
+`026ba780770b8ecdc7a6f0fe6e57450f93f113c44f2f2113cb681d72121198fc`
+over item IDs, counts, and persisted random sequences. The 112 actual
+Calx table rolls also passed. This is a shared-host Java-only microbenchmark;
+the allocation reduction is 23.8%, the median time reduction 18.2%.
+It does not establish live server TPS or Java-versus-Calx throughput parity.

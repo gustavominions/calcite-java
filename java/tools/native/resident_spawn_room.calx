@@ -1,0 +1,108 @@
+module test.resident_spawn_room
+import test.support.hostile.{load_vanilla_data}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb, CollisionBlocks}
+import world.living.{LivingFacts}
+import world.mob.{Mob, COW, MOOSHROOM, SHEEP, CHICKEN, PIG, ZOMBIE, BLAZE}
+import world.natural.{Natural, SpawnPlace, SpawnLevel, StartAt, MobMaker, spawner_mob_ok}
+import world.variants.{MobFacts, SpawnAt}
+import worldgen.facts.{Facts}
+import worldgen.providers.{IntProvider}
+fn facts_from_registries(registries: Registries) -> Facts {
+    let bi = registries.find_builtin(String("block"))!
+    let fi = registries.find_builtin(String("fluid"))!
+    return Facts.new(registries.builtin[bi].copy(), registries.builtin[fi].copy(), BlockStates.new([1], [1], 1))!
+}
+
+fn entity_type_id(registries: Registries, name: str) -> i32 {
+    let ei = registries.find_builtin(String("entity_type"))!
+    return registries.builtin[ei].id(Identifier { namespace: "minecraft", path: String(name) })!
+}
+
+
+struct Near {
+    ground: u32
+    inside: u32
+    liquid_y: i32
+    sky: i32
+    block: i32
+}
+impl SpawnLevel for Near {
+    fn spawn_state(self,x:i32,y:i32,z:i32) -> u32 {
+        if x==1 and z==1 {
+            if y==69 {return self.ground}
+            if y==self.liquid_y {return self.inside}
+        }
+        return 0
+    }
+    fn chunk_state(self,x:i32,y:i32,z:i32) -> u32 { return self.spawn_state(x,y,z) }
+    fn surface(self,kind:i32,x:i32,z:i32)->i32 {_=(kind,x,z);return 70}
+    fn biome(mut self,x:i32,y:i32,z:i32)->i32 {_=(x,y,z);return 0}
+    fn noise_biome(self,qx:i32,qy:i32,qz:i32)->i32 {_=(qx,qy,qz);return 0}
+    fn light(self,sky:bool,x:i32,y:i32,z:i32)->i32 {_=(x,y,z);return if sky {self.sky} else {self.block}}
+    fn entities_tick(self,chunk_x:i32,chunk_z:i32)->bool {_=(chunk_x,chunk_z);return true}
+    fn inhabited_at(self,chunk_x:i32,chunk_z:i32)->i64? {_=(chunk_x,chunk_z);return some(0)}
+    fn players_near(mut self,chunk_x:i32,chunk_z:i32)->bool {_=(chunk_x,chunk_z);return true}
+    fn starts_at(mut self,x:i32,y:i32,z:i32)->List<StartAt> {_=(x,y,z);return []}
+}
+impl CollisionBlocks for Near {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32? {return some(self.spawn_state(x,y,z))}
+    fn collision_border(self)->(f64,f64,f64,f64)? {return none}
+}
+struct Maker { clear: bool }
+impl MobMaker for Maker {
+    fn make(mut self,type_id:i32,x:f64,y:f64,z:f64)->Mob? {_=(type_id,x,y,z);return none}
+    fn spawning_at(self,mob:mut Mob,at:SpawnAt){_=(mob.species,at.biome)}
+    fn reads_structures(self,mob:Mob)->bool {_=mob.species;return false}
+    fn unobstructed(self,b:Aabb)->bool {_=b.min_x;return self.clear}
+    fn no_entity_collision(self,b:Aabb)->bool {_=b.min_x;return true}
+    fn add(mut self,mob:own Mob){_=mob.species}
+}
+pub fn main(){
+    let reg=load_vanilla_data().registries.value.copy()
+    let f=facts_from_registries(reg)
+    let nat=Natural.new(f.copy())!
+    let lf=LivingFacts.new(f)
+    let mf=MobFacts.vanilla(1,[],[])
+    let grass=f.default_state(f.block_named(String("minecraft:grass_block"))!)
+    let mycelium=f.default_state(f.block_named(String("minecraft:mycelium"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let water=f.default_state(f.block_named(String("minecraft:water"))!)
+    let lava=f.default_state(f.block_named(String("minecraft:lava"))!)
+    let kelp=f.default_state(f.block_named(String("minecraft:kelp"))!)
+    var rows=0
+    for (kind,name) in [(COW,"cow"),(MOOSHROOM,"mooshroom"),(SHEEP,"sheep"),(CHICKEN,"chicken"),(PIG,"pig"),(ZOMBIE,"zombie"),(BLAZE,"blaze")] {
+        let kind_id=entity_type_id(reg,name)
+        let mob=Mob.made(lf,mf,kind,u32.wrap(kind_id),1,155,1.5,70.0,1.5)
+        for ambient in [0.0f32,0.0f32,0.1f32,0.25f32] {
+            for dark in [0,4,10,11] {
+                let place=SpawnPlace {min_y:-64,sea_level:63,seed:1,peaceful:false,thundering:false,sky_darken:dark,ambient_light:ambient,
+                    min_x:-29999984.0,max_x:29999984.0,min_z:-29999984.0,max_z:29999984.0,respawn:none,players:[],light_test:IntProvider.Constant(0),block_light_limit:0,slime_chances:[]}
+                for sky in 0..16 {
+                    for block in [0,8,11,12,13,14,15] {
+                        for ground in [stone,grass,mycelium] {
+                            let lvl=Near{ground:ground,inside:0u32,liquid_y:70,sky:sky,block:block}
+                            let allowed=spawner_mob_ok(nat,place,lvl,Maker{clear:true},mob,true)
+                            println("{rows} {allowed}")
+                            rows+=1
+                        }
+                    }
+                }
+                if dark==0 {
+                    for fluid in [water,lava,kelp] {
+                        for y in [70,71,72] {
+                            for clear in [false,true] {
+                                let lvl=Near{ground:grass,inside:fluid,liquid_y:y,sky:15,block:0}
+                                let allowed=spawner_mob_ok(nat,place,lvl,Maker{clear:clear},mob,false)
+                                println("{rows} {allowed}")
+                                rows+=1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

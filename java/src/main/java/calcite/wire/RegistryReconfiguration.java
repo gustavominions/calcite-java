@@ -1,5 +1,6 @@
 package calcite.wire;
 
+import calcite.runtime.ConnectionKeepAlive;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,6 +53,8 @@ public final class RegistryReconfiguration {
     private Optional<String> brand;
     private boolean accepted;
     private int seen;
+    private ConnectionKeepAlive keepAlive;
+    private static final Step IDLE=new Step(List.of(),Optional.empty(),Optional.empty());
 
     RegistryReconfiguration(LoginConfigurationSession.Result original,List<ConfigurationPackets.KnownPack> knownPacks,
                             byte[] offer,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean packRequired,
@@ -88,9 +91,13 @@ public final class RegistryReconfiguration {
     }
 
     /** The owner must stop sending ordinary Play packets once it queues this body. */
-    public Step begin() {
+    public Step begin(){return begin(System.nanoTime()/1_000_000L,original.latencyMillis());}
+    /** The active Play owner supplies its rolling latency and recorded monotonic time. */
+    public Step begin(long now,int latency) {
         claim();
         if(phase!=Phase.NEW) throw new IllegalStateException("registry reload already started");
+        keepAlive=new ConnectionKeepAlive(now,latency);
+        keepAlive.reconfigure(now);
         phase=Phase.WAIT_PLAY_ACK;
         return packets(List.of(startPacket()));
     }
@@ -101,7 +108,21 @@ public final class RegistryReconfiguration {
         if(phase!=Phase.COMPLETE) phase=Phase.FAILED;
     }
 
-    public Step receive(byte[] body) throws IOException {
+    /** The receiver's protocol can still be Play, but outbound became CONFIG on StartConfiguration. */
+    public Step tick(long now)throws IOException{
+        claim();
+        if(phase==Phase.NEW||phase==Phase.COMPLETE||phase==Phase.FAILED)
+            throw new IllegalStateException("registry reload is not awaiting input");
+        var timer=keepAlive.tick(now);
+        return switch(timer.kind()){
+            case NONE -> IDLE;
+            case CHALLENGE -> packets(List.of(ConnectionPackets.keepAlive(CONFIGURATION,CLIENTBOUND,timer.challenge())));
+            case TIMEOUT -> close(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+        };
+    }
+
+    public Step receive(byte[] body)throws IOException{return receive(body,System.nanoTime()/1_000_000L);}
+    public Step receive(byte[] body,long now) throws IOException {
         claim();
         if(phase==Phase.NEW || phase==Phase.COMPLETE || phase==Phase.FAILED)
             throw new IllegalStateException("registry reload is not awaiting inbound packets");
@@ -114,17 +135,18 @@ public final class RegistryReconfiguration {
                 // while waiting; a malformed ACK cannot change the protocol state.
                 if(id!=ACK) return packets(List.of());
                 peek.finish();
+                keepAlive.openListener(now);
                 phase=Phase.SYNCHRONIZING;
                 return packets(List.of(offer.clone()));
             }
-            return configure(PacketRegistry.name(CONFIGURATION,SERVERBOUND,id),body);
+            return configure(PacketRegistry.name(CONFIGURATION,SERVERBOUND,id),body,now);
         } catch(IOException | RuntimeException failed) {
             phase=Phase.FAILED;
             throw failed;
         }
     }
 
-    private Step configure(String packet,byte[] body) throws IOException {
+    private Step configure(String packet,byte[] body,long now) throws IOException {
         switch(packet) {
             case "select_known_packs" -> {
                 var reply=ConfigurationPackets.readKnownPacks(SERVERBOUND,body);
@@ -135,13 +157,14 @@ public final class RegistryReconfiguration {
                 for(var p:source) out.add(p.clone());
                 out.add(tags.clone());
                 out.add(ConfigurationPackets.finish());
+                keepAlive.configurationFinished(now);
                 phase=Phase.WAIT_CONFIGURATION_ACK;
                 return packets(out);
             }
             case "finish_configuration" -> {
                 ConfigurationPackets.readAcceptedFinish(body);
                 if(phase!=Phase.WAIT_CONFIGURATION_ACK) throw new ProtocolException("configuration finished before registry synchronization");
-                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand,accepted,original.forwardedAddress(),original.latencyMillis());
+                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand,accepted,original.forwardedAddress(),keepAlive.latencyMillis());
                 committed=new Resume(kept);
                 phase=Phase.COMPLETE;
                 return new Step(List.of(),Optional.of(committed),Optional.empty());
@@ -160,9 +183,8 @@ public final class RegistryReconfiguration {
                 return close("multiplayer.disconnect.unexpected_query_response");
             }
             case "keep_alive" -> {
-                // This bounded machine does not issue or carry over liveness prompts.
-                ConfigurationPackets.readKeepAliveReply(body);
-                return close("disconnect.timeout");
+                if(!keepAlive.answer(ConfigurationPackets.readKeepAliveReply(body),now))
+                    return close(ConnectionKeepAlive.TIMEOUT_TRANSLATION);
             }
             case "resource_pack" -> {
                 var response=ConfigurationPackets.readResourcePackReply(body);

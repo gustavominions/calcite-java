@@ -7,6 +7,7 @@ import calcite.wire.ScalarItemStacks;
 import calcite.wire.PlayWorldPackets;
 import calcite.wire.PlaySoundPackets;
 import calcite.wire.PlayParticlePackets;
+import calcite.wire.PlayExplosionPackets;
 import calcite.game.PlayDiggingBinding;
 import calcite.wire.PlayWorldPackets.SectionBlock;
 import calcite.wire.PlayWorldPackets.SectionPosition;
@@ -116,6 +117,13 @@ public final class LiveBlockPublications {
             effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),center(at),16*Math.max(1,volume)));
         } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
+    /** Queue the visual result only; the world has already decided block changes and recipients use a 64-block radius. */
+    public void explosion(String dimension,PlayExplosionPackets.Blast blast)throws IOException {
+        checkOwner();
+        var c=blast.center();
+        effects.add(new Packet(dimension,ChunkPos.containing(c.x(),c.z()),false,blast.encode(),new Vec3(c.x(),c.y(),c.z()),64));
+    }
+
     /** Queue a level particle packet for nearby players. */
     public void particles(String dimension,PlayParticlePackets.Update update) {
         checkOwner();

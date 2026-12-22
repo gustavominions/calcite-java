@@ -155,7 +155,10 @@ public final class PreparedCohortService {
         void sound(PluginSound effect);
     }
     /** Owner-thread access to the live player controls during plugin callbacks. */
+    @FunctionalInterface public interface PluginHealing { void heal(float amount); }
     public interface PluginPlayers {
+        /** Only loan a live player owner that can resolve its effective health cap. */
+        default Optional<PluginHealing> healing(UUID player){return Optional.empty();}
         Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
         /** Detached inventory in plugin slot order, with empty slots preserved. */
         Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID player);
@@ -966,6 +969,9 @@ public final class PreparedCohortService {
                                 }
                                 @Override public Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID id) {
                                     var player=find(id);return player==null?Optional.empty():player.pluginInventory();
+                                }
+                                @Override public Optional<PluginHealing> healing(UUID id){
+                                    var player=find(id);return player==null?Optional.empty():player.pluginHealing();
                                 }
                                 @Override public boolean hasExperienceOwner(UUID id){
                                     var player=find(id);return player!=null&&player.hasPluginExperience()&&publications!=null;

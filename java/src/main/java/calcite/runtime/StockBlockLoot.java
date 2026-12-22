@@ -14,6 +14,8 @@ import calcite.world.StockItemData;
 import calcite.world.SavedRandomSequences;
 import calcite.world.VanillaWorldRegistries;
 import java.io.ByteArrayInputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +31,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -42,6 +45,8 @@ public final class StockBlockLoot {
     private static final String TABLES = "data/minecraft/loot_table/";
     private static final String PREDICATES = "data/minecraft/predicate/";
     private final Map<String,Table> tables;
+    private final String[] blockKeys;
+    private final Table[] blockTables;
     private final Map<String,String> rejected;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
@@ -70,12 +75,38 @@ public final class StockBlockLoot {
             catch(IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
         }
         tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
+        blockKeys=stockKeys(this.blocks);
+        blockTables=new Table[blockKeys.length];
+        for(int type=0;type<blockKeys.length;type++)if(blockKeys[type]!=null)blockTables[type]=tables.get(blockKeys[type]);
+    }
+    private static String[] stockKeys(VanillaWorldRegistries blocks) {
+        String[] keys=new String[blocks.blockTypeCount()];
+        for(int type=0;type<keys.length;type++){
+            String name=blocks.blockName(type);
+            keys[type]="blocks/"+name.substring(name.indexOf(':')+1);
+        }
+        try(var reader=new BufferedReader(new InputStreamReader(java.util.Objects.requireNonNull(
+                StockBlockLoot.class.getResourceAsStream("/calcite/runtime/stock-loot-aliases-26.4.1.tsv")),
+                StandardCharsets.US_ASCII))){
+            var seen=new BitSet();
+            for(String row;(row=reader.readLine())!=null;){
+                String[] parts=row.split("\t",-1);
+                if(parts.length!=2)throw new IllegalStateException("invalid stock loot alias");
+                int type=Integer.parseInt(parts[0]);
+                if(type<0||type>=keys.length||seen.get(type))throw new IllegalStateException("invalid stock loot block ID");
+                seen.set(type);
+                keys[type]=parts[1].equals("-")?null:local(parts[1]);
+            }
+            if(seen.cardinality()!=85)throw new IllegalStateException("stock loot aliases incomplete");
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        return keys;
     }
 
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences) {
         documents=base.documents;predicates=base.predicates;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;
+        blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=java.util.Objects.requireNonNull(sequences);
     }
     public StockBlockLoot withSequences(Supplier<SavedRandomSequences> sequences) {
@@ -125,7 +156,7 @@ public final class StockBlockLoot {
         return new StockBlockLoot(tables,predicates,items,blocks,enchantments);
     }
 
-    private record Context(int state,String block,Stack tool,RandomGenerator random) {}
+    private record Context(int state,Stack tool,RandomGenerator random) {}
     private record Loot(int item,int count) {}
     @FunctionalInterface private interface Condition { boolean test(Context c); }
     @FunctionalInterface private interface IntValue { int get(Context c); }
@@ -138,12 +169,12 @@ public final class StockBlockLoot {
 
     /** Returns immutable stacks. An unsupported or absent table throws before any world mutation. */
     public List<Stack> drops(int state,Stack tool,RandomGenerator random){
-        String text=blocks.commandText(state);int bracket=text.indexOf('[');
-        String block=bracket<0?text:text.substring(0,bracket);
-        String key="blocks/"+block.substring(block.indexOf(':')+1);
-        var table=tables.get(key);
-        if(table==null)throw new UnsupportedLoot("unsupported block loot "+block+": "+rejected.getOrDefault(key,"missing table"));
-        return roll(key,table,state,block,tool,random);
+        int type=blocks.blockType(state);
+        String key=blockKeys[type];
+        if(key==null)return List.of();
+        var table=blockTables[type];
+        if(table==null)throw new UnsupportedLoot("unsupported block loot "+blocks.blockName(type)+": "+rejected.getOrDefault(key,"missing table"));
+        return roll(key,table,state,tool,random);
     }
 
     /** Roll a named stock table using the context supplied by a loot command. */
@@ -151,14 +182,14 @@ public final class StockBlockLoot {
         String key=local(name);
         if(!documents.containsKey(key))throw bad("unknown loot table "+name);
         var table=table(key,new HashSet<>());
-        return roll(key,table,-1,null,tool,random);
+        return roll(key,table,-1,tool,random);
     }
 
-    private List<Stack> roll(String key,Table table,int state,String block,Stack tool,RandomGenerator fallback) {
+    private List<Stack> roll(String key,Table table,int state,Stack tool,RandomGenerator fallback) {
         String sequence=sequenceNames.get(key);
         if(sequences!=null&&sequence!=null)
-            return sequences.get().withSequence(sequence,random->stacks(table.generate(new Context(state,block,tool,random))));
-        return stacks(table.generate(new Context(state,block,tool,java.util.Objects.requireNonNull(fallback))));
+            return sequences.get().withSequence(sequence,random->stacks(table.generate(new Context(state,tool,random))));
+        return stacks(table.generate(new Context(state,tool,java.util.Objects.requireNonNull(fallback))));
     }
     private static List<Stack> stacks(List<Loot> loot) {
         var out=new ArrayList<Stack>();
@@ -174,9 +205,13 @@ public final class StockBlockLoot {
         return List.copyOf(out);
     }
     public boolean supports(int state){
-        String text=blocks.commandText(state);int b=text.indexOf('[');
-        String block=b<0?text:text.substring(0,b);
-        return tables.containsKey("blocks/"+block.substring(block.indexOf(':')+1));
+        int type=blocks.blockType(state);
+        return blockKeys[type]==null||blockTables[type]!=null;
+    }
+
+    public Optional<String> tableName(int state) {
+        String key=blockKeys[blocks.blockType(state)];
+        return key==null?Optional.empty():Optional.of("minecraft:"+key);
     }
 
     private Table table(String key,Set<String> visiting){
@@ -247,9 +282,14 @@ public final class StockBlockLoot {
         switch(type){
             case "minecraft:item" -> {
                 int id=itemId(string(f.get("name")));
-                body=c->new Expansion(true,List.of(new Candidate(weight,x->List.of(stack(id,1)))));
+                var result=List.of(stack(id,1));
+                var expansion=new Expansion(true,List.of(new Candidate(weight,x->result)));
+                body=c->expansion;
             }
-            case "minecraft:empty" -> body=c->new Expansion(true,List.of(new Candidate(weight,x->List.of())));
+            case "minecraft:empty" -> {
+                var expansion=new Expansion(true,List.of(new Candidate(weight,x->List.of())));
+                body=c->expansion;
+            }
             case "minecraft:tag" -> {
                 var ids=tag(itemTags,string(f.get("name")));
                 boolean expand=bool(f.getOrDefault("expand",Boolean.FALSE));
@@ -260,7 +300,8 @@ public final class StockBlockLoot {
             case "minecraft:loot_table" -> {
                 String key=local(string(f.containsKey("value")?f.get("value"):f.get("name")));
                 Table nested=table(key,visiting);
-                body=c->new Expansion(true,List.of(new Candidate(weight,nested)));
+                var expansion=new Expansion(true,List.of(new Candidate(weight,nested)));
+                body=c->expansion;
             }
             case "minecraft:alternatives","minecraft:sequence","minecraft:group" -> {
                 var children=new ArrayList<Entry>();

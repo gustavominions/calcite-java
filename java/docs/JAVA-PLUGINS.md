@@ -121,6 +121,10 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `player_heal` (164) requires `world_write` and a live player in the owning region.
+  It cannot revive a dead player. The ordinary tick sends changed health after commit. The stock
+  vitals owner resolves unmodified max-health bases from 1 through 20; larger or
+  modified maximums are refused rather than silently clamped to 20.
 - Stock `player_give_experience` (177) applies signed points on callback commit with
   `world_write` and a live region-owned player. Level, progress, total and score persist;
   nearby players hear eligible fifth-level sounds, and the player receives the final XP bar on tick.

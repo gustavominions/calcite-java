@@ -128,6 +128,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Only the moving shape's full-cube test can block these types at their feet/head.
         return motion!=null&&!motion.whole()?0:state;
     }
+    @Override public boolean drySpawnCell(int x,int y,int z){
+        if(y<minY||y>=maxY)return true;
+        var state=level.block(new BlockPos(x,y,z));if(state.isEmpty())return false;
+        var props=calcite.world.ChunkProperties.vanilla26_4_1();int id=state.getAsInt();
+        return id>=0&&id<props.stateCount()&&!props.fluid(id);
+    }
     @Override public boolean canSpawnBody(BlockPos at,double width,double height){
         double r=width/2;
         var body=new Aabb(at.x()+.5-r,at.y(),at.z()+.5-r,at.x()+.5+r,at.y()+height,at.z()+.5+r);

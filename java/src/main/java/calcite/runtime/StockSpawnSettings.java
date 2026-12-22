@@ -24,9 +24,9 @@ public final class StockSpawnSettings {
             new Entry("minecraft:skeleton",2,5,5),new Entry("minecraft:magma_cube",3,4,4));
     record SpawnOverride(boolean piece,int padding,List<Entry> entries) {}
     record SpawnCost(double charge,double budget) {}
-    record MonsterLight(int blockLimit,int min,int max) {
+    record MonsterLight(int blockLimit,int min,int max,float ambient) {
         MonsterLight {
-            if(blockLimit<0||blockLimit>15||min<0||max<min||max>15)throw new IllegalArgumentException("invalid spawn light");
+            if(blockLimit<0||blockLimit>15||min<0||max<min||max>15||!Float.isFinite(ambient)||ambient<0||ambient>1)throw new IllegalArgumentException("invalid spawn light");
         }
         int sample(java.util.random.RandomGenerator random){return min==max?min:min+random.nextInt(max-min+1);}
     }
@@ -71,7 +71,7 @@ public final class StockSpawnSettings {
                         min=number(range.get("min_inclusive"));max=number(range.get("max_inclusive"));
                     }else min=max=number(test);
                     dimensionLights.put("minecraft:"+name.substring(dimensionPrefix.length(),name.length()-5),
-                            new MonsterLight(number(map.get("monster_spawn_block_light_limit")),min,max));
+                            new MonsterLight(number(map.get("monster_spawn_block_light_limit")),min,max,(float)decimal(map.get("ambient_light"))));
                     continue;
                 }
                 String structurePrefix="data/minecraft/worldgen/structure/";

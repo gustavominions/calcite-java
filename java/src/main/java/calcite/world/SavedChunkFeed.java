@@ -224,7 +224,14 @@ public final class SavedChunkFeed {
             world.primeHeightmaps(required);
             var pos = document.position();
             var positions = new HashSet<BlockPos>();
-            var projected = entities(pos, root.get("block_entities"), positions);
+            Tag packetRows=root.get("block_entities");
+            // The stock sender promotes waiting entities before building a chunk packet.
+            // Project that public view without mutating the saved body on a read.
+            if(usesVanillaRegistries()&&SavedPendingBlockEntity.waiting(document)){
+                var resolved=SavedPendingBlockEntity.resolve(document,world);
+                if(resolved.isPresent())packetRows=new ListTag(10,List.of(resolved.get()));
+            }
+            var projected = entities(pos, packetRows, positions);
             return new LoadedChunk(pos, world, sky, block, projected, positions, document, sourceDigest);
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid 26.4.1 chunk data", malformed);

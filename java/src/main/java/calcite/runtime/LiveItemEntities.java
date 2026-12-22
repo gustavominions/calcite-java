@@ -57,6 +57,15 @@ public final class LiveItemEntities {
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}
+        default boolean spawnFluidFree(Vec3 at,double width,double height){
+            double r=width/2;
+            for(int x=(int)Math.floor(at.x()-r);x<=Math.floor(at.x()+r);x++)
+                for(int y=(int)Math.floor(at.y());y<=Math.floor(at.y()+height);y++)
+                    for(int z=(int)Math.floor(at.z()-r);z<=Math.floor(at.z()+r);z++)
+                        if(!drySpawnCell(x,y,z))return false;
+            return true;
+        }
+        default boolean drySpawnCell(int x,int y,int z){return fluid(new Vec3(x+.5,y+.5,z+.5))==Fluid.NONE;}
         default boolean spawnOriginOpen(calcite.game.BlockPos at){return false;}
         default boolean spawnPosition(String type,calcite.game.BlockPos at){return false;}
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
@@ -550,18 +559,19 @@ public final class LiveItemEntities {
     }
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker)throws IOException{
         check();
-        return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker);
+        return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker,attacker!=null);
     }
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
-        var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null);
+        var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null,false);
         if(effect!=null)effect.run();
     }
-    void snowballHit(int entity,Vec3 motion,UUID player,boolean creative)throws IOException{
+    void snowballHit(int entity,Vec3 motion,UUID shooter)throws IOException{
         var target=mobs.target(entity).orElse(null);
         if(target==null)return;
-        var kind=creative?LiveResidentMobs.HitKind.CREATIVE_SNOWBALL:LiveResidentMobs.HitKind.SNOWBALL;
+        var player=projectilePlayers.get(shooter);
+        var kind=player!=null&&player.creative()?LiveResidentMobs.HitKind.CREATIVE_SNOWBALL:LiveResidentMobs.HitKind.SNOWBALL;
         var strike=mobs.planStrike(target,target.type().equals("minecraft:blaze")?3:0,kind);
-        var effect=prepareStrike(strike,motion,player);
+        var effect=projectileStrike(strike,motion,shooter,player);
         if(effect!=null)effect.run();
     }
     void smallFireballHit(int entity,Vec3 motion,UUID shooter)throws IOException{
@@ -569,17 +579,21 @@ public final class LiveItemEntities {
         if(target==null)return;
         var player=projectilePlayers.get(shooter);
         var kind=player!=null&&player.creative()?LiveResidentMobs.HitKind.CREATIVE_FIREBALL:LiveResidentMobs.HitKind.FIREBALL;
-        var effect=prepareStrike(mobs.planStrike(target,5,kind),motion,player!=null?shooter:null);
+        var effect=projectileStrike(mobs.planStrike(target,5,kind),motion,shooter,player);
         if(effect!=null)effect.run();
     }
-    private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker)throws IOException{
+    private Runnable projectileStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID shooter,ResidentProjectilePlayers.Player player)throws IOException{
+        var attacker=player!=null||mobs.entityId(shooter)>=0?shooter:null;
+        return prepareStrike(strike,source,attacker,player!=null);
+    }
+    private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker,boolean player)throws IOException{
         if(strike==null)return null;
         var target=strike.target();
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=strike.dealt()>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};
         if(lethal&&(!target.baby()||target.type().equals("minecraft:zombie"))&&world.mobDrops()){
-            boolean playerKill=attacker!=null||strike.recentPlayer();
+            boolean playerKill=player||strike.recentPlayer();
             var loot=new ArrayList<Stack>();
             java.util.function.BiConsumer<String,Integer> add=(name,count)->{
                 if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
@@ -611,7 +625,7 @@ public final class LiveItemEntities {
         var reserved=drops;var award=xp;
         return ()->{
             check();float health=mobs.damage(strike,source);
-            if(attacker!=null)mobs.hurtBy(target.uuid(),attacker);
+            if(attacker!=null)mobs.hurtBy(target.uuid(),attacker,player);
             if(health<=0&&reserved!=null){reserved.commit();award.run();}
             pendingTransfers=true;
         };

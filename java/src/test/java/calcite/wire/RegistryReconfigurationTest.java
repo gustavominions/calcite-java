@@ -89,10 +89,37 @@ public final class RegistryReconfigurationTest {
         for(int i=0;i<64;i++) check(exhausted.receive(oldBytes).packets().isEmpty(),"old Play drained bounded");
         reject(()->exhausted.receive(oldBytes));
         check(exhausted.phase()==RegistryReconfiguration.Phase.FAILED,"transition budget");
+        deadlines(alive,r);
         alive.set(false);
         expectIllegal(()->state(alive,r).begin());
         System.out.println("RegistryReconfigurationTest: ten actual Calx packets, exact phase order and fail-closed protocol boundaries");
     }
+    private static void deadlines(AtomicBoolean alive,List<byte[]> frames)throws Exception{
+        var config=MinecraftProtocol.State.CONFIGURATION;
+        var timeout=ConnectionPackets.disconnect(config,new NbtCodec.CompoundTag(
+                java.util.Map.of("translate",new NbtCodec.StringTag("disconnect.timeout"))));
+        var before=state(alive,frames);
+        before.begin(0,24);
+        check(before.tick(14_999).packets().isEmpty(),"do not challenge a closed listener");
+        check(Arrays.equals(before.tick(15_000).packets().getFirst(),timeout),"old Play ACK timeout uses outbound CONFIG");
+        var live=state(alive,frames);live.begin(0,24);live.receive(frames.get(1),14_999);
+        check(live.tick(15_000).packets().isEmpty(),"new CONFIG timer does not inherit old deadline");
+        check(live.tick(29_998).packets().isEmpty(),"CONFIG interval");
+        byte[] ask=live.tick(29_999).packets().getFirst();
+        check(ConnectionPackets.readKeepAlive(config,CLIENTBOUND,ask)==29_999,"CONFIG challenge on the new clock");
+        live.receive(frames.get(3),30_030); // Finish closes the listener, not the unanswered challenge.
+        live.receive(ConnectionPackets.keepAlive(config,SERVERBOUND,29_999),30_079);
+        check(live.tick(44_999).packets().isEmpty(),"no further prompts while waiting for finish ACK");
+        check(live.receive(frames.get(9),45_010).resume().orElseThrow().connection().latencyMillis()==38,
+                "prior Play latency and last CONFIG sample survive resume");
+        var late=state(alive,frames);late.begin(0,0);late.receive(frames.get(1),1_000);late.receive(frames.get(3),17_000);
+        check(late.tick(31_999).packets().isEmpty()&&Arrays.equals(late.tick(32_000).packets().getFirst(),timeout),
+                "finish has its own 15 s acknowledgement deadline");
+        var wrong=state(alive,frames);wrong.begin(0,0);wrong.receive(frames.get(1),100);wrong.tick(15_100);
+        check(Arrays.equals(wrong.receive(ConnectionPackets.keepAlive(config,SERVERBOUND,15_099),15_101).packets().getFirst(),timeout),
+                "a stale challenge must not satisfy reload heartbeat");
+    }
+
     @FunctionalInterface private interface Step { void run() throws Exception; }
     private static void expectIllegal(Step task) throws Exception {
         try { task.run(); } catch(IllegalStateException expected) { return; }

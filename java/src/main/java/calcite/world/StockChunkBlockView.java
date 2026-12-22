@@ -123,7 +123,7 @@ public final class StockChunkBlockView {
 
     private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
             SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes"),TAGS=packet("update_tags"),STATS=packet("award_stats"),
-            PARTICLES=packet("level_particles"),METADATA=packet("set_entity_data");
+            PARTICLES=packet("level_particles"),METADATA=packet("set_entity_data"),EXPLODE=packet("explode");
 
     private static int packet(String name) {
         int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
@@ -135,6 +135,8 @@ public final class StockChunkBlockView {
     public byte[] projectDelta(byte[] body) throws ProtocolException {
         var in=new PacketReader(body);
         int id=in.varInt();
+        if(id==EXPLODE&&(shown.length!=0||!fallback.isEmpty()))
+            return calcite.wire.PlayExplosionPackets.projectStates(body,this::clientState);
         if((id==PARTICLES||id==METADATA)&&(shown.length!=0||!fallback.isEmpty())) {
             var states=new StockParticleStates(this,body,in);
             return id==PARTICLES?states.particle():states.metadata();

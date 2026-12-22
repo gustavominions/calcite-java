@@ -266,6 +266,7 @@ public final class PlayerReconnectTest {
         volatile PlayPreChunkJoin tail;
         PlayJoinBootstrap.Bootstrap original;
         final AtomicBoolean reloadRequested=new AtomicBoolean();
+        final AtomicLong clockOffset=new AtomicLong();
         final AtomicReference<Result> resumedOptions=new AtomicReference<>(),closedOptions=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Snapshot> beforeRegistry=new AtomicReference<>();
         final AtomicInteger closed=new AtomicInteger();
@@ -493,7 +494,7 @@ public final class PlayerReconnectTest {
                 try{
                     while(!stopping.get()){
                         long now=System.nanoTime()/1_000_000;
-                        for(var p:f.peers){p.spawn.tick();p.requestedReload();p.play.tick(now);}
+                        for(var p:f.peers){p.spawn.tick();p.requestedReload();p.play.tick(now+p.clockOffset.get());}
                         Thread.sleep(5);
                     }
                 }finally{for(var p:f.peers){p.play.shutdownOnCoordinator();p.spawn.shutdownOnCoordinator();}}
@@ -712,6 +713,13 @@ public final class PlayerReconnectTest {
 
                 a.send(RegistryReconfiguration.ackPacket());
                 eq(ConfigurationPackets.readKnownPacks(CLIENTBOUND,a.read()),List.of(CORE));
+                if(orbReplay==OrbReplay.NONE){
+                    first.clockOffset.addAndGet(15_000);
+                    var config=MinecraftProtocol.State.CONFIGURATION;
+                    long challenge=ConnectionPackets.readKeepAlive(config,CLIENTBOUND,a.read());
+                    first.clockOffset.addAndGet(160);
+                    a.send(ConnectionPackets.keepAlive(config,SERVERBOUND,challenge));
+                }
                 var options=new ConfigurationPackets.ClientInformation("pt_br",(byte)7,ConfigurationPackets.ChatVisibility.FULL,true,
                         34,ConfigurationPackets.MainHand.LEFT,false,true,ConfigurationPackets.ParticleStatus.ALL);
                 a.send(ConfigurationPackets.writeClientInformation(options));
@@ -751,6 +759,7 @@ public final class PlayerReconnectTest {
                 }
                 eq(first.resumedOptions.get().profile(),A);eq(first.resumedOptions.get().clientInformation(),options);
                 eq(first.resumedOptions.get().clientBrand(),Optional.of("new-listener"));
+                if(orbReplay==OrbReplay.NONE)require(first.resumedOptions.get().latencyMillis()>=40,"reload RTT reaches resumed owner");
                 require(!first.resumedOptions.get().acceptedAllKnownPacks(),"full registry branch");
                 eq(first.beforeRegistry.get().facing(),new AuthoritativeMovement.Angles(31,9));
                 eq(first.beforeRegistry.get().physics().velocity(),RELOAD_VELOCITY);
@@ -796,6 +805,25 @@ public final class PlayerReconnectTest {
         });
     }
 
+    private static void reloadWithoutAcknowledgement(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            f.holdFirstSave.set(false);
+            var peer=new Peer(f,A,true,false,true);
+            try(var a=new Client(listener,pipe,peer)){
+                peer.expectedClose=BoundedPlayTranscript.CloseReason.KEEP_ALIVE_FAILED;
+                peer.reloadRequested.set(true);
+                RegistryReconfiguration.readStart(a.read());
+                peer.clockOffset.addAndGet(15_000);
+                var reason=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(a.read());
+                eq(reason.children().get("translate"),new NbtCodec.StringTag("disconnect.timeout"));
+                try{a.completion.get(4,TimeUnit.SECONDS);throw new AssertionError("missing reload timeout");}
+                catch(ExecutionException ended){require(ended.getCause() instanceof ProtocolException,"configuration time-out");}
+                eq(peer.closed.get(),1);
+                require(f.active.isEmpty()&&peer.resumedOptions.get()==null,"timed-out reentry did not resume");
+            }
+        });
+    }
+
     private static void inventoryOutputScope()throws Exception{
         var fixture=new FixtureInventory(0,5);var route=fixture.route();
         try{route.broadcast(p->{});throw new AssertionError("unattached inventory route broadcast");}
@@ -818,6 +846,7 @@ public final class PlayerReconnectTest {
         try{
             run(dir.resolve("reconnect"));runInventory(dir.resolve("inventory"));runHeld(dir.resolve("held"));
             for(var orbCase:OrbReplay.values())runRegistry(dir.resolve("registry-"+orbCase),orbCase);
+            reloadWithoutAcknowledgement(dir.resolve("registry-timeout"));
         }
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");

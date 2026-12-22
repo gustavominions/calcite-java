@@ -165,10 +165,7 @@ public final class StockLootRecipeCommands {
             var hooks=world.liveHooks(source.dimension()).orElseThrow(()->new IllegalArgumentException("world unavailable"));
             var state=hooks.world().state(pos);
             if(state.isEmpty())throw new IllegalArgumentException("unloaded block");
-            String block=BLOCKS.commandText(state.getAsInt());
-            int bracket=block.indexOf('[');
-            if(bracket>=0)block=block.substring(0,bracket);
-            String table=block.substring(0,block.indexOf(':'))+":blocks/"+block.substring(block.indexOf(':')+1);
+            String table=loot.tableName(state.getAsInt()).orElseThrow(()->new IllegalArgumentException("block has no loot table"));
             return new Drops(loot.drops(state.getAsInt(),tool,random),table);
         }
         if(kind.equals("fish")) {

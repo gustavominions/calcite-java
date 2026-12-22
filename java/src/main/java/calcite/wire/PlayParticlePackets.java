@@ -139,7 +139,7 @@ public final class PlayParticlePackets {
         return new Update(particle, override, always, x, y, z, dx, dy, dz, sx, sy, sz, count, RANDOMIZATION[mode]);
     }
 
-    private static Options readOptions(PacketReader r, Layout shape) throws ProtocolException {
+    static Options readOptions(PacketReader r, Layout shape) throws ProtocolException {
         return switch (shape) {
             case SIMPLE -> Simple.INSTANCE;
             case BLOCK -> {
@@ -182,7 +182,7 @@ public final class PlayParticlePackets {
             case ItemTemplate ignored -> Layout.ITEM_TEMPLATE;
         };
     }
-    private static void writeOptions(PacketWriter w, Options value) throws ProtocolException {
+    static void writeOptions(PacketWriter w, Options value) throws ProtocolException {
         switch (value) {
             case Simple ignored -> { }
             case Block block -> w.varInt(block.state());

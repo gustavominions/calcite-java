@@ -1,0 +1,9 @@
+/// Pinned stock block IDs whose loot table differs from its own name.
+module stock_loot_aliases
+import world.block_facts.{loot_table_blocks,loot_table_names}
+pub fn main() {
+    let ids=loot_table_blocks()
+    let names=loot_table_names()
+    if ids.len()!=names.len(){panic("loot alias cardinality")}
+    for i in 0..ids.len(){println("{ids[i]}\t{if names[i]=="" {"-"} else {names[i]}}")}
+}

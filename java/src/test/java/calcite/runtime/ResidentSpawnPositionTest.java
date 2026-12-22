@@ -111,6 +111,10 @@ public final class ResidentSpawnPositionTest {
             level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.PREGEN,33))));
             level.startWork(CENTER,true);pool.submit(()->{}).get(10,TimeUnit.SECONDS);level.startWork(CENTER,false);
             var world=new LiveItemPhysics(level,MovementShapeCatalog.builtin(),0,256,new LivePlayWorld(level,false,e->{}),false,true);
+            var shallowBody=new calcite.game.Vec3(2.5,1,1.5);
+            if(!world.spawnFluidFree(shallowBody,.4,.7)||world.spawnFluidFree(shallowBody,.6,1)
+                    ||world.spawnFluidFree(new calcite.game.Vec3(16,1,1),.6,1.8))
+                throw new AssertionError("fluid in the inclusive top cell or missing chunk not observed");
             for(String kind:TYPES){
                 String type="minecraft:"+kind;
                 for(int x=0;x<rows.length;x++){

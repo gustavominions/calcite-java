@@ -105,7 +105,7 @@ public final class PlaySoundPackets {
         if (id < 0 || id >= SOURCES.length) throw new ProtocolException("unknown sound source " + id);
         return SOURCES[id];
     }
-    private static void writeHolder(PacketWriter w, Holder holder) throws ProtocolException {
+    static void writeHolder(PacketWriter w, Holder holder) throws ProtocolException {
         switch (holder) {
             case Registered r -> w.varInt(r.registryId() + 1);
             case Direct d -> {
@@ -114,7 +114,7 @@ public final class PlaySoundPackets {
             }
         }
     }
-    private static Holder readHolder(PacketReader r) throws ProtocolException {
+    static Holder readHolder(PacketReader r) throws ProtocolException {
         int wireId = r.varInt();
         if (wireId < 0) throw new ProtocolException("negative sound holder discriminator");
         if (wireId != 0) return new Registered(wireId - 1);

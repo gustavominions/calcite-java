@@ -1,0 +1,38 @@
+// Build in the frozen Calx project as src/test/stock_blast_particle_packets.calx.
+module test.stock_blast_particle_packets
+import plugin.abi_v1.{REGISTRY_BLOCK}
+import plugin.block_views.{BlockView}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.play.{BlastParticle,ClientboundExplode,Particle,Point,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer}
+import server.client_ids.{client_explosion}
+import std.fs.{write as write_file}
+fn encoded(p:ClientboundExplode) -> List<u8> {
+    var w=Writer.new();w.varint(ClientboundExplode.id(State.Play));p.write(mut w);return w.into_bytes()
+}
+fn capture(name:String,p:ClientboundExplode,h:NetHooks,c:ConnHooks) {
+    write_file("{name}-in",encoded(p))!
+    write_file("{name}-plain",encoded(client_explosion(ConnHooks(),h,p.copy(),none,none)!))!
+    write_file("{name}-fallback",encoded(client_explosion(c,h,p.copy(),none,none)!))!
+}
+pub fn main(){
+    let h=NetHooks{block_view:BlockView.of(37840,[1u32],1311,[1u32],49,[])}
+    var c=ConnHooks();assert(c.remap.set_fallback_for_client(REGISTRY_BLOCK,[1u8,0,0,0,2,0,0,0])==0)
+    var w=Writer.new();w.varint(37840)
+    let custom=w.into_bytes()
+    let direct=SoundHolder{name:"demo:blast",range:some(16.0f32)}
+    let sounds:List<SoundHolder?>=[none,some(SoundHolder{id:7}),some(direct),some(SoundHolder{name:"demo:norange"})]
+    for i in 0..sounds.len() {
+        var parts=List<BlastParticle>()
+        for k in [1,2,37,121,125] {
+            parts.push(BlastParticle{particle:Particle{id:k,option:custom.copy()},scaling:1.25,speed:-0.0f32,weight:300})
+        }
+        parts.push(BlastParticle{particle:Particle{id:21,option:[0u8,0,0,255,63,128,0,0]},scaling:0.5,speed:0.25,weight:1})
+        var p=ClientboundExplode{center:Point{x:1.25,y:64.5,z:-2.5},radius:4.0,block_count:300,
+            particle:some(Particle{id:1,option:custom.copy()}),sound:sounds[i].copy(),block_particles:parts}
+        if i==1 or i==3 {p.particle=none}
+        if i==3 { p.block_particles=List<BlastParticle>() }
+        capture("blast{i}",p,h,c)
+    }
+}

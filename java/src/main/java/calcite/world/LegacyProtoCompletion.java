@@ -95,7 +95,8 @@ final class LegacyProtoCompletion {
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||fields.containsKey("retrogen")||!namedEntities&&!emptyList(fields.get("entities")))return false;
         String stage=path(fields.get("status"));
-        if(stage.equals("features")&&(!emptyStructures(fields.get("structures"))||!emptyList(fields.get("block_entities"))))return false;
+        boolean marker=!emptyList(fields.get("block_entities"))&&SavedPendingBlockEntity.supportsProto(doc,dim);
+        if(stage.equals("features")&&(!emptyStructures(fields.get("structures"))||!emptyList(fields.get("block_entities"))&&!marker))return false;
         if(!stage.equals("spawn")){
             // A saved light stage still needs its generator's original-mob step unless it is known to do nothing.
             if(!emptySpawnStep||fields.containsKey("UpgradeData")||fields.containsKey("below_zero_retrogen")
@@ -109,7 +110,7 @@ final class LegacyProtoCompletion {
                         ||section.tag().children().containsKey("SkyLight"))return false;
             }else if(!stage.equals("light")||!(flag instanceof ByteTag b)||b.value()==0)return false;
         }
-        if(SavedPostProcessing.hasMarks(doc)&&!emptyList(fields.get("block_entities")))return false;
+        if(SavedPostProcessing.hasMarks(doc)&&!emptyList(fields.get("block_entities"))&&!marker)return false;
         return SavedPostProcessing.supported(doc,dim.minY(),dim.sections());
     }
 
@@ -120,6 +121,7 @@ final class LegacyProtoCompletion {
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));
         updated.remove("entities");
+        if(SavedPendingBlockEntity.supportsProto(doc,dim))SavedPendingBlockEntity.writePacked(updated,doc);
         String stage=path(fields.get("status"));
         if((stage.equals("features")||stage.equals("initialize_light"))
                 &&(!emptyList(fields.get("block_ticks"))||!emptyList(fields.get("fluid_ticks")))){
