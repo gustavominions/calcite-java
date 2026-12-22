@@ -180,9 +180,11 @@ public final class LoginConfigurationTest {
         var cuts=new PacketReader(damage.get("stonecut-in"));cuts.varInt();
         check(cuts.varInt()==0,"no item sets");int n=cuts.varInt();
         var recipe=new PlayRecipePackets.Update(List.of(),new PlayRecipePackets.RegistryEntries(n,cuts.bytes(cuts.remaining())));
+        var books=new PacketReader(damage.get("book-in"));books.varInt();int entries=books.varInt();
+        var book=new PlayRecipePackets.BookAdd(new PlayRecipePackets.RegistryEntries(entries,books.bytes(books.remaining()-1)),books.bool());
         var bootstrap=new PlayJoinBootstrap.Bootstrap(new PlayJoinPackets.Prefix(login,p.difficulty(),p.abilities(),p.heldSlot()),
-                recipe,original.permissions(),original.commands(),original.bookSettings(),original.book(),original.position(),original.data());
-        var keys=List.of("hit129","items0","items1","items2","holders","play-tags","stonecut");
+                recipe,original.permissions(),original.commands(),original.bookSettings(),book,original.position(),original.data());
+        var keys=List.of("hit129","items0","items1","items2","holders","play-tags","stonecut","book","ghost0","ghost1","ghost2","ghost3","ghost4","merchant");
         var packets=new java.util.ArrayList<byte[]>();for(var key:keys)packets.add(damage.get(key+"-in"));packets.add(dimensions.get("respawn129-3-in"));
         var group=(SharedPlayPackets)SharedPlayPackets.forRecipients(packets,2);
         var unknown=damage.get("items0-in").clone();unknown[5]=126;
@@ -210,6 +212,7 @@ public final class LoginConfigurationTest {
                 byte[] raw=c.receive();check(raw!=null,"complete Play prelude");
                 if(i==0)check(Arrays.equals(raw,dimensions.get("join129-swap")),"Play prelude dimension holder");
                 if(i==4)check(Arrays.equals(raw,damage.get("stonecut-server")),"Play prelude recipe damage holder translated exactly once");
+                if(i==8)check(Arrays.equals(raw,damage.get("book-server")),"Play prelude populated recipe book translated exactly once");
             }
             for(var key:keys)check(Arrays.equals(c.receive(),damage.get(key+"-server")),"first Play "+key);
             check(Arrays.equals(c.receive(),dimensions.get("respawn129-3-swap")),"first respawn");

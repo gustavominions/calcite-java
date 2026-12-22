@@ -171,6 +171,7 @@ public final class LiveItemEntities {
     private StockSpawnSettings spawnSettings;
     private LiveNaturalSpawning spawning;
     private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
+    void universalAnger(java.util.function.BooleanSupplier rule){check();mobs.universalAnger(rule);}
     public void spawnRules(java.util.function.BooleanSupplier mobs,java.util.function.BooleanSupplier monsters){
         check();spawnMobs=Objects.requireNonNull(mobs);spawnMonsters=Objects.requireNonNull(monsters);
         if(spawning!=null)spawning.rules(spawnMobs,spawnMonsters);
@@ -576,6 +577,13 @@ public final class LiveItemEntities {
     }
     void mobBurned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
+    void mobEffectPulse(int entity,boolean poison)throws IOException{
+        var target=mobs.target(entity).orElse(null);
+        if(target==null||poison&&target.health()<=1)return;
+        var kind=poison?LiveResidentMobs.HitKind.MAGIC:LiveResidentMobs.HitKind.WITHER;
+        var effect=prepareStrike(mobs.planStrike(target,1,kind),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{

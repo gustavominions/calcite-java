@@ -127,7 +127,7 @@ public final class StockClockAliasSaveTest {
         System.out.println("Stock clock aliases and numeric fields round-trip with the saved border and unknown fields");
     }
 
-    private static void stockDifficulty(Path root,SavedWorldStart save)throws Exception {
+    static TicketedStockWorld.MultiDimension openRealms(Path root,SavedWorldStart save)throws Exception {
         var path=root.resolve("data/minecraft/world_gen_settings.dat");
         var doc=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(path)).tag();
         var settings=(CompoundTag)doc.children().get("data");
@@ -137,7 +137,11 @@ public final class StockClockAliasSaveTest {
                     public void fluid(calcite.game.ScheduledBlockTicks.Owned tick){throw new AssertionError();}
                     public void save(calcite.game.BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long t){throw new AssertionError();}
                 },2,2,d.equals(OVERWORLD),1,1,()->false,t->{})).toList();
-        try(var stock=new TicketedStockWorld.MultiDimension(save,specs)){
+        return new TicketedStockWorld.MultiDimension(save,specs);
+    }
+
+    private static void stockDifficulty(Path root,SavedWorldStart save)throws Exception {
+        try(var stock=openRealms(root,save)){
             var deep=stock.difficulty(DEEP).orElseThrow();var home=stock.difficulty(OVERWORLD).orElseThrow();
             require(deep.difficulty()==PlayJoinPackets.Difficulty.PEACEFUL && home.difficulty()==PlayJoinPackets.Difficulty.HARD);
             stock.changeDifficulty(PlayJoinPackets.Difficulty.EASY);

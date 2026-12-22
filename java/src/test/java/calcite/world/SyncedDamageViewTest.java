@@ -18,7 +18,7 @@ public final class SyncedDamageViewTest {
                 e.data()==null?new CompoundTag(Map.of()):e.data(),e.data()==null?packs.getFirst():null)).toList();
         var base=new LoginConfigurationSession.Configuration("calcite",List.of("minecraft:vanilla"),packs,
                 List.of(new LoginConfigurationSession.Registry("minecraft:damage_type",values)),ConfigurationPackets.readTags(f.get("config-tags-in")));
-        var names=List.of("hit0","hit1","hit2","hit129","play-tags","items0","items1","items2","holders","named","stonecut");
+        var names=List.of("hit0","hit1","hit2","hit129","play-tags","items0","items1","items2","holders","named","stonecut","ghost0","ghost1","ghost2","ghost3","ghost4","book","merchant");
         var input=names.stream().map(key->f.get(key+"-in").clone()).toList();
         var folder=Files.createTempDirectory("damage-ids");
         try {
@@ -40,6 +40,15 @@ public final class SyncedDamageViewTest {
                     if(wrappers==511)check(Arrays.equals(policy.view().play(deep.toByteArray()),deep.toByteArray()),"deep display lost");
                     else try{policy.view().play(deep.toByteArray());throw new AssertionError("excessive display depth");}catch(ProtocolException limit){}
                 }
+                for(String kind:List.of("ghost0","book","merchant")) {
+                    byte[] frame=f.get(kind+"-in"),shortFrame=Arrays.copyOf(frame,frame.length-1);
+                    try{policy.view().play(shortFrame);throw new AssertionError("truncated "+kind+" escaped");}
+                    catch(ProtocolException accepted){}
+                }
+                var ghost=new PacketReader(f.get("ghost4-in"));
+                var badGhost=new PacketWriter().varInt(ghost.varInt()).varInt(2).varInt(1)
+                        .varInt(1).varInt(1).varInt(1).varInt(99).toByteArray();
+                try{policy.view().play(badGhost);throw new AssertionError("unknown display escaped");}catch(ProtocolException accepted){}
                 // A component with no encoded length cannot be skipped to find another damage type.
                 byte[] unknown=f.get("items0-in").clone();unknown[5]=126;
                 try{policy.view().play(unknown);throw new AssertionError("opaque component escaped");}catch(ProtocolException accepted){}
@@ -66,7 +75,7 @@ public final class SyncedDamageViewTest {
         var b=both.withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.FALLBACK,fb).configuration()
                 .withDimensionTypeIds(SERVER,SyncedRegistryIds.Connection.INHERIT,Map.of());
         LoginConfigurationTest.checkDamageWire(a,b,packs,f,dims);
-        System.out.println("synced damage: 33 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer and same-connection reload");
+        System.out.println("synced damage: 54 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer and same-connection reload");
     }
     private static Map<String,byte[]> rows(String file)throws IOException {
         var f=new HashMap<String,byte[]>();

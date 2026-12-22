@@ -205,6 +205,10 @@ public final class PreparedCohortTcpTest {
                     SavedWorldTcpAdmissionTest.equal(paired.headYaw(),paired.yaw());
                     SavedWorldTcpAdmissionTest.equal(paired.pitch(),PlayEntityPackets.packDegrees(first.initial().pitch()));
                     checkJoin(second,B_START,0,0);
+                    SavedWorldTcpAdmissionTest.equal(second.hats().get(A),false);
+                    for(int mask:new int[]{64,65,1,64})first.client().send(clientSkin(mask));
+                    for(var viewer:List.of(first,second))for(boolean hat:new boolean[]{true,false,true})
+                        expectHat(viewer,A,hat);
                     var playAck=ConfigurationPackets.writeResourcePackReply(MinecraftProtocol.State.PLAY,
                             new ConfigurationPackets.ResourcePackReply(new UUID(0,7),ConfigurationPackets.ResourcePackAction.ACCEPTED));
                     var advertised="lanes:echo".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -285,6 +289,7 @@ public final class PreparedCohortTcpTest {
                     var other=join(witness,GAMMA,address.getPort());
                     SavedWorldTcpAdmissionTest.until(()->contains(players.get(),C));
                     observePeer(other,A,first.entity());
+                    SavedWorldTcpAdmissionTest.equal(other.hats().get(A),true);
                     SavedWorldTcpAdmissionTest.move(first.client(),A_MOVED,16,7);
                     observeAcceptedMovement(second,first.entity());
                     observeAcceptedMovement(other,first.entity());
@@ -319,6 +324,7 @@ public final class PreparedCohortTcpTest {
                     reconnect.connect(address);reconnect.setSoTimeout(20000);
                     var third=join(reconnect,ALPHA,address.getPort());
                     checkJoin(third,A_MOVED,16,7);
+                    SavedWorldTcpAdmissionTest.equal(third.hats().get(A),false);
                     SavedWorldTcpAdmissionTest.require(third.entity()!=first.entity()&&third.entity()!=second.entity(),"reconnect reused a live entity ID");
                     SavedWorldTcpAdmissionTest.until(()->contains(players.get(),A)&&contains(players.get(),B));
                     b.shutdownOutput();reconnect.shutdownOutput();
@@ -386,10 +392,30 @@ public final class PreparedCohortTcpTest {
         return players.stream().anyMatch(p->p.id().equals(id)&&p.motion().loaded()&&!p.motion().awaitingTeleport());
     }
 
-    private record Peer(SavedWorldTcpAdmissionTest.Client client,int entity,Set<UUID> tabs,Map<Integer,PlayEntityPackets.Spawn> spawned,
+    private static byte[] clientSkin(int mask){
+        var d=ConfigurationPackets.ClientInformation.defaults();
+        return PlayClientInformationPacket.write(new ConfigurationPackets.ClientInformation(d.language(),d.viewDistance(),
+                d.chatVisibility(),d.chatColors(),mask,d.mainHand(),d.textFiltering(),d.allowsListing(),d.particleStatus()));
+    }
+
+    private static void expectHat(Peer viewer,UUID subject,boolean expected)throws Exception{
+        for(int i=0;i<128;i++){
+            byte[] packet=viewer.readAndObserve();
+            if(!name(packet).equals("player_info_update"))continue;
+            var update=PlayPlayerListPacket.readUpdate(packet);
+            if(update.actions()!=PlayPlayerListPacket.HAT)continue;
+            SavedWorldTcpAdmissionTest.equal(update.entries().size(),1);
+            SavedWorldTcpAdmissionTest.equal(update.entries().getFirst().id(),subject);
+            SavedWorldTcpAdmissionTest.equal(update.entries().getFirst().hat(),expected);
+            return;
+        }
+        throw new AssertionError("missing tab hat update");
+    }
+
+    private record Peer(SavedWorldTcpAdmissionTest.Client client,int entity,Set<UUID> tabs,Map<UUID,Boolean> hats,Map<Integer,PlayEntityPackets.Spawn> spawned,
                         PlayJoinBootstrap.PlayerPosition initial){
         byte[] readAndObserve()throws Exception {
-            var packet=client.read();observe(packet,tabs,spawned);return packet;
+            var packet=client.read();observe(packet,tabs,hats,spawned);return packet;
         }
     }
 
@@ -398,9 +424,15 @@ public final class PreparedCohortTcpTest {
                 new PacketReader(packet).varInt());
     }
 
-    private static void observe(byte[] packet,Set<UUID> tabs,Map<Integer,PlayEntityPackets.Spawn> spawned)throws Exception {
+    private static void observe(byte[] packet,Set<UUID> tabs,Map<UUID,Boolean> hats,Map<Integer,PlayEntityPackets.Spawn> spawned)throws Exception {
         switch(name(packet)){
-            case "player_info_update" -> PlayPlayerListPacket.readUpdate(packet).entries().forEach(e->tabs.add(e.id()));
+            case "player_info_update" -> {
+                var update=PlayPlayerListPacket.readUpdate(packet);
+                for(var entry:update.entries()){
+                    tabs.add(entry.id());
+                    if((update.actions()&PlayPlayerListPacket.HAT)!=0)hats.put(entry.id(),entry.hat());
+                }
+            }
             case "add_entity" -> {
                 if(PlayEntityPackets.read(packet) instanceof PlayEntityPackets.Spawn spawn)spawned.putIfAbsent(spawn.entity(),spawn);
             }
@@ -430,11 +462,11 @@ public final class PreparedCohortTcpTest {
         SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(client.read(),ConfigurationPackets.finish()),"configuration finish");
         client.send(ConfigurationPackets.acceptedFinish());
         int entity=-1;boolean announced=false;PlayJoinBootstrap.PlayerPosition initial=null;
-        var tabs=new HashSet<UUID>();var spawned=new HashMap<Integer,PlayEntityPackets.Spawn>();
+        var tabs=new HashSet<UUID>();var hats=new HashMap<UUID,Boolean>();var spawned=new HashMap<Integer,PlayEntityPackets.Spawn>();
         for(int i=0;i<128;i++) {
             byte[] packet=client.read();
             String name=name(packet);
-            observe(packet,tabs,spawned);
+            observe(packet,tabs,hats,spawned);
             switch(name) {
                 case "login" -> entity=PlayJoinPackets.readLogin(packet).entityId();
                 case "player_position" -> {
@@ -454,7 +486,7 @@ public final class PreparedCohortTcpTest {
                     PlayWorldPackets.readBatchFinish(packet);
                     client.send(PlayWorldPackets.writeBatchAcknowledged(30));
                     SavedWorldTcpAdmissionTest.require(entity>0&&initial!=null,"chunk sent before join");
-                    return new Peer(client,entity,tabs,spawned,initial);
+                    return new Peer(client,entity,tabs,hats,spawned,initial);
                 }
                 default -> {}
             }

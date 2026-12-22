@@ -1,0 +1,93 @@
+// Copy to src/test/ in the pinned Calx checkout; stdout is the Java fixture (without its header).
+module test.resident_damage_over_time
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import random.source.{RandomSource}
+import world.loot.{LootParams}
+import world.effects.{ActiveEffect,RESISTANCE,POISON,WITHER,MAGIC_HURT,WITHER_HURT}
+import world.body.{EntitySound}
+import world.chunk.{BlockStates}
+import world.damage.{Damage}
+import world.living.{LivingFacts, Ward, Warding}
+import world.mob.{COW, ZOMBIE, Mob}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+struct Bare {}
+impl Warding for Bare {
+    fn protection<R: RandomSource,V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32,List<String>){
+        _=worn;_=params;_=random;_=theirs;return (0.0f32,[])
+    }
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool,List<String>){
+        _=worn;_=params;_=random;return (false,[])
+    }
+    fn armor_effects<R: RandomSource>(self, weapon: Tag, params: LootParams, random: mut R) -> (List<(Tag,i32)>,List<String>){
+        _=weapon;_=params;_=random;return ([],[])
+    }
+}
+
+
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7)
+    let variants=MobFacts.vanilla(4,[1],[2])
+    for species in [COW,ZOMBIE]{
+      let name=if species==COW{"cow"}else{"zombie"}
+      var kind=0u32
+      for n in 0..kinds.len(){if kinds[n]==name{kind=u32.wrap(n)}}
+      for mode in 0..8{
+        for start in [1.0f32,1.5f32,8.0f32]{
+            var m=Mob.made(lf,variants,species,kind,9,155,8.0,65.0,8.0)
+            m.living.set_health(lf,start)
+            // Saved effects load directly, unlike adding a fresh effect to an immune species.
+            if mode==0{m.living.effects=[ActiveEffect.new(POISON,50,0)]}
+            if mode==1{m.living.effects=[ActiveEffect.new(WITHER,40,0)]}
+            if mode==2{m.living.effects=[ActiveEffect.new(POISON,-1,1),ActiveEffect.new(WITHER,-1,2)]}
+            if mode==3{m.living.effects=[ActiveEffect.new(RESISTANCE,1,4),ActiveEffect.new(WITHER,40,0)]}
+            if mode==4{m.living.effects=[ActiveEffect.new(WITHER,40,0),ActiveEffect.new(RESISTANCE,1,4)]}
+            if mode==5{m.living.effects=[ActiveEffect.new(WITHER,6,6),ActiveEffect.new(POISON,12,5)]}
+            if mode==6{m.living.effects=[ActiveEffect.new(POISON,5,31),ActiveEffect.new(RESISTANCE,5,1)]}
+            if mode==7{m.living.effects=[ActiveEffect.new(WITHER,-1,0)]}
+            var sounds=List<EntitySound>();var missing=List<String>()
+            for tick in 1..52{
+                m.living.body.tick_count+=1
+                m.living.living_tick_end(0,[])
+                var i=0usize
+                while i<m.living.effects.len(){
+                    let inverted=m.living.inverted(lf)
+                    let (kept,hurt,amount)=m.living.effect_act(lf,i,inverted)
+                    if hurt==MAGIC_HURT or hurt==WITHER_HURT{
+                        let d=Damage.of(lf.damage,if hurt==MAGIC_HURT{"magic"}else{"wither"})
+                        _=m.hurt(lf,lf.damage,d,amount,i64(tick),Ward(),Bare(),mut sounds,mut missing)
+                    }
+                    if m.living.effect_end(lf,i,kept){i+=1}
+                }
+                if tick<=3 or tick==6 or tick==10 or tick==12 or tick==20 or tick==25 or tick==26 or tick==40 or tick==50 or tick==51 or m.living.body.removed{
+                    let po=if let at=m.living.effect_at(POISON){m.living.effects[at].duration()}else{-2}
+                    let wi=if let at=m.living.effect_at(WITHER){m.living.effects[at].duration()}else{-2}
+                    println("{name} {mode} {start.to_bits()} {tick} {m.living.health().to_bits()} {m.living.hurt_time} {m.living.death_time} {po} {wi} {m.living.body.removed}")
+                }
+                if m.living.body.removed{break}
+            }
+        }
+      }
+    }
+}

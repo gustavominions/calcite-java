@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.data.JsonReader;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.StockItemMetadata;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -512,6 +513,29 @@ public final class StockBlockLoot {
                             (f.containsKey("exclude")&&!list(f.get("exclude")).isEmpty()))
                         throw bad("unsupported block entity copy components");
                     yield (in,c)->copyCustomName(in,c);
+                }
+                case "minecraft:copy_state" -> {
+                    checkKeys(f,Set.of("type","function","conditions","condition","block","properties"));
+                    String block=string(f.get("block"));
+                    if(!List.of("copper_golem_pose").equals(list(f.get("properties")))||
+                            !ScalarItemStacks.liveStatueState(block,new StockItemMetadata.Properties(Map.of("copper_golem_pose","standing"))))
+                        throw bad("unsupported block state copy");
+                    int blockType=blocks.blockTypeId(block),first=firstState(blockType),end=firstState(blockType+1);
+                    var values=new StockItemMetadata.Properties[end-first];
+                    for(int state=first;state<end;state++){
+                        String text=blocks.commandText(state);
+                        int index=text.indexOf("copper_golem_pose=");
+                        if(index<0)throw bad("missing statue pose");
+                        int start=index+"copper_golem_pose=".length(),stop=text.indexOf(',',start);
+                        if(stop<0)stop=text.indexOf(']',start);
+                        values[state-first]=new StockItemMetadata.Properties(Map.of("copper_golem_pose",text.substring(start,stop)));
+                    }
+                    yield (in,c)->{
+                        if(c.state<0)return in;
+                        if(c.state<first||c.state>=end)throw bad("copy state block differs");
+                        var value=values[c.state-first];
+                        return in.stream().map(s->s.set(Component.BLOCK_STATE,value)).toList();
+                    };
                 }
                 case "minecraft:limit_count" -> {
                     var limit=rangeBounds(f.get("limit"));

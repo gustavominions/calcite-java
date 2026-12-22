@@ -63,7 +63,11 @@ public final class StockLiteralItemTextTest {
                 "stock plain label unit cap");
         rejects(() -> StockItemData.toClientboundStack(stack(paper, new Change(LORE, new ItemLore(Collections.nCopies(17, "a"))))),
                 "stock lore list cap");
-        refuses("{\"text\":\"Hi\",\"bold\":true}");
+        var styled=ItemsStockOracle.run(Map.of("from","json","to","wire",
+                "value","{\"id\":\"paper\",\"components\":{\"custom_name\":{\"text\":\"Hi\",\"bold\":true}}}"),List.of());
+        equal(Map.of("empty",false),styled.output(),"passive styled label native result");
+        equal("0191090100060a0800047465787400024869010004626f6c640100",
+                HexFormat.of().formatHex(styled.data().getFirst()),"native passive styled label bytes");
         refuses("{\"translate\":\"item.minecraft.paper\"}");
         rejects(() -> registry.stockLiteralCodec().write(new PacketWriter(),
                 stack(paper,new Change(CUSTOM_NAME,new ItemLiteral("Hi",List.of("more"))))),

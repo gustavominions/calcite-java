@@ -214,11 +214,13 @@ public final class StockItemData {
             Component type = COMPONENTS.get(canonical);
             boolean livePot = tree.savedCosmetics && type == Component.POT_DECORATIONS;
             boolean liveStew = tree.savedCosmetics && type == Component.SUSPICIOUS_STEW_EFFECTS;
+            boolean liveStatue=tree.savedCosmetics&&type==Component.BLOCK_STATE;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || tree.savedCosmetics
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || tree.savedCosmetics
                             && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
+            if(liveStatue&&remove)return Read.unsupported("cannot remove live statue pose");
             if (liveStew && (remove || count != 1 || !itemName.equals("minecraft:suspicious_stew")))
                 return Read.unsupported("invalid live stew result patch");
             Value typed = null;
@@ -435,6 +437,8 @@ public final class StockItemData {
                 }
                 try { typed=new StockItemMetadata.Properties(properties); }
                 catch (IllegalArgumentException outside) { return Read.unsupported("stock item block properties outside bounds"); }
+                if(liveStatue&&!ScalarItemStacks.liveStatueState(itemName,typed))
+                    return Read.unsupported("live block state must be a stock statue pose");
             } else if (type == Component.TOOLTIP_STYLE || type == Component.NOTE_BLOCK_SOUND) {
                 typed = PresentationId.parse(string(value));
                 if (typed == null) return Read.unsupported("invalid stock presentation identifier");

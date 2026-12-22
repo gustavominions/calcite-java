@@ -111,6 +111,10 @@ final class PreparedPeerTracking {
         return subject.equals(recipient)||tabEntries.getOrDefault(recipient,java.util.Set.of()).contains(subject);
     }
 
+    void sendHat(UUID subject,PreparedWorldPlay viewer,byte[] body){
+        if(!viewer.peerId().equals(subject)&&knowsTab(subject,viewer.peerId()))viewer.sendPeer(List.of(body));
+    }
+
     <P> void update(List<P> owners,PeerView<P> views)throws IOException {
         var active=new LinkedHashMap<Integer,PreparedWorldPlay.PeerState>();
         var placed=new HashSet<Integer>();

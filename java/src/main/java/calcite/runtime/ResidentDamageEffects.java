@@ -5,10 +5,11 @@ import calcite.game.MobEffects.Active;
 import calcite.game.MobEffects.Kind;
 import calcite.wire.NbtCodec.*;
 import java.util.*;
+import java.io.IOException;
 
 /** The saved effects consulted by the resident damage path. Other effects stay in the sidecar. */
 final class ResidentDamageEffects {
-    private final EnumMap<Kind,Active> active=new EnumMap<>(Kind.class);
+    private final Map<Kind,Active> active=new LinkedHashMap<>();
     static ResidentDamageEffects read(Tag saved){
         ResidentDamageEffects out=null;
         for(var e:MobEffects.readAll(saved))if(handles(e.kind())){
@@ -17,7 +18,7 @@ final class ResidentDamageEffects {
         }
         return out;
     }
-    static boolean handles(Kind k){return k==Kind.FIRE_RESISTANCE||k==Kind.RESISTANCE;}
+    static boolean handles(Kind k){return k==Kind.FIRE_RESISTANCE||k==Kind.RESISTANCE||k==Kind.POISON||k==Kind.WITHER;}
     static boolean handlesAll(Tag saved){
         if(saved==null)return true;
         if(!(saved instanceof ListTag rows))return false;
@@ -25,10 +26,15 @@ final class ResidentDamageEffects {
         return true;
     }
     int amplifier(Kind kind){var e=active.get(kind);return e==null?-1:e.amplifier();}
-    void tick(){
+    void tick(int turn,int entity,LiveItemEntities owner)throws IOException{
         for(var it=active.values().iterator();it.hasNext();){
             var e=it.next();
-            if(e.remaining())e.tickDown();
+            if(e.remaining()){
+                int clock=e.now().infinite()?turn:e.duration();
+                if((e.kind()==Kind.POISON||e.kind()==Kind.WITHER)&&e.kind().shouldTick(clock,e.amplifier()))
+                    owner.mobEffectPulse(entity,e.kind()==Kind.POISON);
+                e.tickDown();
+            }
             if(!e.remaining())it.remove();
         }
     }

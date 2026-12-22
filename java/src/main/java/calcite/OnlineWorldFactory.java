@@ -179,14 +179,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }
             public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension) {
-                var realm=save.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElseThrow();
-                String name=switch(realm.type()) {
-                    case "minecraft:overworld","minecraft:overworld_caves" -> "minecraft:overworld";
-                    case "minecraft:the_end" -> "minecraft:the_end";
-                    default -> null;
-                };
-                if(name==null)return java.util.Optional.empty();
-                return commandClock(dimension,name,false);
+                return save.stockDefaultClock(dimension).flatMap(name->commandClock(dimension,name,false));
             }
             public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global){
                 return world.commandClock(dimension,name,global);
@@ -214,6 +207,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension) {
                 return world.difficulty(dimension);
+            }
+            public java.util.Optional<PluginClock> pluginClock(String dimension){return world.pluginClock(dimension);}
+            public java.util.Map<String,List<byte[]>> drainPluginClocks(PinnedVanillaRegistrySnapshot registry)throws IOException{
+                return world.drainPluginClocks(registry);
             }
             public java.util.Optional<DifficultyPolicy> pluginDifficulty(String dimension) { return world.pluginDifficulty(dimension); }
             public java.util.Map<String,List<byte[]>> drainDimensionDifficulties() { return world.drainDimensionDifficulties(); }

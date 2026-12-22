@@ -121,6 +121,11 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `world_set_time` (196) sets the realm's default clock from a writable global
+  callback. The first committed change creates a local clock bank; global and sibling
+  clocks are unchanged. A clockless realm refuses the operation. Each commit queues
+  only the changed clock for players in that dimension. The separate tick-event proposal
+  path is unchanged; this does not add custom clock registries or private player time.
 - Stock `world_set_difficulty` (195) uses the same global write grant and transactional
   staging as PvP. The dimension stores its own difficulty, clamps changes to hard in
   hardcore, and sends effective difficulty and the existing lock flag to local players.

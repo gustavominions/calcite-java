@@ -58,8 +58,28 @@ public final class SyncedDamageView {
                 for(var field:PlayEntityMetadata.read(body).fields())
                     if(field.value() instanceof PlayEntityMetadata.ItemStack item&&item.value()!=null)throw components();
             }
-            case "recipe_book_add" -> {if(r.varInt()!=0)throw components();}
-            case "merchant_offers" -> {r.varInt();if(r.varInt()!=0)throw components();}
+            case "place_ghost_recipe" -> {
+                var patch=new Edits(body);r.varInt();patch.recipe(r);r.finish();return patch.finish();
+            }
+            case "recipe_book_add" -> {
+                int entries=r.count(r.remaining());var patch=new Edits(body);
+                for(int i=0;i<entries;i++) {
+                    r.varInt();patch.recipe(r);r.varInt();r.varInt();
+                    if(r.bool()){
+                        int slots=r.count(r.remaining());for(int j=0;j<slots;j++)patch.itemHolders(r);
+                    }
+                    r.u8();
+                }
+                r.bool();r.finish();return patch.finish();
+            }
+            case "merchant_offers" -> {
+                r.varInt();int offers=r.count(r.remaining());var patch=new Edits(body);
+                for(int i=0;i<offers;i++){
+                    patch.cost(r);patch.stack(r);if(r.bool())patch.cost(r);
+                    r.bytes(25); // offer flags, fixed-width prices, uses and XP are server values
+                }
+                r.varInt();r.varInt();r.bool();r.bool();r.finish();return patch.finish();
+            }
             case "update_advancements" -> {r.bool();if(r.varInt()!=0)throw components();}
             case "update_recipes" -> {
                 int count=r.count(r.remaining());
@@ -68,7 +88,6 @@ public final class SyncedDamageView {
                 for(int i=0;i<cuts;i++){patch.itemHolders(r);patch.slotDisplay(r,0);}
                 r.finish();return patch.finish();
             }
-            case "place_ghost_recipe" -> throw components();
         }
         return body;
     }
@@ -113,7 +132,18 @@ public final class SyncedDamageView {
             if(n<0||n-1>65536||n-1>r.remaining())throw new ProtocolException("invalid recipe ingredient holder set");
             for(int i=1;i<n;i++)r.varInt(); // item IDs are not damage type IDs
         }
-        void slotDisplay(PacketReader r,int depth)throws ProtocolException {
+        void recipe(PacketReader r)throws IOException {
+            int kind=r.varInt();
+            if(kind==1){r.varInt();r.varInt();}
+            int inputs=switch(kind){
+                case 0,1 -> r.count(r.remaining());
+                case 2 -> 2;case 3 -> 1;case 4 -> 3;
+                default -> throw components();
+            };
+            for(int i=0;i<inputs+2;i++)slotDisplay(r,0);
+            if(kind==2){r.varInt();r.i32();} // duration and raw experience bits
+        }
+        void slotDisplay(PacketReader r,int depth)throws IOException {
             if(depth>=512)throw new ProtocolException("slot display nesting exceeds limit");
             int kind=r.varInt();
             switch(kind) {
@@ -121,19 +151,30 @@ public final class SyncedDamageView {
                 case 2 -> slotDisplay(r,depth+1);
                 case 3 -> {slotDisplay(r,depth+1);r.varInt();}
                 case 4 -> r.varInt();
-                case 5 -> {r.varInt();r.varInt();patch(r);}
+                case 5 -> {r.varInt();r.varInt();componentValues(r,true);}
                 case 6 -> itemHolders(r);
-                case 7,9 -> {slotDisplay(r,depth+1);slotDisplay(r,depth+1);}
+                case 7,8,9 -> {
+                    slotDisplay(r,depth+1);slotDisplay(r,depth+1);
+                    if(kind==8&&r.varInt()==0){
+                        ConfigurationPackets.id(r.string(32767));
+                        var label=StockItemLabel.project(NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS));
+                        if(label==null||label.error()!=null||label.tag()==null)throw components();
+                        r.bool();
+                    }
+                }
                 case 10 -> {int n=r.count(Math.min(65536,r.remaining()));for(int i=0;i<n;i++)slotDisplay(r,depth+1);}
-                default -> throw components();  // smithing trim has an unframed pattern; no guessed boundary
+                default -> throw components();
             }
         }
         void stack(PacketReader r)throws ProtocolException {
             if(r.varInt()<=0)return;
-            r.varInt();patch(r);
+            r.varInt();componentValues(r,true);
         }
-        private void patch(PacketReader r)throws ProtocolException {
-            int add=r.count(Math.min(65536,r.remaining())),remove=r.count(Math.min(65536,r.remaining()));
+        void cost(PacketReader r)throws ProtocolException {
+            r.varInt();r.varInt();componentValues(r,false);
+        }
+        private void componentValues(PacketReader r,boolean patch)throws ProtocolException {
+            int add=r.count(Math.min(65536,r.remaining())),remove=patch?r.count(Math.min(65536,r.remaining())):0;
             for(int i=0;i<add;i++) {
                 int component=r.varInt();
                 if(component==DAMAGE_COMPONENT)damage(r);

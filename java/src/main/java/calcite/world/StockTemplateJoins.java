@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.IntUnaryOperator;
 
 /** Stock template edge traversal and construction block shape updates. */
 final class StockTemplateJoins {
@@ -97,7 +98,7 @@ final class StockTemplateJoins {
         return switch(shape) {
             case "StairBlock" -> {
                 tickWater(pos,state);
-                yield direction<2?state:FeatureFacts.property(state,"shape",stairs(pos,state));
+                yield direction<2?state:stairs(state,d->world.state(step(pos,d)));
             }
             case "IronBarsBlock" -> {
                 tickWater(pos,state);
@@ -265,29 +266,30 @@ final class StockTemplateJoins {
         return is(state,"type","left")?turn:turn^1;
     }
 
-    private String stairs(Pos pos,int state) {
-        int direction=facing(state),behind=world.state(step(pos,direction));
-        if(stairsWithSameHalf(state,behind)) {
-            int turn=facing(behind);
-            if(alongX(turn)!=alongX(direction)&&takesTurn(pos,state,turn^1))
-                return turn==(clockwise(direction)^1)?"outer_left":"outer_right";
+    static boolean stair(int state){return FeatureFacts.block(state).endsWith("_stairs");}
+
+    /** A negative neighbor is outside the caller's owned region; never guess a corner there. */
+    static int stairs(int state,IntUnaryOperator neighbor) {
+        int direction=facing(state);
+        for(int pass=0;pass<2;pass++){
+            boolean outer=pass==0;
+            int other=neighbor.applyAsInt(outer?direction:direction^1);
+            if(other<0)return -1;
+            if(!stairsWithSameHalf(state,other))continue;
+            int turn=facing(other);
+            if(alongX(turn)==alongX(direction))continue;
+            int side=neighbor.applyAsInt(outer?turn^1:turn);
+            if(side<0)return -1;
+            if(stairsWithSameHalf(state,side)&&facing(side)==direction)continue;
+            boolean left=turn==(clockwise(direction)^1);
+            String corner=outer?(left?"outer_left":"outer_right"):(left?"inner_left":"inner_right");
+            return FeatureFacts.property(state,"shape",corner);
         }
-        int front=world.state(step(pos,direction^1));
-        if(stairsWithSameHalf(state,front)) {
-            int turn=facing(front);
-            if(alongX(turn)!=alongX(direction)&&takesTurn(pos,state,turn))
-                return turn==(clockwise(direction)^1)?"inner_left":"inner_right";
-        }
-        return "straight";
+        return FeatureFacts.property(state,"shape","straight");
     }
 
-    private boolean stairsWithSameHalf(int state,int other) {
-        return facts.shape(other).equals("StairBlock")&&is(state,"half","top")==is(other,"half","top");
-    }
-
-    private boolean takesTurn(Pos pos,int state,int turn) {
-        int other=world.state(step(pos,turn));
-        return !stairsWithSameHalf(state,other)||facing(state)!=facing(other);
+    private static boolean stairsWithSameHalf(int state,int other){
+        return stair(other)&&is(state,"half","top")==is(other,"half","top");
     }
 
     private static Pos step(Pos pos,int d) {

@@ -81,7 +81,39 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         calcite.wire.PlayJoinPackets.DifficultyChange difficulty;
         final boolean hardcore;
         boolean difficultyChanged;
-        Timeline(SavedWorldStart world)throws IOException {this(world.stockClockStart());}
+        private SavedWorldStart.StockClockSave clockSave;
+        private final java.util.Map<String,String> defaultClock=new java.util.HashMap<>();
+        private record ClockNotice(String dimension,long age,PinnedJoinWire.NamedClock reading){}
+        private final java.util.List<ClockNotice> clockNotices=new java.util.ArrayList<>();
+        Timeline(SavedWorldStart world)throws IOException {
+            this(world.stockClockStart());
+            clockSave=world.prepareStockClockSave();
+            for(var realm:world.realms())world.stockDefaultClock(realm.name()).ifPresent(name->defaultClock.put(realm.name(),name));
+        }
+        java.util.Optional<PluginClock> pluginClock(String dimension){
+            String name=defaultClock.get(dimension);
+            if(name==null||clocks.global().clocks().stream().noneMatch(c->c.name().equals(name)))return java.util.Optional.empty();
+            return java.util.Optional.of(ticks->{
+                if(ticks<0)throw new IllegalArgumentException("negative realm time");
+                var bank=clocks.effective(dimension);
+                if(bank.clocks().stream().noneMatch(c->c.name().equals(name)))return;
+                clockSave.authorizeClockOverride(dimension);
+                var local=bank.withTime(name,ticks,true);
+                var locals=new java.util.HashMap<>(clocks.overrides());locals.put(dimension,local);
+                clocks=new WorldClockBanks(clocks.global(),locals);
+                var changedClock=local.clocks().stream().filter(c->c.name().equals(name)).findFirst().orElseThrow();
+                clockNotices.add(new ClockNotice(dimension,gameTime,clockWire(changedClock)));
+            });
+        }
+        java.util.Map<String,List<byte[]>> drainPluginClocks(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
+            if(clockNotices.isEmpty())return Map.of();
+            var result=new LinkedHashMap<String,List<byte[]>>();
+            for(var change:clockNotices){
+                var packet=calcite.wire.PlayLevelInfoPackets.writeTime(PinnedJoinWire.time(registry,change.age(),List.of(change.reading())));
+                result.computeIfAbsent(change.dimension(),key->new java.util.ArrayList<>()).add(packet);
+            }
+            clockNotices.clear();return result;
+        }
         Timeline(SavedWorldStart.StockClockStart clocksAtStart){
             start=Objects.requireNonNull(clocksAtStart);gameTime=start.metadata().time();clocks=start.clocks();
             var saved=start.metadata().difficulty();
@@ -232,6 +264,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
         check();return java.util.Optional.of(timeline.difficulty);
     }
+    @Override public java.util.Optional<PluginClock> pluginClock(String dimension){
+        border(dimension);return timeline.pluginClock(dimension);
+    }
+    @Override public Map<String,List<byte[]>> drainPluginClocks(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
+        check();return timeline.drainPluginClocks(registry);
+    }
     @Override public calcite.world.PreparedWorldBorder border(String dimension) {
         check();if(!spec.dimension().equals(dimension))throw new IllegalArgumentException("dimension is not open: "+dimension);
         return border;
@@ -322,6 +360,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 ()->timeline.rules==null||timeline.rules.flag("mob_drops"));
         if(hooks instanceof LiveSimulationHooks live)physics.residentFluids(live.currents());
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        items.universalAnger(()->timeline.rules!=null&&timeline.rules.flag("universal_anger"));
         items.spawnRules(()->border.spawning(timeline.rules==null||timeline.rules.flag("spawn_mobs")),
                 ()->timeline.rules==null||timeline.rules.flag("spawn_monsters"));
         if(hooks instanceof LiveSimulationHooks live)live.stations().drops((pos,stacks)->{
@@ -531,6 +570,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){check();return java.util.Optional.of(timeline.difficulty);}
         @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension){
             return world(dimension).difficulty(dimension);
+        }
+        @Override public java.util.Optional<PluginClock> pluginClock(String dimension){return world(dimension).pluginClock(dimension);}
+        @Override public Map<String,List<byte[]>> drainPluginClocks(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
+            check();return timeline.drainPluginClocks(registry);
         }
         @Override public java.util.Optional<DifficultyPolicy> pluginDifficulty(String dimension){
             return world(dimension).pluginDifficulty(dimension);

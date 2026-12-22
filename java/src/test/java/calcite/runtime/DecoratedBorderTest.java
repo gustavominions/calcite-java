@@ -146,6 +146,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"features-torches");
                     productionSaved(root,world,overworld,"features-wall-torches");
                     productionSaved(root,world,overworld,"features-multiface");
+                    productionSaved(root,world,overworld,"features-corners");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -364,12 +365,12 @@ public final class DecoratedBorderTest {
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
-        boolean faces=stage.equals("features-multiface");
-        boolean torches=stage.endsWith("-torches")||faces,wall=stage.equals("features-wall-torches");
+        boolean faces=stage.equals("features-multiface"),corners=stage.equals("features-corners");
+        boolean torches=stage.endsWith("-torches")||faces||corners,wall=stage.equals("features-wall-torches");
         int floatingId=wall?state("wall_torch","facing","west"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:torch"));
         int heldId=wall?state("soul_wall_torch","facing","east"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:soul_torch"));
         boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending||torches;
-        var originalMarks=faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
+        var originalMarks=corners?marks(8,0xd62,0xd67,0xd6c,0x161,0x168,0x16c,0xd62,0x666,0x563,0x132,0x869):faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
         var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
                 "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         if(loot||items){
@@ -399,6 +400,22 @@ public final class DecoratedBorderTest {
                 keep.set(11,6,3,roots);keep.set(11,7,3,state("oak_slab","type","bottom"));
                 keep.set(12,6,3,roots);keep.set(12,7,3,state("oak_slab","type","top"));
             }else keep.set(9,5,8,stone);
+            if(corners){
+                keep.set(2,6,13,state("oak_stairs","facing","north"));
+                keep.set(2,6,12,state("stone_stairs","facing","west")); // outer wins over the inner candidate
+                keep.set(2,6,14,state("brick_stairs","facing","east"));
+                keep.set(7,6,13,state("stone_stairs","facing","north","half","top","shape","outer_left"));
+                keep.set(7,6,12,state("oak_stairs","facing","west")); // opposite half cannot turn this stair
+                keep.set(7,6,14,state("brick_stairs","facing","east","half","top"));
+                keep.set(12,6,13,state("brick_stairs","facing","north","shape","outer_right"));
+                keep.set(12,6,12,state("stone_stairs","facing","west"));
+                keep.set(13,6,13,state("oak_stairs","facing","north")); // same-facing side cancels the turn
+                keep.set(1,6,1,state("red_mushroom_block","east","false"));
+                keep.set(0,6,1,state("red_mushroom_block","west","false"));keep.set(1,5,1,state("red_mushroom_block"));
+                keep.set(2,6,1,state("brown_mushroom_block"));keep.set(1,6,2,state("mushroom_stem"));
+                keep.set(8,6,1,state("brown_mushroom_block"));keep.set(8,7,1,state("brown_mushroom_block"));
+                keep.set(12,6,1,state("mushroom_stem"));keep.set(12,6,2,state("mushroom_stem"));
+            }
             if(faces){
                 keep.set(2,6,13,state("glow_lichen","north","true","east","true"));
                 keep.set(2,6,12,state("oak_leaves","persistent","true")); // collision face, not a sturdy face
@@ -536,6 +553,17 @@ public final class DecoratedBorderTest {
                 var invalid=original.withTag(new CompoundTag(bad));invalid.writeTo(file,AnvilCompression.DEFLATE,12);
                 assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED:reason;
                 assert Arrays.equals(invalid.bytes(),file.read(at).orElseThrow()):reason;
+            }
+            if(corners){
+                var cells=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();
+                cells.set(0,6,6,state("oak_stairs","facing","west"));
+                layers=new ArrayList<>(((ListTag)original.tag().children().get("sections")).elements());
+                layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),cells).tag());
+                bad=new LinkedHashMap<>(original.tag().children());bad.put("sections",new ListTag(10,layers));
+                bad.put("PostProcessing",marks(8,0xd62,0x660));var missing=original.withTag(new CompoundTag(bad));
+                missing.writeTo(file,AnvilCompression.DEFLATE,12);
+                assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                assert Arrays.equals(missing.bytes(),file.read(at).orElseThrow());
             }
             bad=new LinkedHashMap<>(original.tag().children());bad.put("PostProcessing",marks(8,65535));
             var malformed=original.withTag(new CompoundTag(bad));
@@ -703,6 +731,14 @@ public final class DecoratedBorderTest {
                         assert resumed.world().block(12,70,12)==0;
                         assert resumed.world().block(11,70,3)==registries.blockStates().decode(new StringTag("minecraft:hanging_roots"));
                         assert resumed.world().block(12,70,3)==0;
+                    }
+                    if(corners){
+                        assert resumed.world().block(2,70,13)==state("oak_stairs","facing","north","shape","outer_left");
+                        assert resumed.world().block(7,70,13)==state("stone_stairs","facing","north","half","top","shape","inner_right");
+                        assert resumed.world().block(12,70,13)==state("brick_stairs","facing","north","shape","straight");
+                        assert resumed.world().block(1,70,1)==state("red_mushroom_block","west","false","down","false","east","false");
+                        assert resumed.world().block(8,70,1)==state("brown_mushroom_block","up","false");
+                        assert resumed.world().block(12,70,1)==state("mushroom_stem","south","false");
                     }
                     if(faces){
                         assert resumed.world().block(2,70,13)==state("glow_lichen","north","true");

@@ -593,6 +593,8 @@ public final class ScalarItemStacks {
                         throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
                 }
             }
+            if (view == View.STOCK_MAP && c.component() == Component.BLOCK_STATE && !liveStatueState(defaults.key(),c.value()))
+                throw new ProtocolException("live block state must be a stock statue pose");
             if (view == View.STOCK_MAP && c.component() == Component.SUSPICIOUS_STEW_EFFECTS
                     && (!liveStew(defaults, stack.count()) || !(c.value() instanceof StewEffects stew) || !stew.pinnedRecipe()))
                 throw new ProtocolException("live stew must have one pinned stock recipe effect");
@@ -692,12 +694,16 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
+            if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE&&(!liveStatueState(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("live block state must be a stock statue pose");
             if (view != View.BASIC && !(detached && value instanceof NumberValue)) checkValue(type, value);
             changes.put(type, value);
         }
         for (int n = 0; n < removing; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
+            if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE)
+                throw new ProtocolException("cannot remove live statue pose");
             if (view == View.STOCK_MAP && type == Component.POT_DECORATIONS)
                 throw new ProtocolException("cannot remove live decorated pot sherds");
             if (view == View.STOCK_MAP && type == Component.SUSPICIOUS_STEW_EFFECTS)
@@ -1474,12 +1480,26 @@ public final class ScalarItemStacks {
         return view == View.STOCK_LABEL || view == View.STOCK_HIVE || view == View.STOCK_BOOK || view == View.STOCK_PRESENTATION || view == View.STOCK_MAP || view == View.STOCK_VARIANTS || view == View.STOCK_MODELS;
     }
 
+    private static boolean statue(String key) {
+        return switch(key) {
+            case "minecraft:copper_golem_statue","minecraft:exposed_copper_golem_statue",
+                 "minecraft:weathered_copper_golem_statue","minecraft:oxidized_copper_golem_statue",
+                 "minecraft:waxed_copper_golem_statue","minecraft:waxed_exposed_copper_golem_statue",
+                 "minecraft:waxed_weathered_copper_golem_statue","minecraft:waxed_oxidized_copper_golem_statue" -> true;
+            default -> false;
+        };
+    }
+    public static boolean liveStatueState(String key,Value value) {
+        return statue(key)&&value instanceof StockItemMetadata.Properties p&&p.values().size()==1&&
+                Set.of("standing","sitting","running","star").contains(p.values().getOrDefault("copper_golem_pose",""));
+    }
+
     private static boolean liveStew(ItemFacts facts, int count) {
         return count == 1 && facts.key().equals("minecraft:suspicious_stew");
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c == Component.LOCK) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
+        if (c == Component.LOCK || c == Component.BLOCK_STATE) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.wireOnly()) return view == View.STOCK_MODELS;
         if (c == Component.POT_DECORATIONS || c == Component.SUSPICIOUS_STEW_EFFECTS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
@@ -1656,6 +1676,7 @@ public final class ScalarItemStacks {
                     case "minecraft:suspicious_stew" -> defaults.put(Component.SUSPICIOUS_STEW_EFFECTS, StewEffects.EMPTY);
                     case "minecraft:ominous_bottle" -> defaults.put(Component.OMINOUS_BOTTLE_AMPLIFIER, new NumberValue(0));
                 }
+                if(statue(key))defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(Map.of("copper_golem_pose","standing")));
                 if (key.endsWith("_pottery_sherd")) {
                     var pattern = StockAnimalVariant.PROVIDES_POTTERY_PATTERN.fromSaved(
                             key.substring(10, key.length() - "_pottery_sherd".length()));

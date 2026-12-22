@@ -100,7 +100,8 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    enum HitKind { ORDINARY, FALL, ON_FIRE, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+    enum HitKind { ORDINARY, FALL, ON_FIRE, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+        boolean environmental(){return this==FALL||this==ON_FIRE||this==MAGIC||this==WITHER;}
         boolean fireball(){return this==FIREBALL||this==CREATIVE_FIREBALL;}
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
@@ -152,6 +153,10 @@ final class LiveResidentMobs {
         LiveItemEntities.ResidentSound eggSound;
         double dx,dz;
         UUID target;
+        final calcite.world.StockMobHome home;
+        int retaliationStamp;
+        boolean retaliating;
+        UUID alert; Vec3 alertAt;
         int repath,attackDelay;
         final LiveBlazeBehavior blaze;
         boolean blazeRunning;
@@ -163,6 +168,7 @@ final class LiveResidentMobs {
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.health=health;this.color=color;
+            home=hostile()?calcite.world.StockMobHome.read(original):null;
             growth=AnimalGrowth.readFields(original).orElse(null);
             zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
             equipment=readEquipment(original);
@@ -342,6 +348,8 @@ final class LiveResidentMobs {
     private final LiveBlazeFireballs fireballs;
     private java.util.function.ToDoubleFunction<BlockPos> sunlight=ignored->0;
     private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
+    private java.util.function.BooleanSupplier universalAnger=()->false;
+    void universalAnger(java.util.function.BooleanSupplier rule){universalAnger=Objects.requireNonNull(rule);}
     private long serial;
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
@@ -450,12 +458,17 @@ final class LiveResidentMobs {
         mob.lastLivingAttacker=attacker;mob.ticksSinceAttack=0;
         if(!player)return;
         mob.lastPlayer=attacker;mob.playerMemory=100;
-        if(mob.health<=0||!mob.hostile())return;
-        retarget(mob,attacker);
-        for(var ally:mobs.values()){
-            if(ally!=mob&&ally.health>0&&ally.name.equals(mob.name)&&ally.target==null
-                    &&distanceSquared(ally.pos,mob.pos)<16*16)retarget(ally,attacker);
-        }
+    }
+    static boolean fullTargetTurn(int tick,int id){return tick<=1||((tick+id)&1)==0;}
+    private static Aabb alertBox(Vec3 p,double range){
+        return new Aabb(p.x()-range,p.y()-10,p.z()-range,p.x()+1+range,p.y()+11,p.z()+1+range);
+    }
+    private void finishAlert(Mob mob){
+        if(mob.alert==null)return;
+        var near=alertBox(mob.alertAt,mob.followRange);
+        for(var ally:mobs.values())if(ally!=mob&&ally.name.equals(mob.name)&&ally.health>0
+                &&!players.containsKey(ally.target)&&near.intersects(ally.box()))retarget(ally,mob.alert);
+        mob.alert=null;mob.alertAt=null;
     }
     private static void retarget(Mob mob,UUID attacker){
         mob.target=attacker;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
@@ -677,10 +690,11 @@ final class LiveResidentMobs {
                     if(!alive||m.ticksSinceAttack>100)m.lastLivingAttacker=null;
                 }
             }
-            if(m.wards!=null)m.wards.tick();
+            boolean alreadyDying=m.health<=0;
+            if(m.wards!=null)m.wards.tick(m.age+1,m.id,owner);
             if(m.health<=0){
-                m.tickImpulse();dirty.add(from);
-                if(++m.death>=20){
+                m.tickImpulse();m.age++;dirty.add(from);
+                if(alreadyDying&&++m.death>=20){
                     remove(m);deaths.addLast(new Death(m.id,m.uuid));
                     if(deaths.size()>4096)deaths.removeFirst();
                 }
@@ -734,7 +748,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);m.tickImpulse();m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);finishAlert(m);m.tickImpulse();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -758,7 +772,7 @@ final class LiveResidentMobs {
                 }
             }
             tickAnimal(m,owner);
-            m.tickImpulse();m.age++;dirty.add(from);dirty.add(to);
+            finishAlert(m);m.tickImpulse();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,owner);
@@ -1001,16 +1015,31 @@ final class LiveResidentMobs {
     }
     private boolean pursue(Mob mob)throws IOException{
         if(mob.attackDelay>0)mob.attackDelay--;
+        int tick=mob.age+1;
+        boolean full=fullTargetTurn(tick,mob.id);
         Player target=players.get(mob.target);
-        if(target!=null){
+        if(target!=null&&(!mob.retaliating||full)){
             if(distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
             else if(canSee(mob,target))mob.unseen=0;
-            else if(++mob.unseen>60)target=null;
+            else if(++mob.unseen>(mob.retaliating?150:60))target=null;
         }
         if(target==null){
+            mob.retaliating=false;
             if(mob.target!=null){
                 mob.target=null;mob.path.clear();mob.dx=mob.dz=0;mob.repath=0;
             }
+        }
+        // GoalSelector starts HurtByTargetGoal only on a full pass, even when sight is blocked.
+        if(full&&!mob.retaliating&&mob.lastLivingAttacker!=null){
+            var attacker=players.get(mob.lastLivingAttacker);
+            int stamp=tick-mob.ticksSinceAttack;
+            if(attacker!=null&&attacker.entity()!=mob.id&&stamp!=mob.retaliationStamp&&!universalAnger.getAsBoolean()
+                    &&(mob.home==null||mob.home.contains(attacker.position()))){
+                retarget(mob,mob.lastLivingAttacker);target=attacker;mob.retaliating=true;mob.retaliationStamp=stamp;
+                mob.alert=mob.target;mob.alertAt=mob.pos;
+            }
+        }
+        if(target==null){
             if(mob.targetScan--<=0){
                 mob.targetScan=10+mob.aiRandom.nextInt(10);
                 double best=Double.POSITIVE_INFINITY;
@@ -1095,7 +1124,7 @@ final class LiveResidentMobs {
         var timing=CombatRules.cooldown(amount,m.lastHurt,m.damageCooldown,false);
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
         float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
-        if(kind!=HitKind.FALL&&kind!=HitKind.ON_FIRE&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
+        if(!kind.environmental()&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
         if(m.wards!=null)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
         int fire=kind.fireball()?Math.max(m.fireTicks,(int)Math.ceil(100.0*m.burningTime)):m.fireTicks;
         return new Strike(target,amount,dealt,timing,kind,m.playerMemory>0,m.jockey,fire);
@@ -1142,7 +1171,7 @@ final class LiveResidentMobs {
         dirty.add(m.column());return m.health;
     }
     private static Vec3 knocked(Mob m,Strike strike,Vec3 source,WorldgenRandom.Legacy random){
-        if(strike.kind()!=HitKind.FALL&&strike.kind()!=HitKind.ON_FIRE&&strike.timing().hit()==CombatRules.Hit.FULL){
+        if(!strike.kind().environmental()&&strike.timing().hit()==CombatRules.Hit.FULL){
             boolean thrown=strike.kind().thrown();
             double dx=thrown?-source.x():source.x()-m.pos.x(),dz=thrown?-source.z():source.z()-m.pos.z();
             double resistance=thrown?m.projectileResistance:0;

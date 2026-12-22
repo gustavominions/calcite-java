@@ -340,6 +340,9 @@ public final class PreparedCohortService {
         }
         default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){return Optional.empty();}
         default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension){return difficulty();}
+        @FunctionalInterface interface PluginClock { void set(int ticks) throws IOException; }
+        default Optional<PluginClock> pluginClock(String dimension){return Optional.empty();}
+        default java.util.Map<String,List<byte[]>> drainPluginClocks(PinnedVanillaRegistrySnapshot registry)throws IOException{return java.util.Map.of();}
         record DifficultyPolicy(boolean hardcore,boolean locked){}
         default Optional<DifficultyPolicy> pluginDifficulty(String dimension){return Optional.empty();}
         /** Global difficulty broadcasts use effective per-realm values if any override is present. */
@@ -662,6 +665,11 @@ public final class PreparedCohortService {
                                     if(source==null)return new BreakDecision(true,false);
                                     return afterTick.blockBreak(new BlockBreak(player(source),pos,state,drops,false,false));
                                 });
+                                owner.withCohortHat(body->{
+                                    for(var recipient:gates.snapshot())if(recipient.owner!=null&&!recipient.closed&&!recipient.finished
+                                            &&afterTick.allowPlayer(recipient.owner.peerId()))
+                                        tracking.sendHat(owner.peerId(),recipient.owner,body);
+                                });
                                 owner.withCohortTrackingOutput((source,body,transientPacket)->{
                                     for(var slotView:gates.snapshot()){
                                         var viewer=slotView.owner;
@@ -848,6 +856,7 @@ public final class PreparedCohortService {
                                             check();
                                             var worldOwner=Objects.requireNonNull(ticketed.getNow(null),"world not opened");
                                             sendClockChanges(worldOwner.drainClockUpdates(registries),owners.values(),afterTick);
+                                            sendWeatherChanges(worldOwner.drainPluginClocks(registries),gates,afterTick);
                                         }
                                         @Override public void publishBorderChanges()throws IOException {
                                             check();
@@ -1131,6 +1140,7 @@ public final class PreparedCohortService {
                     }
                     if(worldFactory!=null) {
                         sendClockChanges(ticketed.getNow(null).drainClockUpdates(registries),live,afterTick);
+                        sendWeatherChanges(ticketed.getNow(null).drainPluginClocks(registries),gates,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainBorderUpdates(),gates,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainDimensionDifficulties(),gates,afterTick);
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();

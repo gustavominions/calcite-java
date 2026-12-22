@@ -1,0 +1,91 @@
+module test.resident_retaliation
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registries.{builtin_registries}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts,EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.experience_orb.{Follower}
+import world.goals.{GoalSelector,Goal,FLAG_TARGET,HurtBy,Targeting}
+import world.inside.{Rain,Gateways,GatewayExit}
+import world.living.{LivingFacts,Warding}
+import world.loot.{LootParams}
+import world.mob.{Mob,BLAZE,ZOMBIE,MobLight}
+import world.movement.{MovementStates}
+import world.navigation.{NavLevel,SentBlock}
+import world.paths.{PathTypeCache}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+import random.source.{RandomSource}
+
+struct Pen{}
+impl CollisionBlocks for Pen{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{_=z;return some(if y<1 or x==3{1u32}else{0u32})}
+}
+impl MobLight for Pen{
+    fn magic_light(self,x:i32,y:i32,z:i32)->f32{_=(x,y,z);return 0.0f32}
+    fn monsters_burn(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z);return false}
+    fn sees_sky(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z);return false}
+}
+impl NavLevel for Pen{
+    fn level_time(self)->i64{return 0}
+    fn top_y(self)->i32{return 319}
+    fn sent_first(self)->u64{return 0}
+    fn sent_total(self)->u64{return 0}
+    fn sent_at(self,i:u64)->SentBlock{return SentBlock{x:i32.wrap(i),y:0,z:0,old:0,now:0}}
+}
+impl Rain for Pen{
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z);return false}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z);return false}
+}
+impl Gateways for Pen{
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z);return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=(x,y,z);return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{return false}
+    fn end_leads_within(self)->bool{return false}
+    fn end_exit_within(self)->(f64,f64,f64,f32,f32)?{return none}
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z);return false}
+}
+impl Warding for Pen{
+    fn protection<R:RandomSource,V:RandomSource>(self,worn:List<Tag?>,params:LootParams,random:mut R,theirs:mut V)->(f32,List<String>){_=(worn.len(),params.this_entity);return (0.0f32,[])}
+    fn immune<R:RandomSource>(self,worn:List<Tag?>,params:LootParams,random:mut R)->(bool,List<String>){_=(worn.len(),params.this_entity);return (false,[])}
+}
+impl Wearing for Pen{
+    fn worn_component(self,stack:Tag,name:String)->Tag?{_=stack;_=name;return none}
+    fn worn_types(self,set:Tag)->List<i32>{_=set;return []}
+    fn worn_enchantments(self,stack:Tag)->List<(i32,JavaHashMap<String,Tag>)>{_=stack;return []}
+}
+pub fn main(){
+    let regs=builtin_registries()
+    let f=Facts.new(regs[5].copy(),regs[2].copy(),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f);let m=MovementStates.new(f);let t=BodyFacts.new(f);let kinds=builtin_entries(7)
+    var n=0
+    for species in [ZOMBIE,BLAZE]{
+        var k=0u32;for i in 0..kinds.len(){if kinds[i]==(if species==ZOMBIE{"zombie"}else{"blaze"}){k=u32.wrap(i)}}
+        for id in [5,6]{
+            let initial=Mob.made(lf,MobFacts.vanilla(4,[1],[2]),species,k,id,17,0.5,1.0,0.5)
+            for previous in [0,1,2,3] {for saved_age in [-1,0,2]{for flag in [false,true]{for radius in [-1,0,4,5]{for player_mode in [0,1,2]{
+                var a=initial.copy()
+                // Only the registered HurtBy goal is relevant here, never acquire by sight.
+                var targets=GoalSelector.new()
+                targets.add(1,FLAG_TARGET,false,Goal.HurtBy(HurtBy{alert:true,targeting:Targeting{must_see:true}}))
+                a.set_live_targets(targets);a.set_live_goals(GoalSelector.new())
+                a.living.body.tick_count=previous
+                a.living.hurt_by_mob=some((1i64,2i64));a.living.hurt_by_mob_stamp=if saved_age<0{previous}else{-saved_age}
+                a.universal_anger=flag
+                if radius>=0{a.home=some(((0,1,0),radius))}
+                let p=Follower{id:91,x:4.99,y:1.0,z:0.5,eyes:1.62f32,uuid:some((1i64,2i64)),dead:false,spectator:player_mode==2,enemy:player_mode==0}
+                var cache=PathTypeCache()
+                var first = -1
+                for step in 1..4{
+                    var sounds=List<EntitySound>()
+                    a.tick(lf,f,m,t,Pen{},Pen{},mut cache,[p.copy()],-64,false,mut sounds)
+                    if first<0 and a.alerted==some(91){first=step}
+                }
+                println("{n} {first}")
+                n+=1
+            }}}}}
+        }
+    }
+}

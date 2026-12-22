@@ -234,12 +234,19 @@ final class WorldTimeFiles {
                         &&publishedClocks.overrides().get(entry.getKey())==entry.getValue()))continue;
                 var image=source.borders.get(entry.getKey());
                 if(image==null)throw new IOException("unknown saved clock override "+entry.getKey());
-                var doc=borderUpdates.containsKey(entry.getKey())
-                        ?borderUpdates.get(entry.getKey()):currentBorder(document(image),entry.getKey());
+                var doc=borderUpdates.get(entry.getKey());
+                if(doc==null&&image.bytes()!=null)doc=currentBorder(document(image),entry.getKey());
+                if(doc==null){
+                    var state=borders==null?null:borders.get(entry.getKey());
+                    if(state==null)throw new IOException("missing live border for new realm clock");
+                    doc=new NbtCodec.Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                            "data",PreparedWorldBorder.pack(state))));
+                }
                 var root=(CompoundTag)doc.tag();
                 var data=child(root,"data");
-                var settings=child(data,"calcite:world_settings");
-                var bank=clockPayload(child(settings,"clocks"),entry.getValue());
+                var settings=data.children().containsKey("calcite:world_settings")?child(data,"calcite:world_settings"):new CompoundTag(Map.of());
+                var old=settings.children().containsKey("clocks")?child(settings,"clocks"):new CompoundTag(Map.of());
+                var bank=clockPayload(old,entry.getValue());
                 var updated=replace(root,"data",replace(data,"calcite:world_settings",replace(settings,"clocks",bank)));
                 borderUpdates.put(entry.getKey(),new NbtCodec.Named(doc.name(),updated));
             }

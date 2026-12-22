@@ -91,7 +91,8 @@ public final class SavedPostProcessing {
                 case "minecraft:hanging_roots" -> mounted(reads,at,state,0);
                 case "minecraft:wall_torch","minecraft:soul_wall_torch","minecraft:ladder" -> mounted(reads,at,state,FeaturePredicates.facing(state));
                 case "minecraft:glow_lichen","minecraft:sculk_vein","minecraft:resin_clump" -> multiface(reads,at,state);
-                default -> -1;
+                case "minecraft:brown_mushroom_block","minecraft:red_mushroom_block","minecraft:mushroom_stem" -> mushroom(reads,at,state);
+                default -> StockTemplateJoins.stair(state)?StockTemplateJoins.stairs(state,d->reads.neighbor(at,d)):-1;
             };
             if(next<0)return Optional.empty();
             if(next!=state){
@@ -105,6 +106,17 @@ public final class SavedPostProcessing {
         int neighbor=reads.neighbor(at,(face==UP_CENTER?1:face)^1);
         int mask=neighbor<0?-1:supportMask(neighbor);
         return mask<0?-1:(mask&(1<<face))==0?0:state;
+    }
+    private static int mushroom(Reads reads,BlockPos at,int state){
+        int block=FeatureFacts.blockId(state);
+        for(int d:SHAPE_ORDER){
+            String face=FeaturePredicates.direction(d);
+            if(FeatureFacts.property(state,face,"false")==state)continue;
+            int neighbor=reads.neighbor(at,d);
+            if(neighbor<0)return -1;
+            if(FeatureFacts.blockId(neighbor)==block)state=FeatureFacts.property(state,face,"false");
+        }
+        return state;
     }
     private static int multiface(Reads reads,BlockPos at,int state){
         boolean any=false;

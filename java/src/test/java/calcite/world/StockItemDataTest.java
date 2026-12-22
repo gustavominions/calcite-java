@@ -56,7 +56,9 @@ public final class StockItemDataTest {
         equal("02010100010a", HexFormat.of().formatHex(canonical.data().getFirst()), "canonical stock bytes");
         var refusal = ItemsStockOracle.run(Map.of("from", "snbt", "to", "wire",
                 "value", "{id:stone,components:{creative_slot_lock:{}}}"), List.of());
-        if (refusal.unsupported() == null || !refusal.data().isEmpty()) throw new AssertionError("unsupported component must not become an item");
+        equal(Map.of("error","'minecraft:creative_slot_lock' is not a persistent component; 'minecraft:creative_slot_lock' is not a persistent component missed input: {creative_slot_lock:{}}",
+                "partial",true),refusal.output(),"native saved wire-only component rejection");
+        equal(List.of(),refusal.data(),"invalid persistent component produces no item bytes");
         var unknown = ItemsStockOracle.run(Map.of("from", "json", "value", "{\"id\":\"stone\"}"), List.of());
         if (unknown.unsupported() == null) throw new AssertionError("no implicit output format");
         System.out.println("Stock item persistence: 3 official prediction hashes, bounded saved round trip and opt-in oracle semantics.");

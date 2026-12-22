@@ -56,6 +56,22 @@ import java.util.function.BiFunction;
 public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.random.RandomGenerator replayRandom;
     private BoundedPlayTranscript.PlayChannels playChannels;
+    private Consumer<byte[]> tabHatAudience;
+    private boolean tabHat;
+    void withCohortHat(Consumer<byte[]> audience){
+        if(peerUsed.get()||tabHatAudience!=null)throw new IllegalStateException("tab hat audience already bound");
+        tabHatAudience=Objects.requireNonNull(audience);
+    }
+
+    private byte[] updateTabHat(boolean next)throws IOException{
+        if(next==tabHat)return null;
+        tabHat=next;
+        var subject=entry.tail().self().withHat(next);
+        var packet=calcite.wire.PlayPlayerListPacket.writeUpdate(new calcite.wire.PlayPlayerListPacket.Update(
+                calcite.wire.PlayPlayerListPacket.HAT,List.of(subject)));
+        tabHatAudience.accept(packet);
+        return packet;
+    }
     void withCohortChannels(BoundedPlayTranscript.PlayChannels listener){
         if(peerUsed.get()||playChannels!=null)throw new IllegalStateException("play channels already bound");
         playChannels=Objects.requireNonNull(listener);
@@ -688,6 +704,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
             session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
             session.playChannels=playChannels;
+            if(tabHatAudience!=null){
+                tabHat=(source.clientInformation().modelCustomisation()&64)!=0;
+                session.tabHat=this::updateTabHat;
+            }
             if (resourcePackStatus != null) session.withResourcePackStatus(resourcePackStatus);
             if (ticketLevel != null) {
                 session.withTicketedPlayer(ticketLevel, joined.entityId());
@@ -1108,7 +1128,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return listedLatency().isPresent()?java.util.OptionalInt.of(entry.join().entityId()):java.util.OptionalInt.empty();
     }
 
-    calcite.wire.PlayPlayerListPacket.Entry tabEntry(int latency){return entry.tail().self().withLatency(latency);}
+    calcite.wire.PlayPlayerListPacket.Entry tabEntry(int latency){
+        var tab=entry.tail().self().withLatency(latency);
+        return tabHatAudience==null?tab:tab.withHat(tabHat);
+    }
 
 
     void emitLocalWorldAge(byte[] body) throws IOException { play.emitPreparedWorldAge(body); }

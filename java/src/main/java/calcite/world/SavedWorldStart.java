@@ -1114,6 +1114,14 @@ public final class SavedWorldStart implements AutoCloseable {
         return fenced;
     }
     public List<Realm> realms(){return realms;}
+    public Optional<String> stockDefaultClock(String dimension){
+        var type=realm(dimension).orElseThrow(()->new IllegalArgumentException("unknown saved dimension")).type();
+        return switch(type){
+            case "minecraft:overworld","minecraft:overworld_caves" -> Optional.of(OVERWORLD);
+            case "minecraft:the_end" -> Optional.of(END);
+            default -> Optional.empty();
+        };
+    }
     public List<PinnedJoinWire.NamedClock> clocks(){return clocks;}
     public boolean mobGriefing()throws IOException {
         active();return flag(rule(rules,"mob_griefing"),true);
@@ -1207,6 +1215,15 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Publication of the stock owner's metadata snapshots and one final drained snapshot. */
     public final class StockClockSave {
         private final StockClockStart start;
+        private final Set<String> authorizedClocks=new HashSet<>();
+        public void authorizeClockOverride(String dimension)throws IOException {
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(used||!sources.borders().containsKey(dimension)||stockDefaultClock(dimension).isEmpty())
+                    throw new IOException("unknown, clockless or retired local clock owner");
+                authorizedClocks.add(dimension);
+            }
+        }
         private final StockWeatherStart weatherStart;
         private WorldTimeFiles.StockSources sources;
         private String persistedDifficulty;
@@ -1250,7 +1267,8 @@ public final class SavedWorldStart implements AutoCloseable {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(used)throw new IOException("stock clock save already used");
-                if(!start.clocks().overrides().keySet().equals(clocks.overrides().keySet()))
+                var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
+                if(!ownedClocks.equals(clocks.overrides().keySet()))
                     throw new IOException("stock clock override ownership changed");
                 if(weather!=null&&!weatherStart.overrides().keySet().equals(weather.overrides().keySet()))
                     throw new IOException("stock weather override ownership changed");

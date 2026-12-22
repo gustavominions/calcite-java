@@ -84,6 +84,7 @@ public final class ReplayDriver {
                                         ()->ids.updateAndGet(Math::incrementExact),packets);
                                 try {
                                     peer.withTicketedWorld(world,registries);
+                                    peer.withCohortHat(body->peers.values().forEach(viewer->tracking.sendHat(peer.peerId(),viewer,body)));
                                     peer.withCohortCollision(box->{
                                         var actor=peer.peerState().orElse(null);
                                         if(actor==null)return false;

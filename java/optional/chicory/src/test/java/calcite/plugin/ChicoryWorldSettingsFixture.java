@@ -22,7 +22,9 @@ public final class ChicoryWorldSettingsFixture {
         var borders=new HashMap<>(Map.of(OVER,over,END,end));
         boolean[] hardcore={false};
         var globalDifficulty=new PlayJoinPackets.DifficultyChange(PEACEFUL,true);
+        var times=new ArrayList<Integer>();
         var world=new TicketedWorld(){
+            public Optional<PluginClock> pluginClock(String key){return END.equals(key)?Optional.of(times::add):Optional.empty();}
             public Optional<DifficultyPolicy> pluginDifficulty(String key){
                 return borders.containsKey(key)?Optional.of(new DifficultyPolicy(hardcore[0],true)):Optional.empty();
             }
@@ -48,6 +50,7 @@ public final class ChicoryWorldSettingsFixture {
                 for(var d:results)check(d.status()==(i==1&&d.plugin().equals("writer")?-1:0));
                 check(end.pvp(true)==(i==1) && end.spawning(false)==(i!=1));
                 check(over.pvp(true)&&!over.spawning(false)&&over.difficulty(globalDifficulty).equals(globalDifficulty));
+                check(times.equals(i==1?List.of():List.of(0,Integer.MAX_VALUE)));times.clear();
                 var updates=end.drainUpdates();
                 check(updates.size()==(i==1?0:2));
                 if(i>1){
@@ -70,7 +73,7 @@ public final class ChicoryWorldSettingsFixture {
             }
             try(var quota=service.begin("settings",global,dir,null,null)){
                 for(int i=0;i<(8<<20)/304;i++)check(quota.invoke(194,clear).status()==0);
-                check(quota.invoke(193,clear).status()==-15 && quota.invoke(195,clear).status()==-15);quota.finish(false);
+                check(quota.invoke(193,clear).status()==-15 && quota.invoke(195,clear).status()==-15 && quota.invoke(196,clear).status()==-15);quota.finish(false);
             }
             var replacement=border();replacement.setSpawning(true);
             try(var stale=service.begin("settings",global,dir,null,null)){
@@ -78,6 +81,6 @@ public final class ChicoryWorldSettingsFixture {
             }
             check(end.spawning(false)&&replacement.spawning(false));
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("Chicory realm settings: scoped PvP, spawning, ordered difficulty packets, hardcore, rollback, grants, quota and stale owner passed");
+        System.out.println("Chicory realm settings: scoped PvP, spawning, ordered difficulty and clock writes, hardcore, rollback, grants, quota and stale owner passed");
     }
 }

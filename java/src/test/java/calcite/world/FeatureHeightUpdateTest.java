@@ -59,6 +59,21 @@ public final class FeatureHeightUpdateTest {
 
     private static void carriedMarks(FeatureFacts facts){
         int dry=0;
+        String[] turns={"north","east","south","west"};
+        int[] directions={2,5,3,4};
+        for(int n=0;n<4;n++)for(String half:java.util.List.of("bottom","top")){
+            int base=FeatureFacts.property(FeatureFacts.property(SurfaceAssets.state("oak_stairs"),"half",half),"facing",turns[n]);
+            for(int side:java.util.List.of(-1,1))for(boolean outer:java.util.List.of(false,true)){
+                int t=(n+side+4)%4;
+                int other=FeatureFacts.property(FeatureFacts.property(SurfaceAssets.state("stone_stairs"),"half",half),"facing",turns[t]);
+                int turnAt=outer?directions[n]:directions[n]^1;
+                int cancel=outer?directions[t]^1:directions[t];
+                String expected=(outer?"outer_":"inner_")+(side==-1?"left":"right");
+                assert StockTemplateJoins.stairs(base,d->d==turnAt?other:0)==FeatureFacts.property(base,"shape",expected);
+                assert StockTemplateJoins.stairs(base,d->d==turnAt?other:d==cancel?base:0)==FeatureFacts.property(base,"shape","straight");
+                assert StockTemplateJoins.stairs(base,d->d==turnAt?other:d==cancel?-1:0)==-1;
+            }
+        }
         for(int s=0;s<ChunkProperties.vanilla26_4_1().stateCount();s++){
             boolean nativeDry=facts.fluid(s)==0&&facts.shape(s).equals("BlockBehaviour");
             assert SavedPostProcessing.inert(s)==nativeDry : "post-process shape mismatch for "+s;
@@ -67,6 +82,9 @@ public final class FeatureHeightUpdateTest {
             boolean dynamic=name.endsWith("shulker_box")||name.equals("minecraft:moving_piston")||name.equals("minecraft:bamboo")
                     ||name.equals("minecraft:pointed_dripstone")||name.equals("minecraft:sulfur_spike");
             int mask=SavedPostProcessing.supportMask(s);
+            assert StockTemplateJoins.stair(s)==facts.shape(s).equals("StairBlock"):name;
+            assert java.util.Set.of("minecraft:red_mushroom_block","minecraft:brown_mushroom_block","minecraft:mushroom_stem")
+                    .contains(name)==facts.shape(s).equals("HugeMushroomBlock"):name;
             int attach=SavedPostProcessing.attachmentMask(s);
             if(dynamic){assert mask==-1&&attach==-1;continue;}
             for(int face=0;face<6;face++){
