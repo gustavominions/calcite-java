@@ -90,7 +90,8 @@ final class PluginDataStore {
 
     void forgetSession(PluginDataKey.Owner owner, String id) {
         values.keySet().removeIf(key -> key.lifetime() == PluginDataKey.Lifetime.SESSION
-                && key.owner() == owner && key.ownerId().equals(id));
+                && (key.owner() == owner && key.ownerId().equals(id)
+                    || owner == PluginDataKey.Owner.WORLD && key.chunkIn(id)));
     }
 
     void forgetSessions() {

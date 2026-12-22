@@ -1,5 +1,7 @@
 package calcite.world;
 
+import calcite.runtime.TicketedStockChunks;
+
 import calcite.game.*;
 import calcite.pack.ServerDataPacks;
 import calcite.pack.ServerBiomeBindings;
@@ -744,11 +746,21 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
-            public Optional<calcite.runtime.TicketedStockChunks.BorderProbe> borderProbe(){
-                return Optional.of(at->{synchronized(SavedWorldStart.this){
-                    check();
-                    return VoidChunkFrontier.read(region,at).isEmpty();
-                }});
+            public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
+                return Optional.of(new TicketedStockChunks.BorderProbe(){
+                    public boolean missing(ChunkPos at)throws IOException {return inspect(at)==TicketedStockChunks.BorderSlot.MISSING;}
+                    public TicketedStockChunks.BorderInput inspect(ChunkPos at)throws IOException {
+                        synchronized(SavedWorldStart.this){
+                            check();
+                            var bytes=VoidChunkFrontier.read(region,at);
+                            if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
+                            var doc=ChunkNbtDocument.read(bytes.orElseThrow());
+                            if(!LegacyProtoCompletion.readyToPromote(doc))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                            if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                            return new TicketedStockChunks.SavedSpawn(doc);
+                        }
+                    }
+                });
             }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
@@ -788,20 +800,25 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
-                    calcite.runtime.TicketedStockChunks.Generate generator)throws IOException {
+                    TicketedStockChunks.Generate generator)throws IOException {
+                return load(at,permitted,generator,null);
+            }
+            public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
+                    TicketedStockChunks.Generate generator,TicketedStockChunks.SavedSpawn held)throws IOException {
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
                     if(bytes.isEmpty()||!permitted.get())return Optional.empty();
-                    original=ChunkNbtDocument.read(bytes.orElseThrow());
+                    boolean unchanged=held!=null&&java.util.Arrays.equals(held.document().bytes(),bytes.orElseThrow());
+                    original=unchanged?held.document():ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                     // The modern root layout can be compared with the original bytes at commit.
                     // Older nested Level layouts need a separate region migration.
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return load(at,permitted);
-                    normalized=generationInput(bytes.orElseThrow(),at);
+                    normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
                     var spawned=LegacyProtoCompletion.spawned(normalized);
                     if(spawned.isPresent()) {
                         var promoted=spawned.orElseThrow();

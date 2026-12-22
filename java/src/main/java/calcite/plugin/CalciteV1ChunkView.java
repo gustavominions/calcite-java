@@ -57,8 +57,9 @@ public final class CalciteV1ChunkView {
             return raw;
         }
 
-        synchronized Location location(CalciteV1.Handle handle) {
-            return handle.generation() == 1 && handle.index() < entries.size()
+        /** Maps an issued handle to its stable location; this alone is not a residency check. */
+        public synchronized Location location(CalciteV1.Handle handle) {
+            return handle.isKind(CHUNK_KIND) && handle.generation() == 1 && handle.index() < entries.size()
                     ? entries.get((int) handle.index()) : null;
         }
 

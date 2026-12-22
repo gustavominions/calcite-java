@@ -17,13 +17,15 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Transactional data ABI binding for global, player and world records. The host supplies live
+ * Transactional data ABI binding for global, player, world and chunk records. The host supplies live
  * handle resolution and flushes the Java snapshot store at its save boundary. Files are Java-only.
  */
 public final class CalciteV1DataService implements AutoCloseable {
     public interface Owners {
         UUID player(long handle);
         String world(long handle);
+        /** Resolve a host-issued chunk available to this call, or return null. */
+        default CalciteV1ChunkView.Location chunk(CalciteV1.ContextToken token, long handle) { return null; }
     }
 
     private static final NbtCodec.Limits NBT_LIMITS = new NbtCodec.Limits(128, 1_048_576, 1_048_576, 1_048_576);
@@ -64,6 +66,12 @@ public final class CalciteV1DataService implements AutoCloseable {
         idle();
         String id = Objects.requireNonNull(player).toString();
         for (var store : stores.values()) store.forgetSession(PluginDataKey.Owner.PLAYER, id);
+    }
+
+    public void forgetChunk(String world, int x, int z) {
+        idle();
+        String id = PluginDataKey.chunkId(world, x, z);
+        for (var store : stores.values()) store.forgetSession(PluginDataKey.Owner.CHUNK, id);
     }
 
     public void forgetWorld(String world) {
@@ -111,13 +119,15 @@ public final class CalciteV1DataService implements AutoCloseable {
         private final CalciteV1Core core;
         private final CalciteV1Core.SessionRecords records;
         private final PluginDataStore store;
+        private final CalciteV1.ContextToken token;
         private final boolean global;
         private final Map<PluginDataKey, Optional<byte[]>> changes = new LinkedHashMap<>();
         private int bytes;
 
         private Loan(CalciteV1.Invocation invocation, String plugin, byte[] input, PluginDataStore store) {
             this.store = store;
-            global = invocation.token().scope() == CalciteV1.Scope.GLOBAL.code();
+            token = invocation.token();
+            global = token.scope() == CalciteV1.Scope.GLOBAL.code();
             records = new CalciteV1Core.SessionRecords() {
                 @Override public CalciteV1Core.SessionRead read(long kind, long raw, long lifetime, String name) {
                     return Loan.this.read(kind, raw, lifetime, name);
@@ -152,6 +162,11 @@ public final class CalciteV1DataService implements AutoCloseable {
             if (kind == 1) {
                 UUID id = owners.player(raw);
                 return id == null ? null : PluginDataKey.player(id, life, name);
+            }
+            if (kind == 3) {
+                var chunk = owners.chunk(token, raw);
+                return chunk == null ? null : PluginDataKey.chunk(chunk.world(), chunk.position().x(),
+                        chunk.position().z(), life, name);
             }
             if (kind == 4) {
                 String id = owners.world(raw);

@@ -29,7 +29,17 @@ import java.util.function.LongSupplier;
  * each demanded position; workers never install a holder or send a packet.
  */
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
-    @FunctionalInterface public interface BorderProbe { boolean missing(ChunkPos position)throws IOException; }
+    public sealed interface BorderInput permits BorderSlot,SavedSpawn {}
+    public enum BorderSlot implements BorderInput { MISSING, OCCUPIED }
+    public record SavedSpawn(ChunkNbtDocument document) implements BorderInput,BorderBody {
+        public SavedSpawn { Objects.requireNonNull(document); }
+    }
+    @FunctionalInterface public interface BorderProbe {
+        boolean missing(ChunkPos position)throws IOException;
+        default BorderInput inspect(ChunkPos position)throws IOException {
+            return missing(position)?BorderSlot.MISSING:BorderSlot.OCCUPIED;
+        }
+    }
 
     public interface Storage {
         /** Read-only absence check. Unlike load with a generator this must never finish a saved protochunk. */
@@ -44,6 +54,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default Optional<FreshStockLighting.Full> load(ChunkPos position,AtomicBoolean permitted,Generate generate)throws IOException {
             return load(position,permitted);
         }
+        /** A saved border document is only a hint. A FULL read must still compare against storage. */
+        default Optional<FreshStockLighting.Full> load(ChunkPos at,AtomicBoolean permit,Generate generate,SavedSpawn border)
+                throws IOException { return load(at,permit,generate); }
         /** Detached saved inputs around a generation cohort. Reading never creates a column. */
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
@@ -68,9 +81,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             throw new IOException("generator does not support legacy protochunks");
         }
     }
+    private sealed interface BorderBody permits Decorated,SavedSpawn {}
     private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
-                             List<ChunkNbtDocument> inputs) {}
-    private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,Future<Decorated> job) {}
+                             List<ChunkNbtDocument> inputs) implements BorderBody {}
+    private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,Future<BorderBody> job) {}
 
     private static final class Work {
         ChunkDistanceManager.Demand demand;
@@ -186,7 +200,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 withdrawing.remove(position);
             }
             var border=borders.get(position);
-            Decorated cached=null;
+            BorderBody cached=null;
             if(border!=null){
                 if(!border.demand.equals(tickets.borderDemand(position.pack()).orElse(null))){
                     retireBorder(position,border);return false;
@@ -202,13 +216,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             long time=gameTime.getAsLong();
             created.job=workers.submit(()->{
                 if(!created.permitted.get())return Optional.empty();
-                var existing=storage.load(position,created.permitted,generate);
+                var existing=prior instanceof SavedSpawn saved?storage.load(position,created.permitted,generate,saved)
+                        :storage.load(position,created.permitted,generate);
                 if(!created.permitted.get())return Optional.empty();
                 if(existing.isPresent())return prepareHalo(position,existing,created);
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return Optional.empty();
-                var decorated=prior!=null && sameInputs(prior.inputs,neighbors)
-                        ?prior.columns:decorate(position,neighbors,created.permitted);
+                var decorated=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)
+                        ?fresh.columns:decorate(position,neighbors,created.permitted);
                 if(!created.permitted.get()||decorated==null)return Optional.empty();
                 var full=FreshStockLighting.finish(position,decorated,sky,tickCodec,time);
                 if(!created.permitted.get())return Optional.empty();
@@ -290,8 +305,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(!canStart||withdrawn!=null&&!withdrawn.isDone()||borders.size()>=flightLimit())return false;
         withdrawing.remove(at);
         var permit=new AtomicBoolean(true);
-        var job=workers.submit(()->{
-            if(!permit.get()||!borderProbe.orElseThrow().missing(at))return null;
+        var job=workers.<BorderBody>submit(()->{
+            if(!permit.get())return null;
+            var input=Objects.requireNonNull(borderProbe.orElseThrow().inspect(at), "missing border probe result");
+            if(!permit.get()||input==BorderSlot.OCCUPIED)return null;
+            if(input instanceof SavedSpawn saved){
+                if(!at.equals(saved.document().position()))throw new IOException("saved border chunk position differs from its slot");
+                return saved;
+            }
             var neighbors=storage.neighbors(at);
             if(!permit.get())return null;
             var columns=decorate(at,neighbors,permit);
@@ -301,7 +322,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return true;
     }
 
-    private static Decorated borderResult(Border border)throws IOException,ExecutionException {
+    private static BorderBody borderResult(Border border)throws IOException,ExecutionException {
         try {return border.job.get();}
         catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("decoration interrupted",e);}
     }

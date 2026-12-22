@@ -49,6 +49,8 @@ public final class ClimateRouter {
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;
+        private final StockShiftedXz.Offsets shiftOffsets=this::call;
+        private StockShiftedXz.Cell[] shiftMemo;
         private float[] findTopScratch;
         private Context(ClimateRouter router, int nodes) {
             this.router = router;
@@ -58,6 +60,7 @@ public final class ClimateRouter {
         private void begin() {
             if (++epoch == 0) {
                 Arrays.fill(generation, 0);
+                shiftMemo=null;
                 epoch = 1;
             }
         }
@@ -73,6 +76,11 @@ public final class ClimateRouter {
             float v = router.functions[node].sample(this, a, b, c);
             generation[node]=epoch; x[node]=a; y[node]=b; z[node]=c; results[node]=v; volumeValues[node]=isVolume; bulkValues[node]=bulk!=null;
             return v;
+        }
+        private StockShiftedXz.Cell shiftCell(int slot) {
+            if(shiftMemo==null) shiftMemo=new StockShiftedXz.Cell[router.shiftSlots];
+            if(shiftMemo[slot]==null) shiftMemo[slot]=new StockShiftedXz.Cell();
+            return shiftMemo[slot];
         }
         float asVolume(int node,int x,int y,int z) {
             boolean before=isVolume;
@@ -113,7 +121,7 @@ public final class ClimateRouter {
     private final WorldgenRandom.LegacyPositions previous;
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;
-    private int gridSlots;
+    private int gridSlots,shiftSlots;
 
     public ClimateRouter(String settings, long seed) { this(settings,seed,false); }
 
@@ -239,7 +247,12 @@ public final class ClimateRouter {
                 var noise=noise(integer(n.get(1)));
                 double xz=decimal(n,2), ys=decimal(n,3);
                 int sx=integer(n.get(4)), sy=integer(n.get(5)), sz=integer(n.get(6));
-                yield (c,x,y,z)->noise.sample(x*xz+c.call(sx,x,y,z), y*ys+c.call(sy,x,y,z), z*xz+c.call(sz,x,y,z));
+                Sampler original=(c,x,y,z)->noise.sample(x*xz+c.call(sx,x,y,z), y*ys+c.call(sy,x,y,z), z*xz+c.call(sz,x,y,z));
+                var flat=StockShiftedXz.compile(data.nodes,sx,sy,sz,xz,ys,(x,z)->noise.sample(x,0.0,z));
+                if(flat==null) yield original;
+                int slot=shiftSlots++;
+                yield (c,x,y,z)->c.blendAccess==null?flat.sample(c.shiftCell(slot),c.epoch,c.isVolume,c.shiftOffsets,x,y,z)
+                        :original.sample(c,x,y,z);
             }
             case "a","b" -> {
                 var noise=noise(integer(n.get(1)));

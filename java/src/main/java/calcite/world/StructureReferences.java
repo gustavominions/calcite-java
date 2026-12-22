@@ -26,24 +26,10 @@ final class StructureReferences {
         int x=cx<<4,z=cz<<4;
         var byStructure=new HashMap<String,HashMap<Long,Entry>>();
         var orders=new HashMap<String,OrderedKeys>();
-        for(int sx=cx-8;sx<cx+9;sx++) for(int sz=cz-8;sz<cz+9;sz++) {
-            for(var start:starts.startsAt(sx,sz)) {
-                String name=start.id();
-                int adapt=switch(String.valueOf(assets.definition(name).get("terrain_adaptation"))) {
-                    case "bury" -> StructureBeardifier.BURY;
-                    case "beard_thin" -> StructureBeardifier.THIN;
-                    case "beard_box" -> StructureBeardifier.BEARD_BOX;
-                    case "encapsulate" -> StructureBeardifier.ENCAPSULATE;
-                    default -> 0;
-                };
-                StructureStarts.Box box=null;
-                for(var piece:start.pieces()) box=StructureBeardifier.enclose(box,piece.box());
-                if(box==null||!touches(box,x,z,adapt==0?0:12)) continue;
-                long key=(Integer.toUnsignedLong(sx))|((long)sz<<32);
-                var set=orders.computeIfAbsent(name,unused->new OrderedKeys());
-                set.add(key);
-                byStructure.computeIfAbsent(name,unused->new HashMap<>()).put(key,new Entry(adapt,start.pieces()));
-            }
+        for(var hit:starts.referenceCandidates(cx,cz)) {
+            String name=hit.start().id();long key=hit.key().pack();
+            orders.computeIfAbsent(name,unused->new OrderedKeys()).add(key);
+            byStructure.computeIfAbsent(name,unused->new HashMap<>()).put(key,new Entry(hit.adaptation(),hit.start().pieces()));
         }
         var rigids=new ArrayList<StructureBeardifier.Rigid>();
         var junctions=new ArrayList<StructureBeardifier.Point>();
@@ -117,7 +103,7 @@ final class StructureReferences {
         }
     }
 
-    private static boolean touches(StructureStarts.Box b,int x,int z,int extra) {
+    static boolean touches(StructureStarts.Box b,int x,int z,int extra) {
         return b.maxX()>=x-extra&&b.minX()<=x+15+extra&&b.maxZ()>=z-extra&&b.minZ()<=z+15+extra;
     }
 

@@ -281,6 +281,12 @@ public final class PluginHost implements AutoCloseable {
         for (Loaded p : plugins.values()) p.data.forgetSession(PluginDataKey.Owner.PLAYER, player.toString());
     }
 
+    public synchronized void forgetChunkSession(String world, int x, int z) {
+        requireOpen();
+        String id = PluginDataKey.chunkId(world, x, z);
+        for (Loaded p : plugins.values()) p.data.forgetSession(PluginDataKey.Owner.CHUNK, id);
+    }
+
     public synchronized void forgetWorldSession(String world) {
         requireOpen();
         Objects.requireNonNull(world);

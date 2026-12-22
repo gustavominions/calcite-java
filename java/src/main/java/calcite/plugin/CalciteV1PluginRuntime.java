@@ -311,6 +311,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
     }
 
     public void forgetPlayer(java.util.UUID player) { idle(); data.forgetPlayer(player); }
+    public void forgetChunk(String world, int x, int z) { idle(); data.forgetChunk(world, x, z); }
     public void forgetWorld(String world) { idle(); data.forgetWorld(world); }
     public void flush() throws IOException { idle(); data.flush(); }
     public boolean allows(long player, String node) { idle(); return permissions.allows(player, node); }

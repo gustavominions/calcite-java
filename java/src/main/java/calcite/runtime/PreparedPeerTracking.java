@@ -37,6 +37,33 @@ final class PreparedPeerTracking {
                     state.motion().physics().onGround(),1,0,0);
         }
     }
+    private record MovementGroup(Seen before,Motion after,List<byte[]> bodies) {
+        boolean matches(Seen other){
+            return before.state()==other.state()&&java.util.Objects.equals(before.motion(),other.motion());
+        }
+    }
+
+    // keep a movement-only group framed once; mix with private updates in original order.
+    private static final class ViewerOutput {
+        final ArrayList<byte[]> packets=new ArrayList<>();
+        List<byte[]> movement;
+        int at;
+
+        void append(List<byte[]> bodies){
+            if(bodies.isEmpty())return;
+            if(movement!=null)packets.addAll(at,movement);
+            at=packets.size();
+            movement=bodies;
+        }
+
+        List<byte[]> finish(){
+            if(movement==null)return packets;
+            if(packets.isEmpty())return movement;
+            packets.addAll(at,movement);
+            return packets;
+        }
+    }
+
     private final Map<Integer,Map<Integer,Seen>> viewers=new HashMap<>();
     private final Map<UUID,java.util.Set<UUID>> tabEntries=new HashMap<>();
     private final int playerType=StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
@@ -98,11 +125,15 @@ final class PreparedPeerTracking {
         viewers.keySet().retainAll(placed);
         tabEntries.keySet().retainAll(active.values().stream().map(s->s.tab().id()).toList());
         for(int id:placed)if(!active.containsKey(id))resetSpawned(id);
+        // Two peers can each see only one other player, so there's no movement to share.
+        Map<Integer,MovementGroup> fanout=active.size()>2?new HashMap<>():null;
+        var scratch=fanout==null?null:new ArrayList<byte[]>(2);
         for(var viewer:owners){
             var self=views.state(viewer).orElse(null);
             if(self==null)continue;
             var known=viewers.computeIfAbsent(self.entity(),ignored->new LinkedHashMap<>());
-            var packets=new ArrayList<byte[]>();
+            var output=new ViewerOutput();
+            var packets=output.packets;
             var next=new LinkedHashMap<Integer,Seen>();
             for(var old:known.entrySet()){
                 if(active.containsKey(old.getKey()))continue;
@@ -124,7 +155,18 @@ final class PreparedPeerTracking {
                 }else if(!visible&&spawned){
                     packets.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(target.entity()))));
                 }else if(visible&&spawned){
-                    motion=movement(packets,previous,target);
+                    if(fanout==null)motion=movement(packets,previous,target);
+                    else{
+                        var group=fanout.get(target.entity());
+                        if(group==null||!group.matches(previous)){
+                            scratch.clear();
+                            motion=movement(scratch,previous,target);
+                            group=new MovementGroup(previous,motion,scratch.isEmpty()?List.of():
+                                    SharedPlayPackets.forRecipients(scratch,2));
+                            fanout.put(target.entity(),group);
+                        }else motion=group.after();
+                        output.append(group.bodies());
+                    }
                 }
                 if(visible&&spawned){
                     var equipment=equipment(target,previous.state());
@@ -133,7 +175,7 @@ final class PreparedPeerTracking {
                 }
                 next.put(target.entity(),new Seen(target,visible,motion));
             }
-            if(views.send(viewer,packets)){known.clear();known.putAll(next);}
+            if(views.send(viewer,output.finish())){known.clear();known.putAll(next);}
             tabEntries.put(self.tab().id(),known.values().stream().map(s->s.state().tab().id())
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()));
         }

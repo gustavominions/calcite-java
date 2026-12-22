@@ -9,6 +9,19 @@ on:
       - 'java/tools/parity_inventory.py'
       - 'java/tools/merge_parity_inventory.py'
   workflow_dispatch:
+    inputs:
+      reference:
+        description: Sealed native source and compiler profile
+        type: choice
+        options:
+          - 1644c95e
+          - faf2c24c
+        default: 1644c95e
+
+env:
+  REFERENCE_PROFILE: ${{ inputs.reference || '1644c95e' }}
+  REFERENCE_COMMIT: ${{ inputs.reference == 'faf2c24c' && 'faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1' || '1644c95eee1d00e37f5a1442c961dde3dc5e6620' }}
+  CALX_RELEASE: ${{ inputs.reference == 'faf2c24c' && 'v0.1.0-nightly.202612162121' || 'v0.1.0-nightly.202612220620' }}
 
 permissions:
   contents: read
@@ -34,9 +47,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          mvn -B -f java/pom.xml -DskipTests clean compile
+          bash java/build.sh build
           python3 java/tools/replay_pinned_inventory.py archive \
-            --classes java/target/classes --output target/portable-java
+            --classes java/target/jdk-build/classes --output target/portable-java
       - name: Share only compiled port classes and public resources
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -51,10 +64,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 25
     env:
-      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
-      CALX_RELEASE: v0.1.0-nightly.202612162121
-      CALX_ARCHIVE: calx-0.1.0-nightly.202612162121-windows-x64.zip
-      CALX_SHA256: 8f38ed2afff7a46a8f512d4ccc651035765e785e955ba2a1a4729c48e7f73ce8
+      CALX_ARCHIVE: ${{ inputs.reference == 'faf2c24c' && 'calx-0.1.0-nightly.202612162121-windows-x64.zip' || 'calx-0.1.0-nightly.202612220620-windows-x64.zip' }}
+      CALX_SHA256: ${{ inputs.reference == 'faf2c24c' && '8f38ed2afff7a46a8f512d4ccc651035765e785e955ba2a1a4729c48e7f73ce8' || '301ef81b9385c20db32a5b5c8d92b4713753507aaf1f483789cc1cece011ada3' }}
       BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
     steps:
       - name: Keep the sealed checkout byte-exact
@@ -93,7 +104,7 @@ jobs:
           target="$("$calx_bin/../toolchain/bin/clang.exe" -print-effective-triple | tr -d '\r')"
           [[ "$target" =~ -windows-msvc[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p target/windows-evidence
-          PYTHON=python bash java/tools/build_native_reference.sh --reference faf2c24c \
+          PYTHON=python bash java/tools/build_native_reference.sh --reference "$REFERENCE_PROFILE" \
             .native-reference "$(command -v calx)" target/calcite-native.exe
 
       - name: Compile the pinned registry exporter
@@ -125,7 +136,6 @@ jobs:
       matrix:
         lane: [base, '0', '1', '2', '3', '4', '5', '6', '7']
     env:
-      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
     steps:
       - name: Keep the sealed checkout byte-exact
@@ -203,7 +213,7 @@ jobs:
           if (-not $IsWindows) { throw 'Native Windows runner required' }
           $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
           if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
-          python java/tools/replay_pinned_inventory.py ordinary `
+          python java/tools/replay_pinned_inventory.py ordinary --reference "$env:REFERENCE_PROFILE" `
             --upstream .native-reference --classes target/replay/classes --java "$java" `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
@@ -217,7 +227,7 @@ jobs:
           if (-not $IsWindows) { throw 'Native Windows runner required' }
           $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
           if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
-          python java/tools/replay_pinned_inventory.py structures `
+          python java/tools/replay_pinned_inventory.py structures --reference "$env:REFERENCE_PROFILE" `
             --upstream .native-reference --classes target/replay/classes --java "$java" `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
@@ -232,7 +242,7 @@ jobs:
           if (-not $IsWindows) { throw 'Native Windows runner required' }
           $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
           if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
-          python java/tools/replay_pinned_inventory.py features `
+          python java/tools/replay_pinned_inventory.py features --reference "$env:REFERENCE_PROFILE" `
             --upstream .native-reference --classes target/replay/classes --java "$java" `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
@@ -252,10 +262,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
-      CALX_RELEASE: v0.1.0-nightly.202612162121
-      CALX_ARCHIVE: calx-0.1.0-nightly.202612162121-linux-x64.tar.gz
-      CALX_SHA256: 5a7b3f78e156428f9a1936e7ff9a771baf5606fe0f9fab34b4b82dea0a401eb1
+      CALX_ARCHIVE: ${{ inputs.reference == 'faf2c24c' && 'calx-0.1.0-nightly.202612162121-linux-x64.tar.gz' || 'calx-0.1.0-nightly.202612220620-linux-x64.tar.gz' }}
+      CALX_SHA256: ${{ inputs.reference == 'faf2c24c' && '5a7b3f78e156428f9a1936e7ff9a771baf5606fe0f9fab34b4b82dea0a401eb1' || 'aaa8c9372aa65d0a36b29bfba378ce3e89579a7a4767f92582bb120d7f0b62e0' }}
       LLVM_ARCHIVE: calx-toolchain-llvm-23.1.5-linux-x64.tar.xz
       LLVM_SHA256: c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9
       BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
@@ -292,7 +300,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p target/linux-evidence
-          PYTHON=python3 bash java/tools/build_native_reference.sh --reference faf2c24c \
+          PYTHON=python3 bash java/tools/build_native_reference.sh --reference "$REFERENCE_PROFILE" \
             .native-reference "$(command -v calx)" target/calcite-native
 
       - name: Compile the pinned registry exporter
@@ -324,7 +332,6 @@ jobs:
       matrix:
         lane: [base, '0', '1', '2', '3', '4', '5', '6', '7']
     env:
-      REFERENCE_COMMIT: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
       BUNDLE_SHA256: ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -393,7 +400,7 @@ jobs:
           set -euo pipefail
           java="$JAVA_HOME/bin/java"
           test -x "$java"
-          python3 java/tools/replay_pinned_inventory.py ordinary \
+          python3 java/tools/replay_pinned_inventory.py ordinary --reference "$REFERENCE_PROFILE" \
             --upstream .native-reference --classes target/replay/classes --java "$java" \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
@@ -406,7 +413,7 @@ jobs:
           set -euo pipefail
           java="$JAVA_HOME/bin/java"
           test -x "$java"
-          python3 java/tools/replay_pinned_inventory.py structures \
+          python3 java/tools/replay_pinned_inventory.py structures --reference "$REFERENCE_PROFILE" \
             --upstream .native-reference --classes target/replay/classes --java "$java" \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
@@ -421,7 +428,7 @@ jobs:
           set -euo pipefail
           java="$JAVA_HOME/bin/java"
           test -x "$java"
-          python3 java/tools/replay_pinned_inventory.py features \
+          python3 java/tools/replay_pinned_inventory.py features --reference "$REFERENCE_PROFILE" \
             --upstream .native-reference --classes target/replay/classes --java "$java" \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
@@ -447,7 +454,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: ellipog/calcite
-          ref: faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1
+          ref: ${{ env.REFERENCE_COMMIT }}
           path: .native-reference
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -464,13 +471,13 @@ jobs:
         run: |
           set -euo pipefail
           for host in linux windows; do
-            python3 java/tools/replay_pinned_inventory.py merge --host "$host" --shard-count 8 \
+            python3 java/tools/replay_pinned_inventory.py merge --reference "$REFERENCE_PROFILE" --host "$host" --shard-count 8 \
               --upstream .native-reference --output "target/$host-evidence"
           done
       - name: Require complete Calx parity on the shared build
         run: |
           set -euo pipefail
-          python3 java/tools/merge_parity_inventory.py --reference faf2c24c \
+          python3 java/tools/merge_parity_inventory.py --reference "$REFERENCE_PROFILE" \
             --upstream .native-reference --gate native-full \
             target/linux-evidence/inventory.json target/windows-evidence/inventory.json \
             > target/cross-platform-native.json

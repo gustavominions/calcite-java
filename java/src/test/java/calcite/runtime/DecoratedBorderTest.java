@@ -4,6 +4,8 @@ import calcite.game.ChunkDistanceManager;
 import calcite.game.ChunkTickets.*;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.StringTag;
 import calcite.world.*;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -104,6 +106,7 @@ public final class DecoratedBorderTest {
                     assert generated.get()==starts+1&&chunks.ready(handed).isPresent();
                 }
                 reheldWhileFinishing(root,storage,generator,generated);
+                savedSpawnAtBorder(root,storage);
             }
         }finally{try(var paths=Files.walk(root)){
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
@@ -155,6 +158,61 @@ public final class DecoratedBorderTest {
             assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
             assert starts.get()==original : "withdrawn finish lost its held decorated terrain";
             assert pubs.get()==2&&chunks.ready(at).isPresent()&&disk.load(at).isPresent();
+        }
+    }
+
+    private static void savedSpawnAtBorder(Path root,TicketedStockChunks.Storage disk)throws Exception{
+        var at=new ChunkPos(-100,100);
+        var published=disk.load(at).orElseThrow().document();
+        var folder=root.resolve("dimensions/fixture/deep/region");
+        var seen=new AtomicInteger();
+        var checked=new TicketedStockChunks.Storage(){
+            public Optional<TicketedStockChunks.BorderProbe> borderProbe(){return disk.borderProbe();}
+            public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{return disk.load(p);}
+            public Optional<FreshStockLighting.Full> load(ChunkPos p,AtomicBoolean permit,TicketedStockChunks.Generate gen)throws IOException{
+                return disk.load(p,permit,gen);
+            }
+            public Optional<FreshStockLighting.Full> load(ChunkPos p,AtomicBoolean permit,TicketedStockChunks.Generate gen,
+                    TicketedStockChunks.SavedSpawn held)throws IOException{
+                assert held.document().status().orElseThrow().equals("minecraft:spawn");
+                seen.incrementAndGet();
+                return disk.load(p,permit,gen,held);
+            }
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated body,
+                    AtomicBoolean permit){throw new AssertionError("existing spawn was regenerated");}
+        };
+        for(int run=0;run<3;run++){
+            var fields=new LinkedHashMap<>(published.tag().children());
+            fields.put("status",new StringTag("minecraft:spawn"));
+            fields.put("fixture_marker",new IntTag(run));
+            try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
+                published.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,1);
+            }
+            var before=capture(root);
+            var jobs=new Jobs();
+            var graph=new ChunkDistanceManager();
+            try(var chunks=new TicketedStockChunks(graph,checked,p->{throw new AssertionError("existing spawn regenerated");},
+                    jobs,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+                add(graph,at,34);assert chunks.advance(at,true);jobs.next();
+                assert !chunks.advance(at,false)&&chunks.ready(at).isEmpty()&&chunks.full(at).isEmpty();
+                assert capture(root).equals(before);
+                if(run==1){
+                    // Change the stored record after the border read but before FULL promotion.
+                    fields.put("fixture_marker",new IntTag(99));
+                    try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
+                        published.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,2);
+                    }
+                }else if(run==2){
+                    // Even a completed read cannot be handed across a released border demand.
+                    remove(graph,at,34);chunks.reap();
+                }
+                add(graph,at,33);assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
+                assert chunks.ready(at).isPresent();
+                var result=disk.load(at).orElseThrow().document();
+                assert result.status().orElseThrow().equals("minecraft:full");
+                assert result.tag().children().get("fixture_marker").equals(new IntTag(run==1?99:run));
+                assert seen.get()==Math.min(run+1,2);
+            }
         }
     }
 

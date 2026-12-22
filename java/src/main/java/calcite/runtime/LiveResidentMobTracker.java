@@ -14,32 +14,37 @@ import java.util.function.Predicate;
 
 /** Tracks supported living residents only in columns sent to this viewer. */
 final class LiveResidentMobTracker {
-    private final Map<UUID,LiveResidentMobs.View> known=new HashMap<>();
+    private record Seen(LiveResidentMobs.View view,Vec3 sentVelocity) {}
+    private Map<UUID,Seen> known=new HashMap<>();
     private final PinnedVanillaRegistrySnapshot registry;
     LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
     void reset(){known.clear();}
-    boolean knows(int entity){return known.values().stream().anyMatch(v->v.entity()==entity);}
+    boolean knows(int entity){return known.values().stream().anyMatch(v->v.view().entity()==entity);}
     List<byte[]> refresh(List<LiveResidentMobs.View> mobs,List<LiveResidentMobs.Death> deaths,
             Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
-        var out=new ArrayList<byte[]>();var visible=new HashMap<UUID,LiveResidentMobs.View>();
+        var out=new ArrayList<byte[]>();var visible=new HashMap<UUID,Seen>();
         for(var mob:mobs){
             var p=mob.position();double dx=p.x()-viewer.x(),dz=p.z()-viewer.z();
             if(dx*dx+dz*dz>64*64||!sent.test(ChunkPos.containing(p.x(),p.z())))continue;
-            visible.put(mob.uuid(),mob);var old=known.get(mob.uuid());
+            var previous=known.get(mob.uuid());
+            var old=previous==null?null:previous.view();
+            var sentVelocity=previous==null?mob.velocity():previous.sentVelocity();
             if(old==null){
                 int type=StatisticRegistry.VANILLA_26_4_1.entityTypeId(mob.type());
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(mob.entity(),mob.uuid(),type,
                         vec(p),vec(mob.velocity()),angle(mob.pitch()),angle(mob.yaw()),angle(mob.headYaw()),0)));
                 out.add(metadata(mob,true));
             }else{
+                if(sendVelocity(sentVelocity,mob.velocity())){
+                    sentVelocity=mob.velocity();
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(sentVelocity))));
+                }
                 boolean sync=!old.position().equals(p)||old.ground()!=mob.ground()
-                        ||old.yaw()!=mob.yaw()||old.pitch()!=mob.pitch();
+                        ||angle(old.yaw())!=angle(mob.yaw())||angle(old.pitch())!=angle(mob.pitch());
                 if(sync)
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(mob.entity(),
                             new PlayEntityPackets.LinearPosition(vec(p)),
                             new PlayEntityPackets.Angles(mob.yaw(),mob.pitch(),mob.headYaw()),mob.ground())));
-                if(!old.velocity().equals(mob.velocity()))
-                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
                 if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
                         ||old.charged()!=mob.charged()||old.mushroomType()!=mob.mushroomType()
                         ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
@@ -66,6 +71,7 @@ final class LiveResidentMobTracker {
                 if(old.grazing()!=mob.grazing())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)10)));
             }
+            visible.put(mob.uuid(),new Seen(mob,sentVelocity));
             if(old==null||old.growthSequence()!=mob.growthSequence())for(var effect:mob.growthParticles()){
                 var at=effect.at();double x=at.x()-viewer.x(),y=at.y()-viewer.y(),z=at.z()-viewer.z();
                 if(x*x+y*y+z*z>=32*32)continue;
@@ -81,16 +87,20 @@ final class LiveResidentMobTracker {
                 out.add(mob.eggSound().packet());
         }
         var removed=new ArrayList<Integer>();
-        for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());
+        for(var old:known.values())if(!visible.containsKey(old.view().uuid()))removed.add(old.view().entity());
         if(!removed.isEmpty()){
             for(var death:deaths){
                 var old=known.get(death.uuid());
-                if(old!=null&&old.entity()==death.entity()&&!visible.containsKey(death.uuid()))
+                if(old!=null&&old.view().entity()==death.entity()&&!visible.containsKey(death.uuid()))
                     out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(death.entity(),(byte)60)));
             }
             out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
         }
-        known.clear();known.putAll(visible);return List.copyOf(out);
+        known=visible;return List.copyOf(out);
+    }
+    private static boolean sendVelocity(Vec3 sent,Vec3 now){
+        double x=now.x()-sent.x(),y=now.y()-sent.y(),z=now.z()-sent.z(),diff=x*x+y*y+z*z;
+        return diff>1e-7||(diff>0&&now.x()*now.x()+now.y()*now.y()+now.z()*now.z()==0);
     }
     private byte[] metadata(LiveResidentMobs.View mob,boolean pairing)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();

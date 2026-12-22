@@ -50,18 +50,24 @@ final class LegacyProtoCompletion {
         return seen.contains("terrain")&&seen.contains("features");
     }
 
-    /** A spawned protochunk with no pending postprocessing can be promoted in memory. */
-    static Optional<ChunkNbtDocument> spawned(ChunkNbtDocument doc) {
+    static boolean readyToPromote(ChunkNbtDocument doc) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||!path(fields.get("status")).equals("spawn")||fields.containsKey("retrogen")
-                ||!emptyList(fields.get("entities")))return Optional.empty();
+                ||!emptyList(fields.get("entities")))return false;
         Tag post=fields.get("PostProcessing");
         if(post!=null) {
-            if(!(post instanceof ListTag sections))return Optional.empty();
+            if(!(post instanceof ListTag sections))return false;
             for(var section:sections.elements())if(!(section instanceof ListTag offsets)||!offsets.elements().isEmpty())
-                return Optional.empty();
+                return false;
         }
+        return true;
+    }
+
+    /** A spawned protochunk with no pending postprocessing can be promoted in memory. */
+    static Optional<ChunkNbtDocument> spawned(ChunkNbtDocument doc) {
+        if(!readyToPromote(doc))return Optional.empty();
+        var fields=doc.tag().children();
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));
         updated.remove("entities");

@@ -62,6 +62,8 @@ final class StructureStarts {
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<ChunkPos,List<Start>> starts=new HashMap<>();
     private final StructureStarts pristine;
+    private StructureStartIndex index;
+    private final Set<ChunkPos> referenceWindows=new HashSet<>();
 
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
                     NoiseTerrain.Level level,ClimateBiomeSource source) {
@@ -127,7 +129,30 @@ final class StructureStarts {
     }
 
     List<Start> startsAt(int cx,int cz) {
-        return starts.computeIfAbsent(new ChunkPos(cx,cz),p->pristine==null?build(p.x(),p.z()):pristine.startsAt(p.x(),p.z()));
+        return starts.computeIfAbsent(new ChunkPos(cx,cz),p->{
+            var built=pristine==null?build(p.x(),p.z()):pristine.startsAt(p.x(),p.z());
+            if(index!=null&&!built.isEmpty())index.put(p,built);
+            return built;
+        });
+    }
+
+    List<StructureStartIndex.Hit> referenceCandidates(int cx,int cz) {
+        if(index==null) {
+            index=new StructureStartIndex(name->switch(String.valueOf(assets.definition(name).get("terrain_adaptation"))) {
+                case "bury" -> StructureBeardifier.BURY;
+                case "beard_thin" -> StructureBeardifier.THIN;
+                case "beard_box" -> StructureBeardifier.BEARD_BOX;
+                case "encapsulate" -> StructureBeardifier.ENCAPSULATE;
+                default -> 0;
+            });
+            starts.forEach((k,v)->{if(!v.isEmpty())index.put(k,v);});
+        }
+        var center=new ChunkPos(cx,cz);
+        if(!referenceWindows.contains(center)) {
+            for(int x=cx-8;x<cx+9;x++)for(int z=cz-8;z<cz+9;z++)startsAt(x,z);
+            referenceWindows.add(center);
+        }
+        return index.intersecting(cx,cz);
     }
 
     /** Retain post-processing changes to a piece's saved bounds and flags. */
@@ -139,7 +164,9 @@ final class StructureStarts {
             var pieces=new ArrayList<>(active.pieces());
             pieces.set(index,replacement);
             current.set(i,new Start(active.id(),active.cx(),active.cz(),List.copyOf(pieces)));
-            starts.put(pos,List.copyOf(current));
+            var updated=List.copyOf(current);
+            starts.put(pos,updated);
+            if(this.index!=null)this.index.put(pos,updated);
             return;
         }
         throw new IllegalStateException("missing structure start");

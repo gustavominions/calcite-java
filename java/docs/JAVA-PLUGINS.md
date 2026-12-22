@@ -10,6 +10,13 @@ describe the shared ABI runtime's data registry, permission provider, custom
 event host and metered Chicory factory. These bindings require explicit host
 configuration and cover a subset of the upstream features.
 
+For chunk data in ABI calls 85–87, an embedding host implements
+`CalciteV1DataService.Owners.chunk(token, handle)` and returns only locations
+available to that call. Without a resolver the handle stays stale. Records
+follow world name and chunk coordinates, not a handle index. Call `forgetChunk`
+on unload or `forgetWorld` when removing a world: session records go away,
+saved records survive. This does not load chunks or grant chunk tasks/messages.
+
 ## Example Java plugin
 
 Implement `calcite.plugin.CalcitePlugin`, build with JDK 21, and list the fully
@@ -55,7 +62,7 @@ try (var plugins = new calcite.plugin.PluginHost(dataDir, java.util.Set.of("hell
     // At most once per global tick:
     plugins.advanceTick(1);
     // At server/player/world phase boundaries, dispatch structured events
-    // and call forgetPlayerSession/forgetWorldSession as appropriate.
+    // and call forgetPlayerSession/forgetChunkSession/forgetWorldSession as appropriate.
     plugins.flush();
 }
 ```
@@ -75,8 +82,8 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   checked for thread and expiration, cancellation and uncancellation by
   permitted handlers, defensive byte copies and rollback on failures.
 - Global single-shot and recurring tasks, deterministic order and ownership,
-  bounded staged writes, persistence per global/player/world owner, and
-  explicit player/world session invalidation. Persistent snapshots are
+  bounded staged writes, persistence per global/player/world/chunk owner, and
+  explicit player/chunk/world session invalidation. Persistent snapshots are
   Java-only and atomically replaced; not synchronized with Anvil saves.
 - Default advisory wall-time limit and a rolling fault window that disables
   repeated failures and stops dependent plugins. Native heaps, CPU/fuel,
