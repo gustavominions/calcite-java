@@ -56,6 +56,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.random.RandomGenerator replayRandom;
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
     private AuthoritativeMovement.MoveGate cohortMovement;
+    private calcite.plugin.CalciteV1AdmissionView.Net cohortConnection;
+
+    void withCohortConnection(calcite.plugin.CalciteV1AdmissionView.Net connection){
+        if(peerUsed.get()||cohortConnection!=null||connection.peer()==null||connection.state()==null||
+                connection.protocolState()!=calcite.plugin.CalciteV1AdmissionView.PLAY)
+            throw new IllegalStateException("connection already bound, started or not in play");
+        cohortConnection=connection;
+    }
 
     /** Bind the tape before publishing the prepared peer to its owner. */
     void withCohortReplay(ReplayInputTape tape,long connection){
@@ -481,7 +489,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         if(commandTree!=null){
             var player=new PreparedCohortService.Player(source.profile().id(),source.profile().name(),joined.entityId(),
-                    joined.dimension(),motion.snapshot());
+                    joined.dimension(),motion.snapshot(),0,-1,0,-1,Float.NaN,cohortConnection);
             var tree=Objects.requireNonNull(commandTree.apply(player,bootstrap.commands()));
             bootstrap=new PlayJoinBootstrap.Bootstrap(bootstrap.prefix(),bootstrap.recipes(),bootstrap.permissions(),tree,
                     bootstrap.bookSettings(),bootstrap.book(),bootstrap.position(),bootstrap.data());
@@ -1082,7 +1090,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
                      AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,
-                     LiveConsumableEffects.Presentation presentation,int level,int food,float saturation,int selectedSlot,float health) {
+                     LiveConsumableEffects.Presentation presentation,int level,int food,float saturation,int selectedSlot,float health,
+                     calcite.plugin.CalciteV1AdmissionView.Net connection) {
+        PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion,
+                  java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,LiveConsumableEffects.Presentation presentation,
+                  int level,int food,float saturation,int selectedSlot,float health){
+            this(entity,dimension,tab,motion,equipment,presentation,level,food,saturation,selectedSlot,health,null);
+        }
         PeerState { equipment=java.util.Map.copyOf(equipment);Objects.requireNonNull(presentation); }
         PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion){
             this(entity,dimension,tab,motion,java.util.Map.of(),LiveConsumableEffects.Presentation.EMPTY,0,-1,0,-1,Float.NaN);
@@ -2085,7 +2099,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 presentation,
                 vitals==null?0:vitals.status().experience().level(),vitals==null?-1:vitals.status().food(),
                 vitals==null?0:vitals.status().saturation(),stockInventory==null?-1:stockInventory.selected(),
-                vitals==null?Float.NaN:vitals.status().health()));
+                vitals==null?Float.NaN:vitals.status().health(),cohortConnection));
     }
 
     boolean seesPeer(PeerState peer){

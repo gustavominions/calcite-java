@@ -139,7 +139,7 @@ final class LiveSnowballs {
                 double t=fraction(ball.pos,end,target.box().inflate(.3,.3,.3));
                 if(t>=0&&t<nearest){nearest=t;entity=player.getValue().entity();mobId=null;blockPos=null;}
             }
-            var mob=mobs.trace(ball.pos,end);
+            var mob=mobs.trace(ball.pos,end,ball.leftOwner||shooter!=null?null:ball.owner);
             if(mob!=null&&mob.fraction()<nearest){
                 nearest=mob.fraction();entity=mob.entity();mobId=mob.uuid();blockPos=null;
             }
@@ -161,8 +161,10 @@ final class LiveSnowballs {
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
             ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
             ball.yaw=turn(ball.yaw,ResidentRotation.direction(v.x(),v.z()));
-            if(!ball.leftOwner&&(shooter==null||!shooter.riding()&&!ownerReach(end,v).intersects(shooter.box())))
-                ball.leftOwner=true;
+            if(!ball.leftOwner){
+                var bounds=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
+                ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,v).intersects(bounds));
+            }
             ball.age++;dirty.add(from);dirty.add(to);
             if(ball.pos.y()<world.minY()-64)impact(ball,from);
         }

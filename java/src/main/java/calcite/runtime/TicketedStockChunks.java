@@ -32,8 +32,11 @@ import java.util.function.LongSupplier;
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
     public sealed interface BorderInput permits BorderSlot,SavedBorder {}
     public enum BorderSlot implements BorderInput { MISSING, OCCUPIED }
-    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration {
+    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration {
         ChunkNbtDocument document();
+    }
+    public record SavedDecoration(ChunkNbtDocument document) implements SavedBorder {
+        public SavedDecoration { Objects.requireNonNull(document); }
     }
     public record SavedFlatDecoration(ChunkNbtDocument document) implements SavedBorder {
         public SavedFlatDecoration { Objects.requireNonNull(document); }

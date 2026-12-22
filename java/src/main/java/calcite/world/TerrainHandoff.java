@@ -21,12 +21,25 @@ public final class TerrainHandoff {
         private final WorldChunk column;
         private final List<RuntimePalette.DiskData> quarts;
         private final List<List<Integer>> post;
+        private final ChunkProperties properties;
 
-        private Unlit(ChunkPos pos, WorldChunk column, List<RuntimePalette.DiskData> quarts, List<List<Integer>> post) {
+        private Unlit(ChunkPos pos, WorldChunk column, List<RuntimePalette.DiskData> quarts, List<List<Integer>> post,ChunkProperties properties) {
             this.pos = pos;
+            this.properties=properties;
             this.column = column;
             this.quarts = List.copyOf(quarts);
             this.post = List.copyOf(post);
+        }
+
+        /** Encode one generated section without inventing lighting, a full chunk status or a disk write. */
+        public ChunkSectionNbt storageSection(int sectionY,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
+            if(registry.properties()!=properties) throw new IllegalArgumentException("generated section registry differs");
+            var biomes=VanillaWorldRegistries.v26_4_1().biomes();
+            var section=column.copySectionPalettes(ChunkSectionNbt.create(sectionY),registry.names(),biomes);
+            if(!keepNoiseBiomes) return section;
+            var quart=RuntimePalette.unpack(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),
+                    quarts.get(sectionY-(column.minY()>>4)));
+            return section.withPalette(RuntimePalette.Kind.NOISE_BIOMES,biomes,quart);
         }
 
         public ChunkPos position() { return pos; }
@@ -116,7 +129,7 @@ public final class TerrainHandoff {
         owner.setHeightWords(WORLD_SURFACE_WG, surface.words());
         owner.setHeightWords(OCEAN_FLOOR_WG, floor.words());
         owner.primeHeightmaps(Set.of(WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES));
-        return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending);
+        return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending,props);
     }
 
     private static RuntimePalette generatedBlocks(PackedPalette raw, int registry, boolean wide) {

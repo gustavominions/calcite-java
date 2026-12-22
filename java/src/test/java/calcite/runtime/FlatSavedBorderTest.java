@@ -20,33 +20,71 @@ public final class FlatSavedBorderTest {
     };
     private static final SavedChunkTicks TICKS=new SavedChunkTicks(NAMES,NAMES);
 
+    private enum Source {
+        FLAT("minecraft:overworld",CENTER,true), NETHER("fixture:deep",CENTER,false),
+        END("minecraft:the_end",CENTER,true), OVERRIDDEN_END("minecraft:the_end",CENTER,false),
+        DEBUG_CLEAR("fixture:deep",new ChunkPos(-48,-48),true), DEBUG_GRID("fixture:deep",new ChunkPos(-3,-3),false);
+        final String dimension; final ChunkPos center; final boolean supported;
+        Source(String dimension,ChunkPos center,boolean supported){
+            this.dimension=dimension;this.center=center;this.supported=supported;
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("flat-saved-border");
         try {
-            check(root.resolve("unlit"),"initialize_light",true,false);
-            check(root.resolve("lit"),"light",true,false);
-            check(root.resolve("missing"),"initialize_light",true,true);
-            check(root.resolve("noise"),"light",false,false);
+            check(root.resolve("unlit"),"initialize_light",Source.FLAT,false);
+            check(root.resolve("lit"),"light",Source.FLAT,false);
+            check(root.resolve("missing"),"initialize_light",Source.FLAT,true);
+            check(root.resolve("noise"),"light",Source.NETHER,false);
+            check(root.resolve("end"),"initialize_light",Source.END,false);
+            check(root.resolve("debug"),"initialize_light",Source.DEBUG_CLEAR,false);
+            check(root.resolve("debug-grid"),"light",Source.DEBUG_GRID,false);
+            if(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT")!=null)
+                check(root.resolve("overridden"),"light",Source.OVERRIDDEN_END,false);
         }finally{try(var paths=Files.walk(root)){
             for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);
         }}
-        System.out.println("FlatSavedBorderTest: actual flat proto lighting, persisted neighbor light, no border writes, missing halo and noise refusals");
+        System.out.println("FlatSavedBorderTest: flat, stock End and empty debug grid; persisted border light and unsupported spawn guards");
     }
 
-    private static void check(Path root,String stage,boolean flat,boolean missing)throws Exception{
+    private static void check(Path root,String stage,Source source,boolean missing)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
-        String id=flat?"minecraft:overworld":"fixture:deep";
+        String id=source.dimension;
+        var center=source.center;
+        boolean flat=source==Source.FLAT, debug=source==Source.DEBUG_CLEAR||source==Source.DEBUG_GRID;
+        boolean override=source==Source.OVERRIDDEN_END, allowed=source.supported;
+        if(debug){
+            var file=root.resolve("data/minecraft/world_gen_settings.dat");
+            Named named;
+            try(var in=new GZIPInputStream(Files.newInputStream(file))){named=NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS);}
+            var envelope=new LinkedHashMap<>(((CompoundTag)named.tag()).children());
+            var data=new LinkedHashMap<>(((CompoundTag)envelope.get("data")).children());
+            var dimensions=new LinkedHashMap<>(((CompoundTag)data.get("dimensions")).children());
+            var stem=new LinkedHashMap<>(((CompoundTag)dimensions.get(id)).children());
+            stem.put("generator",new CompoundTag(Map.of("type",new StringTag("minecraft:debug"))));
+            dimensions.put(id,new CompoundTag(stem));data.put("dimensions",new CompoundTag(dimensions));envelope.put("data",new CompoundTag(data));
+            try(var out=new java.util.zip.GZIPOutputStream(Files.newOutputStream(file))){
+                out.write(NbtCodec.writeNamed(new Named(named.name(),new CompoundTag(envelope))));
+            }
+        }
+        if(override){
+            var pack=Files.createDirectories(root.resolve("datapacks/end-mobs"));
+            Files.writeString(pack.resolve("pack.mcmeta"),"{\"pack\":{\"description\":\"end mobs\",\"min_format\":129,\"max_format\":129}}");
+            var resources=Files.createDirectories(pack.resolve("data/minecraft/worldgen/noise_settings"));
+            Files.writeString(resources.resolve("end.json"),"{\"disable_mob_generation\":false}");
+        }
         var folder=root.resolve("dimensions/"+id.replace(':','/')+"/region");
         var bounds=flat?new SavedChunkFeed.Dimension(-64,24,true):new SavedChunkFeed.Dimension(0,16,false);
         int y=bounds.minY()>>4;boolean init=stage.equals("initialize_light");
-        try(var region=AnvilRegionFile.open(folder,CENTER.regionX(),CENTER.regionZ(),false)){
+        try(var region=AnvilRegionFile.open(folder,center.regionX(),center.regionZ(),false)){
             for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
                 if(dx==1&&dz==1&&missing)continue;
-                var p=new ChunkPos(CENTER.x()+dx,CENTER.z()+dz);
+                var p=new ChunkPos(center.x()+dx,center.z()+dz);
                 var doc=ChunkNbtDocument.createFull(p,y);
                 var fields=new LinkedHashMap<>(doc.tag().children());
-                fields.put("isLightOn",new ByteTag((byte)(init&&p.equals(CENTER)?0:1)));
-                if(p.equals(CENTER)){
+                fields.put("isLightOn",new ByteTag((byte)(init&&p.equals(center)?0:1)));
+                if(p.equals(center)){
                     fields.put("status",new StringTag("minecraft:"+stage));
                     fields.put("fixture:unchanged",new IntTag(1729));
                     if(init){
@@ -63,47 +101,60 @@ public final class FlatSavedBorderTest {
         try(var owner=SavedWorldStart.open(root);
             var in=new GZIPInputStream(Files.newInputStream(root.resolve("data/minecraft/world_gen_settings.dat")))){
             var settings=(CompoundTag)NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
+            if(override)owner.registry(calcite.wire.PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
+            if(debug&&System.getenv("CALCITE_TEST_SURFACE_ASSETS")!=null&&System.getenv("CALCITE_TEST_FEATURE_FACTS")!=null){
+                var gen=owner.stockGeneration(id,SurfaceAssets.open(Path.of(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))),null,
+                        Path.of(System.getenv("CALCITE_TEST_FEATURE_FACTS")),null);
+                if(allowed){
+                    var cohort=gen.begin(center);while(cohort.advance()){}
+                    assert cohort.take().orElseThrow().containsKey(center);
+                }else{
+                    try{gen.begin(center);throw new AssertionError("unimplemented debug spawn admitted");}
+                    catch(UnsupportedOperationException expected){assert expected.getMessage().contains("entity grid");}
+                }
+            }
             var storage=owner.openStockChunkStorage(id,(CompoundTag)settings.children().get("data"),TICKS,FreshStockLighting::project);
             var before=files(root);
-            var probe=storage.borderProbe().orElseThrow().inspect(CENTER);
+            var probe=storage.borderProbe().orElseThrow().inspect(center);
             if(flat)assert probe instanceof TicketedStockChunks.SavedFlatDecoration;
+            else if(allowed)assert probe instanceof TicketedStockChunks.SavedDecoration;
             else assert probe==TicketedStockChunks.BorderSlot.OCCUPIED;
             var graph=new ChunkDistanceManager();
             try(var workers=Executors.newSingleThreadExecutor();
                 var chunks=new TicketedStockChunks(graph,storage,p->{throw new AssertionError("saved terrain was generated again");},
                         workers,bounds.hasSky(),TICKS,()->0L,bounds,p->{},e->{})){
-                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,34));while(graph.update()){}
-                assert chunks.advance(CENTER,true);workers.submit(()->{}).get();
-                assert !chunks.advance(CENTER,false)&&chunks.ready(CENTER).isEmpty()&&chunks.full(CENTER).isEmpty();
+                graph.addTicket(center.pack(),new Ticket(Type.PREGEN,34));while(graph.update()){}
+                assert chunks.advance(center,true);workers.submit(()->{}).get();
+                assert !chunks.advance(center,false)&&chunks.ready(center).isEmpty()&&chunks.full(center).isEmpty();
                 assert files(root).equals(before);
-                if(flat&&!missing){
+                if(allowed&&!missing){
                     var release=new CountDownLatch(1);
                     workers.submit(()->{release.await();return null;});
                     try{
-                        graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
-                        assert chunks.advance(CENTER,true);
-                        graph.removeTicket(CENTER.pack(),Type.PREGEN,33);while(graph.update()){}
+                        graph.addTicket(center.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
+                        assert chunks.advance(center,true);
+                        graph.removeTicket(center.pack(),Type.PREGEN,33);while(graph.update()){}
                         chunks.reap();
                     }finally{release.countDown();}
                     workers.submit(()->{}).get();
-                    assert files(root).equals(before)&&chunks.ready(CENTER).isEmpty();
+                    assert files(root).equals(before)&&chunks.ready(center).isEmpty();
                 }
-                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
-                assert chunks.advance(CENTER,true);workers.submit(()->{}).get();
-                if(missing||!flat){
-                    try{chunks.advance(CENTER,false);throw new AssertionError("unsupported promotion accepted");}
+                graph.addTicket(center.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
+                assert chunks.advance(center,true);workers.submit(()->{}).get();
+                if(missing||!allowed){
+                    try{chunks.advance(center,false);throw new AssertionError("unsupported promotion accepted");}
                     catch(IOException e){assert e.getMessage().contains(missing?"existing full neighbor":"unsupported retrogen"):e;}
-                    assert chunks.ready(CENTER).isEmpty()&&files(root).equals(before);
+                    assert chunks.ready(center).isEmpty()&&files(root).equals(before);
                 }else {
-                    chunks.advance(CENTER,false);
-                    assert chunks.ready(CENTER).isPresent()&&chunks.ready(new ChunkPos(CENTER.x()+1,CENTER.z())).isEmpty();
-                    var saved=storage.load(CENTER).orElseThrow().document();
+                    chunks.advance(center,false);
+                    assert chunks.ready(center).isPresent()&&chunks.ready(new ChunkPos(center.x()+1,center.z())).isEmpty();
+                    var saved=storage.load(center).orElseThrow().document();
                     assert saved.status().orElseThrow().equals("minecraft:full");
                     assert saved.tag().children().get("fixture:unchanged").equals(new IntTag(1729));
                     assert saved.tag().children().get("isLightOn").equals(new ByteTag((byte)1));
                     if(init){
                         assert saved.section(y).orElseThrow().light(false).orElseThrow().get(15,8,8)==14;
-                        var east=storage.load(new ChunkPos(CENTER.x()+1,CENTER.z())).orElseThrow().document();
+                        var east=storage.load(new ChunkPos(center.x()+1,center.z())).orElseThrow().document();
                         assert east.section(y).orElseThrow().light(false).orElseThrow().get(0,8,8)==13;
                     }
                 }

@@ -280,6 +280,12 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** Only a ticketed, published FULL holder counts; no load or generation is started. */
     public boolean fullResident(ChunkPos at) { check(); return chunks.readyOrder(at) != 0; }
 
+    /** No disk I/O, ticket or light-engine advancement on a plugin snapshot. */
+    public java.util.Optional<calcite.world.ChunkNbtDocument> fullSnapshot(ChunkPos at) {
+        if (!fullResident(at)) return java.util.Optional.empty();
+        return chunks.lighting().snapshot(at).or(() -> chunks.full(at).map(calcite.world.FreshStockLighting.Full::document));
+    }
+
     /** Receipts are invalidated on the owner thread before the same position can become FULL again. */
     public Runnable onFullExit(java.util.function.Consumer<ChunkPos> listener) {
         check(); fullExit.add(Objects.requireNonNull(listener));

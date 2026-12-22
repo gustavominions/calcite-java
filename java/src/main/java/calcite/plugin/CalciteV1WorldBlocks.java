@@ -127,6 +127,19 @@ public final class CalciteV1WorldBlocks {
             return chunkRecords.resolve(world,w.level(),handle);
         }
 
+        CalciteV1Core.ScratchSequence scratchSequence() { return chunkRecords.scratch; }
+        CalciteV1ChunkView.Location chunkLocation(CalciteV1.Handle handle) { return chunkRecords.location(handle); }
+
+        Read chunkNbt(CalciteV1ChunkView.Location location) {
+            var w = world(world);
+            if (w == null) return Read.fail(NOT_FOUND);
+            if (!chunkRecords.inWorld(world,location)) return Read.fail(OUT_OF_REGION);
+            var doc = w.level().fullSnapshot(location.position()).orElse(null);
+            if (doc == null) return Read.fail(NOT_FOUND);
+            try { return Read.ok(doc.bytes()); }
+            catch (IOException unavailable) { return Read.fail(NOT_FOUND); }
+        }
+
         private LoadedChunk chunk(World w, int x, int z) throws IOException {
             return w.level().editable(new ChunkPos(x, z)).orElse(null);
         }

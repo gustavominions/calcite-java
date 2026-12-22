@@ -200,6 +200,27 @@ public final class LiveChunkLighting {
         }
     }
 
+    /** Snapshot the current owner view without draining lighting or publishing its changes. */
+    public Optional<ChunkNbtDocument> snapshot(ChunkPos at) {
+        check();
+        var column = columns.get(at);
+        return column == null ? Optional.empty() : Optional.of(snapshot(column, at));
+    }
+
+    private ChunkNbtDocument snapshot(LoadedChunk c, ChunkPos at) {
+        if (!lightSections.containsKey(at) && !blockSections.containsKey(at) && !relit.contains(at))
+            return c.originalDocument();
+        var document = SavedWorldWritePlan.project(c, c.originalDocument(),
+                lightSections.getOrDefault(at, Set.of()), blockSections.getOrDefault(at, Set.of()),
+                lighting, dimension.hasSky());
+        if (relit.contains(at)) {
+            var fields = new java.util.LinkedHashMap<>(document.tag().children());
+            fields.put("isLightOn", new calcite.wire.NbtCodec.ByteTag((byte) 1));
+            document = document.withTag(new calcite.wire.NbtCodec.CompoundTag(fields));
+        }
+        return document;
+    }
+
     /** Drain the remainder and project every changed column onto its latest document. */
     public Step finishStep() {
         check();
@@ -212,14 +233,7 @@ public final class LiveChunkLighting {
         for (var at : changed) {
             var c = columns.get(at);
             if (c == null) continue;
-            var document = SavedWorldWritePlan.project(c, c.originalDocument(),
-                    lightSections.getOrDefault(at, Set.of()), blockSections.getOrDefault(at, Set.of()),
-                    lighting, dimension.hasSky());
-            if (relit.contains(at)) {
-                var fields = new java.util.LinkedHashMap<>(document.tag().children());
-                fields.put("isLightOn", new calcite.wire.NbtCodec.ByteTag((byte) 1));
-                document = document.withTag(new calcite.wire.NbtCodec.CompoundTag(fields));
-            }
+            var document = snapshot(c, at);
             var updated = withDocument(c, document);
             columns.put(at, updated);
             changes.add(new LiveChunkEditor.Change(at, packet(at).orElseThrow(), document));

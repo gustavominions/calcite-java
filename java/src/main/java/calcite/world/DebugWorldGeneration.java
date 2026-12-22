@@ -35,6 +35,16 @@ public final class DebugWorldGeneration {
         return index<count?OptionalInt.of((int)index):OptionalInt.empty();
     }
 
+    /** The pinned entity type registry has 163 entries; the debug grid uses 8-block spacing. */
+    static boolean hasDisplayEntities(ChunkPos at) {
+        if(at.x()>=0||at.z()>=0)return false;
+        long baseX=(long)at.x()*16,baseZ=(long)at.z()*16;
+        if(baseX<Integer.MIN_VALUE||baseZ<Integer.MIN_VALUE)return false;
+        for(int dx=0;dx<16;dx+=ENTITY_SPACING)for(int dz=0;dz<16;dz+=ENTITY_SPACING)
+            if(entityAt(163,(int)baseX+dx,(int)baseZ+dz).isPresent())return true;
+        return false;
+    }
+
     private static int width(int count) { return (int)Math.ceil((float)Math.sqrt((float)count)); }
     private static int height(int count,int width) { return (int)Math.ceil((float)count/(float)width); }
 

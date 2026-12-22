@@ -45,8 +45,16 @@ public final class CalciteV1PlayerView {
 
     public record Player(Identity identity, long world, double x, double y, double z,
                          int gameMode, int pingMillis, WireName fallback, int reserved, long region, float yaw, float pitch,
-                         String locale, boolean departing, int food, float saturation, int selectedSlot) {
-        public Player { Objects.requireNonNull(identity); Objects.requireNonNull(fallback); Objects.requireNonNull(locale); }
+                         String locale, boolean departing, int food, float saturation, int selectedSlot, CalciteV1AdmissionView.Net connection) {
+        public Player(Identity identity,long world,double x,double y,double z,int gameMode,int pingMillis,WireName fallback,
+                      int reserved,long region,float yaw,float pitch,String locale,boolean departing,int food,float saturation,int selectedSlot){
+            this(identity,world,x,y,z,gameMode,pingMillis,fallback,reserved,region,yaw,pitch,locale,departing,food,saturation,selectedSlot,null);
+        }
+        public Player {
+            Objects.requireNonNull(identity); Objects.requireNonNull(fallback); Objects.requireNonNull(locale);
+            if(connection!=null&&connection.protocolState()!=CalciteV1AdmissionView.PLAY)
+                throw new IllegalArgumentException("player connection is not in play");
+        }
         public Player(Identity identity, long world, double x, double y, double z,
                       int gameMode, int pingMillis, WireName fallback, int reserved, long region, float yaw, float pitch,
                       String locale, boolean departing) {
@@ -116,6 +124,16 @@ public final class CalciteV1PlayerView {
         this.configuring = configuring;
         this.permission = permission;
         this.entities=entities;
+    }
+
+    CalciteV1AdmissionView.Net connection(int scope,long handle){
+        var directory=directory(scope);
+        if(directory==null||new CalciteV1.Handle(handle).generation()==0)return null;
+        for(var player:directory.players()){
+            var net=player.connection();
+            if(!player.departing()&&net!=null&&net.liveConnection()==handle&&net.state()!=null&&net.state().live())return net;
+        }
+        return null;
     }
 
     boolean hasEntities(){return entities!=null;}

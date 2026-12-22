@@ -50,14 +50,14 @@ final class LegacyProtoCompletion {
         return seen.contains("terrain")&&seen.contains("features");
     }
 
-    static boolean readyToPromote(ChunkNbtDocument doc,boolean flat) {
+    static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||fields.containsKey("retrogen")||!emptyList(fields.get("entities")))return false;
         String stage=path(fields.get("status"));
         if(!stage.equals("spawn")){
-            // FlatLevelSource.spawnOriginalMobs is empty. Noise and debug chunks still have spawn work.
-            if(!flat||fields.containsKey("UpgradeData")||fields.containsKey("below_zero_retrogen")
+            // A saved light stage still needs its generator's original-mob step unless it is known to do nothing.
+            if(!emptySpawnStep||fields.containsKey("UpgradeData")||fields.containsKey("below_zero_retrogen")
                     ||fields.containsKey("carving_mask")||fields.containsKey("blending_data"))return false;
             Tag flag=fields.get("isLightOn");
             if(stage.equals("initialize_light")){
@@ -77,8 +77,8 @@ final class LegacyProtoCompletion {
     }
 
     /** Unlit input is still provisional. Its holder must complete and save the real light update. */
-    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean flat) {
-        if(!readyToPromote(doc,flat))return Optional.empty();
+    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep) {
+        if(!readyToPromote(doc,emptySpawnStep))return Optional.empty();
         var fields=doc.tag().children();
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));

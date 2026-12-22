@@ -250,7 +250,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             };
             players.add(new CalciteV1PlayerView.Player(identity, world(p.dimension()), pos.x(), pos.y(), pos.z(),
                     mode, 0, new CalciteV1PlayerView.WireName(new byte[0], 0), 0, 0,
-                    facing.yaw(), facing.pitch(), "", departing.contains(p.id()),p.food(),p.saturation(),p.selectedSlot()));
+                    facing.yaw(), facing.pitch(), "", departing.contains(p.id()),p.food(),p.saturation(),p.selectedSlot(),p.connection()));
         }
         return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null,
                 raw -> resident != null && resident.snapshot().entity() == raw ? resident : entityLoan(raw));

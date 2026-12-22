@@ -164,9 +164,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             for(var p:positions) {
                 if(p.x() < -limit || p.x() >= limit || p.z() < -limit || p.z() >= limit)
                     throw new IllegalArgumentException("debug neighborhood outside the world");
-                // Entity generation is not yet available. Conservatively reject the area where
-                // any Java int-sized entity registry could place the negative-coordinate grid.
-                if(p.x()<0&&p.x()>=-23171&&p.z()<0&&p.z()>=-23171)
+                if(DebugWorldGeneration.hasDisplayEntities(p))
                     throw new UnsupportedOperationException("debug entity grid requires entity generation");
             }
         }

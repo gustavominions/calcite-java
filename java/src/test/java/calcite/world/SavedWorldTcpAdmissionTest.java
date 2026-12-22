@@ -447,7 +447,12 @@ public final class SavedWorldTcpAdmissionTest {
             configure(profile,port,CLAIMED,SERVER);
         }
         void configure(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId)throws Exception{
+            configure(profile,port,claimedId,sessionId,false);
+        }
+        void configure(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId,boolean reportPack)throws Exception{
             enterConfiguration(profile,port,claimedId,sessionId,"localhost");
+            if(reportPack)send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(
+                    new UUID(0,7),ConfigurationPackets.ResourcePackAction.ACCEPTED)));
             send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of())); // full data, not a compact reference-only reply
             int entries=0;
             for(var expected:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER){

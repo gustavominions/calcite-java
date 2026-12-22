@@ -15,12 +15,16 @@ public final class RegionEntityReadTest {
         public EntityRead entityRead(int dim,int id){
             var level=levels.get(dim);return level==null?null:level.entityRead(dim,id);
         }
+        public EntityRead entityRead(int dim,UUID uuid){
+            var level=levels.get(dim);return level==null?null:level.entityRead(dim,uuid);
+        }
         public void copyEntityReads(Consumer<EntityRead> sink){
             levels.forEach((dim,mobs)->mobs.copyEntityReads(dim,sink));
         }
-        void add(int dim,int id,double x){
+        void add(int dim,int id,double x){add(dim,id,new UUID(dim,id),x);}
+        void add(int dim,int id,UUID uuid,double x){
             var level=levels.computeIfAbsent(dim,k->new LiveResidentMobs(null,()->-1,()->null,new HashSet<>()));
-            level.spawn(new LiveResidentMobs.Spawn(id,new UUID(dim,id),"minecraft:cow",new Vec3(x,64.99,.5),
+            level.spawn(new LiveResidentMobs.Spawn(id,uuid,"minecraft:cow",new Vec3(x,64.99,.5),
                     0,0,false,null,true));
         }
     }
@@ -37,7 +41,9 @@ public final class RegionEntityReadTest {
         class Tick implements Work<Local,Void,Void>{
             int tick;
             Actor<Local,Void,Void> escaped;
-            public void packets(Actor<Local,Void,Void> a){denied(()->a.entityRead(0,10));}
+            public void packets(Actor<Local,Void,Void> a){
+                denied(()->a.entityRead(0,10));denied(()->a.entityRead(0,new UUID(0,10)));
+            }
             public void global(List<RegionScheduler.Escalation<Void>> cmd,RegionLayout.Snapshot map){}
             public void global(List<RegionScheduler.Escalation<Void>> cmd,RegionLayout.Snapshot map,
                                Coordinator<Local,Void,Void> owners){
@@ -60,6 +66,7 @@ public final class RegionEntityReadTest {
                     }
                     if(east){
                         a.contents().levels.get(0).unload(new ChunkPos(50,0));
+                        a.contents().add(0,21,new UUID(0,20),801.5);
                         var other=a.contents().levels.get(1);
                         other.damage(other.planStrike(other.target(10).orElseThrow(),12),new Vec3(800,64,0));
                     }
@@ -74,6 +81,12 @@ public final class RegionEntityReadTest {
                 eq(other.uuid(),new UUID(1,10));
                 eq(other.health(),east||after?0f:10f);
                 eq(a.entityRead(2,10),Optional.empty());
+                for(int id:List.of(10,11))eq(a.entityRead(0,new UUID(0,id)),a.entityRead(0,id));
+                var replaced=a.entityRead(0,new UUID(0,20)).orElseThrow();
+                eq(replaced.id(),east||after?21:20);
+                eq(replaced.position().x(),east||after?801.5:800.5);
+                eq(a.entityRead(1,new UUID(1,10)),Optional.of(other));
+                eq(a.entityRead(0,new UUID(1,10)),Optional.empty());
             }
             public RegionScheduler.Placement barrier(){return placement;}
         }

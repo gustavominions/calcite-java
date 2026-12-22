@@ -649,6 +649,19 @@ public final class SavedWorldStart implements AutoCloseable {
         return plan==null?Optional.empty():Optional.of(ChunkSidecarNbt.read(plan.after()));
     }
 
+    private java.util.function.Predicate<ChunkPos> emptySpawnStep(CompoundTag settings,String dimension)throws IOException {
+        var stem=compound(compound(settings.children().get("dimensions")).children().get(dimension));
+        var generator=compound(stem.children().get("generator"));
+        String kind=identifier(text(generator.children().get("type")));
+        if(kind.equals("minecraft:flat"))return at->true;
+        if(kind.equals("minecraft:debug"))return at->!DebugWorldGeneration.hasDisplayEntities(at);
+        // Of the seven stock 26.4.1 noise settings only end.json sets disable_mob_generation.
+        String path="worldgen/noise_settings/end.json";
+        boolean end=kind.equals("minecraft:noise")&&identifier(text(generator.children().get("settings"))).equals("minecraft:end")
+                &&dataPacks.includesStock("minecraft",path)&&dataPacks.resource("minecraft",path).isEmpty();
+        return at->end;
+    }
+
     /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
@@ -659,6 +672,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 .orElseThrow(()->new IOException("unknown generation dimension"));
         var settings=directory("data/minecraft",true).resolve("world_gen_settings.dat");
         if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings differ");
+        var emptySpawn=emptySpawnStep(expectedSettings,dimension);
         var folder=dimensionPath(dimension);
         var region=ensureStockDirectory(folder+"/region");
         var entities=directory(folder+"/entities",false);
@@ -755,10 +769,11 @@ public final class SavedWorldStart implements AutoCloseable {
                             var bytes=VoidChunkFrontier.read(region,at);
                             if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
                             var doc=ChunkNbtDocument.read(bytes.orElseThrow());
-                            if(!LegacyProtoCompletion.readyToPromote(doc,realm.flat()))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at)))return TicketedStockChunks.BorderSlot.OCCUPIED;
                             if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                             return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
-                                    ?new TicketedStockChunks.SavedSpawn(doc):new TicketedStockChunks.SavedFlatDecoration(doc);
+                                    ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
+                                    :new TicketedStockChunks.SavedDecoration(doc);
                         }
                     }
                 });
@@ -824,7 +839,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return load(at,permitted);
                     normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
-                    var promotion=LegacyProtoCompletion.promote(normalized,realm.flat()&&version==ChunkNbtDocument.DATA_VERSION_26_4_1);
+                    var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at));
                     if(promotion.isPresent()) {
                         var promoted=promotion.orElseThrow();
                         if(!(promoted.tag().children().get("isLightOn") instanceof ByteTag light)||light.value()==0) {

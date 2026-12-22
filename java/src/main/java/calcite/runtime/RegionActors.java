@@ -18,6 +18,10 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         public EntityRead{Objects.requireNonNull(uuid);Objects.requireNonNull(position);}
     }
     private record Frozen(long owner,EntityRead row){}
+    private record UuidKey(int dimension,UUID uuid){}
+    private record Cut(Map<Long,Frozen> ids,Map<UuidKey,Frozen> uuids){
+        static final Cut EMPTY=new Cut(Map.of(),Map.of());
+    }
     private static long key(int dimension,int id){return (long)dimension<<32|Integer.toUnsignedLong(id);}
     public interface Contents<I>{
         /** Extract all items changing owner (all of them if this actor is retired). */
@@ -27,6 +31,11 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
         /** Opt-in living entity reads. Both methods project the same local rows, including dying ones. */
         default void copyEntityReads(Consumer<EntityRead> sink){}
         default EntityRead entityRead(int dimension,int id){return null;}
+        default EntityRead entityRead(int dimension,UUID uuid){
+            EntityRead[] match={null};
+            copyEntityReads(row->{if(row.dimension==dimension&&row.uuid.equals(uuid))match[0]=row;});
+            return match[0];
+        }
     }
     public interface Work<C,I,M>{
         void packets(Actor<C,I,M> actor);
@@ -86,8 +95,8 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     public static final class Actor<C,I,M>{
         private final State<C,I> state;
         private final RegionScheduler.Turn<M> turn;
-        private final Map<Long,Frozen> cut;
-        private Actor(State<C,I> state,RegionScheduler.Turn<M> turn,Map<Long,Frozen> cut){
+        private final Cut cut;
+        private Actor(State<C,I> state,RegionScheduler.Turn<M> turn,Cut cut){
             this.state=state;this.turn=turn;this.cut=cut;
         }
         /** World phase only: local changes are immediate; foreign changes become visible next tick. */
@@ -96,7 +105,22 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
             if(cut==null)throw new IllegalStateException("entity reads require a world turn");
             var local=((Contents<?>)state.contents).entityRead(dimension,id);
             if(local!=null)return Optional.of(local);
-            var frozen=cut.get(key(dimension,id));
+            var frozen=cut.ids.get(key(dimension,id));
+            return foreign(frozen);
+        }
+        public Optional<EntityRead> entityRead(int dimension,UUID uuid){
+            turn.requireActive();
+            if(cut==null)throw new IllegalStateException("entity reads require a world turn");
+            Objects.requireNonNull(uuid);
+            var local=((Contents<?>)state.contents).entityRead(dimension,uuid);
+            if(local!=null)return Optional.of(local);
+            var frozen=cut.uuids.get(new UuidKey(dimension,uuid));
+            // A recycled local numeric handle must not resolve an unrelated foreign UUID.
+            if(frozen!=null&&((Contents<?>)state.contents).entityRead(dimension,frozen.row.id)!=null)
+                return Optional.empty();
+            return foreign(frozen);
+        }
+        private Optional<EntityRead> foreign(Frozen frozen){
             return frozen==null||frozen.owner==turn.actor()?Optional.empty():Optional.of(frozen.row);
         }
         public long id(){return turn.actor();}
@@ -150,7 +174,7 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     public void tick(Work<C,I,M> work){
         Objects.requireNonNull(work);
         scheduler.tick(new RegionScheduler.Work<>(){
-            private Map<Long,Frozen> cut;
+            private Cut cut;
             public void packets(RegionScheduler.Turn<M> turn){work.packets(new Actor<>(actors.get(turn.actor()),turn,null));}
             public void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot map){
                 throw new IllegalStateException("global phase requires coordinator");
@@ -161,14 +185,18 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
                 finally{coordinator.active=false;}
                 relendCounters(actors,map,map,false);
                 // Commands have committed; workers have not entered their world turns yet.
-                cut=Map.of();
+                cut=Cut.EMPTY;
                 if(actors.size()>1){
                     var rows=new HashMap<Long,Frozen>();
+                    var uuids=new HashMap<UuidKey,Frozen>();
                     actors.forEach((owner,state)->state.contents.copyEntityReads(row->{
-                        if(rows.putIfAbsent(key(row.dimension,row.id),new Frozen(owner,row))!=null)
+                        var frozen=new Frozen(owner,row);
+                        if(rows.putIfAbsent(key(row.dimension,row.id),frozen)!=null)
                             throw new IllegalStateException("duplicate entity in tick-start cut: "+row.dimension+"/"+row.id);
+                        if(uuids.putIfAbsent(new UuidKey(row.dimension,row.uuid),frozen)!=null)
+                            throw new IllegalStateException("duplicate entity uuid in tick-start cut: "+row.dimension+"/"+row.uuid);
                     }));
-                    if(!rows.isEmpty())cut=Map.copyOf(rows);
+                    if(!rows.isEmpty())cut=new Cut(Map.copyOf(rows),Map.copyOf(uuids));
                 }
             }
             public void world(RegionScheduler.Turn<M> turn){work.world(new Actor<>(actors.get(turn.actor()),turn,cut));}

@@ -144,10 +144,14 @@ public final class PreparedCohortTcpTest {
                     return AuthoritativeMovement.Cancel.NONE;
                 }
             };
+            var lifecycle=new ConnectionLifecycleFixture();
+            var runtime=new calcite.plugin.CalciteV1CohortRuntime(List.of(lifecycle.module()),root.resolve("plugins"),observer);
             var drive=service.submit(()->PreparedCohortService.run(listener,root,registries,verifier,policy,
-                    (ack,placed)->view,observer));
+                    (ack,placed)->view,runtime));
             try(var a=new Socket();var b=new Socket();var witness=new Socket();var duplicate=new Socket();var reconnect=new Socket()) {
                 try {
+                    // Consume a connection slot without creating a player (the two handle sequences now differ).
+                    try(var unused=new Socket(address.getAddress(),address.getPort())){unused.shutdownOutput();}
                     a.connect(address);a.setSoTimeout(20000);
                     var first=join(a,ALPHA,address.getPort());
                     SavedWorldTcpAdmissionTest.until(()->contains(players.get(),A));
@@ -229,6 +233,7 @@ public final class PreparedCohortTcpTest {
             } finally {
                 stop.set(true);
                 var result=drive.get(20,TimeUnit.SECONDS);
+                SavedWorldTcpAdmissionTest.equal(lifecycle.joined(),cold?2:4);
                 SavedWorldTcpAdmissionTest.require(result.exits().stream().filter(e->e.saved()&&e.failure().isEmpty()).count()==(cold?2:4),
                         "verified Play sessions must save independently: "+result.exits());
                 if(!cold)SavedWorldTcpAdmissionTest.require(result.exits().stream().anyMatch(e->!e.saved()&&e.failure().isPresent()),
@@ -311,7 +316,7 @@ public final class PreparedCohortTcpTest {
 
     private static Peer join(Socket socket,LoginPackets.Profile profile,int port)throws Exception {
         var client=new SavedWorldTcpAdmissionTest.Client(socket);
-        client.configure(profile,port,profile.id(),SERVER);
+        client.configure(profile,port,profile.id(),SERVER,true);
         SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(client.read(),ConfigurationPackets.finish()),"configuration finish");
         client.send(ConfigurationPackets.acceptedFinish());
         int entity=-1;PlayJoinBootstrap.PlayerPosition initial=null;

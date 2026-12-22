@@ -124,6 +124,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean grassBelow(BlockPos at){
         return grassBlock(at.offset(0,-1,0));
     }
+    @Override public boolean myceliumBelow(BlockPos at){
+        var state=level.block(at.offset(0,-1,0));if(state.isEmpty())return false;
+        String text=registry.commandText(state.getAsInt());
+        return text.equals("minecraft:mycelium")||text.startsWith("minecraft:mycelium[");
+    }
     @Override public boolean grassBlock(BlockPos at){
         var s=level.block(at);
         return s.isPresent()&&registry.commandText(s.getAsInt()).startsWith("minecraft:grass_block");

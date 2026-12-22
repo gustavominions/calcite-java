@@ -29,27 +29,44 @@ public final class CommandParser {
     private record Span(int node,String name,int from,int to) {
         List<Object> encode() { return List.of(name,from,to); }
     }
-    private record Context(List<Span> nodes,List<Span> arguments,boolean command) {
+    private record SpanLink(Span span,boolean argument,SpanLink previous) {}
+    private record Context(SpanLink tail,int size,int argumentCount,boolean command) {
         Context extend(Span span,boolean argument,boolean executable) {
-            var next=new ArrayList<>(nodes);
-            next.add(span);
-            var args=arguments;
-            if (argument) {
-                args=new ArrayList<>(arguments);
-                args.add(span);
-            }
-            return new Context(next,args,executable);
+            return new Context(new SpanLink(span,argument,tail),size+1,argumentCount+(argument?1:0),executable);
+        }
+        List<Span> nodes() {
+            var nodes=new ArrayList<Span>(size);
+            for(var link=tail;link!=null;link=link.previous) nodes.add(link.span);
+            java.util.Collections.reverse(nodes);
+            return nodes;
         }
         Map<String,Object> encode() {
-            return Map.of("nodes",nodes.stream().map(Span::encode).toList(),
-                    "arguments",arguments.stream().map(Span::encode).toList(),"command",command);
+            var nodes=new ArrayList<List<Object>>(size);
+            var arguments=new ArrayList<List<Object>>(argumentCount);
+            for(var link=tail;link!=null;link=link.previous) {
+                var encoded=link.span.encode();
+                nodes.add(encoded);
+                if(link.argument) arguments.add(encoded);
+            }
+            java.util.Collections.reverse(nodes);
+            java.util.Collections.reverse(arguments);
+            return Map.of("nodes",List.copyOf(nodes),"arguments",List.copyOf(arguments),"command",command);
         }
     }
-    private record Parse(List<Context> contexts,int cursor,List<CommandReader.Syntax> errors) {
+    private record ContextChain(Context first,ContextChain rest,Context last,int size) {
+        static ContextChain single(Context context) { return new ContextChain(context,null,context,1); }
+        ContextChain prepend(Context context) { return new ContextChain(context,this,last,size+1); }
+        List<Context> list() {
+            var all=new ArrayList<Context>(size);
+            for(var chain=this;chain!=null;chain=chain.rest) all.add(chain.first);
+            return all;
+        }
+    }
+    private record Parse(ContextChain contexts,int cursor,List<CommandReader.Syntax> errors) {
         int rank(int length) { return (cursor<length ? 2 : 0)+(errors.isEmpty() ? 0 : 1); }
     }
 
-    private static final Context ROOT=new Context(List.of(),List.of(),false);
+    private static final Context ROOT=new Context(null,0,0,false);
     private static final class GrammarHolder { static final CommandGrammar GRAMMAR=CommandGrammar.load(); }
     private final CommandGrammar grammar=GrammarHolder.GRAMMAR;
     private final String text;
@@ -88,12 +105,12 @@ public final class CommandParser {
     private List<SignableSpan> signable() {
         var parsed=nodes(0,0,ROOT,0);
         var result=new ArrayList<SignableSpan>();
-        for(var context:parsed.contexts) {
-            for(var span:context.nodes) if(grammar.nodes.get(span.node()).parser().equals("message"))
+        for(var context:parsed.contexts.list()) {
+            for(var span:context.nodes()) if(grammar.nodes.get(span.node()).parser().equals("message"))
                 result.add(new SignableSpan(span.name(),text.substring(span.from(),span.to())));
             // A redirect to the root starts a new command, such as execute ... run.
-            if(!context.nodes.isEmpty()) {
-                int redirect=grammar.nodes.get(context.nodes.getLast().node()).redirect();
+            if(context.tail!=null) {
+                int redirect=grammar.nodes.get(context.tail.span.node()).redirect();
                 if(redirect==0) break;
             }
         }
@@ -111,8 +128,8 @@ public final class CommandParser {
     /** Native help uses the first context's final node, even if parsing did not finish. */
     static OptionalInt firstContextLastNode(String text,int level) {
         var parsed=checked(text,level,name->null).nodes(0,0,ROOT,0);
-        var first=parsed.contexts.getFirst().nodes;
-        return first.isEmpty()?OptionalInt.empty():OptionalInt.of(first.getLast().node());
+        var first=parsed.contexts.first.tail;
+        return first==null?OptionalInt.empty():OptionalInt.of(first.span.node());
     }
 
     private static CommandParser checked(String text,int level,Function<String,Set<String>> snapshotNames) {
@@ -124,7 +141,7 @@ public final class CommandParser {
     private Result result() throws IOException {
         var found=nodes(0,0,ROOT,0);
         var output=new HashMap<String,Object>();
-        output.put("contexts",found.contexts.stream().map(Context::encode).toList());
+        output.put("contexts",found.contexts.list().stream().map(Context::encode).toList());
         output.put("cursor",found.cursor);
         var error=finish(found);
         if (error==null) {
@@ -156,10 +173,10 @@ public final class CommandParser {
         var reader=new CommandReader(text,cursor);
         if (cursor<text.length()) {
             if (found.errors.size()==1) return found.errors.getFirst();
-            if (found.contexts.getFirst().nodes.isEmpty()) return reader.error("command.unknown.command");
+            if (found.contexts.first.tail==null) return reader.error("command.unknown.command");
             return reader.error("command.unknown.argument");
         }
-        return found.contexts.getLast().command ? null : reader.error("command.unknown.command");
+        return found.contexts.last.command ? null : reader.error("command.unknown.command");
     }
 
     private Parse nodes(int parent,int start,Context prior,int depth) {
@@ -184,16 +201,13 @@ public final class CommandParser {
                 reader.at++;
                 if (redirect>=0) {
                     var inner=nodes(redirect,reader.at,ROOT,depth+1);
-                    var all=new ArrayList<Context>();
-                    all.add(ctx);
-                    all.addAll(inner.contexts);
-                    return new Parse(all,inner.cursor,inner.errors);
+                    return new Parse(inner.contexts.prepend(ctx),inner.cursor,inner.errors);
                 }
                 potential=nodes(child,reader.at,ctx,depth+1);
-            } else potential=new Parse(List.of(ctx),reader.at,List.of());
+            } else potential=new Parse(ContextChain.single(ctx),reader.at,List.of());
             if (best==null || potential.rank(text.length())<best.rank(text.length())) best=potential;
         }
-        return best==null ? new Parse(List.of(prior),start,errors) : best;
+        return best==null ? new Parse(ContextChain.single(prior),start,errors) : best;
     }
 
     private List<Integer> relevant(int parent,int start) {

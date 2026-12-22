@@ -94,7 +94,6 @@ public final class FreshStockLighting {
     private static ChunkNbtDocument save(FreshStockDecoration.Column column,WorldLighting light,
                                          SavedChunkTicks ticks,long gameTime) {
         var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();
-        var registry=VanillaWorldRegistries.v26_4_1();
         var sections=new ArrayList<Tag>();
         int bottom=world.minY()>>4;
         for(int y=bottom-1;y<=bottom+world.sectionCount();y++){
@@ -102,7 +101,7 @@ public final class FreshStockLighting {
             var sky=light.dataForPacket(true,at).filter(layer->!layer.isEmpty()).orElse(null);
             var block=light.dataForPacket(false,at).filter(layer->!layer.isEmpty()).orElse(null);
             if(y>=bottom&&y<bottom+world.sectionCount()){
-                var section=world.copySectionPalettes(ChunkSectionNbt.create(y),registry.blockStates(),registry.biomes());
+                var section=terrain.storageSection(y,GeneratedBlockRegistry.stock(),false);
                 sections.add(section.withLight(true,sky).withLight(false,block).tag());
             }else if(sky!=null||block!=null){
                 sections.add(ChunkSectionNbt.create(y).withLight(true,sky).withLight(false,block).tag());

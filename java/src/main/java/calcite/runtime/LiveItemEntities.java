@@ -66,6 +66,7 @@ public final class LiveItemEntities {
             return structureContains(at,structure,piece);
         }
         default boolean grassBelow(calcite.game.BlockPos at){return false;}
+        default boolean myceliumBelow(calcite.game.BlockPos at){return false;}
         default boolean edible(calcite.game.BlockPos at){return false;}
         default boolean grassBlock(calcite.game.BlockPos at){return grassBelow(at.offset(0,1,0));}
         default boolean mobGriefing(){return false;}
@@ -589,6 +590,10 @@ public final class LiveItemEntities {
     public void skyDarkening(java.util.function.IntSupplier source){
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
         spawning.skyDarkening(source);
+    }
+    void spawnLight(String type,java.util.function.BooleanSupplier thundering){
+        check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
+        spawning.spawnLight(type,thundering);
     }
     public void spawnArea(java.util.function.Predicate<calcite.game.BlockPos> border,calcite.game.BlockPos respawn){
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");

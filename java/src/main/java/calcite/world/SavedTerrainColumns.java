@@ -10,7 +10,6 @@ import java.util.List;
 /** Read-only terrain and quart biomes from a saved chunk for a generation neighborhood. */
 final class SavedTerrainColumns {
     private static final int AIR=SurfaceAssets.state("minecraft:air");
-    private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private SavedTerrainColumns() {}
 
     static boolean full(ChunkNbtDocument document) {
@@ -19,7 +18,10 @@ final class SavedTerrainColumns {
     }
 
     static int[] blocks(ChunkNbtDocument document,NoiseTerrain.Level level) {
-        var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+        return blocks(document,level,GeneratedBlockRegistry.stock().names());
+    }
+
+    private static int[] blocks(ChunkNbtDocument document,NoiseTerrain.Level level,ChunkSectionNbt.Registry registry) {
         int[] blocks=new int[256*level.height()];
         Arrays.fill(blocks,AIR);
         var seen=new BitSet(256);
@@ -35,17 +37,24 @@ final class SavedTerrainColumns {
     }
 
     static NoiseTerrain.Chunk terrain(ChunkNbtDocument document,NoiseTerrain.Level level) {
-        int[] blocks=blocks(document,level),floor=new int[256],surface=new int[256];
+        return terrain(document,level,GeneratedBlockRegistry.stock());
+    }
+
+    static NoiseTerrain.Chunk terrain(ChunkNbtDocument document,NoiseTerrain.Level level,GeneratedBlockRegistry registry) {
+        var props=registry.properties();
+        int[] blocks=blocks(document,level,registry.names()),floor=new int[256],surface=new int[256];
         Arrays.fill(floor,level.minY()); Arrays.fill(surface,level.minY());
         for(int c=0;c<256;c++) for(int y=level.topExclusive()-1;y>=level.minY();y--) {
             int state=blocks[((y-level.minY())<<8)|c];
-            if(surface[c]==level.minY()&&PROPERTIES.height(state,WorldChunk.Heightmap.WORLD_SURFACE.mask())) surface[c]=y+1;
-            if(floor[c]==level.minY()&&PROPERTIES.height(state,WorldChunk.Heightmap.OCEAN_FLOOR.mask())) floor[c]=y+1;
+            if(surface[c]==level.minY()&&props.height(state,WorldChunk.Heightmap.WORLD_SURFACE.mask())) surface[c]=y+1;
+            if(floor[c]==level.minY()&&props.height(state,WorldChunk.Heightmap.OCEAN_FLOOR.mask())) floor[c]=y+1;
             if(surface[c]!=level.minY()&&floor[c]!=level.minY()) break;
         }
         var marks=new ArrayList<List<Integer>>();
         for(int i=0;i<level.height()/16;i++) marks.add(List.of());
-        return new NoiseTerrain.Chunk(level,blocks,floor,surface,List.copyOf(marks));
+        boolean wide=false;
+        if(props.stateCount()>65536) for(int state:blocks) if(state>0xffff) { wide=true; break; }
+        return new NoiseTerrain.Chunk(level,blocks,floor,surface,List.copyOf(marks),props,wide);
     }
 
     static List<RuntimePalette> quarts(ChunkNbtDocument document,NoiseTerrain.Level level) {

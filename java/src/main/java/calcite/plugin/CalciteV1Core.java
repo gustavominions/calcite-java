@@ -84,7 +84,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private final CalciteV1DensityStage densityStage;
     private final CalciteV1EventRegistration.Stage registration;
     private final ScratchSequence scratchSequence;
-    private final Map<Long, byte[]> scratch;
+    private Map<Long, byte[]> scratch;
     private int scratchLeft = SCRATCH_BYTES;
     private final List<Log> logs = new ArrayList<>();
     private byte[] error = new byte[0];
@@ -1329,50 +1329,57 @@ public final class CalciteV1Core implements AutoCloseable {
             if (!playerDirectoryAvailable()) return CalciteV1.WRONG_PHASE;
             var player = playerView.session(scope, raw);
             if (player == null || player.departing()) return STALE_HANDLE;
+            if (player.connection()!=null) {
+                var net=player.connection();
+                if (net.state()==null||!net.state().live()) return STALE_HANDLE;
+                writeWord(memory,ptr,net.liveConnection());
+                return CalciteV1.OK;
+            }
         }
         writeWord(memory, ptr, CalciteV1AdmissionView.kindOf(raw, CalciteV1AdmissionView.CONNECTION_KIND));
         return CalciteV1.OK;
     }
 
-    /** Current NET callback snapshot. Binary ABI 1.3 slot 212 is not negotiated by this host. */
-    public int connectionInfo(CalciteV1.ContextToken token, long raw, byte[] memory, long ptr, long capacity) {
-        if (Thread.currentThread() != owner || !active || !invocation.token().equals(token)) return CalciteV1.STALE_CONTEXT;
-        if (token.scope() != CalciteV1.Scope.NET.code()) return CalciteV1.WRONG_SCOPE;
-        if ((invocation.features() & 1) == 0) return CalciteV1.UNSUPPORTED;
-        if (memory == null || !fits(memory, ptr, capacity)) return BAD_ARGUMENT;
-        if (!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND)) return BAD_HANDLE;
-        if (admission == null || admission.net() == null) return CalciteV1.WRONG_PHASE;
-        var net = admission.net();
-        if (raw != net.liveConnection() && raw != CalciteV1AdmissionView.CURRENT_CONNECTION) return STALE_HANDLE;
-        try {
-            return give(memory, ptr, capacity, net.infoBytes());
-        } catch (IOException invalid) {
-            return INTERNAL;
-        }
-    }
-
-    // Trusted Java NET adapter; does not advertise ABI 1.3 or claim any protocol.
-    private int connectionStateAccess(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length){
+    // ABI 1.3 is not advertised; trusted Java callbacks can read only their bound views.
+    private int connectionAccess(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length,boolean writing){
         if(Thread.currentThread()!=owner||!active||!invocation.token().equals(token))return CalciteV1.STALE_CONTEXT;
-        if(token.scope()!=CalciteV1.Scope.NET.code())return CalciteV1.WRONG_SCOPE;
+        boolean net=token.scope()==CalciteV1.Scope.NET.code();
+        if(!net&&(writing||token.scope()!=CalciteV1.Scope.REGION.code()))return CalciteV1.WRONG_SCOPE;
         if((invocation.features()&1)==0)return CalciteV1.UNSUPPORTED;
         if(!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND))return BAD_HANDLE;
         if(memory==null||!fits(memory,ptr,length))return BAD_ARGUMENT;
-        var net=admission==null?null:admission.net();
-        if(net==null)return CalciteV1.WRONG_PHASE;
-        if(raw!=net.liveConnection()&&raw!=CalciteV1AdmissionView.CURRENT_CONNECTION)return STALE_HANDLE;
-        if(net.state()==null)return CalciteV1.UNSUPPORTED;
-        return net.state().live()?CalciteV1.OK:STALE_HANDLE;
+        if(!net)return CalciteV1.OK;
+        if(admission==null||admission.net()==null)return CalciteV1.WRONG_PHASE;
+        return raw==admission.net().liveConnection()||raw==CalciteV1AdmissionView.CURRENT_CONNECTION?CalciteV1.OK:STALE_HANDLE;
+    }
+    private CalciteV1AdmissionView.Net connectionView(CalciteV1.ContextToken token,long raw){
+        if(token.scope()==CalciteV1.Scope.NET.code())return admission.net();
+        return playerView==null?null:playerView.connection(token.scope(),raw);
+    }
+    public int connectionInfo(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long capacity){
+        int status=connectionAccess(token,raw,memory,ptr,capacity,false);
+        if(status!=CalciteV1.OK)return status;
+        var net=connectionView(token,raw);
+        if(net==null||(net.state()!=null&&!net.state().live()))return STALE_HANDLE;
+        try{return give(memory,ptr,capacity,net.infoBytes());}
+        catch(IOException invalid){return INTERNAL;}
     }
     public int connectionStateRead(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long capacity){
-        int status=connectionStateAccess(token,raw,memory,ptr,capacity);
+        int status=connectionAccess(token,raw,memory,ptr,capacity,false);
         if(status!=CalciteV1.OK)return status;
-        byte[] data=connectionWrite==null?admission.net().state().get(new String(pluginId,StandardCharsets.UTF_8)):connectionWrite;
+        var net=connectionView(token,raw);
+        if(net==null)return STALE_HANDLE;
+        if(net.state()==null)return CalciteV1.UNSUPPORTED;
+        if(!net.state().live())return STALE_HANDLE;
+        byte[] data=connectionWrite==null?net.state().get(new String(pluginId,StandardCharsets.UTF_8)):connectionWrite;
         return data==null?STALE_HANDLE:give(memory,ptr,capacity,data);
     }
     public int connectionStateWrite(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length){
-        int status=connectionStateAccess(token,raw,memory,ptr,length);
+        int status=connectionAccess(token,raw,memory,ptr,length,true);
         if(status!=CalciteV1.OK)return status;
+        var state=admission.net().state();
+        if(state==null)return CalciteV1.UNSUPPORTED;
+        if(!state.live())return STALE_HANDLE;
         if(length>262144)return BAD_ARGUMENT;
         int cost=256+(int)length;
         if(cost>8*1048576-connectionWriteCost)return BUDGET_EXCEEDED;
@@ -1456,17 +1463,26 @@ public final class CalciteV1Core implements AutoCloseable {
         var chunk = new CalciteV1.Handle(raw);
         if (!chunk.isKind(CalciteV1ChunkView.CHUNK_KIND)) return BAD_HANDLE;
         if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
-        if (chunkView == null) return CalciteV1.UNSUPPORTED;
-        var location = chunkView.location(chunk);
+        boolean stock = chunkView == null && worldBlocks != null && worldBlocks.bindsChunks();
+        if (chunkView == null && !stock) return CalciteV1.UNSUPPORTED;
+        var location = stock ? worldBlocks.chunkLocation(chunk) : chunkView.location(chunk);
         if (location == null) return STALE_HANDLE;
         if (scratchLeft == 0) return BUDGET_EXCEEDED;
-        int allowed = chunkView.checkReadable(location);
-        if (allowed != CalciteV1.OK) return allowed;
-        byte[] bytes = chunkView.encodeLoaded(location.position());
-        if (bytes == null) return NOT_FOUND;
+        byte[] bytes;
+        if (stock) {
+            var read = worldBlocks.chunkNbt(location);
+            if (read.status() != CalciteV1.OK) return read.status();
+            bytes = read.bytes();
+        } else {
+            int allowed = chunkView.checkReadable(location);
+            if (allowed != CalciteV1.OK) return allowed;
+            bytes = chunkView.encodeLoaded(location.position());
+            if (bytes == null) return NOT_FOUND;
+        }
         if (bytes.length > scratchLeft) return BUDGET_EXCEEDED;
         scratchLeft -= bytes.length;
-        long handle = scratchSequence.next();
+        long handle = (stock ? worldBlocks.scratchSequence() : scratchSequence).next();
+        if (scratch == null) scratch = new HashMap<>();
         scratch.put(handle, bytes);
         writeWord(memory, outputPtr, handle);
         return CalciteV1.OK;

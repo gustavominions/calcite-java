@@ -19,6 +19,19 @@ public final class CommandParserTest {
         var contexts=(List<?>)chain.output().get("contexts");
         assert contexts.size()==3;
         assert ((Map<?,?>)contexts.getLast()).get("command").equals(true);
+        // Redirect chains preserve every context and its offsets without copying each suffix.
+        var longChain=CommandParser.parse("execute run ".repeat(60)+"say last",4);
+        var longContexts=(List<?>)longChain.output().get("contexts");
+        assert longChain.blobs().isEmpty() && longContexts.size()==61;
+        for(int i=0;i<60;i++) {
+            var context=(Map<?,?>)longContexts.get(i);
+            int at=i*12;
+            assert context.get("nodes").equals(List.of(List.of("execute",at,at+7),List.of("run",at+8,at+11)));
+            assert context.get("arguments").equals(List.of());
+        }
+        assert ((Map<?,?>)longContexts.getLast()).get("nodes").equals(
+                List.of(List.of("say",720,723),List.of("message",724,728)));
+
 
         // Permission, syntax and semantic errors must precede a parser type not yet ported.
         expect("kill @e[qa=unsupported]",0,0,"command.unknown.command");

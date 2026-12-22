@@ -35,13 +35,13 @@ public final class StockExecuteCommand {
                     m.knownMovement(),m.tick(),m.movePackets(),m.knownPackets(),m.floating(),m.floatingTicks(),
                     m.loaded(),m.awaitingTeleport());
             return new PreparedCohortService.Player(actor.id(),actor.name(),actor.entity(),dimension,motion,
-                    actor.level(),actor.food(),actor.saturation(),actor.selectedSlot(),actor.health());
+                    actor.level(),actor.food(),actor.saturation(),actor.selectedSlot(),actor.health(),actor.connection());
         }
         Context actor(PreparedCohortService.Player p){return new Context(p,dimension,pos,facing,eyes);}
         Context at(PreparedCohortService.Player p){return new Context(actor,p.dimension(),p.motion().position(),p.motion().facing(),eyes);}
     }
     private record Op(String kind,List<String> args) {}
-    private record Plan(List<Op> ops,String command) {}
+    private record Plan(List<Op> ops,String command,Plan nested) {}
     private static final class Budget {int branches;}
 
     /** Empty means the command is outside the supported grammar. */
@@ -50,9 +50,12 @@ public final class StockExecuteCommand {
             PreparedCohortService.TicketedWorld world,Dispatcher dispatcher)throws IOException {
         if(permission<2||permission>4||!command.startsWith("execute "))return Optional.empty();
         try {
-            var plan=parse(command,0);
+            if(command.length()>4096)throw new IllegalArgumentException();
+            var plan=parse(new Words(command),0);
             var context=new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
-            return Optional.of(run(plan,List.of(context),players,world,dispatcher,new Budget(),0,feedback));
+            var packets=new ArrayList<byte[]>();
+            run(plan,List.of(context),players,world,dispatcher,new Budget(),feedback,packets);
+            return Optional.of(List.copyOf(packets));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
         catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
         catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
@@ -60,19 +63,18 @@ public final class StockExecuteCommand {
     private static final class UnsupportedSelector extends RuntimeException {}
     private static final class Limit extends RuntimeException {}
 
-    private static Plan parse(String command,int depth) {
-        if(depth>MAX_NESTING||command.length()>4096)throw new IllegalArgumentException();
-        var input=new Words(command);
+    private static Plan parse(Words input,int depth) {
+        if(depth>MAX_NESTING)throw new IllegalArgumentException();
         if(!input.take().equals("execute"))throw new IllegalArgumentException();
         var ops=new ArrayList<Op>();
         while(input.more()) {
             if(ops.size()>=MAX_MODIFIERS)throw new IllegalArgumentException();
             String kind=input.take();
             if(kind.equals("run")) {
-                String tail=input.rest();
-                if(tail.isEmpty())throw new IllegalArgumentException();
-                if(tail.startsWith("execute "))parse(tail,depth+1);
-                return new Plan(List.copyOf(ops),tail);
+                if(!input.more())throw new IllegalArgumentException();
+                if(input.text.startsWith("execute ",input.at))
+                    return new Plan(List.copyOf(ops),null,parse(input,depth+1));
+                return new Plan(List.copyOf(ops),input.rest(),null);
             }
             var args=new ArrayList<String>();
             switch(kind) {
@@ -140,10 +142,9 @@ public final class StockExecuteCommand {
             if(!Double.isFinite(Double.parseDouble(number)))throw new IllegalArgumentException();
         }
     }
-    private static List<byte[]> run(Plan plan,List<Context> initial,List<PreparedCohortService.Player> players,
-            PreparedCohortService.TicketedWorld world,Dispatcher dispatcher,Budget budget,int depth,
-            boolean feedback)throws IOException {
-        if(depth>MAX_NESTING)throw new Limit();
+    private static void run(Plan plan,List<Context> initial,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world,Dispatcher dispatcher,Budget budget,
+            boolean feedback,ArrayList<byte[]> packets)throws IOException {
         List<Context> contexts=initial;
         for(var op:plan.ops) {
             var next=new ArrayList<Context>();
@@ -201,18 +202,16 @@ public final class StockExecuteCommand {
             }
             contexts=next;
         }
-        var packets=new ArrayList<byte[]>();
         for(var c:contexts) {
             if(++budget.branches>MAX_BRANCHES)throw new Limit();
-            if(plan.command.startsWith("execute ")) {
-                packets.addAll(run(parse(plan.command,depth+1),List.of(c),players,world,dispatcher,budget,depth+1,feedback));
+            if(plan.nested!=null) {
+                run(plan.nested,List.of(c),players,world,dispatcher,budget,feedback,packets);
             } else {
                 var result=dispatcher.run(plan.command,c.source(),players);
                 if(result.isPresent())packets.addAll(result.orElseThrow());
                 else if(feedback)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
             }
         }
-        return List.copyOf(packets);
     }
     private static List<PreparedCohortService.Player> select(String token,Context c,
             List<PreparedCohortService.Player> players) {

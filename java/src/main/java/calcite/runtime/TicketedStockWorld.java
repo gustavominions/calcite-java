@@ -446,6 +446,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                             levels==null?0:levels.thunderLevel());
                 };
                 world.items.skyDarkening(skyDarkening);
+                world.items.spawnLight(realm.type(),()->weather.levels(realm.name())
+                        .map(levels->(double)levels.thunderLevel()>.9).orElse(false));
                 world.items.sunlight(pos->{
                     int dark=skyDarkening.getAsInt();
                     if(dark>=4||!world.level.skyExposed(pos))return 0;

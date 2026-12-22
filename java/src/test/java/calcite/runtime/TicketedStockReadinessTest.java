@@ -374,6 +374,10 @@ public final class TicketedStockReadinessTest {
                 throw new AssertionError("readiness proof must not publish");
             }
         };
+        return level(source);
+    }
+
+    static TicketedStockLevel level(TicketedStockChunks.Storage source) {
         return new TicketedStockLevel(4,1,source,at->{throw new AssertionError("readiness proof must not generate");},
                 new Immediate(),true,new SavedChunkTicks(NAMES,NAMES),()->0L);
     }

@@ -20,14 +20,21 @@ public final class StockSpawnSettings {
             new Entry("minecraft:skeleton",2,5,5),new Entry("minecraft:magma_cube",3,4,4));
     record SpawnOverride(boolean piece,int padding,List<Entry> entries) {}
     record SpawnCost(double charge,double budget) {}
+    record MonsterLight(int blockLimit,int min,int max) {
+        MonsterLight {
+            if(blockLimit<0||blockLimit>15||min<0||max<min||max>15)throw new IllegalArgumentException("invalid spawn light");
+        }
+        int sample(java.util.random.RandomGenerator random){return min==max?min:min+random.nextInt(max-min+1);}
+    }
     private record Climate(boolean precipitation,float temperature,boolean frozen) {}
     private final Map<String,Map<String,List<Entry>>> biomes;
     private final Map<String,String> categories;
     private final Map<String,Climate> climates;
+    private final Map<String,MonsterLight> dimensionLights;
     private final Map<String,Map<String,SpawnCost>> costs;
     private final Map<String,Map<String,SpawnOverride>> structures;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs){
-        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights){
+        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         byte[] outer=Files.readAllBytes(bundle);
@@ -43,10 +50,26 @@ public final class StockSpawnSettings {
         var climates=new HashMap<String,Climate>();
         var structures=new HashMap<String,Map<String,SpawnOverride>>();
         var costs=new HashMap<String,Map<String,SpawnCost>>();
+        var dimensionLights=new HashMap<String,MonsterLight>();
         String prefix="data/minecraft/worldgen/biome/";
         try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
                 String name=e.getName();
+                String dimensionPrefix="data/minecraft/dimension_type/";
+                if(name.startsWith(dimensionPrefix)&&name.endsWith(".json")){
+                    byte[] bytes=zip.readNBytes((1<<20)+1);
+                    if(bytes.length>1<<20)throw new IOException("dimension type exceeds limit");
+                    Object root=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
+                    if(!(root instanceof Map<?,?> map))throw new IOException("invalid dimension type "+name);
+                    var test=map.get("monster_spawn_light_level");int min,max;
+                    if(test instanceof Map<?,?> range){
+                        if(!"minecraft:uniform".equals(range.get("type")))throw new IOException("unsupported spawn light provider "+name);
+                        min=number(range.get("min_inclusive"));max=number(range.get("max_inclusive"));
+                    }else min=max=number(test);
+                    dimensionLights.put("minecraft:"+name.substring(dimensionPrefix.length(),name.length()-5),
+                            new MonsterLight(number(map.get("monster_spawn_block_light_limit")),min,max));
+                    continue;
+                }
                 String structurePrefix="data/minecraft/worldgen/structure/";
                 if(name.startsWith(structurePrefix)&&name.endsWith(".json")){
                     byte[] bytes=zip.readNBytes((1<<20)+1);
@@ -135,7 +158,12 @@ public final class StockSpawnSettings {
         structures.values().forEach(groups->groups.forEach((category,rule)->
                 rule.entries().forEach(entry->categories.putIfAbsent(entry.type(),category))));
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories,climates,structures,costs);
+        return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights);
+    }
+    MonsterLight monsterLight(String dimensionType){
+        var light=dimensionLights.get(dimensionType);
+        if(light==null)throw new IllegalArgumentException("unknown stock dimension type "+dimensionType);
+        return light;
     }
     List<Entry> entries(String biome,String category){return biomes.getOrDefault(biome,Map.of()).getOrDefault(category,List.of());}
     Map<String,Map<String,SpawnOverride>> structures(){return structures;}

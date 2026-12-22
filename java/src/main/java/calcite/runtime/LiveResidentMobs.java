@@ -966,6 +966,10 @@ final class LiveResidentMobs {
         var mob=byId.get(id);
         return mob==null?null:entityRead(dimension,mob);
     }
+    RegionActors.EntityRead entityRead(int dimension,UUID uuid){
+        var mob=mobs.get(uuid);
+        return mob==null?null:entityRead(dimension,mob);
+    }
     private static RegionActors.EntityRead entityRead(int dimension,Mob mob){
         return new RegionActors.EntityRead(dimension,mob.id,mob.uuid,mob.pos,mob.health);
     }

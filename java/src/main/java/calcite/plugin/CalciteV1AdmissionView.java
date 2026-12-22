@@ -60,6 +60,7 @@ public final class CalciteV1AdmissionView {
     public record Net(long liveConnection, int protocolState, ConfigurationPeer peer,ConnectionState state) {
         public Net(long liveConnection, int protocolState, ConfigurationPeer peer) { this(liveConnection, protocolState, peer,null); }
         public Net(long liveConnection, int protocolState) { this(liveConnection, protocolState, null); }
+        public Net inPlay(){return new Net(liveConnection,PLAY,peer,state);}
         public Net withState(ConnectionState state){return new Net(liveConnection,protocolState,peer,Objects.requireNonNull(state));}
 
         public static Net directConfiguration(long handle, MinecraftProtocol.HandshakeInfo handshake,
@@ -93,10 +94,10 @@ public final class CalciteV1AdmissionView {
         }
 
         public Net {
-            if (state!=null&&(state.handle!=liveConnection||protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal()))
+            if (state!=null&&(state.handle!=liveConnection||(protocolState!=PLAY&&protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal())))
                 throw new IllegalArgumentException("connection state does not belong to this configuration peer");
-            if (peer != null && protocolState != MinecraftProtocol.State.CONFIGURATION.ordinal())
-                throw new IllegalArgumentException("direct configuration snapshot outside configuration");
+            if (peer != null && protocolState != PLAY && protocolState != MinecraftProtocol.State.CONFIGURATION.ordinal())
+                throw new IllegalArgumentException("direct peer snapshot outside configuration or play");
             if (!new CalciteV1.Handle(liveConnection).isKind(CONNECTION_KIND))
                 throw new IllegalArgumentException("not a connection handle");
         }

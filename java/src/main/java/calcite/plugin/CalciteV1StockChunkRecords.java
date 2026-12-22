@@ -12,6 +12,12 @@ import java.util.Set;
 final class CalciteV1StockChunkRecords implements AutoCloseable {
     private final CalciteV1ChunkView.Directory handles = new CalciteV1ChunkView.Directory(List.of());
     private final Map<Long,String> worlds;
+    final CalciteV1Core.ScratchSequence scratch = new CalciteV1Core.ScratchSequence(0);
+
+    CalciteV1ChunkView.Location location(CalciteV1.Handle h) { return handles.location(h); }
+    boolean inWorld(long rawWorld, CalciteV1ChunkView.Location location) {
+        return location.world().equals(worlds.get(rawWorld));
+    }
     CalciteV1StockChunkRecords(Map<Long,String> worlds) { this.worlds = Map.copyOf(worlds); }
 
     private final Map<String, Runnable> watches = new HashMap<>();

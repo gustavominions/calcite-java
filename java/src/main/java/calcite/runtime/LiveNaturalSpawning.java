@@ -19,20 +19,28 @@ final class LiveNaturalSpawning {
     private Predicate<LiveItemEntities.NaturalSpawn> gate=ignored->true;
     private IntSupplier skyDarkening;
     private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
-    private int currentDarkening;
+    private StockSpawnSettings.MonsterLight monsterLight;
+    private java.util.function.BooleanSupplier thundering=()->false;
     private Predicate<BlockPos> border=ignored->true;
     private BlockPos respawn;
     private record Charge(BlockPos position,double amount) {}
     private final List<Charge> charges=new ArrayList<>();
 
     LiveNaturalSpawning(LiveItemEntities.World world,LiveResidentMobs mobs,StockSpawnSettings settings){
-        this.world=world;this.mobs=mobs;this.settings=settings;
+        this.world=world;this.mobs=mobs;this.settings=settings;monsterLight=settings.monsterLight("minecraft:overworld");
     }
     void gate(Predicate<LiveItemEntities.NaturalSpawn> gate){this.gate=Objects.requireNonNull(gate);}
     void rules(java.util.function.BooleanSupplier mobs,java.util.function.BooleanSupplier monsters){
         spawnMobs=Objects.requireNonNull(mobs);spawnMonsters=Objects.requireNonNull(monsters);
     }
     void skyDarkening(IntSupplier source){skyDarkening=Objects.requireNonNull(source);}
+    void spawnLight(String type,java.util.function.BooleanSupplier storm){
+        monsterLight=settings.monsterLight(type);thundering=Objects.requireNonNull(storm);
+    }
+    int monsterDarkening(long time){
+        if(thundering.getAsBoolean())return 10;
+        return skyDarkening==null?skyDarken(time):skyDarkening.getAsInt();
+    }
     void spawnArea(Predicate<BlockPos> border,BlockPos respawn){
         this.border=Objects.requireNonNull(border);this.respawn=respawn;
     }
@@ -41,7 +49,7 @@ final class LiveNaturalSpawning {
               ToLongFunction<String> untouched)throws IOException{
         var players=mobs.playerPositions();
         if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
-        currentDarkening=skyDarkening==null?skyDarken(time):skyDarkening.getAsInt();
+        int darkening=monsterDarkening(time);
         // The natural-spawn ticket tracker covers eight chunks around each player.
         var tracked=new HashSet<ChunkPos>();
         for(var player:players){
@@ -83,12 +91,12 @@ final class LiveNaturalSpawning {
                 boolean allowed=false;
                 for(int i=0;i<players.size();i++)
                     if(local[i]<cap&&nearChunk(players.get(i),chunk)){allowed=true;break;}
-                if(allowed)count+=attempt(chunk,category,players,ticking,time,difficulty,random,activate,local);
+                if(allowed)count+=attempt(chunk,category,players,ticking,darkening,difficulty,random,activate,local);
             }
         }
     }
 
-    private int attempt(ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,long time,int difficulty,
+    private int attempt(ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
                         RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
         var surface=world.surface(x,z);
@@ -134,7 +142,7 @@ final class LiveNaturalSpawning {
                 }else if(entries.stream().noneMatch(selected::equals))continue;
                 if(!world.canStand(pos,type.width(),type.height()))continue;
                 if(mobs.overlapsSpawn(at,type.width(),type.height()))continue;
-                if(!spawnLightAndGround(selected.type(),category,pos,time,difficulty,random))continue;
+                if(!spawnLightAndGround(selected.type(),pos,difficulty,darkening,random))continue;
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
                 boolean baby=category.equals("creature")&&made>0&&random.nextInt(20)==0;
@@ -190,17 +198,27 @@ final class LiveNaturalSpawning {
         for(int i=0;i<players.size();i++)if(nearChunk(players.get(i),chunk))counts[i]++;
     }
 
-    private boolean spawnLightAndGround(String type,String category,BlockPos pos,long time,
-                                        int difficulty,RandomGenerator random){
-        int block=world.light(pos,false),sky=world.light(pos,true);
-        if(category.equals("creature"))
-            return world.grassBelow(pos)&&Math.max(block,sky)>8;
-        if(difficulty==0)return false;
-        // Blazes have their own brightness rule. Zombie spawning uses the monster light test.
-        if(type.equals("minecraft:blaze"))return block<=random.nextInt(12);
-        if(sky>random.nextInt(32)||block>0)return false;
-        int effective=Math.max(block,Math.max(0,sky-currentDarkening));
-        return effective<=random.nextInt(8);
+    boolean spawnLightAndGround(String type,BlockPos pos,int difficulty,int darkening,RandomGenerator random){
+        boolean outside=pos.x() < -30000000||pos.z() < -30000000||pos.x()>=30000000||pos.z()>=30000000;
+        return switch(type){
+            case "minecraft:mooshroom","minecraft:cow","minecraft:sheep","minecraft:chicken","minecraft:pig" ->
+                    (type.equals("minecraft:mooshroom")?world.myceliumBelow(pos):world.grassBelow(pos))
+                    &&(outside||world.light(pos,true)>8||world.light(pos,false)>8);
+            case "minecraft:blaze" -> difficulty!=0;
+            case "minecraft:zombie" -> {
+                if(difficulty==0)yield false;
+                int sky=world.light(pos,true);
+                if(sky>random.nextInt(32))yield false;
+                int block=-1;
+                if(monsterLight.blockLimit()<15){
+                    block=world.light(pos,false);
+                    if(block>monsterLight.blockLimit())yield false;
+                }
+                int effective=outside?15:Math.max(sky-darkening,block<0?world.light(pos,false):block);
+                yield effective<=monsterLight.sample(random);
+            }
+            default -> false;
+        };
     }
 
     private static int skyDarken(long time){
