@@ -130,8 +130,9 @@ public final class CalciteV1InventoryClick {
             var stack = slots.get(slot).orElse(null);
             return stack == null ? EMPTY : stack.value.wire();
         }
+        @Override public boolean canCancel() { return writable; }
         @Override public int cancel(boolean requested) {
-            if (!writable) return DENIED;
+            if (!canCancel()) return DENIED;
             cancelled = requested;
             return CalciteV1.OK;
         }

@@ -1,0 +1,148 @@
+package calcite.runtime;
+
+import calcite.game.ChunkDistanceManager;
+import calcite.game.ChunkTickets.*;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.world.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPInputStream;
+
+public final class DecoratedBorderTest {
+    private static final SavedChunkTicks.Names NAMES=new SavedChunkTicks.Names(){
+        public int id(String name){throw new AssertionError(name);}
+        public String name(int id){throw new AssertionError(id);}
+    };
+    private static final SavedChunkTicks TICKS=new SavedChunkTicks(NAMES,NAMES);
+    private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(0,16,false);
+
+    public static void main(String[] args)throws Exception{
+        var root=Files.createTempDirectory("calcite-decorated-border");
+        try{
+            SavedWorldStartTest.setUp(root);
+            try(var world=SavedWorldStart.open(root);
+                var in=new GZIPInputStream(Files.newInputStream(root.resolve("data/minecraft/world_gen_settings.dat")))){
+                var nbt=(CompoundTag)NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
+                var storage=world.openStockChunkStorage("fixture:deep",(CompoundTag)nbt.children().get("data"),
+                        TICKS,FreshStockLighting::project);
+                var graph=new ChunkDistanceManager();
+                var workers=new Jobs();
+                var generated=new AtomicInteger();
+                var pos=new ChunkPos(100,100);
+                TicketedStockChunks.Generate generator=p->{
+                    generated.incrementAndGet();
+                    return new StockWorldGeneration.Cohort(){
+                        public boolean advance(){return false;}
+                        public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return Optional.of(terrain(p));}
+                    };
+                };
+                var before=capture(root);
+                // Exercise the real work queue, not just the per-position pump.
+                try(var level=new TicketedStockLevel(1,1,storage,generator,workers,false,TICKS,()->0L,BOUNDS)){
+                    level.restoreTickets(List.of(new TicketSavedData.Restored(pos,new Ticket(Type.PREGEN,34))));
+                    var queue=new PlayerChunkWorkQueue(level);
+                    assert queue.advance(1,(p,e)->{throw new AssertionError(e);}).isEmpty();
+                    workers.next();
+                    assert queue.advance(1,(p,e)->{throw new AssertionError(e);}).isEmpty();
+                    assert !level.available(pos)&&generated.get()==1;
+                }
+                assert capture(root).equals(before);
+                try(var chunks=new TicketedStockChunks(graph,storage,generator,workers,false,TICKS,()->0L,
+                        BOUNDS,p->{},e->{})){
+                    add(graph,pos,34);
+                    var epoch=graph.borderDemand(pos.pack()).orElseThrow();
+                    assert chunks.advance(pos,true);
+                    workers.next();
+                    assert !chunks.advance(pos,true)&&chunks.ready(pos).isEmpty()&&chunks.full(pos).isEmpty();
+                    assert generated.get()==2&&capture(root).equals(before);
+                    add(graph,pos,33);
+                    assert graph.borderDemand(pos.pack()).orElseThrow().equals(epoch);
+                    assert chunks.advance(pos,true);
+                    remove(graph,pos,33);
+                    chunks.reap();workers.next();
+                    assert chunks.ready(pos).isEmpty()&&capture(root).equals(before);
+
+                    assert chunks.advance(pos,true);workers.next();
+                    int count=generated.get();
+                    add(graph,pos,33);
+                    assert chunks.advance(pos,true);workers.next();chunks.advance(pos,false);
+                    assert generated.get()==count : "the FULL promotion regenerated its decorated center";
+                    assert chunks.ready(pos).isPresent()&&!capture(root).equals(before);
+                    assert storage.load(pos).orElseThrow().document().position().equals(pos);
+
+                    var late=new ChunkPos(-100,-100);
+                    var committed=capture(root);
+                    add(graph,late,34);assert chunks.advance(late,true);
+                    var old=graph.borderDemand(late.pack()).orElseThrow();
+                    remove(graph,late,34);chunks.reap();add(graph,late,34);
+                    assert !graph.borderDemand(late.pack()).orElseThrow().equals(old);
+                    assert !chunks.advance(late,true);workers.next();
+                    assert chunks.advance(late,true);workers.next();
+                    assert !chunks.advance(late,false)&&chunks.ready(late).isEmpty();
+                    assert capture(root).equals(committed);
+                    add(graph,late,33);assert chunks.advance(late,true);workers.next();chunks.advance(late,false);
+                    assert chunks.ready(late).isPresent()&&storage.load(late).isPresent();
+
+                    // A saved center is left to the normal FULL loader, not regenerated at 34.
+                    remove(graph,late,33);chunks.reap();
+                    var saved=capture(root);int starts=generated.get();
+                    assert chunks.advance(late,true);workers.next();assert !chunks.advance(late,true);
+                    assert chunks.ready(late).isEmpty()&&generated.get()==starts&&capture(root).equals(saved);
+
+                    // The worker has returned, but its result belongs to a border epoch that ended.
+                    var handed=new ChunkPos(100,-100);
+                    add(graph,handed,34);assert chunks.advance(handed,true);workers.next();
+                    remove(graph,handed,34);chunks.reap();add(graph,handed,33);
+                    starts=generated.get();assert chunks.advance(handed,true);workers.next();
+                    chunks.advance(handed,false);
+                    assert generated.get()==starts+1&&chunks.ready(handed).isPresent();
+                }
+            }
+        }finally{try(var paths=Files.walk(root)){
+            for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
+        }}
+        System.out.println("DecoratedBorderTest: real ticket queue, read-only border, fenced stale jobs, disk promotion");
+    }
+
+    private static void add(ChunkDistanceManager graph,ChunkPos at,int level){
+        graph.addTicket(at.pack(),new Ticket(Type.PREGEN,level));while(graph.update()){}
+    }
+    private static void remove(ChunkDistanceManager graph,ChunkPos at,int level){
+        graph.removeTicket(at.pack(),Type.PREGEN,level);while(graph.update()){}
+    }
+    private static Map<Path,java.nio.ByteBuffer> capture(Path root)throws Exception{
+        var all=new HashMap<Path,java.nio.ByteBuffer>();
+        try(var paths=Files.walk(root)){
+            for(var p:paths.filter(Files::isRegularFile).toList())all.put(root.relativize(p),java.nio.ByteBuffer.wrap(Files.readAllBytes(p)));
+        }
+        return all;
+    }
+    private static Map<ChunkPos,FreshStockDecoration.Column> terrain(ChunkPos center){
+        var props=ChunkProperties.vanilla26_4_1();
+        var plains=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,props.biomeCount(),props.plainsBiome());
+        var biomes=Collections.nCopies(16,plains);
+        var columns=new HashMap<ChunkPos,FreshStockDecoration.Column>();
+        for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){
+            var at=new ChunkPos(center.x()+x,center.z()+z);
+            var quart=new HashMap<ChunkPos,List<RuntimePalette>>();
+            for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++)quart.put(new ChunkPos(at.x()+dx,at.z()+dz),biomes);
+            var terrain=TerrainHandoff.assembleFlat(at,new NoiseTerrain.Level(0,256),new int[]{1},42,quart,props);
+            columns.put(at,new FreshStockDecoration.Column(terrain,new SavedChunkTicks.Queues(List.of(),List.of())));
+        }
+        return columns;
+    }
+    private static final class Jobs extends AbstractExecutorService{
+        final ArrayDeque<Runnable> pending=new ArrayDeque<>();
+        void next(){pending.removeFirst().run();}
+        public void execute(Runnable task){pending.addLast(task);}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long time,TimeUnit unit){return false;}
+    }
+}

@@ -1,5 +1,8 @@
 package calcite.wire;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import static calcite.wire.PacketRegistry.Direction.SERVERBOUND;
 import static calcite.wire.PlayPacketSupport.*;
 
@@ -9,6 +12,9 @@ public final class PlayMovementPackets {
     private static final int POS = id(SERVERBOUND,"move_player_pos"), POS_ROT = id(SERVERBOUND,"move_player_pos_rot");
     private static final int ROT = id(SERVERBOUND,"move_player_rot"), STATUS = id(SERVERBOUND,"move_player_status_only");
     private static final int END = id(SERVERBOUND,"client_tick_end"), LOADED = id(SERVERBOUND,"player_loaded");
+
+    private static final VarHandle LONG_BE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+    private static final VarHandle INT_BE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
 
     private PlayMovementPackets() {}
     public sealed interface Inbound permits TeleportAccepted, Movement, TickEnd, PlayerLoaded {}
@@ -26,6 +32,16 @@ public final class PlayMovementPackets {
     public record PlayerLoaded() implements Inbound {}
 
     public static Inbound read(byte[] body) throws ProtocolException {
+        // Only the five canonical one-byte IDs with their exact body sizes bypass the reader.
+        int first = body.length == 0 ? -1 : body[0];
+        if (first == POS && body.length == 26)
+            return new Position(f64(body,1),f64(body,9),f64(body,17),body[25]&255);
+        if (first == POS_ROT && body.length == 34)
+            return new PositionRotation(f64(body,1),f64(body,9),f64(body,17),f32(body,25),f32(body,29),body[33]&255);
+        if (first == ROT && body.length == 10) return new Rotation(f32(body,1),f32(body,5),body[9]&255);
+        if (first == STATUS && body.length == 2) return new StatusOnly(body[1]&255);
+        if (first == END && body.length == 1) return new TickEnd();
+
         var r = reader(body);
         int id = r.varInt();
         Inbound v;
@@ -40,6 +56,9 @@ public final class PlayMovementPackets {
         r.finish();
         return v;
     }
+    private static double f64(byte[] body,int offset){return Double.longBitsToDouble((long)LONG_BE.get(body,offset));}
+    private static float f32(byte[] body,int offset){return Float.intBitsToFloat((int)INT_BE.get(body,offset));}
+
     public static byte[] write(Inbound v) {
         var w = new PacketWriter(40);
         switch (v) {

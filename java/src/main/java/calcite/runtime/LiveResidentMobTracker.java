@@ -29,13 +29,15 @@ final class LiveResidentMobTracker {
             if(old==null){
                 int type=StatisticRegistry.VANILLA_26_4_1.entityTypeId(mob.type());
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(mob.entity(),mob.uuid(),type,
-                        vec(p),vec(mob.velocity()),(byte)0,angle(mob.yaw()),angle(mob.yaw()),0)));
+                        vec(p),vec(mob.velocity()),angle(mob.pitch()),angle(mob.yaw()),angle(mob.headYaw()),0)));
                 out.add(metadata(mob,true));
             }else{
-                if(!old.position().equals(p)||old.ground()!=mob.ground()||old.yaw()!=mob.yaw())
+                boolean sync=!old.position().equals(p)||old.ground()!=mob.ground()
+                        ||old.yaw()!=mob.yaw()||old.pitch()!=mob.pitch();
+                if(sync)
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(mob.entity(),
                             new PlayEntityPackets.LinearPosition(vec(p)),
-                            new PlayEntityPackets.Angles(mob.yaw(),0,mob.yaw()),mob.ground())));
+                            new PlayEntityPackets.Angles(mob.yaw(),mob.pitch(),mob.headYaw()),mob.ground())));
                 if(!old.velocity().equals(mob.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(mob.velocity()))));
                 if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
@@ -52,6 +54,8 @@ final class LiveResidentMobTracker {
                     if(nameChanged)fields.add(name(mob));
                     out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
                 }
+                if(!sync&&angle(old.headYaw())!=angle(mob.headYaw()))
+                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Head(mob.entity(),angle(mob.headYaw()))));
                 if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
                 else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence())

@@ -21,7 +21,8 @@ final class CalciteV1EntitySpawn implements CalciteV1Core.EventEntity {
     }
     @Override public byte[] input(){return input;}
     @Override public byte[] entitySnapshot(long raw){return raw==snapshot.entity()?snapshot.bytes():null;}
-    @Override public int cancel(boolean value){if(!writable)return -10;cancelled=value;return CalciteV1.OK;}
+    @Override public boolean canCancel() { return writable; }
+    @Override public int cancel(boolean value){if(!canCancel())return -10;cancelled=value;return CalciteV1.OK;}
     @Override public int cancelled(){return cancelled?1:0;}
     @Override public int set(String name,byte[] memory,long ptr,long length){
         return name.equals("entity")||name.equals("reason")?-10:-9;

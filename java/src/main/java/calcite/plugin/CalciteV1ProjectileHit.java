@@ -23,7 +23,8 @@ final class CalciteV1ProjectileHit implements CalciteV1Core.EventState {
         catch(IOException impossible){throw new IllegalStateException(impossible);}
     }
     @Override public byte[] input(){return input;}
-    @Override public int cancel(boolean value){if(!writable)return -10;cancelled=value;return CalciteV1.OK;}
+    @Override public boolean canCancel() { return writable; }
+    @Override public int cancel(boolean value){if(!canCancel())return -10;cancelled=value;return CalciteV1.OK;}
     @Override public int cancelled(){return cancelled?1:0;}
     @Override public int set(String name,byte[] memory,long ptr,long length){
         return switch(name){case "projectile","entity","pos" -> -10;default -> -9;};

@@ -42,6 +42,19 @@ standby do not trigger this rule. An embedding host can explicitly construct
 `CalciteV1Providers(true)` to retain node defaults on loss; the default is
 false. The stock launcher does not negotiate this optional provider binding.
 
+## Event flags
+
+During a live region, global or net event, trusted Java handlers can call
+`core.eventFlags(token, memory, out)` for a little-endian 32-bit mask:
+1 means cancellation is allowed, 2 means at least one field is writable,
+and 4 means the event is currently cancelled. Observer handlers may see 4
+but cannot change the event. Flags reflect the current callback, including
+fixed block rewards, custom fields and console-command permission. A valid
+read-only event returns zero unless already cancelled. Loads, tasks and
+other non-event calls return a negative status, not a zero mask. Reading
+does not change the current decision. This binding does not advertise the
+ABI 1.17 `event_flags` native slot or Wasm import.
+
 ## Configuration connection info
 
 During a direct online configuration resource-pack callback, a trusted Java

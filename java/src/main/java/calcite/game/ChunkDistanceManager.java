@@ -25,7 +25,7 @@ import java.util.function.LongPredicate;
  * and does not pretend that a newly scheduled holder is ready to tick or save.
  */
 public final class ChunkDistanceManager {
-    public static final int ENTITY_LEVEL = 31, BLOCK_LEVEL = 32, FULL_LEVEL = 33, MAX_LOADED = 44;
+    public static final int ENTITY_LEVEL = 31, BLOCK_LEVEL = 32, FULL_LEVEL = 33, LIGHT_BORDER = 34, MAX_LOADED = 44;
     private static final int NO_TICKET = MAX_LOADED + 1, NOT_SIMULATED = FULL_LEVEL, SPAWN_RADIUS = 8,
             PLAYER_RADIUS = 32, MAX_COORDINATE = 2_097_061;
     static final int QUEUE_LEVELS = 46;
@@ -35,7 +35,7 @@ public final class ChunkDistanceManager {
 
     private static final class MutableHolder {
         final long serial;
-        long fullEpoch, blockEpoch;
+        long borderEpoch, fullEpoch, blockEpoch;
         int level, previous = NO_TICKET, waiting;
         EntityReadiness readiness = EntityReadiness.UNLOADED;
         MutableHolder(long serial, int level) { this.serial = serial; this.level = level; }
@@ -90,6 +90,7 @@ public final class ChunkDistanceManager {
             var holder = active.get(chunk);
             // The loading graph can assign temporary levels while propagating. Only the
             // published transition to the holder's futures can start a new demand.
+            if (holder.previous > LIGHT_BORDER && holder.level <= LIGHT_BORDER) holder.borderEpoch++;
             if (holder.previous > FULL_LEVEL && holder.level <= FULL_LEVEL) holder.fullEpoch = ++demandEpoch;
             if (holder.previous > BLOCK_LEVEL && holder.level <= BLOCK_LEVEL) {
                 holder.blockEpoch = ++demandEpoch;
@@ -271,6 +272,13 @@ public final class ChunkDistanceManager {
     /** Distance from the nearest player ticket, after the distance pass settles. */
     public int playerDistance(long chunk) { return playerLevels.level(chunk); }
     public int simulationLevel(long chunk) { return simulated.level(chunk); }
+
+    /** The same decorated demand survives the transition from the light border to FULL. */
+    public Optional<Demand> borderDemand(long chunk) {
+        if (holders.level(chunk) > LIGHT_BORDER) return Optional.empty();
+        var holder = holders.active.get(chunk);
+        return Optional.of(new Demand(holder.serial, holder.borderEpoch));
+    }
 
     /** The current uninterrupted full-chunk demand, not a claim that its body has arrived. */
     public Optional<Demand> fullDemand(long chunk) {

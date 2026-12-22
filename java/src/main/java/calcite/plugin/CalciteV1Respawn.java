@@ -119,6 +119,7 @@ public final class CalciteV1Respawn {
 
         @Override public byte[] input() { return input; }
         // EventState defaults deny cancellation and report false, even for a non-observer.
+        @Override public boolean hasMutableField() { return mutable; }
         @Override public int set(String name, byte[] memory, long ptr, long length) {
             if (!"world".equals(name) && !"at".equals(name))
                 return "player".equals(name) ? DENIED : NOT_FOUND;

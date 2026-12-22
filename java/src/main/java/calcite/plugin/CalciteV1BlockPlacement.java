@@ -132,8 +132,10 @@ public final class CalciteV1BlockPlacement {
 
         @Override public byte[] input() { return input; }
         int state() { return changed ? (int)proposed : (int)original.state(); }
+        @Override public boolean canCancel() { return writable; }
+        @Override public boolean hasMutableField() { return writable; }
         @Override public int cancel(boolean requested) {
-            if (!writable) return DENIED;
+            if (!canCancel()) return DENIED;
             cancelled = requested;
             return CalciteV1.OK;
         }

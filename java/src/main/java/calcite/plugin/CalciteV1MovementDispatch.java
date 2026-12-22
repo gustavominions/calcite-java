@@ -178,8 +178,9 @@ public final class CalciteV1MovementDispatch {
             this.event = event; this.input = input; this.writable = writable; this.value = value;
         }
         @Override public byte[] input() { return input; }
+        @Override public boolean canCancel() { return writable; }
         @Override public int cancel(boolean requested) {
-            if (!writable) return -10;
+            if (!canCancel()) return -10;
             value = requested;
             return CalciteV1.OK;
         }

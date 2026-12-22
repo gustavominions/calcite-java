@@ -21,6 +21,8 @@ final class CalciteV1LiveEventLoans {
         Fields(CalciteV1Core.EventState fields) { this.fields = fields; }
         @Override public byte[] input() { return fields.input(); }
         @Override public int eventId() { return fields.eventId(); }
+        @Override public boolean canCancel() { return fields.canCancel(); }
+        @Override public boolean hasMutableField() { return fields.hasMutableField(); }
         @Override public int cancel(boolean value) { return fields.cancel(value); }
         @Override public int cancelled() { return fields.cancelled(); }
         @Override public int set(String name, byte[] memory, long ptr, long length) {

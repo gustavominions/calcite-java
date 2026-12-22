@@ -149,8 +149,10 @@ final class CalciteV1LiveEvents {
         @Override public byte[] input() { return input.clone(); }
         @Override public int eventId() { return info.id(); }
         @Override public int cancelled() { return cancelled ? 1 : 0; }
+        @Override public boolean canCancel() { return writable && cancellable; }
+        @Override public boolean hasMutableField() { return writable && info.fields().stream().anyMatch(f -> f.mutable() && !fixed.contains(f.name())); }
         @Override public int cancel(boolean value) {
-            if (!writable || !cancellable) return DENIED;
+            if (!canCancel()) return DENIED;
             cancelled = value;
             return 0;
         }

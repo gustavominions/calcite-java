@@ -5,6 +5,7 @@ import java.util.List;
 
 record ResidentRotation(float yaw,float pitch) {
     private static final System.Logger LOG=System.getLogger(ResidentRotation.class.getName());
+    private static final double FRAC_BIAS=0x1.0p44;
     static final ResidentRotation ZERO=new ResidentRotation(0,0);
 
     static ResidentRotation load(Tag rotation) {
@@ -52,4 +53,26 @@ record ResidentRotation(float yaw,float pitch) {
     }
 
     ListTag save() {return new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch)));}
+
+    static float direction(double y,double x){
+        double length2=x*x+y*y;
+        if(Double.isNaN(length2))return Float.NaN;
+        boolean nx=x<0,ny=y<0;
+        if(nx)x=-x;
+        if(ny)y=-y;
+        boolean steep=y>x;
+        if(steep){double swap=x;x=y;y=swap;}
+        double q=Double.longBitsToDouble(6910469410427058090L-(Double.doubleToRawLongBits(length2)>>1));
+        double inverse=q*(1.5-.5*length2*q*q);
+        x*=inverse;y*=inverse;
+        double yp=FRAC_BIAS+y;
+        int step=(int)Double.doubleToRawLongBits(yp);
+        if(step<0||step>256)return 0;
+        double phi=StrictMath.asin(step/256.0);
+        double delta=y*StrictMath.cos(phi)-x*(yp-FRAC_BIAS);
+        double angle=phi+(6+delta*delta)*delta*(1.0/6.0);
+        if(steep)angle=Math.PI/2-angle;
+        if(nx)angle=Math.PI-angle;
+        return (float)((ny?-angle:angle)*57.2957763671875);
+    }
 }

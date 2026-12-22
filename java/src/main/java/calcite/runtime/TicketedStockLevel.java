@@ -177,6 +177,10 @@ public final class TicketedStockLevel implements AutoCloseable {
     java.util.List<ChunkPos> fullDemand(){
         check();return graph.activeChunks().stream().filter(k->graph.fullDemand(k).isPresent()).map(ChunkPos::unpack).toList();
     }
+    java.util.List<ChunkPos> borderDemand(){
+        check();return chunks.readsBorder()?graph.activeChunks().stream()
+                .filter(k->graph.loadingLevel(k)==ChunkDistanceManager.LIGHT_BORDER).map(ChunkPos::unpack).toList():List.of();
+    }
     boolean blocksTicking(ChunkPos at) {
         check();
         long key=at.pack();

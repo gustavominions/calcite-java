@@ -221,8 +221,10 @@ public final class CalciteV1CustomEvents {
             this.fields = fields; this.input = input.clone(); this.cancelled = cancelled; this.writable = writable;
         }
         @Override public byte[] input() { return input.clone(); }
+        @Override public boolean canCancel() { return writable; }
+        @Override public boolean hasMutableField() { return writable && fields.stream().anyMatch(Field::mutable); }
         @Override public int cancel(boolean value) {
-            if (!writable) return DENIED;
+            if (!canCancel()) return DENIED;
             cancelled = value; return 0;
         }
         @Override public int cancelled() { return cancelled ? 1 : 0; }

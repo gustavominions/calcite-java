@@ -1007,8 +1007,7 @@ public final class BoundedPlayTranscript {
                 if(packet==null&&e.replayInput!=null)packet=e.replayInput.get();
                 if(packet==null)break;
                 observePacket(packet);
-                var packetReader=new PacketReader(packet);
-                int id=packetReader.varInt();
+                int id=packet.length!=0&&packet[0]>=0 ? packet[0] : new PacketReader(packet).varInt();
                 // A reload-capable connection has reached this branch only while in Play.
                 if(id==LATENCY){
                     outputs.add(latencyPong(packet));
@@ -1019,7 +1018,9 @@ public final class BoundedPlayTranscript {
                     continue;
                 }
                 if(id==COOKIE_REPLY){
-                    validateCookieBody(packetReader);
+                    var cookie=new PacketReader(packet);
+                    cookie.varInt();
+                    validateCookieBody(cookie);
                     // This Play owner never requests cookies. Do not retain the key or payload.
                     endWithTranslation(e,outputs.bodies,UNEXPECTED_COOKIE,CloseReason.REJECTED_PACKET);
                     return;

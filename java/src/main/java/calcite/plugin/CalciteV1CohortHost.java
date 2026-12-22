@@ -597,7 +597,11 @@ public final class CalciteV1CohortHost implements AutoCloseable {
 
     private Delivery call(String plugin, int kind, long target, byte[] frame, long tick) {
         var loaded = plugins.get(plugin);
-        try { return delivery(plugin, kind, target, loaded.endpoint().call(kind, target, frame, tick)); }
+        try {
+            var result = kind == EVENT ? loaded.endpoint().readOnlyGlobalEvent(target, frame, tick)
+                    : loaded.endpoint().call(kind, target, frame, tick);
+            return delivery(plugin, kind, target, result);
+        }
         catch (RuntimeException failure) {
             if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
             plugins.remove(plugin);

@@ -75,11 +75,13 @@ public final class TerrainDensity {
 
     private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
+        if(field==FINAL) {
+            graph.terrainBulkVolume(context,field,v,out);
+            return out;
+        }
         int at=0;
         for(int x=0;x<v.width();x++) for(int z=0;z<v.depth();z++) for(int y=0;y<v.height();y++)
-            out[at++]=field==FINAL
-                    ?graph.terrainBulkValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),v)
-                    :graph.terrainValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),true);
+            out[at++]=graph.terrainValue(context,field,v.x()+x*v.stepX(),v.y()+y*v.stepY(),v.z()+z*v.stepZ(),true);
         return out;
     }
     // Leave room for the largest cell's corner and for end-island neighbor coordinates.

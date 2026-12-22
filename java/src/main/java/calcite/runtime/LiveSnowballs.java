@@ -95,12 +95,12 @@ final class LiveSnowballs {
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity,0);
-        ball.yaw=launchAngle(x,z);ball.pitch=launchAngle(y,Math.sqrt(x*x+z*z));
+        ball.yaw=ResidentRotation.direction(x,z);ball.pitch=ResidentRotation.direction(y,Math.sqrt(x*x+z*z));
         balls.put(uuid,ball);dirty.add(column);
         event(id,p,false,soundPitch);
         return true;
     }
-    private static final double SINE_SCALE=10430.378350470453,FRAC_BIAS=0x1.0p44;
+    private static final double SINE_SCALE=10430.378350470453;
     private static double spread(java.util.random.RandomGenerator random){
         return .0172275*(random.nextDouble()-random.nextDouble());
     }
@@ -112,27 +112,6 @@ final class LiveSnowballs {
     private static float sinStep(long index){
         int step=(int)index&65535;
         return switch(step){case 0,32768->0F;case 16384->1F;case 49152->-1F;default->(float)StrictMath.sin(step/SINE_SCALE);};
-    }
-    private static float launchAngle(double y,double x){
-        double length2=x*x+y*y;
-        if(Double.isNaN(length2))return Float.NaN;
-        boolean nx=x<0,ny=y<0;
-        if(nx)x=-x;
-        if(ny)y=-y;
-        boolean steep=y>x;
-        if(steep){double swap=x;x=y;y=swap;}
-        double q=Double.longBitsToDouble(6910469410427058090L-(Double.doubleToRawLongBits(length2)>>1));
-        double inverse=q*(1.5-.5*length2*q*q);
-        x*=inverse;y*=inverse;
-        double yp=FRAC_BIAS+y;
-        int step=(int)Double.doubleToRawLongBits(yp);
-        if(step<0||step>256)return 0;
-        double phi=StrictMath.asin(step/256.0);
-        double delta=y*StrictMath.cos(phi)-x*(yp-FRAC_BIAS);
-        double angle=phi+(6+delta*delta)*delta*(1.0/6.0);
-        if(steep)angle=Math.PI/2-angle;
-        if(nx)angle=Math.PI-angle;
-        return (float)((ny?-angle:angle)*57.2957763671875);
     }
     void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
         var mode=player.profile().mode();
@@ -180,8 +159,8 @@ final class LiveSnowballs {
             ball.velocity=v;
             ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
-            ball.pitch=turn(ball.pitch,launchAngle(v.y(),horizontal));
-            ball.yaw=turn(ball.yaw,launchAngle(v.x(),v.z()));
+            ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
+            ball.yaw=turn(ball.yaw,ResidentRotation.direction(v.x(),v.z()));
             if(!ball.leftOwner&&(shooter==null||!shooter.riding()&&!ownerReach(end,v).intersects(shooter.box())))
                 ball.leftOwner=true;
             ball.age++;dirty.add(from);dirty.add(to);

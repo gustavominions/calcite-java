@@ -33,6 +33,7 @@ public final class ConfigurationPluginHostTcpTest {
         var registries=PinnedVanillaRegistrySnapshot.load(Path.of(path));
         var root=Files.createTempDirectory("connection-info");
         var stop=new AtomicBoolean();
+        var started=new AtomicBoolean();
         var notices=new ArrayBlockingQueue<Map<String,Tag>>(2);
         var policy=new PreparedCohortService.Policy("fixture",SERVER,32,true,new TickRate(),
                 ()->17L,2,2000,Duration.ofSeconds(4));
@@ -40,9 +41,16 @@ public final class ConfigurationPluginHostTcpTest {
             public int abiVersion(){return 0x10001;}
             public void close(){}
             public int onLoad(CalciteV1.ContextToken t, CalciteV1Core api){
-                return api.dispatch(74,t,new byte[8],CalciteV1ResourcePackStatus.EVENT,1,0);
+                byte[] out=new byte[8];
+                check(api.eventFlags(t,out,0)==CalciteV1.WRONG_PHASE,"load is not an event");
+                if (api.dispatch(74,t,out,42,1,0)!=0) return -1;
+                return api.dispatch(74,t,out,CalciteV1ResourcePackStatus.EVENT,1,0);
             }
             public int onCall(CalciteV1.ContextToken t,int kind,long target,int length,CalciteV1Core api) throws Exception {
+                var flags=new byte[]{-1,-1,-1,-1};
+                check(api.eventFlags(t,flags,0)==0 && java.util.Arrays.equals(flags,new byte[4]),"read-only notification");
+                if (target==42) { started.set(true); return 0; }
+                check(started.get(),"missing startup notification");
                 var frame=new byte[length];
                 check(api.dispatch(6,t,frame,0,length)==length,"event input");
                 long raw=((LongTag)((CompoundTag)NbtCodec.readNetwork(frame)).children().get("connection")).value();

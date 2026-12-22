@@ -5,6 +5,8 @@ import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.StockWorldGeneration;
 import calcite.world.FreshStockLighting;
+import calcite.world.FreshStockDecoration;
+import java.util.List;
 import calcite.world.SavedChunkTicks;
 import calcite.world.ChunkNbtDocument;
 import calcite.world.SavedChunkFeed;
@@ -27,7 +29,11 @@ import java.util.function.LongSupplier;
  * each demanded position; workers never install a holder or send a packet.
  */
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
+    @FunctionalInterface public interface BorderProbe { boolean missing(ChunkPos position)throws IOException; }
+
     public interface Storage {
+        /** Read-only absence check. Unlike load with a generator this must never finish a saved protochunk. */
+        default Optional<BorderProbe> borderProbe(){return Optional.empty();}
         /** Read only an existing full column, including its saved tick queues. */
         Optional<FreshStockLighting.Full> load(ChunkPos position)throws IOException;
         /** A ticket may complete a supported saved protochunk while its demand is live. */
@@ -62,6 +68,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             throw new IOException("generator does not support legacy protochunks");
         }
     }
+    private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
+                             List<ChunkNbtDocument> inputs) {}
+    private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,Future<Decorated> job) {}
+
     private static final class Work {
         ChunkDistanceManager.Demand demand;
         final AtomicBoolean permitted=new AtomicBoolean(true);
@@ -79,6 +89,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Thread owner=Thread.currentThread();
     private final ChunkDistanceManager tickets;
     private final Storage storage;
+    private final Optional<BorderProbe> borderProbe;
+    private final Map<ChunkPos,Border> borders=new HashMap<>();
+    private final Map<ChunkPos,ChunkDistanceManager.Demand> deferredBorders=new HashMap<>();
     private final Generate generate;
     private final ExecutorService workers;
     private final boolean sky;
@@ -91,7 +104,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Map<ChunkPos,FreshStockLighting.Full> lightWrites=new java.util.LinkedHashMap<>();
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
-    private final Map<ChunkPos,Future<Optional<FreshStockLighting.Full>>> withdrawing=new HashMap<>();
+    private final Map<ChunkPos,Future<?>> withdrawing=new HashMap<>();
     // Track writes while detached halo reads are outstanding. Old entries are bounded;
     // eviction forces a conservative reread for older snapshots.
     private final java.util.LinkedHashMap<ChunkPos,Long> writeRevisions=new java.util.LinkedHashMap<>();
@@ -109,6 +122,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         SavedChunkFeed.Dimension dimension,java.util.function.Consumer<ChunkPos> becameFull,
                         java.util.function.Consumer<LiveChunkEditor.Edit> lightPublished){
         this.tickets=Objects.requireNonNull(tickets);this.storage=Objects.requireNonNull(storage);
+        borderProbe=storage.borderProbe();
         this.generate=Objects.requireNonNull(generate);this.workers=Objects.requireNonNull(workers);this.sky=sky;
         this.tickCodec=Objects.requireNonNull(tickCodec);this.gameTime=Objects.requireNonNull(gameTime);
         this.dimension=Objects.requireNonNull(dimension);
@@ -150,7 +164,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 retire(position,current);current=null;
             }
         }
-        if(demand==null)return false;
+        if(demand==null)return advanceBorder(position,canStart);
         if(current!=null&&current.failure!=null)throw current.failure;
         if(current!=null&&current.haloPreparing) {
             if(!current.job.isDone())return startedHalo;
@@ -171,6 +185,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!previous.isDone())return false;
                 withdrawing.remove(position);
             }
+            var border=borders.get(position);
+            Decorated cached=null;
+            if(border!=null){
+                if(!border.demand.equals(tickets.borderDemand(position.pack()).orElse(null))){
+                    retireBorder(position,border);return false;
+                }
+                if(!border.job.isDone())return false;
+                try { cached=borderResult(border); }
+                catch(ExecutionException ignored){ /* Check the live FULL path again. */ }
+                borders.remove(position);
+            }
+            var prior=cached;
             var created=new Work(demand);
             long time=gameTime.getAsLong();
             created.job=workers.submit(()->{
@@ -180,11 +206,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(existing.isPresent())return prepareHalo(position,existing,created);
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return Optional.empty();
-                var cohort=generate.begin(position,neighbors);
-                while(created.permitted.get()&&cohort.advance()){}
-                if(!created.permitted.get())return Optional.empty();
-                var decorated=cohort.take().orElseThrow(()->new IOException("stock decoration did not complete"));
-                if(!created.permitted.get())return Optional.empty();
+                var decorated=prior!=null && sameInputs(prior.inputs,neighbors)
+                        ?prior.columns:decorate(position,neighbors,created.permitted);
+                if(!created.permitted.get()||decorated==null)return Optional.empty();
                 var full=FreshStockLighting.finish(position,decorated,sky,tickCodec,time);
                 if(!created.permitted.get())return Optional.empty();
                 return prepareHalo(position,storage.publishIfAbsent(position,full,created.permitted),created);
@@ -220,6 +244,68 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             flushLighting();
         } else if(current.full!=null&&current.readyOrder==0)flushLighting();
         return startedHalo;
+    }
+
+    boolean readsBorder(){return borderProbe.isPresent();}
+
+    private static boolean sameInputs(List<ChunkNbtDocument> before,List<ChunkNbtDocument> after)throws IOException {
+        if(before.size()!=after.size())return false;
+        for(int i=0;i<before.size();i++)
+            if(!java.util.Arrays.equals(before.get(i).bytes(),after.get(i).bytes()))return false;
+        return true;
+    }
+
+    private Map<ChunkPos,FreshStockDecoration.Column> decorate(ChunkPos at,List<ChunkNbtDocument> neighbors,
+            AtomicBoolean permit)throws IOException {
+        var cohort=generate.begin(at,neighbors);
+        while(permit.get()&&cohort.advance()){}
+        if(!permit.get())return null;
+        return cohort.take().orElseThrow(()->new IOException("stock decoration did not complete"));
+    }
+
+    private boolean advanceBorder(ChunkPos at,boolean canStart)throws IOException{
+        if(borderProbe.isEmpty())return false;
+        var demand=tickets.borderDemand(at.pack()).orElse(null);
+        if(demand==null||demand.equals(deferredBorders.get(at)))return false;
+        var current=borders.get(at);
+        if(current!=null){
+            if(!demand.equals(current.demand))retireBorder(at,current);
+            else {
+                if(current.job.isDone()){
+                    try { if(borderResult(current)!=null)return false; }
+                    catch(ExecutionException failed){
+                        deferredBorders.put(at,demand);
+                        borders.remove(at);
+                        throw failed.getCause() instanceof IOException io?io:new IOException("decoration failed",failed.getCause());
+                    }
+                    deferredBorders.put(at,demand);
+                    borders.remove(at);
+                }
+                return false;
+            }
+        }
+        var withdrawn=withdrawing.get(at);
+        if(!canStart||withdrawn!=null&&!withdrawn.isDone()||borders.size()>=flightLimit())return false;
+        withdrawing.remove(at);
+        var permit=new AtomicBoolean(true);
+        var job=workers.submit(()->{
+            if(!permit.get()||!borderProbe.orElseThrow().missing(at))return null;
+            var neighbors=storage.neighbors(at);
+            if(!permit.get())return null;
+            var columns=decorate(at,neighbors,permit);
+            return columns==null?null:new Decorated(columns,List.copyOf(neighbors));
+        });
+        borders.put(at,new Border(demand,permit,job));
+        return true;
+    }
+
+    private static Decorated borderResult(Border border)throws IOException,ExecutionException {
+        try {return border.job.get();}
+        catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("decoration interrupted",e);}
+    }
+    private void retireBorder(ChunkPos at,Border border){
+        border.permit.set(false);
+        if(borders.remove(at,border)&&!border.job.isDone())withdrawing.put(at,border.job);
     }
 
     private static boolean lit(ChunkNbtDocument document) {
@@ -320,6 +406,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Retire stale generations after the shared ticket graph has settled. */
     public void reap() {
         check();
+        deferredBorders.entrySet().removeIf(e->!tickets.borderDemand(e.getKey().pack()).filter(e.getValue()::equals).isPresent());
+        for(var e:List.copyOf(borders.entrySet()))
+            if(tickets.borderDemand(e.getKey().pack()).filter(e.getValue().demand::equals).isEmpty())
+                retireBorder(e.getKey(),e.getValue());
         for(var entry:java.util.List.copyOf(work.entrySet())) {
             var at=entry.getKey();var current=entry.getValue();
             if(current.pinned)continue;
@@ -340,6 +430,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     void stopLaunching() {
         check();
         stopping=true;
+        for(var e:List.copyOf(borders.entrySet()))retireBorder(e.getKey(),e.getValue());
         for(var entry:java.util.List.copyOf(work.entrySet())) {
             var current=entry.getValue();
             if(current.full==null)retire(entry.getKey(),current);
@@ -357,6 +448,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     int inFlight(){
         check();int count=0;
         for(var current:work.values())if(!current.job.isDone())count++;
+        for(var border:borders.values())if(!border.job.isDone())count++;
         for(var job:withdrawing.values())if(!job.isDone())count++;
         return count;
     }
@@ -515,7 +607,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         finally {
             closed=true;
             for(var current:work.values())current.permitted.set(false);
-            work.clear();withdrawing.clear();
+            for(var border:borders.values())border.permit.set(false);
+            borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();
         }
     }
 }

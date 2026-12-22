@@ -38,7 +38,9 @@ public final class CalciteV1Chat {
         @Override public int eventId(){return 10;}
         @Override public byte[] input(){return input;}
         @Override public int cancelled(){return cancelled?1:0;}
-        @Override public int cancel(boolean value){if(!writable)return -10;cancelled=value;return CalciteV1.OK;}
+        @Override public boolean canCancel() { return writable; }
+        @Override public boolean hasMutableField() { return writable; }
+        @Override public int cancel(boolean value){if(!canCancel())return -10;cancelled=value;return CalciteV1.OK;}
         Decision decision(){return new Decision(cancelled,filter,force,excluded);}
         @Override public int set(String name,byte[] memory,long ptr,long length) {
             if(name.equals("player")||name.equals("message"))return -10;

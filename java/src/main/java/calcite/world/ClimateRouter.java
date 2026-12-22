@@ -44,6 +44,7 @@ public final class ClimateRouter {
         private final boolean[] volumeValues, bulkValues;
         private boolean isVolume;
         private TerrainNoise.Volume bulk;
+        private StockCornerGrid.Scope corners;
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;
@@ -110,6 +111,7 @@ public final class ClimateRouter {
     private final WorldgenRandom.LegacyPositions previous;
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;
+    private int gridSlots;
 
     public ClimateRouter(String settings, long seed) { this(settings,seed,false); }
 
@@ -172,6 +174,19 @@ public final class ClimateRouter {
     float terrainValue(Context context,int field,int x,int y,int z,boolean volume) {
         begin(context);
         return volume ? context.asVolume(fields[field],x,y,z) : context.call(fields[field],x,y,z);
+    }
+
+    void terrainBulkVolume(Context context,int field,TerrainNoise.Volume box,float[] out) {
+        if(context.router!=this) throw new IllegalArgumentException("sampler context belongs to another router");
+        var previous=context.corners;
+        context.corners=context.blendAccess==null?new StockCornerGrid.Scope(box,gridSlots):null;
+        try {
+            int at=0;
+            for(int x=0;x<box.width();x++) for(int z=0;z<box.depth();z++) for(int y=0;y<box.height();y++)
+                out[at++]=terrainBulkValue(context,field,box.x()+x*box.stepX(),box.y()+y*box.stepY(),box.z()+z*box.stepZ(),box);
+        } finally {
+            context.corners=previous;
+        }
     }
 
     float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
@@ -295,7 +310,8 @@ public final class ClimateRouter {
             }
             case "grid" -> {
                 int src=integer(n.get(1)), sx=integer(n.get(2)),sy=integer(n.get(3)),sz=integer(n.get(4));
-                yield (c,x,y,z)->linearGrid(c,src,sx,sy,sz,x,y,z);
+                int slot=gridSlots++;
+                yield (c,x,y,z)->linearGrid(c,slot,src,sx,sy,sz,x,y,z);
             }
             case "top" -> {
                 int src=integer(n.get(1)), bound=integer(n.get(2)), low=integer(n.get(3)), cell=integer(n.get(4));
@@ -363,8 +379,8 @@ public final class ClimateRouter {
         return (c,x,y,z)->c.isVolume ? sampler.inVolume(x,y,z) : sampler.sample(x,y,z);
     }
 
-    private static float linearGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z) {
-        if (c.bulk!=null) return bulkGrid(c,src,sx,sy,sz,x,y,z,c.bulk);
+    private static float linearGrid(Context c,int slot,int src,int sx,int sy,int sz,int x,int y,int z) {
+        if (c.bulk!=null) return bulkGrid(c,slot,src,sx,sy,sz,x,y,z,c.bulk);
         int dx=Math.floorMod(x,sx),dy=Math.floorMod(y,sy),dz=Math.floorMod(z,sz);
         if ((dx|dy|dz)==0 && !c.isVolume) return c.call(src,x,y,z);
         int a=x-dx,b=y-dy,e=z-dz;
@@ -383,13 +399,16 @@ public final class ClimateRouter {
 
     // The original bulk upscaler uses step arithmetic in its innermost linear axis,
     // unlike the weighted X/Z/Y scalar interpolation. Aligned axes use nearest samples.
-    private static float bulkGrid(Context c,int src,int sx,int sy,int sz,int x,int y,int z,TerrainNoise.Volume box) {
+    private static float bulkGrid(Context c,int slot,int src,int sx,int sy,int sz,int x,int y,int z,TerrainNoise.Volume box) {
         boolean ax=gridAligned(box.x(),box.stepX(),box.width(),sx);
         boolean ay=gridAligned(box.y(),box.stepY(),box.height(),sy);
         boolean az=gridAligned(box.z(),box.stepZ(),box.depth(),sz);
         c.bulk=null;
         try {
-            if (ax&&ay&&az) return c.asVolume(src,x,y,z);
+            var grid=c.corners!=null &&
+                    inAxis(x,box.x(),box.stepX(),box.width()) && inAxis(y,box.y(),box.stepY(),box.height()) &&
+                    inAxis(z,box.z(),box.stepZ(),box.depth()) ? c.corners.get(slot,sx,sy,sz) : null;
+            if (ax&&ay&&az) return (x%sx|y%sy|z%sz)==0?corner(c,grid,src,x,y,z):c.asVolume(src,x,y,z);
             boolean dense=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1;
             int px=box.width()==1?1:box.stepX(),py=box.height()==1?1:box.stepY(),pz=box.depth()==1?1:box.stepZ();
             boolean fallback=(!ax && (sx%px!=0||Math.floorMod(box.x(),sx)%px!=0))||
@@ -410,17 +429,25 @@ public final class ClimateRouter {
             int y1=ay?y0:Math.min(y0+sy,maxCorner(box.y(),box.stepY(),box.height(),sy));
             int z1=az?z0:Math.min(z0+sz,maxCorner(box.z(),box.stepZ(),box.depth(),sz));
             float u=ax?0f:(float)(dx/px)/(sx/px), w=az?0f:(float)(dz/pz)/(sz/pz);
-            float c00=blendX(c,src,x0,x1,y0,z0,u,ax), c01=blendX(c,src,x0,x1,y0,z1,u,ax);
+            float c00=blendX(c,grid,src,x0,x1,y0,z0,u,ax), c01=blendX(c,grid,src,x0,x1,y0,z1,u,ax);
             if (ay) return az?c00:c00+(c01-c00)*(1f/(sz/pz))*(dz/pz);
-            float c10=blendX(c,src,x0,x1,y1,z0,u,ax), c11=blendX(c,src,x0,x1,y1,z1,u,ax);
+            float c10=blendX(c,grid,src,x0,x1,y1,z0,u,ax), c11=blendX(c,grid,src,x0,x1,y1,z1,u,ax);
             float w0=az?c00:(1f-w)*c00+w*c01, w1=az?c10:(1f-w)*c10+w*c11;
             return w0+(w1-w0)*(1f/(sy/py))*(dy/py);
         } finally { c.bulk=box; }
     }
 
-    private static float blendX(Context c,int src,int x0,int x1,int y,int z,float a,boolean aligned) {
-        float v=c.asVolume(src,x0,y,z);
-        return aligned?v:(1f-a)*v+a*c.asVolume(src,x1,y,z);
+    private static boolean inAxis(int p,int min,int step,int count) {
+        return p>=min && (long)p<=min+(count-1L)*step;
+    }
+
+    private static float corner(Context c,StockCornerGrid grid,int src,int x,int y,int z) {
+        return grid==null?c.asVolume(src,x,y,z):grid.sample(c,src,x,y,z);
+    }
+
+    private static float blendX(Context c,StockCornerGrid grid,int src,int x0,int x1,int y,int z,float a,boolean aligned) {
+        float v=corner(c,grid,src,x0,y,z);
+        return aligned?v:(1f-a)*v+a*corner(c,grid,src,x1,y,z);
     }
 
     private static int maxCorner(int start,int step,int count,int size) {

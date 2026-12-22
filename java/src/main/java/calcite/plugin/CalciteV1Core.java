@@ -96,9 +96,15 @@ public final class CalciteV1Core implements AutoCloseable {
 
     public record Log(int level, String message) {}
 
+    public static final int EVENT_FLAG_CANCELLABLE = 1;
+    public static final int EVENT_FLAG_WRITABLE = 2;
+    public static final int EVENT_FLAG_CANCELLED = 4;
+
     interface EventState {
         byte[] input();
         default int eventId() { return -1; }
+        default boolean canCancel() { return false; }
+        default boolean hasMutableField() { return false; }
         default int cancel(boolean value) { return DENIED; }
         default int cancelled() { return 0; }
         int set(String name, byte[] memory, long ptr, long length);
@@ -841,6 +847,29 @@ public final class CalciteV1Core implements AutoCloseable {
         return result.status();
     }
 
+    private boolean missingConsoleCapability() {
+        return eventEdits.eventId() == 11 && invocation.token().scope() == CalciteV1.Scope.GLOBAL.code()
+                && (invocation.granted() & (1L << 12)) == 0;
+    }
+
+    /** Java handler binding for event_flags. Reading flags does not reserve, edit or cancel an event. */
+    public int eventFlags(CalciteV1.ContextToken token, byte[] memory, long out) {
+        if (Thread.currentThread() != owner || !active) return CalciteV1.STALE_CONTEXT;
+        // The pinned event_cancelled call has the same gates as event_flags.
+        int gate = CalciteV1.checkCall(76, token, invocation);
+        if (gate != CalciteV1.OK) return gate;
+        if (memory == null || !fits(memory, out, Integer.BYTES)) return BAD_ARGUMENT;
+        if (eventEdits == null && !joinQuitEvent) return CalciteV1.WRONG_PHASE;
+        int flags = 0;
+        if (eventEdits != null) {
+            if (eventEdits.canCancel()) flags |= EVENT_FLAG_CANCELLABLE;
+            if (eventEdits.hasMutableField() && !missingConsoleCapability()) flags |= EVENT_FLAG_WRITABLE;
+            if (eventEdits.cancelled() != 0) flags |= EVENT_FLAG_CANCELLED;
+        }
+        ByteBuffer.wrap(memory, (int)out, Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(flags);
+        return CalciteV1.OK;
+    }
+
     private int eventSetField(byte[] memory, long fieldPtr, long fieldLen, long valuePtr, long valueLen) {
         if (!fits(memory, fieldPtr, fieldLen)) return BAD_ARGUMENT;
         final String name;
@@ -850,8 +879,7 @@ public final class CalciteV1Core implements AutoCloseable {
             return BAD_UTF8;
         }
         if (!fits(memory, valuePtr, valueLen)) return BAD_ARGUMENT;
-        if (eventEdits.eventId() == 11 && invocation.token().scope() == CalciteV1.Scope.GLOBAL.code()
-                && name.equals("command") && (invocation.granted() & (1L << 12)) == 0)
+        if (name.equals("command") && missingConsoleCapability())
             return CalciteV1.MISSING_CAPABILITY;
         return eventEdits.set(name, memory, valuePtr, valueLen);
     }

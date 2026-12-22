@@ -744,6 +744,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
+            public Optional<calcite.runtime.TicketedStockChunks.BorderProbe> borderProbe(){
+                return Optional.of(at->{synchronized(SavedWorldStart.this){
+                    check();
+                    return VoidChunkFrontier.read(region,at).isEmpty();
+                }});
+            }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
                 if(raw.isEmpty())return Optional.empty();

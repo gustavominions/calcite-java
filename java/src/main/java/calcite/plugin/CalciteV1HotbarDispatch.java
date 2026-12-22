@@ -215,8 +215,9 @@ public final class CalciteV1HotbarDispatch {
 
         @Override public byte[] input() { return input; }
         @Override public int cancelled() { return cancelled ? 1 : 0; }
+        @Override public boolean canCancel() { return writable; }
         @Override public int cancel(boolean requested) {
-            if (!writable) return -10;
+            if (!canCancel()) return -10;
             cancelled = requested;
             return CalciteV1.OK;
         }

@@ -193,8 +193,10 @@ public final class CalciteV1BlockBreak {
 
         @Override public byte[] input() { return input; }
         boolean dropsCleared(){return dropEdit==Drops.CLEAR;}
+        @Override public boolean canCancel() { return mutable && phase.cancellable; }
+        @Override public boolean hasMutableField() { return mutable && (!phase.fixedDrops || (allowXp && !phase.fixedXp)); }
         @Override public int cancel(boolean requested) {
-            if (!mutable || !phase.cancellable) return DENIED;
+            if (!canCancel()) return DENIED;
             cancelled = requested;
             return CalciteV1.OK;
         }

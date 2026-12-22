@@ -30,7 +30,7 @@ final class LiveResidentMobs {
             "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
             "minecraft:zombie",new Type(.6,1.95,20,false),
             "minecraft:blaze",new Type(.6,1.8,20,true));
-    record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,
+    record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,float headYaw,boolean ground,
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
@@ -96,7 +96,7 @@ final class LiveResidentMobs {
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground) {}
-    record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand) {}
+    record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes) {}
     record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
@@ -106,6 +106,7 @@ final class LiveResidentMobs {
         Tag mushroomStewEffects;
         final AnimalGrowth growth;
         final Random growthRandom;
+        ResidentLookControl look;
         final Random despawnRandom;
         final SheepGrazing grazing;
         final Appearance appearance;
@@ -172,6 +173,20 @@ final class LiveResidentMobs {
         boolean canBreed(){return health>0&&growth!=null&&growth.age()==0&&growth.inLove()>0;}
         double width(){return baby()?type.babyWidth():type.width();}
         double height(){return baby()?type.babyHeight():type.height();}
+        void rotation(float y,float x){
+            yaw=y;pitch=x;
+            if(growth!=null)look=new ResidentLookControl(y);
+        }
+        float eyeHeight(){
+            boolean young=baby();
+            return switch(name){
+                case "minecraft:cow","minecraft:mooshroom" -> young?.69f:1.3f;
+                case "minecraft:pig" -> young?.40625f:.9f*.85f;
+                case "minecraft:chicken" -> young?.28125f:.644f;
+                case "minecraft:sheep" -> young?.65625f:1.235f;
+                default -> throw new IllegalStateException("not a farm animal");
+            };
+        }
         boolean persistent(){
             var f=original.children();
             return namedPersistent||(growth!=null?growth.persistent():EntityNumbers.byteOr(f.get("PersistenceRequired"),0)!=0)
@@ -191,7 +206,7 @@ final class LiveResidentMobs {
             }
             return bounds;
         }
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,ground,health,noGravity,flags,
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
                 hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType);}
@@ -276,7 +291,7 @@ final class LiveResidentMobs {
             fields.put("Type",new StringTag("brown".equals(spawn.variant())?"brown":"red"));
         else if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
-        m.yaw=yaw;m.ground=spawn.ground();
+        m.rotation(yaw,0);m.ground=spawn.ground();
         add(m);dirty.add(m.column());return true;
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
@@ -342,7 +357,7 @@ final class LiveResidentMobs {
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
-        mob.yaw=rotation.yaw();mob.pitch=rotation.pitch();
+        mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
         add(mob);return true;
@@ -362,7 +377,8 @@ final class LiveResidentMobs {
                 ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
             nearbyPlayers.remove(id);players.remove(id);return;
         }
-        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand);
+        var body=player.profile().body();
+        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()));
         nearbyPlayers.put(id,seen);
         if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
         else players.put(id,seen);
@@ -547,6 +563,7 @@ final class LiveResidentMobs {
                 if(m.pos.y()<world.minY()-64)remove(m);
                 continue;
             }
+            if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
             var v=m.velocity;
             Player aim=players.get(m.target);
             double vy=m.blaze!=null?m.blaze.hover(v.y()*.91,m.pos.y()+1.53,
@@ -560,6 +577,7 @@ final class LiveResidentMobs {
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
             if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
+            if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             m.pos=moved.position();m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
@@ -697,8 +715,7 @@ final class LiveResidentMobs {
             if(player==null)return false;
             mob.repath=0;
         }
-        double dx=player.position().x()-mob.pos.x(),dz=player.position().z()-mob.pos.z();
-        mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+        mob.look.at(player.position(),player.eyes(),95);
         if(distanceSquared(mob.pos,player.position())<6.25){mob.dx=mob.dz=0;mob.path.clear();}
         else navigate(mob,player.position(),.10);
         return true;
@@ -744,6 +761,8 @@ final class LiveResidentMobs {
             if(other==null)return false;
             mob.mate=other.uuid;mob.repath=0;
         }
+        mob.look.at(other.pos,other.eyeHeight(),10);
+        navigate(mob,other.pos,.1);
         if(++mob.mateTicks>=30&&distanceSquared(mob.pos,other.pos)<9){
             // Pick the parent's coat before the experience roll; the child keeps its default voice.
             String variant;
@@ -769,7 +788,7 @@ final class LiveResidentMobs {
             if(other.mate!=null)clearMate(other);
             clearMate(mob);return false;
         }
-        navigate(mob,other.pos,.1);return true;
+        return true;
     }
     private static int offspringColor(int a,int b,Random random){
         if(a==b)return a;

@@ -50,6 +50,13 @@ final class PlayerChunkWorkQueue {
                 if(level.startWork(at,true))slots--;
             }catch(IOException failure){unavailable.accept(at,failure);}
         }
+        // Level 34 asks for decoration only; it must not use a slot ahead of current FULL demand.
+        if(slots>0)for(var at:level.borderDemand()){
+            if(slots==0)break;
+            try{
+                if(level.startWork(at,true))slots--;
+            }catch(IOException failure){unavailable.accept(at,failure);}
+        }
         return full;
     }
 }

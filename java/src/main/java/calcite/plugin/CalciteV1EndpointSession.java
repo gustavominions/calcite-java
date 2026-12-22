@@ -178,6 +178,23 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return run(Phase.CALL, kind, target, input, hooks.call(), null, tick);
     }
 
+    /** Only the cohort's committed, read-only global-event route enters here, not generic calls/tasks. */
+    Result readOnlyGlobalEvent(long target, byte[] input, long tick) {
+        require(State.LOADED);
+        var info = CalciteV1Catalog.event((int)target);
+        if (input.length > MAX_INPUT || info == null || !CalciteV1EventMapping.acceptsScope(info, CalciteV1.Scope.GLOBAL)
+                || info.cancellable() || info.fields().stream().anyMatch(CalciteV1Catalog.Field::mutable))
+            throw new IllegalArgumentException("not a read-only global event");
+        var observation = new CalciteV1Core.EventState() {
+            public byte[] input() { return input; }
+            public int eventId() { return info.id(); }
+            public int set(String field, byte[] memory, long pointer, long length) {
+                return CalciteV1EventMapping.field(info, field).isPresent() ? -10 : -9;
+            }
+        };
+        return run(Phase.CALL, 0, target, input, hooks.call(), null, tick, new RegionBinding(null, null, observation, true));
+    }
+
     /** Invoke a committed command for a live player on that player's owning region. */
     public Result playerCommand(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
                                 long player, long target, byte[] input, long tick) {
@@ -476,8 +493,9 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             catch (IOException impossible) { throw new IllegalStateException(impossible); }
         }
         @Override public byte[] input() { return input; }
+        @Override public boolean canCancel() { return mutable; }
         @Override public int cancel(boolean value) {
-            if (!mutable) return -10;
+            if (!canCancel()) return -10;
             cancelled = value; return 0;
         }
         @Override public int cancelled() { return cancelled ? 1 : 0; }

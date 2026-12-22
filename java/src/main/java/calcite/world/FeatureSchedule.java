@@ -1,9 +1,9 @@
 package calcite.world;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,8 +14,9 @@ import java.util.TreeSet;
 final class FeatureSchedule {
     record Entry(int step,int index,String key) {}
     private final List<List<String>> steps;
-    private final Map<String,List<List<String>>> selectors;
-    private final Map<String,Set<String>> memberships;
+    private record BiomeMask(BitSet all,List<BitSet> perStep) {}
+    private final Map<String,Integer> featureIds;
+    private final Map<String,BiomeMask> selectors;
     private final Map<String,Object> inline;
 
     static FeatureSchedule stock(FeatureFacts facts,List<String> sources) {
@@ -50,21 +51,17 @@ final class FeatureSchedule {
         var id=new HashMap<String,Integer>();
         var names=new ArrayList<String>();
         var graph=new TreeMap<Long,TreeSet<Long>>();
-        var match=new HashMap<String,Set<String>>();
         int count=0;
         for(var source:sourceOrder.entrySet()) {
             count=Math.max(count,source.getValue().size());
             long previous=-1;
-            var membership=new LinkedHashSet<String>();
             for(int s=0;s<source.getValue().size();s++) for(String feature:source.getValue().get(s)) {
                 int first=id.computeIfAbsent(feature,v->{ names.add(v); return names.size()-1; });
                 long key=((long)s<<32)|Integer.toUnsignedLong(first);
                 graph.computeIfAbsent(key,k->new TreeSet<>());
                 if(previous!=-1) graph.get(previous).add(key);
                 previous=key;
-                membership.add(feature);
             }
-            match.put(source.getKey(),Set.copyOf(membership));
         }
         if(graph.size()>8192) throw new IllegalArgumentException("feature sorting input exceeds checked graph size");
         var done=new HashSet<Long>(); var working=new HashSet<Long>(); var sorted=new ArrayList<Long>();
@@ -76,8 +73,27 @@ final class FeatureSchedule {
             result.get((int)(point>>>32)).add(names.get((int)point));
         }
         steps=result.stream().map(List::copyOf).toList();
-        selectors=Map.copyOf(sourceOrder);
-        memberships=Map.copyOf(match);
+        featureIds=Map.copyOf(id);
+        var ordinals=new ArrayList<Map<String,Integer>>(count);
+        for(var step:steps) {
+            var byName=new HashMap<String,Integer>();
+            for(int i=0;i<step.size();i++)byName.put(step.get(i),i);
+            ordinals.add(byName);
+        }
+        var masks=new HashMap<String,BiomeMask>();
+        sourceOrder.forEach((biome,groups)->{
+            var all=new BitSet();var perStep=new ArrayList<BitSet>(groups.size());
+            for(int step=0;step<groups.size();step++) {
+                var bits=new BitSet();
+                for(var name:groups.get(step)) {
+                    all.set(featureIds.get(name));
+                    bits.set(ordinals.get(step).get(name));
+                }
+                perStep.add(bits);
+            }
+            masks.put(biome,new BiomeMask(all,List.copyOf(perStep)));
+        });
+        selectors=Map.copyOf(masks);
     }
 
     private record Frame(long node,java.util.Iterator<Long> neighbors) {}
@@ -100,21 +116,25 @@ final class FeatureSchedule {
 
     List<List<String>> order() { return steps; }
     Object placement(String key) { return inline.getOrDefault(key,key); }
-    boolean enabled(String biome,String name) { return memberships.getOrDefault(biome,Set.of()).contains(name); }
+    boolean enabled(String biome,String name) {
+        var mask=selectors.get(biome);var id=featureIds.get(name);
+        return mask!=null&&id!=null&&mask.all.get(id);
+    }
 
     List<Entry> forBiomes(Set<String> local) {
         var items=new ArrayList<Entry>();
+        var present=new ArrayList<BiomeMask>(local.size());
+        for(var biome:local) {
+            var mask=selectors.get(biome);
+            if(mask!=null)present.add(mask);
+        }
+        var active=new BitSet();
         for(int s=0;s<steps.size();s++) {
-            var active=new HashSet<String>();
-            for(String biome:local) {
-                var groups=selectors.getOrDefault(biome,List.of());
-                if(s<groups.size()) active.addAll(groups.get(s));
-            }
+            active.clear();
+            for(var mask:present)if(s<mask.perStep.size())active.or(mask.perStep.get(s));
             var features=steps.get(s);
-            for(int order=0;order<features.size();order++) {
-                String key=features.get(order);
-                if(active.contains(key)) items.add(new Entry(s,order,key));
-            }
+            for(int i=active.nextSetBit(0);i>=0;i=active.nextSetBit(i+1))
+                items.add(new Entry(s,i,features.get(i)));
         }
         return List.copyOf(items);
     }
