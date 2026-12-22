@@ -75,9 +75,10 @@ public final class ChicoryEndpoint implements AutoCloseable {
         byte[] module = bytes.clone(); // validation and interpretation operate on the same snapshot
         if ((registration == null) != (services == null))
             throw new IllegalArgumentException("registration and services must be supplied together");
-        canUnload = general ? GeneralWasmProfile.check(module) : StraightLineProfile.check(module, services != null);
+        var checked = general ? GeneralWasmProfile.check(module) : null;
+        canUnload = checked != null ? checked.unload() : StraightLineProfile.check(module, services != null);
         var imports = ImportValues.builder();
-        for (var h : general ? CalciteV1WasmImportContract.all() : StraightLineProfile.HOST) {
+        for (var h : checked != null ? checked.imports() : StraightLineProfile.HOST) {
             var params = new ArrayList<ValType>();
             for (char c : h.signature().parameters().toCharArray()) params.add(switch (c) {
                 case 'I' -> ValType.I64; case 'f' -> ValType.F32; case 'F' -> ValType.F64; default -> ValType.I32;

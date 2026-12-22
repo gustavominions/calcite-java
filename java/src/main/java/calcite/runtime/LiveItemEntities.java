@@ -59,6 +59,8 @@ public final class LiveItemEntities {
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
         default int light(calcite.game.BlockPos at,boolean sky){return 15;}
+        default Optional<List<String>> structureReferences(calcite.game.BlockPos at){return Optional.empty();}
+        default boolean netherBricksBelow(calcite.game.BlockPos at){return false;}
         default boolean structureContains(calcite.game.BlockPos at,String structure,boolean piece){return false;}
         default boolean structureContains(calcite.game.BlockPos at,String structure,boolean piece,int padding){
             return structureContains(at,structure,piece);

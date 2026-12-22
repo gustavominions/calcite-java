@@ -4,6 +4,8 @@ import calcite.plugin.CalciteV1WasmImportContract;
 import calcite.plugin.CalciteV1WasmImports;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 /** Resource limits checked before instantiation of an operator-approved module. */
 final class GeneralWasmProfile {
@@ -11,15 +13,14 @@ final class GeneralWasmProfile {
     static final long CALL_FUEL = 10_000_000;
     private GeneralWasmProfile() {}
 
-    static boolean check(byte[] bytes) {
+    record Checked(boolean unload, List<CalciteV1WasmImportContract.Entry> imports) {}
+
+    static Checked check(byte[] bytes) {
         var imports = CalciteV1WasmImports.scan(bytes);
         if (!(imports instanceof CalciteV1WasmImports.Complete complete))
             throw new IllegalArgumentException("invalid Wasm import section");
-        for (var imp : complete.imports()) {
-            if (imp.kind() != CalciteV1WasmImports.Kind.FUNCTION
-                    || CalciteV1WasmImportContract.byName(imp.module(), imp.name()).isEmpty())
-                throw new IllegalArgumentException("unsupported Wasm import");
-        }
+        var bindings = new LinkedHashSet<CalciteV1WasmImportContract.Entry>();
+        for (var imp : complete.imports()) bindings.add(CalciteV1WasmImportContract.requireHostImport(imp));
         var file = new Cursor(bytes, 8, bytes.length);
         boolean memory = false, unload = false;
         while (file.left() > 0) {
@@ -59,7 +60,7 @@ final class GeneralWasmProfile {
             }
         }
         if (!memory) throw new IllegalArgumentException("memory required");
-        return unload;
+        return new Checked(unload, List.copyOf(bindings));
     }
 
     private static final class Cursor {

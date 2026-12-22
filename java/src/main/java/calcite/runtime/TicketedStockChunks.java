@@ -30,9 +30,15 @@ import java.util.function.LongSupplier;
  * each demanded position; workers never install a holder or send a packet.
  */
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
-    public sealed interface BorderInput permits BorderSlot,SavedSpawn {}
+    public sealed interface BorderInput permits BorderSlot,SavedBorder {}
     public enum BorderSlot implements BorderInput { MISSING, OCCUPIED }
-    public record SavedSpawn(ChunkNbtDocument document) implements BorderInput,BorderBody {
+    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration {
+        ChunkNbtDocument document();
+    }
+    public record SavedFlatDecoration(ChunkNbtDocument document) implements SavedBorder {
+        public SavedFlatDecoration { Objects.requireNonNull(document); }
+    }
+    public record SavedSpawn(ChunkNbtDocument document) implements SavedBorder {
         public SavedSpawn { Objects.requireNonNull(document); }
     }
     @FunctionalInterface public interface BorderProbe {
@@ -58,6 +64,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         /** A saved border document is only a hint. A FULL read must still compare against storage. */
         default Optional<FreshStockLighting.Full> load(ChunkPos at,AtomicBoolean permit,Generate generate,SavedSpawn border)
                 throws IOException { return load(at,permit,generate); }
+        default Optional<FreshStockLighting.Full> load(ChunkPos at,AtomicBoolean permit,Generate generate,SavedBorder border)
+                throws IOException {
+            return border instanceof SavedSpawn spawned?load(at,permit,generate,spawned):load(at,permit,generate);
+        }
         /** Detached saved inputs around a generation cohort. Reading never creates a column. */
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
@@ -82,7 +92,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             throw new IOException("generator does not support legacy protochunks");
         }
     }
-    private sealed interface BorderBody permits Decorated,SavedSpawn {}
+    private sealed interface BorderBody permits Decorated,SavedBorder {}
     private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
                              List<ChunkNbtDocument> inputs) implements BorderBody {}
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,Future<BorderBody> job) {}
@@ -219,7 +229,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             long time=gameTime.getAsLong();
             created.job=decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
-                var existing=prior instanceof SavedSpawn saved?storage.load(position,created.permitted,generate,saved)
+                var existing=prior instanceof SavedBorder saved?storage.load(position,created.permitted,generate,saved)
                         :storage.load(position,created.permitted,generate);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,created));
@@ -307,7 +317,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(!permit.get())return CompletableFuture.completedFuture(null);
             var input=Objects.requireNonNull(borderProbe.orElseThrow().inspect(at), "missing border probe result");
             if(!permit.get()||input==BorderSlot.OCCUPIED)return CompletableFuture.completedFuture(null);
-            if(input instanceof SavedSpawn saved){
+            if(input instanceof SavedBorder saved){
                 if(!at.equals(saved.document().position()))throw new IOException("saved border chunk position differs from its slot");
                 return CompletableFuture.completedFuture(saved);
             }

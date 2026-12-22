@@ -60,10 +60,44 @@ public final class ChicoryEndpointTest {
         }
     }
 
+    private static void versionedGeneralImports(byte[] echo) throws Exception {
+        byte[] fixture = hex(Files.readString(Path.of("fixtures/abi-negotiation.hex")).replaceAll("\\s",""));
+        var requested = GeneralWasmProfile.check(fixture).imports();
+        check(requested.size() == 2 && requested.get(0).id() == 0 && requested.get(1).id() == 7);
+        try (var ep = ChicoryEndpoint.general("link", fixture, 0, 1, null, null)) {
+            var load = ep.load(new byte[0]);
+            check(load.status() == 0 && Arrays.equals(hex("01000100"), load.output()));
+            check(ep.call(0, 0, new byte[0]).status() == 19);
+            check(ep.unload().status() == 0);
+        }
+        // Both import indices can resolve to a single host function of the same signature.
+        byte[] repeated = replace(echo, utf("has_feature"), utf("abi_version"));
+        check(GeneralWasmProfile.check(repeated).imports().size() == 8);
+        try (var ep = ChicoryEndpoint.general("repeat", repeated, 0, 1, null, null)) {
+            var load = ep.load(new byte[0]);
+            check(load.status() == 0 && Arrays.equals(hex("01000100"), load.output()));
+        }
+        // event_flags has the same wire shape as abi_version but entered in 1.17.
+        byte[] future = replace(fixture, utf("abi_version"), utf("event_flags"));
+        expect(IllegalArgumentException.class, "event_flags requires ABI 1.17; host is 1.1",
+                () -> ChicoryEndpoint.general("link", future, 0, 1, null, null));
+        byte[] unknown = replace(fixture, utf("abi_version"), utf("not_defined"));
+        expect(IllegalArgumentException.class, "unsupported Wasm import",
+                () -> ChicoryEndpoint.general("link", unknown, 0, 1, null, null));
+        byte[] wrongShape = replace(fixture, utf("abi_version"), utf("player_name"));
+        check(GeneralWasmProfile.check(wrongShape).imports().getFirst().id() == 27);
+        try (var ignored = ChicoryEndpoint.general("link", wrongShape, 0, 1, null, null)) {
+            throw new AssertionError("wrong import signature linked");
+        } catch (com.dylibso.chicory.wasm.UnlinkableException expected) {
+            check(expected.getMessage().contains("incompatible import type"));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] module = hex(Files.readString(Path.of("fixtures/echo.hex")).replaceAll("\\s",""));
         var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(module));
         check(digest.equals("9d5344fd6ac9436267ad209a3047139baec0372c72d14df665e7ef5b1b8fc5b4"));
+        versionedGeneralImports(module);
         byte[] input = utf("déterministe");
         try (var ep = new ChicoryEndpoint("plug", module)) {
             expect(IllegalStateException.class,"state", () -> ep.call(1, 0, input));

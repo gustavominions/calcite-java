@@ -54,6 +54,18 @@ public final class ConfigurationPluginHostTcpTest {
                 var frame=new byte[length];
                 check(api.dispatch(6,t,frame,0,length)==length,"event input");
                 long raw=((LongTag)((CompoundTag)NbtCodec.readNetwork(frame)).children().get("connection")).value();
+                int action=((IntTag)((CompoundTag)NbtCodec.readNetwork(frame)).children().get("action")).value();
+                var marker=new byte[]{11,22,33};
+                if(action==3){
+                    check(api.connectionStateRead(t,raw,marker,0,3)==0,"state from previous socket leaked");
+                    check(api.connectionStateWrite(t,raw,marker,0,3)==0,"store accepted");
+                }else{
+                    byte[] stored=new byte[3];
+                    check(api.connectionStateRead(t,CalciteV1AdmissionView.CURRENT_CONNECTION,stored,0,3)==3
+                            &&java.util.Arrays.equals(stored,marker),"state did not survive the next callback");
+                }
+                for(int call:List.of(209,210))
+                    check(api.dispatch(call,t,marker,raw,0,3)==CalciteV1.UNSUPPORTED,"unnegotiated state ABI");
                 int size=api.connectionInfo(t,CalciteV1AdmissionView.CURRENT_CONNECTION,new byte[0],0,0);
                 check(size>0,"no connection info");
                 byte[] wire=new byte[size];
@@ -105,6 +117,9 @@ public final class ConfigurationPluginHostTcpTest {
                                     info.get("state").equals(new IntTag(3)) && info.get("protocol").equals(new IntTag(779)) &&
                                     info.get("server_protocol").equals(new IntTag(779)) &&
                                     info.get("server_version").equals(new StringTag("26.4.1")) && info.size()==16,"metadata");
+                            client.send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(
+                                    UUID.randomUUID(),ConfigurationPackets.ResourcePackAction.DOWNLOADED)));
+                            check(info.equals(notices.poll(5,TimeUnit.SECONDS)),"second callback on the same peer");
                         }
                     }
                 } finally {

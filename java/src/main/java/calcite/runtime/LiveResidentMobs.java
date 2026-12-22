@@ -959,6 +959,16 @@ final class LiveResidentMobs {
         if(m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
         return new Strike(target,amount,dealt,timing);
     }
+    void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
+        for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
+    }
+    RegionActors.EntityRead entityRead(int dimension,int id){
+        var mob=byId.get(id);
+        return mob==null?null:entityRead(dimension,mob);
+    }
+    private static RegionActors.EntityRead entityRead(int dimension,Mob mob){
+        return new RegionActors.EntityRead(dimension,mob.id,mob.uuid,mob.pos,mob.health);
+    }
     Optional<Target> target(int id){
         var m=byId.get(id);
         return m!=null&&m.health>0?Optional.of(targetRow(m)):Optional.empty();

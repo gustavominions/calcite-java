@@ -168,9 +168,15 @@ final class LiveNaturalSpawning {
     }
 
     List<StockSpawnSettings.Entry> spawnEntries(String biome,String category,BlockPos pos){
-        for(var structure:settings.structures().entrySet()){
-            var override=structure.getValue().get(category);
-            if(override!=null&&world.structureContains(pos,structure.getKey(),override.piece(),override.padding()))
+        var references=world.structureReferences(pos);
+        java.util.Collection<String> names=references.isPresent()?references.get():settings.structures().keySet();
+        if(category.equals("monster")&&names.contains("minecraft:fortress")&&world.netherBricksBelow(pos)
+                &&world.structureContains(pos,"minecraft:fortress",false,0))return StockSpawnSettings.FORTRESS_ENEMIES;
+        for(String name:names){
+            var groups=settings.structures().get(name);
+            if(groups==null)continue;
+            var override=groups.get(category);
+            if(override!=null&&world.structureContains(pos,name,override.piece(),override.padding()))
                 return override.entries();
         }
         return settings.entries(biome,category);

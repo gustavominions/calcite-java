@@ -34,10 +34,12 @@ public final class SavedStructureIndex {
     private record Start(StructureStarts.Box whole,List<StructureStarts.Box> pieces) {}
     private final Map<String,Start> starts;
     private final Map<String,List<Long>> refs;
+    private final List<String> referenceNames;
     private SavedStructureIndex(Map<String,Start> starts,Map<String,List<Long>> refs) {
-        this.starts=starts;this.refs=refs;
+        this.starts=starts;this.refs=refs;referenceNames=List.copyOf(refs.keySet());
     }
 
+    public List<String> referenceNames() { return referenceNames; }
     public List<Long> references(String name) { return refs.getOrDefault(name,List.of()); }
     public boolean contains(String name,int x,int y,int z,boolean byPiece) {
         return contains(name,x,y,z,byPiece,0);

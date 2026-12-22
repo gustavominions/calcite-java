@@ -1,6 +1,5 @@
 package calcite.plugin;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,25 +9,28 @@ import java.util.Optional;
 import calcite.plugin.CalciteV1WasmExportPreview.Signature;
 
 /**
- * The pinned calcite_v1 Wasm host import signatures, lowered from the generated logical catalog.
+ * The pinned Calx Wasm signatures, with a separate linkable table for this host's ABI.
  * This describes declarations and scalar carriers only; it does not dispatch or grant any import.
  */
 public final class CalciteV1WasmImportContract {
     public static final String MODULE = CalciteV1Catalog.IMPORT_MODULE;
-    private static final List<Entry> IMPORTS = lower();
+    private static final List<Entry> PUBLISHED = CalciteV1PublishedImports.ALL;
     private static final Map<String, Entry> NAMES = index();
+    // Publishing a newer schema must not expand the dispatch table.
+    private static final List<Entry> IMPORTS = PUBLISHED.subList(0, CalciteV1SyncedCatalog.FUNCTIONS.size());
 
     private CalciteV1WasmImportContract() {}
 
     public static final class Entry {
-        private final int id;
+        private final int id, sinceMinor;
         private final String name;
         private final Signature signature;
         private final long wideMask;
 
-        private Entry(int id, String name, String parameters) {
+        Entry(int id, String name, int sinceMinor, String parameters) {
             if (parameters.length() > 63) throw new IllegalStateException("oversized ABI declaration");
             this.id = id;
+            this.sinceMinor = sinceMinor;
             this.name = name;
             signature = new Signature(parameters, "i");
             long wide = 0;
@@ -41,6 +43,7 @@ public final class CalciteV1WasmImportContract {
 
         public int id() { return id; }
         public String name() { return name; }
+        public int sinceMinor() { return sinceMinor; }
         public Signature signature() { return signature; }
 
         /** Bit k is set iff parameter k occupies a 64-bit scalar carrier, including the context. */
@@ -66,56 +69,40 @@ public final class CalciteV1WasmImportContract {
 
     /** Only the exact calcite_v1 module and exact known name match this catalog. */
     public static Optional<Entry> byName(String module, String name) {
-        return MODULE.equals(module) && name != null ? Optional.ofNullable(NAMES.get(name)) : Optional.empty();
+        return declaredAt(CalciteV1Catalog.ABI_MAJOR, CalciteV1Catalog.ABI_MINOR, module, name)
+                .filter(f -> f.id() < IMPORTS.size());
     }
 
-    private static List<Entry> lower() {
-        var out = new ArrayList<Entry>(CalciteV1Catalog.FUNCTIONS.size());
-        for (var f : CalciteV1Catalog.FUNCTIONS) {
-            if (f.id() != out.size()) throw new IllegalStateException("non-dense ABI function identifiers");
-            var parameters = new StringBuilder("I"); // ctx as u64
-            for (var p : f.parameters()) parameters.append(wire(p.type(), false));
-            if (!f.resultType().isEmpty()) parameters.append(wire(f.resultType(), true));
-            out.add(new Entry(f.id(), f.name(), parameters.toString()));
+    /** Source declarations at a specified ABI version, not a permission or a host binding. */
+    public static Optional<Entry> declaredAt(int major, int minor, String module, String name) {
+        if (major != CalciteV1PublishedImports.MAJOR || minor < 0 || minor > CalciteV1PublishedImports.MINOR
+                || !MODULE.equals(module) || name == null) return Optional.empty();
+        var f = NAMES.get(name);
+        return f != null && f.sinceMinor() <= minor ? Optional.of(f) : Optional.empty();
+    }
+
+    /** Resolve a general guest import against the active host only; never link newer declarations. */
+    public static Entry requireHostImport(CalciteV1WasmImports.Import request) {
+        if (request.kind() == CalciteV1WasmImports.Kind.FUNCTION && MODULE.equals(request.module())) {
+            var f = NAMES.get(request.name());
+            if (f != null) {
+                if (f.sinceMinor() <= CalciteV1Catalog.ABI_MINOR) {
+                    if (f.id() < IMPORTS.size()) return f;
+                    throw new IllegalArgumentException("unsupported Wasm import");
+                }
+                throw new IllegalArgumentException("Wasm import " + f.name() + " requires ABI "
+                        + CalciteV1PublishedImports.MAJOR + "." + f.sinceMinor() + "; host is "
+                        + CalciteV1Catalog.ABI_MAJOR + "." + CalciteV1Catalog.ABI_MINOR);
+            }
         }
-        // The separately pinned synced extension keeps the base generated catalog stable.
-        for (int id = out.size(); id < CalciteV1SyncedCatalog.FUNCTIONS.size(); id++) {
-            var f = CalciteV1SyncedCatalog.FUNCTIONS.get(id);
-            if (f.id() != out.size()) throw new IllegalStateException("non-dense synced ABI identifiers");
-            var parameters = new StringBuilder("I");
-            for (var p : f.parameters()) parameters.append(wire(p.type(), false));
-            if (!f.resultType().isEmpty()) parameters.append(wire(f.resultType(), true));
-            out.add(new Entry(f.id(), f.name(), parameters.toString()));
-        }
-        return List.copyOf(out);
+        throw new IllegalArgumentException("unsupported Wasm import");
     }
 
     private static Map<String, Entry> index() {
         var table = new HashMap<String, Entry>();
-        for (var entry : IMPORTS)
+        for (var entry : PUBLISHED)
             if (table.putIfAbsent(entry.name(), entry) != null)
                 throw new IllegalStateException("duplicate ABI import name");
         return Map.copyOf(table);
-    }
-
-    private static String wire(String type, boolean output) {
-        // A scalar result in linear memory adds an i32 out pointer, not a scalar return value.
-        return switch (type) {
-            case "i32", "u32", "bool" -> "i";
-            case "i64", "u64" -> output ? "i" : "I";
-            case "f32" -> output ? "i" : "f";
-            case "f64" -> output ? "i" : "F";
-            case "event", "provider" -> {
-                if (output) throw new IllegalStateException("unsupported ABI output type " + type);
-                yield "i";
-            }
-            case "str", "bytes" -> "ii";
-            default -> {
-                if (type.startsWith("enum:")) yield "i";
-                if (type.startsWith("handle:")) yield output ? "i" : "I";
-                if (type.startsWith("layout:") || type.startsWith("layouts:")) yield "ii";
-                throw new IllegalStateException("unknown ABI declaration type " + type);
-            }
-        };
     }
 }

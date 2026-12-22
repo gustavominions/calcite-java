@@ -51,9 +51,15 @@ public final class NoiseTerrain {
         private final Level level;
         private final int[] states, oceanFloor, worldSurface;
         private final List<List<Integer>> marks;
+        final ChunkProperties properties;
+        final boolean wide;
         Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks) {
+            this(level,states,oceanFloor,worldSurface,marks,ChunkProperties.vanilla26_4_1(),false);
+        }
+        Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks,
+              ChunkProperties properties,boolean wide) {
             this.level=level; this.states=states; this.oceanFloor=oceanFloor; this.worldSurface=worldSurface;
-            this.marks=marks;
+            this.marks=marks; this.properties=Objects.requireNonNull(properties); this.wide=wide;
         }
 
         public Level level() { return level; }

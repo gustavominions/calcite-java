@@ -42,16 +42,7 @@ public final class TerrainHandoff {
      */
     public static Unlit assembleFlat(ChunkPos center, NoiseTerrain.Level level, int[] layers, long seed,
                                      Map<ChunkPos, List<RuntimePalette>> neighborhood, ChunkProperties props) {
-        Objects.requireNonNull(props);
-        for (int i = 0; i < Math.min(level.height(), layers.length); i++) {
-            if (layers[i] < 0 || layers[i] >= props.stateCount())
-                throw new IllegalArgumentException("flat layer state outside block registry");
-        }
-        var flat = new FlatTerrain(level.minY(), level.height(), layers,
-                state -> props.height(state, MOTION_BLOCKING.mask()),
-                state -> props.height(state, OCEAN_FLOOR_WG.mask()),
-                state -> props.height(state, WORLD_SURFACE_WG.mask()));
-        return assemble(center, flat.filled(), seed, neighborhood, props, flat.hasWideStates());
+        return assemble(center,FlatTerrain.registeredColumn(level,layers,props),seed,neighborhood);
     }
 
     /**
@@ -60,7 +51,7 @@ public final class TerrainHandoff {
      */
     public static Unlit assemble(ChunkPos center, NoiseTerrain.Chunk terrain, long seed,
                                  Map<ChunkPos, List<RuntimePalette>> neighborhood) {
-        return assemble(center, terrain, seed, neighborhood, ChunkProperties.vanilla26_4_1(), false);
+        return assemble(center, terrain, seed, neighborhood, terrain.properties, terrain.wide);
     }
 
     private static Unlit assemble(ChunkPos center, NoiseTerrain.Chunk terrain, long seed,

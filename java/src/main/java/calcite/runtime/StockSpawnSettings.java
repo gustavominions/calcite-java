@@ -14,6 +14,10 @@ public final class StockSpawnSettings {
     private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
     private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     public record Entry(String type,int weight,int min,int max) {}
+    // NetherFortressStructure.FORTRESS_ENEMIES, independent of its piece override.
+    static final List<Entry> FORTRESS_ENEMIES=List.of(new Entry("minecraft:blaze",10,2,3),
+            new Entry("minecraft:zombified_piglin",5,4,4),new Entry("minecraft:wither_skeleton",8,5,5),
+            new Entry("minecraft:skeleton",2,5,5),new Entry("minecraft:magma_cube",3,4,4));
     record SpawnOverride(boolean piece,int padding,List<Entry> entries) {}
     record SpawnCost(double charge,double budget) {}
     private record Climate(boolean precipitation,float temperature,boolean frozen) {}

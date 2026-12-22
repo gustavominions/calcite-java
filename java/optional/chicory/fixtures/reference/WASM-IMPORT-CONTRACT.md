@@ -15,12 +15,19 @@ diff -u /tmp/wasm-import-contract.calx.txt /tmp/wasm-import-contract.java.txt
 Repeat the same commands at `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`
 with `--synced` after the Java test class name to compare all 205 declarations
 in the synced ABI 1.1 snapshot. The default Java output keeps the original
-199-row reference; both modes check both catalogs. Neither mode enables an import.
+199-row reference. At the pinned source target `1644c95eee1d00e37f5a1442c961dde3dc5e6620`,
+use `--published` for all 276 declarations through ABI 1.17. All modes
+check the version boundary; none of them enables an import.
 
 The reference runs the original generated `plugin.wasm_v1.wasm_import`
 and `valkinds` for every known ABI ID in the chosen snapshot, and checks that
-out-of-range IDs are absent. Java derives its table from the generated
-logical catalog using the lowering rules in `tools/gen_plugin_abi.calx`.
+out-of-range IDs are absent. Java takes those exact lowered signatures and their
+declared minors from the pinned upstream Wasm table and TOML. From this checkout,
+`python3 java/tools/gen-wasm-import-catalog.py /path/to/upstream --check` checks both.
+The general Chicory loader binds only distinct imports requested by the module
+and declared for the host ABI (still 1.1). A same-major guest using older calls
+can load, but a 1.17-only import cannot link. Grants, features and owner scopes
+are still enforced when the plugin calls the host.
 The comparison covers exact numeric parameter and result types, context
 and handle carriers, pointer/length pairs, scalar output pointers, and
 the distinct output buffer pointer/capacity pairs. All direct Wasm

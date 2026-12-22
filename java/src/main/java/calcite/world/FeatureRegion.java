@@ -79,6 +79,8 @@ final class FeatureRegion {
 
     static final class Chunk {
         final NoiseTerrain.Level level;
+        final ChunkProperties properties;
+        boolean wide;
         final int[] blocks,baseFloor=new int[256],baseSurface=new int[256],nonAir;
         final List<List<Integer>> post=new ArrayList<>();
         final int[][] finalHeights=new int[WorldChunk.Heightmap.values().length][];
@@ -87,12 +89,12 @@ final class FeatureRegion {
         final List<Tag> entities=new ArrayList<>();
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
-            level=base.level();
+            level=base.level(); properties=base.properties; wide=base.wide;
             blocks=new int[level.height()*256]; nonAir=new int[level.height()/16];
             for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
                 int state=base.state(x,y,z);
                 blocks[((y-level.minY())<<8)|(z<<4)|x]=state;
-                if(!PROPERTIES.air(state)) nonAir[(y-level.minY())>>4]++;
+                if(!properties.air(state)) nonAir[(y-level.minY())>>4]++;
             }
             for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
                 baseFloor[(z<<4)|x]=base.oceanFloor(x,z); baseSurface[(z<<4)|x]=base.worldSurface(x,z);
@@ -105,9 +107,11 @@ final class FeatureRegion {
         }
         int store(Pos at,int state) {
             int sy=at.y-level.minY(),local=(sy<<8)|((at.z&15)<<4)|(at.x&15),section=sy>>4;
+            if(state<0||state>=properties.stateCount()) throw new IllegalArgumentException("state outside generation registry");
             int old=blocks[local];
             blocks[local]=state;
-            nonAir[section]+= (PROPERTIES.air(old)?0:-1)+(PROPERTIES.air(state)?0:1);
+            if(state>0xffff) wide=true;
+            nonAir[section]+= (properties.air(old)?0:-1)+(properties.air(state)?0:1);
             return old;
         }
         void updatePoi(Poi change) {
@@ -139,7 +143,7 @@ final class FeatureRegion {
             return measure(kind,at);
         }
         private int measure(WorldChunk.Heightmap kind,int at) {
-            for(int y=level.height()-1;y>=0;y--) if(PROPERTIES.height(blocks[(y<<8)|at],kind.mask()))
+            for(int y=level.height()-1;y>=0;y--) if(properties.height(blocks[(y<<8)|at],kind.mask()))
                 return level.minY()+y+1;
             return level.minY();
         }
@@ -159,11 +163,11 @@ final class FeatureRegion {
                 if(prior==null) { prime(kind);continue; }
                 int first=prior[column];
                 if(p.y<first-1)continue;
-                if(PROPERTIES.height(state,kind.mask())) {
+                if(properties.height(state,kind.mask())) {
                     if(p.y>=first)prior[column]=p.y+1;
                 } else if(p.y==first-1) {
                     int y=p.y-1;
-                    while(y>=level.minY()&&!PROPERTIES.height(blocks[((y-level.minY())<<8)|column],kind.mask()))y--;
+                    while(y>=level.minY()&&!properties.height(blocks[((y-level.minY())<<8)|column],kind.mask()))y--;
                     prior[column]=y+1;
                 }
             }
@@ -171,7 +175,7 @@ final class FeatureRegion {
         void emit(DataOutputStream out,boolean structured) throws IOException {
             int[] states=blocks.clone();
             for(int i=0;i<nonAir.length;i++) if(nonAir[i]==0) Arrays.fill(states,i*4096,(i+1)*4096,AIR);
-            TerrainOracle.writeChunk(new NoiseTerrain.Chunk(level,states,baseFloor,baseSurface,post),out);
+            TerrainOracle.writeChunk(new NoiseTerrain.Chunk(level,states,baseFloor,baseSurface,post,properties,wide),out);
             for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES})
                 for(int z=0;z<16;z++) for(int x=0;x<16;x++) out.writeInt(height(kind,x,z));
             var entries=blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparingInt(Pos::y)
@@ -249,7 +253,10 @@ final class FeatureRegion {
         this.cx=cx; this.cz=cz; this.facts=facts; this.surface=surface; this.sea=sea; this.seed=seed; this.genDepth=genDepth; this.chunks=List.copyOf(chunks); this.biomes=biomes; zoom=BiomeZoom.forSeed(seed);
         this.legacyRegionRandom=legacyRegionRandom;
         level=chunks.getFirst().level;
-        for(var c:chunks) if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
+        for(var c:chunks) {
+            if(!level.equals(c.level)) throw new IllegalArgumentException("feature chunk heights differ");
+            if(c.properties!=chunks.getFirst().properties) throw new IllegalArgumentException("feature chunk state registries differ");
+        }
     }
 
     boolean whilePlacing(FeatureSchedule schedule,String name,java.util.function.BooleanSupplier work) {
@@ -344,6 +351,8 @@ final class FeatureRegion {
         boolean inHeight=!outside(at.y);
         int before=VOID;
         if(inHeight) {
+            // Stock feature side effects require block, POI and entity facts for both states.
+            if(c.properties!=PROPERTIES&&c.blocks[((at.y-level.minY())<<8)|((at.z&15)<<4)|(at.x&15)]>=PROPERTIES.stateCount())return false;
             if(state==AIR&&c.nonAir[(at.y-level.minY())>>4]==0)before=AIR;
             else {
                 before=c.store(at,state);
@@ -602,7 +611,7 @@ final class FeatureRegion {
                                      Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
         entityTags(pos,chunk);
         blockEntityTags(chunk);
-        var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post);
+        var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post, chunk.properties, chunk.wide);
         var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);
         return new Decorated(terrain, new SavedChunkTicks.Queues(
                 protoTicks(chunk.blocksScheduled), protoTicks(chunk.fluidsScheduled)));

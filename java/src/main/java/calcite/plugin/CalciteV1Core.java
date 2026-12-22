@@ -90,6 +90,8 @@ public final class CalciteV1Core implements AutoCloseable {
     private byte[] error = new byte[0];
     private byte[] output = new byte[0];
     private byte[] kept;
+    private byte[] connectionWrite;
+    private int connectionWriteCost;
     private int logBytes;
     private int logLines;
     private boolean active = true;
@@ -1349,6 +1351,40 @@ public final class CalciteV1Core implements AutoCloseable {
         }
     }
 
+    // Trusted Java NET adapter; does not advertise ABI 1.3 or claim any protocol.
+    private int connectionStateAccess(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length){
+        if(Thread.currentThread()!=owner||!active||!invocation.token().equals(token))return CalciteV1.STALE_CONTEXT;
+        if(token.scope()!=CalciteV1.Scope.NET.code())return CalciteV1.WRONG_SCOPE;
+        if((invocation.features()&1)==0)return CalciteV1.UNSUPPORTED;
+        if(!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND))return BAD_HANDLE;
+        if(memory==null||!fits(memory,ptr,length))return BAD_ARGUMENT;
+        var net=admission==null?null:admission.net();
+        if(net==null)return CalciteV1.WRONG_PHASE;
+        if(raw!=net.liveConnection()&&raw!=CalciteV1AdmissionView.CURRENT_CONNECTION)return STALE_HANDLE;
+        if(net.state()==null)return CalciteV1.UNSUPPORTED;
+        return net.state().live()?CalciteV1.OK:STALE_HANDLE;
+    }
+    public int connectionStateRead(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long capacity){
+        int status=connectionStateAccess(token,raw,memory,ptr,capacity);
+        if(status!=CalciteV1.OK)return status;
+        byte[] data=connectionWrite==null?admission.net().state().get(new String(pluginId,StandardCharsets.UTF_8)):connectionWrite;
+        return data==null?STALE_HANDLE:give(memory,ptr,capacity,data);
+    }
+    public int connectionStateWrite(CalciteV1.ContextToken token,long raw,byte[] memory,long ptr,long length){
+        int status=connectionStateAccess(token,raw,memory,ptr,length);
+        if(status!=CalciteV1.OK)return status;
+        if(length>262144)return BAD_ARGUMENT;
+        int cost=256+(int)length;
+        if(cost>8*1048576-connectionWriteCost)return BUDGET_EXCEEDED;
+        connectionWriteCost+=cost;
+        connectionWrite=length==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+length));
+        return CalciteV1.OK;
+    }
+    void finishConnectionState(boolean accept){
+        if(accept&&connectionWrite!=null)admission.net().state().commit(new String(pluginId,StandardCharsets.UTF_8),connectionWrite);
+        connectionWrite=null;
+    }
+
     private int connectionPlayer(byte[] memory, long raw, long ptr) {
         if (!new CalciteV1.Handle(raw).isKind(CalciteV1AdmissionView.CONNECTION_KIND)) return BAD_HANDLE;
         if (!fits(memory, ptr, Long.BYTES)) return BAD_ARGUMENT;
@@ -1504,6 +1540,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (Thread.currentThread() != owner) throw new IllegalStateException("invocation is owned by another thread");
         active = false;
         storageHandle = 0;
+        connectionWrite = null;
         kept = null;
         output = new byte[0];
         error = new byte[0];

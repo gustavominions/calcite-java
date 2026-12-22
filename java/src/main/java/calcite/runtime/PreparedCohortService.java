@@ -320,7 +320,13 @@ public final class PreparedCohortService {
         Future<Void> checkpoint;
         Transfer transfer;
         Future<SavedWorldStart.Landing> landing;
-        Slot(long sequence,PreparedCohortListener.Connection connection){this.sequence=sequence;this.connection=connection;}
+        final long handle;
+        final calcite.plugin.CalciteV1AdmissionView.ConnectionState pluginState;
+        Slot(long sequence,PreparedCohortListener.Connection connection){
+            this.sequence=sequence;this.connection=connection;
+            handle=calcite.plugin.CalciteV1.Handle.make(9,sequence & 0xffff_ffffL,(int)(sequence >>> 32)+1).raw();
+            pluginState=new calcite.plugin.CalciteV1AdmissionView.ConnectionState(handle);
+        }
         void closeOwner(){closeOwner(false);}
 
         void closeOwner(boolean serverStop){
@@ -494,12 +500,9 @@ public final class PreparedCohortService {
                                     policy.compressionThreshold(),policy.verifyAddress());
                             session.observeResourcePacks(reply->{
                                 var done=new CompletableFuture<Void>();
-                                long sequence=slot.sequence;
-                                long handle=calcite.plugin.CalciteV1.Handle.make(9,sequence & 0xffff_ffffL,
-                                        (int)(sequence >>> 32) + 1).raw();
                                 var snapshot=calcite.plugin.CalciteV1AdmissionView.Net.directConfiguration(
-                                        handle,connection.handshakeInfo().orElseThrow(),connection.peerAddress(),
-                                        policy.compressionThreshold());
+                                        slot.handle,connection.handshakeInfo().orElseThrow(),connection.peerAddress(),
+                                        policy.compressionThreshold()).withState(slot.pluginState);
                                 configurationEvents.add(()->{
                                     if(done.isDone())return;
                                     try { afterTick.configurationResourcePackStatus(snapshot,reply); done.complete(null); }
@@ -774,7 +777,7 @@ public final class PreparedCohortService {
                                 return true;
                             });
                         }catch(IOException|RuntimeException failure){slot.failure=failure;}
-                        finally{slot.finished=true;}
+                        finally{slot.pluginState.close();slot.finished=true;}
                     });
                 }
             });

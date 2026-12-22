@@ -15,6 +15,12 @@ import java.util.Map;
 public final class StructureSpawnBoundsTest {
     private static class World implements LiveItemEntities.World {
         SavedStructureIndex index;
+        List<String> order;
+        boolean bricks;
+        public java.util.Optional<List<String>> structureReferences(BlockPos p) {
+            return java.util.Optional.of(order==null?index.referenceNames():order);
+        }
+        public boolean netherBricksBelow(BlockPos p) {return bricks;}
         public boolean available(ChunkPos p) { return true; }
         public LiveItemEntities.Move move(Vec3 at,Vec3 velocity) { return new LiveItemEntities.Move(at,velocity,true); }
         public LiveItemEntities.Fluid fluid(Vec3 p) { return LiveItemEntities.Fluid.NONE; }
@@ -56,6 +62,44 @@ public final class StructureSpawnBoundsTest {
             }
             if(world.index.contains(name,32,64,10,true,12))throw new AssertionError("piece box expanded");
         }
+        precedence(settings,world,picker);
         System.out.printf("%d natural spawn selections across all six stock structure overrides%n",n);
+    }
+
+    private static void precedence(StockSpawnSettings settings,World world,LiveNaturalSpawning picker) {
+        String fortress="minecraft:fortress",outpost="minecraft:pillager_outpost",city="minecraft:ancient_city";
+        var raw=ChunkNbtDocument.createFull(new ChunkPos(0,0),0);
+        var fields=new HashMap<>(raw.tag().children());
+        var a=new CompoundTag(Map.of("id",new StringTag("msroom"),"BB",new IntArrayTag(new int[]{0,60,0,5,80,20})));
+        var b=new CompoundTag(Map.of("id",new StringTag("msroom"),"BB",new IntArrayTag(new int[]{15,60,0,20,80,20})));
+        var start=new CompoundTag(Map.of("Children",new ListTag(10,List.of(a,b))));
+        var ref=new LongArrayTag(new long[]{0});
+        fields.put("structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of(fortress,start,outpost,start,city,start)),
+                "References",new CompoundTag(Map.of(outpost,ref,city,ref,fortress,ref)))));
+        world.index=raw.withTag(new CompoundTag(fields)).stockStructures();
+        if(!world.index.referenceNames().equals(List.of(fortress,city,outpost)))
+            throw new AssertionError("saved structure reference iteration order");
+        var gap=new BlockPos(10,70,10);
+        var cityRule=settings.structures().get(city).get("monster").entries();
+        var outpostRule=settings.structures().get(outpost).get("monster").entries();
+        if(!picker.spawnEntries("minecraft:plains","monster",gap).equals(cityRule))throw new AssertionError("first eligible reference lost");
+        world.order=List.of(outpost,fortress,city);
+        if(!picker.spawnEntries("minecraft:plains","monster",gap).equals(outpostRule))throw new AssertionError("reference order not respected");
+        world.bricks=true;
+        if(!picker.spawnEntries("minecraft:plains","monster",gap).equals(StockSpawnSettings.FORTRESS_ENEMIES))
+            throw new AssertionError("fortress gap over nether bricks");
+        var outside=new BlockPos(21,70,10);
+        if(!picker.spawnEntries("minecraft:plains","monster",outside).equals(outpostRule))throw new AssertionError("fortress bounds widened");
+        world.order=List.of(fortress);
+        if(!picker.spawnEntries("minecraft:plains","creature",gap).equals(settings.entries("minecraft:plains","creature")))
+            throw new AssertionError("fortress affects non-monsters");
+        world.bricks=false;
+        if(!picker.spawnEntries("minecraft:plains","monster",gap).equals(settings.entries("minecraft:plains","monster")))
+            throw new AssertionError("piece gap without bricks");
+        if(!picker.spawnEntries("minecraft:plains","monster",new BlockPos(2,70,10))
+                .equals(settings.structures().get(fortress).get("monster").entries()))throw new AssertionError("fortress piece");
+        world.order=List.of();world.bricks=true;
+        if(!picker.spawnEntries("minecraft:plains","monster",gap).equals(settings.entries("minecraft:plains","monster")))
+            throw new AssertionError("queried a non-referenced start");
     }
 }

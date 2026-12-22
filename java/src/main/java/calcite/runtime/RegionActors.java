@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -12,11 +13,20 @@ import java.util.function.Supplier;
  */
 public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implements AutoCloseable {
     public record Handoff<I>(long to,I item){public Handoff{Objects.requireNonNull(item);}}
+    /** A value row, never a reference into another owner's entity storage. */
+    public record EntityRead(int dimension,int id,UUID uuid,calcite.game.Vec3 position,float health){
+        public EntityRead{Objects.requireNonNull(uuid);Objects.requireNonNull(position);}
+    }
+    private record Frozen(long owner,EntityRead row){}
+    private static long key(int dimension,int id){return (long)dimension<<32|Integer.toUnsignedLong(id);}
     public interface Contents<I>{
         /** Extract all items changing owner (all of them if this actor is retired). */
         List<Handoff<I>> strays(long self,RegionLayout.Snapshot ownership);
         /** Append in arrival order; sender may already have retired by the next tick. */
         void adopt(I item,long from);
+        /** Opt-in living entity reads. Both methods project the same local rows, including dying ones. */
+        default void copyEntityReads(Consumer<EntityRead> sink){}
+        default EntityRead entityRead(int dimension,int id){return null;}
     }
     public interface Work<C,I,M>{
         void packets(Actor<C,I,M> actor);
@@ -76,7 +86,19 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     public static final class Actor<C,I,M>{
         private final State<C,I> state;
         private final RegionScheduler.Turn<M> turn;
-        private Actor(State<C,I> state,RegionScheduler.Turn<M> turn){this.state=state;this.turn=turn;}
+        private final Map<Long,Frozen> cut;
+        private Actor(State<C,I> state,RegionScheduler.Turn<M> turn,Map<Long,Frozen> cut){
+            this.state=state;this.turn=turn;this.cut=cut;
+        }
+        /** World phase only: local changes are immediate; foreign changes become visible next tick. */
+        public Optional<EntityRead> entityRead(int dimension,int id){
+            turn.requireActive();
+            if(cut==null)throw new IllegalStateException("entity reads require a world turn");
+            var local=((Contents<?>)state.contents).entityRead(dimension,id);
+            if(local!=null)return Optional.of(local);
+            var frozen=cut.get(key(dimension,id));
+            return frozen==null||frozen.owner==turn.actor()?Optional.empty():Optional.of(frozen.row);
+        }
         public long id(){return turn.actor();}
         public C contents(){return state.contents;}
         /** The local entity ID share, borrowed only for this callback. */
@@ -128,7 +150,8 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
     public void tick(Work<C,I,M> work){
         Objects.requireNonNull(work);
         scheduler.tick(new RegionScheduler.Work<>(){
-            public void packets(RegionScheduler.Turn<M> turn){work.packets(new Actor<>(actors.get(turn.actor()),turn));}
+            private Map<Long,Frozen> cut;
+            public void packets(RegionScheduler.Turn<M> turn){work.packets(new Actor<>(actors.get(turn.actor()),turn,null));}
             public void global(List<RegionScheduler.Escalation<M>> commands,RegionLayout.Snapshot map){
                 throw new IllegalStateException("global phase requires coordinator");
             }
@@ -137,8 +160,18 @@ public final class RegionActors<C extends RegionActors.Contents<I>,I,M> implemen
                 try{work.global(commands,map,coordinator);}
                 finally{coordinator.active=false;}
                 relendCounters(actors,map,map,false);
+                // Commands have committed; workers have not entered their world turns yet.
+                cut=Map.of();
+                if(actors.size()>1){
+                    var rows=new HashMap<Long,Frozen>();
+                    actors.forEach((owner,state)->state.contents.copyEntityReads(row->{
+                        if(rows.putIfAbsent(key(row.dimension,row.id),new Frozen(owner,row))!=null)
+                            throw new IllegalStateException("duplicate entity in tick-start cut: "+row.dimension+"/"+row.id);
+                    }));
+                    if(!rows.isEmpty())cut=Map.copyOf(rows);
+                }
             }
-            public void world(RegionScheduler.Turn<M> turn){work.world(new Actor<>(actors.get(turn.actor()),turn));}
+            public void world(RegionScheduler.Turn<M> turn){work.world(new Actor<>(actors.get(turn.actor()),turn,cut));}
             public RegionScheduler.Placement barrier(){
                 throw new IllegalStateException("barrier requires coordinator");
             }

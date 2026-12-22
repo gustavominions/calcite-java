@@ -755,9 +755,10 @@ public final class SavedWorldStart implements AutoCloseable {
                             var bytes=VoidChunkFrontier.read(region,at);
                             if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
                             var doc=ChunkNbtDocument.read(bytes.orElseThrow());
-                            if(!LegacyProtoCompletion.readyToPromote(doc))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                            if(!LegacyProtoCompletion.readyToPromote(doc,realm.flat()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                             if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                            return new TicketedStockChunks.SavedSpawn(doc);
+                            return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
+                                    ?new TicketedStockChunks.SavedSpawn(doc):new TicketedStockChunks.SavedFlatDecoration(doc);
                         }
                     }
                 });
@@ -801,10 +802,14 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
                     TicketedStockChunks.Generate generator)throws IOException {
-                return load(at,permitted,generator,null);
+                return load(at,permitted,generator,(TicketedStockChunks.SavedBorder)null);
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
                     TicketedStockChunks.Generate generator,TicketedStockChunks.SavedSpawn held)throws IOException {
+                return load(at,permitted,generator,(TicketedStockChunks.SavedBorder)held);
+            }
+            public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
+                    TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held)throws IOException {
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
                 synchronized(SavedWorldStart.this) {
@@ -819,9 +824,9 @@ public final class SavedWorldStart implements AutoCloseable {
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return load(at,permitted);
                     normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
-                    var spawned=LegacyProtoCompletion.spawned(normalized);
-                    if(spawned.isPresent()) {
-                        var promoted=spawned.orElseThrow();
+                    var promotion=LegacyProtoCompletion.promote(normalized,realm.flat()&&version==ChunkNbtDocument.DATA_VERSION_26_4_1);
+                    if(promotion.isPresent()) {
+                        var promoted=promotion.orElseThrow();
                         if(!(promoted.tag().children().get("isLightOn") instanceof ByteTag light)||light.value()==0) {
                             var packet=feed.fromDocumentForLighting(promoted);
                             var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,

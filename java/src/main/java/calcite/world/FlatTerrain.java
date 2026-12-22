@@ -58,7 +58,23 @@ public final class FlatTerrain {
         return false;
     }
 
-    NoiseTerrain.Chunk filled() {
+    /** Generate against an ordered block registry without truncating IDs at the decoration boundary. */
+    public static NoiseTerrain.Chunk registeredColumn(NoiseTerrain.Level level,int[] layers,ChunkProperties properties) {
+        Objects.requireNonNull(properties);
+        for(int i=0;i<Math.min(level.height(),layers.length);i++) {
+            if(layers[i]<0||layers[i]>=properties.stateCount())
+                throw new IllegalArgumentException("flat layer state outside block registry");
+        }
+        var flat=new FlatTerrain(level.minY(),level.height(),layers,
+                state->properties.height(state,WorldChunk.Heightmap.MOTION_BLOCKING.mask()),
+                state->properties.height(state,WorldChunk.Heightmap.OCEAN_FLOOR_WG.mask()),
+                state->properties.height(state,WorldChunk.Heightmap.WORLD_SURFACE_WG.mask()));
+        return flat.filled(properties,flat.hasWideStates());
+    }
+
+    NoiseTerrain.Chunk filled() { return filled(ChunkProperties.vanilla26_4_1(),false); }
+
+    private NoiseTerrain.Chunk filled(ChunkProperties properties,boolean wide) {
         int[] states = new int[height << 8];
         for (int y = 0; y < height; y++) Arrays.fill(states, y << 8, (y + 1) << 8, terrain[y]);
         var floor = new int[256];
@@ -66,7 +82,7 @@ public final class FlatTerrain {
         Arrays.fill(floor, oceanFloorY);
         Arrays.fill(surface, surfaceY);
         return new NoiseTerrain.Chunk(new NoiseTerrain.Level(minY, height), states, floor, surface,
-                Collections.nCopies(height >> 4, List.of()));
+                Collections.nCopies(height >> 4, List.of()),properties,wide);
     }
     NoiseTerrain.Column column() {
         return new NoiseTerrain.Column(minY,terrain.clone(),oceanFloorY,surfaceY);

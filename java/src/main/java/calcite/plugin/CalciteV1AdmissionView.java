@@ -9,6 +9,7 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /** Trusted read-only per-invocation binding for admission, region state and departure. */
@@ -34,8 +35,32 @@ public final class CalciteV1AdmissionView {
         }
     }
 
-    public record Net(long liveConnection, int protocolState, ConfigurationPeer peer) {
+    /** Opaque plugin bytes owned by one socket, never by a UUID, address, or reconnect. */
+    public static final class ConnectionState implements AutoCloseable {
+        private final long handle;
+        private Map<String,byte[]> values;
+        private boolean closed;
+        private static final byte[] EMPTY = new byte[0];
+
+        public ConnectionState(long handle) {
+            var h=new CalciteV1.Handle(handle);
+            if (!h.isKind(CONNECTION_KIND)||h.generation()==0) throw new IllegalArgumentException("not a live connection");
+            this.handle=handle;
+        }
+        synchronized boolean live(){return !closed;}
+        synchronized byte[] get(String plugin){return closed?null:values==null?EMPTY:values.getOrDefault(plugin,EMPTY);}
+        synchronized void commit(String plugin,byte[] owned){
+            if(closed)return;
+            if(owned.length==0){if(values!=null)values.remove(plugin);}
+            else{if(values==null)values=new HashMap<>();values.put(plugin,owned);}
+        }
+        @Override public synchronized void close(){closed=true;values=null;}
+    }
+
+    public record Net(long liveConnection, int protocolState, ConfigurationPeer peer,ConnectionState state) {
+        public Net(long liveConnection, int protocolState, ConfigurationPeer peer) { this(liveConnection, protocolState, peer,null); }
         public Net(long liveConnection, int protocolState) { this(liveConnection, protocolState, null); }
+        public Net withState(ConnectionState state){return new Net(liveConnection,protocolState,peer,Objects.requireNonNull(state));}
 
         public static Net directConfiguration(long handle, MinecraftProtocol.HandshakeInfo handshake,
                                               InetSocketAddress peer, int compressionThreshold) {
@@ -68,6 +93,8 @@ public final class CalciteV1AdmissionView {
         }
 
         public Net {
+            if (state!=null&&(state.handle!=liveConnection||protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal()))
+                throw new IllegalArgumentException("connection state does not belong to this configuration peer");
             if (peer != null && protocolState != MinecraftProtocol.State.CONFIGURATION.ordinal())
                 throw new IllegalArgumentException("direct configuration snapshot outside configuration");
             if (!new CalciteV1.Handle(liveConnection).isKind(CONNECTION_KIND))

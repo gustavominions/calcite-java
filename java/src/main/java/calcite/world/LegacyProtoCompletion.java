@@ -50,11 +50,23 @@ final class LegacyProtoCompletion {
         return seen.contains("terrain")&&seen.contains("features");
     }
 
-    static boolean readyToPromote(ChunkNbtDocument doc) {
+    static boolean readyToPromote(ChunkNbtDocument doc,boolean flat) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
-                ||!path(fields.get("status")).equals("spawn")||fields.containsKey("retrogen")
-                ||!emptyList(fields.get("entities")))return false;
+                ||fields.containsKey("retrogen")||!emptyList(fields.get("entities")))return false;
+        String stage=path(fields.get("status"));
+        if(!stage.equals("spawn")){
+            // FlatLevelSource.spawnOriginalMobs is empty. Noise and debug chunks still have spawn work.
+            if(!flat||fields.containsKey("UpgradeData")||fields.containsKey("below_zero_retrogen")
+                    ||fields.containsKey("carving_mask")||fields.containsKey("blending_data"))return false;
+            Tag flag=fields.get("isLightOn");
+            if(stage.equals("initialize_light")){
+                if(flag!=null&&(!(flag instanceof ByteTag b)||b.value()!=0))return false;
+                // Don't seed a fresh light step with untrusted layers from an unfinished save.
+                for(var section:doc.sections())if(section.tag().children().containsKey("BlockLight")
+                        ||section.tag().children().containsKey("SkyLight"))return false;
+            }else if(!stage.equals("light")||!(flag instanceof ByteTag b)||b.value()==0)return false;
+        }
         Tag post=fields.get("PostProcessing");
         if(post!=null) {
             if(!(post instanceof ListTag sections))return false;
@@ -64,9 +76,9 @@ final class LegacyProtoCompletion {
         return true;
     }
 
-    /** A spawned protochunk with no pending postprocessing can be promoted in memory. */
-    static Optional<ChunkNbtDocument> spawned(ChunkNbtDocument doc) {
-        if(!readyToPromote(doc))return Optional.empty();
+    /** Unlit input is still provisional. Its holder must complete and save the real light update. */
+    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean flat) {
+        if(!readyToPromote(doc,flat))return Optional.empty();
         var fields=doc.tag().children();
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));

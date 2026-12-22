@@ -129,6 +129,7 @@ public final class CalciteV1ResourcePackStatus {
             try(var core=new CalciteV1Core(invocation,committed.plugin(),frame,new byte[0],null,null,null,
                     players,admission,false,event)){
                 int status=listener.deliver(core,token,target,frame.length);
+                core.finishConnectionState(status>=0);
                 return new Delivery(target,status,core.logs());
             }finally{delivering=false;}
         }

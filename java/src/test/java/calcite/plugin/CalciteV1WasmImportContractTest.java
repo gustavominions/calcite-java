@@ -5,20 +5,20 @@ import static calcite.plugin.CalciteV1WasmImportContract.*;
 
 public final class CalciteV1WasmImportContractTest {
     public static void main(String[] args) {
-        if (args.length > 1 || args.length == 1 && !args[0].equals("--synced"))
-            throw new IllegalArgumentException("expected no arguments or --synced");
+        if (args.length > 1 || args.length == 1 && !args[0].equals("--synced") && !args[0].equals("--published"))
+            throw new IllegalArgumentException("expected no arguments, --synced or --published");
         equal(199, CalciteV1Catalog.FUNCTIONS.size());
         equal(205, CalciteV1SyncedCatalog.FUNCTIONS.size());
         equal(205, all().size());
-        int referenceCount = args.length == 0 ? 199 : 205;
+        int referenceCount = args.length == 0 ? 199 : args[0].equals("--synced") ? 205 : 276;
         System.out.printf("module %s imports=%d%n", MODULE, referenceCount);
-        for (int id = 0; id < all().size(); id++) {
-            var f = all().get(id);
-            if (f != byId(id).orElseThrow() || f != byName(MODULE, f.name()).orElseThrow())
+        for (int id = 0; id < CalciteV1PublishedImports.ALL.size(); id++) {
+            var f = CalciteV1PublishedImports.ALL.get(id);
+            if (id < 205 && (f != byId(id).orElseThrow() || f != byName(MODULE, f.name()).orElseThrow()))
                 throw new AssertionError("inconsistent dense and named tables");
             equal(id, f.id());
             if (id < 199) equal(CalciteV1Catalog.FUNCTIONS.get(id).name(), f.name());
-            equal(CalciteV1SyncedCatalog.FUNCTIONS.get(id).name(), f.name());
+            if (id < 205) equal(CalciteV1SyncedCatalog.FUNCTIONS.get(id).name(), f.name());
             equal("i", f.signature().results());
             var raw = new StringJoiner(",");
             for (int slot = 0; slot < f.signature().parameters().length(); slot++) {
@@ -41,6 +41,18 @@ public final class CalciteV1WasmImportContractTest {
         equal(true, byName("calx", "registration").isEmpty());
         System.out.printf("first unknown id=%d upstream stub status=%d%n", referenceCount, CalciteV1.UNSUPPORTED);
         simpleShapes();
+        for (var f : CalciteV1PublishedImports.ALL) {
+            equal(f, declaredAt(1, f.sinceMinor(), MODULE, f.name()).orElseThrow());
+            equal(true, declaredAt(1, f.sinceMinor() - 1, MODULE, f.name()).isEmpty());
+            equal(f.sinceMinor() <= 1, byId(f.id()).isPresent());
+            equal(f.sinceMinor() <= 1, byName(MODULE, f.name()).isPresent());
+        }
+        equal(276, CalciteV1PublishedImports.ALL.size());
+        equal("IIii", declaredAt(1, 3, MODULE, "connection_info").orElseThrow().signature().parameters());
+        equal("IIiiIiii", declaredAt(1, 3, MODULE, "storage_file_read_at").orElseThrow().signature().parameters());
+        equal(275, declaredAt(1, 17, MODULE, "event_flags").orElseThrow().id());
+        equal(true, declaredAt(1, 18, MODULE, "log").isEmpty());
+        equal(true, declaredAt(2, 0, MODULE, "log").isEmpty());
     }
 
     private static void simpleShapes() {

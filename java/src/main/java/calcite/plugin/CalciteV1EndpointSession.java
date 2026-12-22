@@ -603,6 +603,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             }
             if (blocks != null) blocks.finish(status >= 0);
             if (hostLoan != null) hostLoan.finish(status >= 0);
+            core.finishConnectionState(status >= 0);
             return result;
         } catch (RuntimeException | Error stopped) {
             retire();

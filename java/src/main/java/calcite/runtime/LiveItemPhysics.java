@@ -109,6 +109,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 }
         return support;
     }
+    @Override public java.util.Optional<java.util.List<String>> structureReferences(BlockPos at){
+        return java.util.Optional.of(level.structureReferences(at));
+    }
+    @Override public boolean netherBricksBelow(BlockPos at){
+        var state=level.block(at.offset(0,-1,0));
+        return state.isPresent()&&registry.commandText(state.getAsInt()).equals("minecraft:nether_bricks");
+    }
     @Override public boolean structureContains(BlockPos at,String structure,boolean piece){return structureContains(at,structure,piece,0);}
     @Override public boolean structureContains(BlockPos at,String structure,boolean piece,int padding){return level.structureContains(at,structure,piece,padding);}
     @Override public java.util.Optional<String> biome(BlockPos at){return level.biome(at);}

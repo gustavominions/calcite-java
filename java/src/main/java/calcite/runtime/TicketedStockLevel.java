@@ -124,6 +124,14 @@ public final class TicketedStockLevel implements AutoCloseable {
             return false;
         } catch(IOException failure) { throw new IllegalStateException("could not read fluid sections",failure); }
     }
+    List<String> structureReferences(BlockPos at) {
+        check();
+        try {
+            var column=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
+            return column.isEmpty()?List.of():column.get().originalDocument().stockStructures().referenceNames();
+        } catch(IOException invalid){throw new IllegalStateException("could not read structure references",invalid);}
+    }
+
     /** Resolve a structure through the references in the queried column. */
     boolean structureContains(BlockPos at,String name,boolean piece,int padding) {
         check();
