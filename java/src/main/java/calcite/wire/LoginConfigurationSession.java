@@ -1,5 +1,6 @@
 package calcite.wire;
 
+import calcite.runtime.ConnectionKeepAlive;
 import calcite.world.SyncedBiomeView;
 import calcite.world.StockChunkBlockView;
 
@@ -104,7 +105,11 @@ public final class LoginConfigurationSession {
 
     public record Result(LoginPackets.Profile profile, ConfigurationPackets.ClientInformation clientInformation,
                          Optional<String> clientBrand, boolean acceptedAllKnownPacks,
-                         Optional<VelocityForwarding.Address> forwardedAddress) {
+                         Optional<VelocityForwarding.Address> forwardedAddress,int latencyMillis) {
+        public Result(LoginPackets.Profile profile,ConfigurationPackets.ClientInformation information,
+                      Optional<String> brand,boolean known,Optional<VelocityForwarding.Address> forwardedAddress){
+            this(profile,information,brand,known,forwardedAddress,0);
+        }
         public Result(LoginPackets.Profile profile, ConfigurationPackets.ClientInformation information,
                       Optional<String> clientBrand, boolean acceptedAllKnownPacks) {
             this(profile, information, clientBrand, acceptedAllKnownPacks, Optional.empty());
@@ -332,6 +337,7 @@ public final class LoginConfigurationSession {
     private void finishConfiguration(Channel channel, PreparedScope prepared, Result current) throws IOException {
         endDeferred(channel); // The join reservation/finish switch may no longer accept configuration sends.
         prepared.prepare(current);
+        channel.alive.configurationFinished(monotonicMillis());
         channel.send(ConfigurationPackets.finish());
     }
 
@@ -782,12 +788,27 @@ public final class LoginConfigurationSession {
         try{return configurationLoop(channel,profile,prepared,address);}
         finally{endDeferred(channel);}
     }
+    private static long monotonicMillis(){return System.nanoTime()/1_000_000L;}
+    private static long checkHeartbeat(Channel channel)throws IOException{
+        long now=monotonicMillis();
+        var decision=channel.alive.tick(now);
+        if(decision.kind()==ConnectionKeepAlive.Kind.TIMEOUT){
+            disconnect(channel,ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+            throw new ProtocolException("configuration keepalive timed out");
+        }
+        if(decision.kind()==ConnectionKeepAlive.Kind.CHALLENGE)
+            channel.send(ConnectionPackets.keepAlive(CONFIGURATION,CLIENTBOUND,decision.challenge()));
+        return Math.max(1,channel.alive.millisUntilCheck(now));
+    }
     private void endDeferred(Channel channel){
         if(channel.deferred==null)return;
-        var old=channel.deferred;channel.deferred=null;old.close();channelObserver.deferred(null);
+        var old=channel.deferred;channel.deferred=null;old.close();
+        if(channel.postsBound){channel.postsBound=false;channelObserver.deferred(null);}
     }
     private Result configurationLoop(Channel channel,LoginPackets.Profile profile,PreparedScope prepared,
                                      Optional<VelocityForwarding.Address> address)throws IOException{
+        channel.alive=new ConnectionKeepAlive(monotonicMillis());
+        channel.deferred=new ConfigurationInbox();
         int offer=configuration.opening.size()-1;
         for(int i=0;i<offer;i++)channel.send(configuration.opening.get(i));
         Set<String> channels=Set.of();
@@ -798,7 +819,7 @@ public final class LoginConfigurationSession {
                     String.join("\0",names).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         }
         if(!channels.isEmpty()&&channelObserver.supportsDeferred()){
-            channel.deferred=new ConfigurationInbox();
+            channel.postsBound=true;
             channelObserver.deferred(channel.deferred::offer);
         }
         if(startObserver!=null){
@@ -811,8 +832,18 @@ public final class LoginConfigurationSession {
         boolean replied = false, accepted = false, sentFinish = false;
         boolean awaitingConduct = false, awaitingPack = false;
         for (int i = 0; i < CONFIGURATION_PACKETS_MAX; i++) {
-            byte[] packet=channel.deferred==null?channel.receive():channel.deferred.receive(channel::receive,
-                    payload->channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,payload.channel(),payload.bytes())));
+            // The join reservation retired the old post sink, but the finish ACK still has a deadline.
+            if(channel.deferred==null)channel.deferred=new ConfigurationInbox();
+            byte[] packet;
+            try{
+                packet=channel.deferred.receive(channel::receive,
+                        payload->channel.send(ConfigurationPackets.writeCustomPayload(CLIENTBOUND,payload.channel(),payload.bytes())),
+                        ()->checkHeartbeat(channel));
+            }catch(java.net.SocketTimeoutException deadline){
+                // An operator's socket deadline can coincide with the native response deadline.
+                disconnect(channel,ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+                throw new ProtocolException("configuration keepalive timed out",deadline);
+            }
             String name = PacketRegistry.name(CONFIGURATION, SERVERBOUND, new PacketReader(packet).varInt());
             switch (name) {
                 case "client_information" -> information = ConfigurationPackets.readClientInformation(packet);
@@ -842,10 +873,10 @@ public final class LoginConfigurationSession {
                     throw new ProtocolException("unexpected configuration cookie reply");
                 }
                 case "keep_alive" -> {
-                    ConfigurationPackets.readKeepAliveReply(packet);
-                    // This bounded transcript never schedules its own keepalive; every reply is unsolicited.
-                    disconnect(channel,"disconnect.timeout");
-                    throw new ProtocolException("unexpected keepalive reply");
+                    if(!channel.alive.answer(ConfigurationPackets.readKeepAliveReply(packet),monotonicMillis())){
+                        disconnect(channel,ConnectionKeepAlive.TIMEOUT_TRANSLATION);
+                        throw new ProtocolException("unexpected keepalive reply");
+                    }
                 }
                 case "accept_code_of_conduct" -> {
                     ConfigurationPackets.readAcceptedCodeOfConduct(packet);
@@ -855,7 +886,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address));
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address,channel.alive.latencyMillis()));
                         sentFinish = true;
                     }
                 }
@@ -871,7 +902,7 @@ public final class LoginConfigurationSession {
                     // UUID. Reports outside that task are observed by plugins in the original.
                     if (awaitingPack && reply.action().isTerminal()) {
                         awaitingPack = false;
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address));
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address,channel.alive.latencyMillis()));
                         sentFinish = true;
                     }
                 }
@@ -893,7 +924,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address));
+                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address,channel.alive.latencyMillis()));
                         sentFinish = true;
                     }
                 }
@@ -902,7 +933,7 @@ public final class LoginConfigurationSession {
                     // The upstream logs an out-of-order JoinWorld completion while this task is
                     // pending and keeps serving configuration.
                     if (!sentFinish) continue;
-                    return new Result(profile, information, Optional.ofNullable(brand), accepted, address);
+                    return new Result(profile, information, Optional.ofNullable(brand), accepted, address,channel.alive.latencyMillis());
                 }
                 default -> throw new ProtocolException("unsupported configuration packet " + name);
             }
@@ -923,6 +954,8 @@ public final class LoginConfigurationSession {
 
     private static final class Channel {
         private ConfigurationInbox deferred;
+        private ConnectionKeepAlive alive;
+        private boolean postsBound;
         private InputStream input;
         private OutputStream output;
         private TcpFrameCodec inbound = PRE_AUTH, outbound = PRE_AUTH;

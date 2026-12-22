@@ -65,11 +65,73 @@ public final class DynamicAnvilRescueTest {
                 assert Arrays.equals(region.read(AT).orElseThrow(),raw);
                 assert Arrays.equals(region.read(NEIGHBOR).orElseThrow(),prior) && region.timestamp(NEIGHBOR)==2;
             }
-            System.out.println("DynamicAnvilRescueTest: POI recovery, scoped provider pin, two startups, no neighbor writes");
+            matchingBytesDoNotProveDurability(world,journals,log,regionPath,logBody);
+            externalDurability(world,journals,log,header,folder);
+            partialStop(scratch);
+            System.out.println("DynamicAnvilRescueTest: POI recovery, durability barrier, retained journal and retry");
         } finally {
             try (var paths = Files.walk(scratch)) {
                 for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
+        }
+    }
+
+    private static void matchingBytesDoNotProveDurability(Path world,Path journals,Path log,Path region,byte[] body)throws Exception{
+        if(!Files.getFileStore(region).supportsFileAttributeView("posix"))return;
+        var permissions=Files.getPosixFilePermissions(region);
+        Files.write(log,body);
+        byte[] before=Files.readAllBytes(region);
+        try{
+            Files.setPosixFilePermissions(region,java.util.Set.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ));
+            if(!Files.isWritable(region)){
+                // The matching record is readable, but this process cannot open the file for a durability barrier.
+                refuses(()->start(world,journals),null);
+                assert Arrays.equals(body,Files.readAllBytes(log));
+                assert Arrays.equals(before,Files.readAllBytes(region));
+            }
+        }finally{Files.setPosixFilePermissions(region,permissions);}
+        start(world,journals);
+        assert Files.notExists(log)&&Arrays.equals(before,Files.readAllBytes(region));
+    }
+
+    private static void externalDurability(Path world,Path journals,Path log,byte[] header,Path folder)throws Exception{
+        var random=new java.util.Random(2827);var payload=new java.util.ArrayList<Tag>();
+        for(int i=0;i<20;i++){var bytes=new byte[55_000];random.nextBytes(bytes);payload.add(new ByteArrayTag(bytes));}
+        byte[] raw=NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of("DataVersion",new IntTag(VERSION),
+                "Sections",new CompoundTag(Map.of()),"fixture:opaque",new ListTag(7,payload)))));
+        var record=new RescueJournalFrames.Record(1,10,KEY,frame(raw));
+        try(var file=AnvilRegionFile.open(folder,AT.regionX(),AT.regionZ(),true)){
+            file.write(AT,raw,AnvilCompression.DEFLATE,13);
+            assert file.isExternal(AT);
+        }
+        matchingBytesDoNotProveDurability(world,journals,log,folder.resolve(AT.externalFilename()),journal(header,List.of(record)));
+    }
+
+    private static void partialStop(Path scratch)throws Exception{
+        Path world=Files.createDirectory(scratch.resolve("partial")),journals=Files.createDirectory(scratch.resolve("partial-journals"));
+        PreparedWorldEditTest.seed(world,new java.util.UUID(506,826));
+        var owner=SavedWorldStart.openWithRescueJournal(world,journals,"world",16L<<20);
+        long time;List<SavedWorldClocks.Clock> clocks;
+        try{
+            var plan=owner.prepareLocalClockSave();time=plan.start().metadata().time()+1;
+            var updated=plan.start().clocks().tick(true,true);clocks=updated.clocks();
+            try{
+                plan.flush(time,updated,123456789L,()->{},at->{
+                    if(at.getFileName().toString().equals("level.dat"))throw new IOException("fixture: interrupted after main level write");
+                });
+                throw new AssertionError("partial save was accepted");
+            }catch(SavedWorldStart.SaveWriteUncertain partial){assert partial.part()==SavedWorldStart.SaveWriteUncertain.Part.WORLD_TIME;}
+        }finally{
+            try{owner.close();throw new AssertionError("rescue stop reported a partial save as clean");}
+            catch(IOException failed){assert failed.getCause() instanceof SavedWorldStart.SaveWriteUncertain:failed;}
+        }
+        var held=journals.resolve("journal-1.bin");
+        assert Files.size(held)>0;
+        var plans=RescueJournalFrames.read(Files.readAllBytes(held));
+        assert plans.batches().stream().flatMap(b->b.records().stream()).anyMatch(r->r.key().equals("data/minecraft/world_clocks.dat"));
+        try(var recovered=SavedWorldStart.openWithRescueJournal(world,journals,"world",16L<<20)){
+            assert recovered.localClockStart().metadata().time()==time;
+            assert recovered.localClockStart().clocks().clocks().equals(clocks);
         }
     }
 

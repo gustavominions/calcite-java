@@ -34,7 +34,7 @@ final class LiveBlazeFireballs {
             var fields=new LinkedHashMap<String,Tag>(original.children());
             fields.put("id",new StringTag("minecraft:small_fireball"));
             fields.put("UUID",LiveItemEntities.uuidTag(uuid));
-            if(owner!=null)fields.put("Owner",LiveItemEntities.uuidTag(owner));
+            if(owner!=null)fields.put("Owner",LiveItemEntities.uuidTag(owner));else fields.remove("Owner");
             if(leftOwner)fields.put("LeftOwner",new ByteTag((byte)1));else fields.remove("LeftOwner");
             fields.put("HasBeenShot",new ByteTag((byte)1));
             fields.put("Pos",vector(pos));fields.put("Motion",vector(velocity));
@@ -68,7 +68,7 @@ final class LiveBlazeFireballs {
                 ||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();
         if(id<0||balls.containsKey(uuid))throw new IOException("duplicate small fireball identity");
-        var ball=new Ball(id,uuid,LiveItemEntities.uuid(f.get("Owner")),root,pos,velocity,power);
+        var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();balls.put(uuid,ball);return true;
     }
     void launch(int attacker,UUID owner,Vec3 pos,Vec3 direction,float yaw,float pitch,boolean audible)throws IOException{
@@ -87,7 +87,7 @@ final class LiveBlazeFireballs {
         }
     }
     void tick(Set<ChunkPos> ticking,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,
-              Map<UUID,LiveResidentMobs.Player> players,LiveItemEntities owner)throws IOException{
+              LiveItemEntities owner)throws IOException{
         for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
             var old=ball.velocity;
@@ -100,17 +100,14 @@ final class LiveBlazeFireballs {
             boolean solid=block!=null&&!block.missed();
             var ray=new ResidentProjectileRay(ball.pos,solid?block.point():end,++ball.age);
             mobs.trace(ray,ball.leftOwner?null:ball.owner);
-            for(var entry:players.entrySet()){
-                if(!ball.leftOwner&&entry.getKey().equals(ball.owner))continue;
-                var player=entry.getValue();
-                ray.consider(player.entity(),entry.getKey(),true,player.box());
-            }
+            var shooter=owner.projectilePlayers.get(ball.owner);
+            owner.projectilePlayers.trace(ray,ball.leftOwner?null:ball.owner);
             var hit=ray.hit();
             if(hit!=null||solid){
                 if(hit!=null&&hit.player()){
-                    int attacker=mobs.entityId(ball.owner);
-                    mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,hit.uuid(),ball.pos);
-                }else if(hit!=null)mobs.fireballHit(hit.uuid(),ball.pos,owner);
+                    int attacker=shooter==null?mobs.entityId(ball.owner):shooter.entity();
+                    mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,hit.uuid(),hit.point());
+                }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
                 dirty.add(from);balls.remove(ball.uuid);continue;
             }
@@ -130,9 +127,10 @@ final class LiveBlazeFireballs {
             }
             ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;
             if(!ball.leftOwner){
-                var ownerBox=mobs.ownerBox(ball.owner);
-                ball.leftOwner=ownerBox==null||!ownerBox.intersects(new calcite.game.Aabb(
-                        end.x()-1,end.y()-1,end.z()-1,end.x()+1,end.y()+1,end.z()+1));
+                var ownerBox=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
+                var reach=new calcite.game.Aabb(end.x()-.15625,end.y(),end.z()-.15625,end.x()+.15625,end.y()+.3125,end.z()+.15625)
+                        .sweep(velocity.x(),velocity.y(),velocity.z()).inflate(1,1,1);
+                ball.leftOwner=(shooter==null||!shooter.riding())&&(ownerBox==null||!ownerBox.intersects(reach));
             }
             dirty.add(from);dirty.add(to);
         }

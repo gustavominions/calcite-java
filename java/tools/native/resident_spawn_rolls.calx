@@ -1,0 +1,20 @@
+// Pinned natural source: chunk origin, count providers and SpawnerData.equals.
+module test.resident_spawn_rolls
+import random.legacy.{LegacyRandom}
+import world.natural.{Spawner}
+import worldgen.providers.{IntProvider}
+pub fn main() {
+    let counts = [IntProvider.Constant(4), IntProvider.Uniform { min: 4, max: 4 }, IntProvider.Uniform { min: 2, max: 3 }, IntProvider.Uniform { min: 1, max: 6 }]
+    for run in 0..256 {
+        var r = LegacyRandom.new(i64(run)*93811 + 1295)
+        let (x, z) = r.next_xz_16()
+        let y = r.next_int_below(75) - 64
+        for i in 0..counts.len() {
+            let a = Spawner { type_id: 7, weight: 1, count: counts[i].copy() }
+            let b = Spawner { type_id: 7, weight: 100, count: counts[(i+1)%counts.len()].copy() }
+            let c = Spawner { type_id: 7, weight: 9, count: counts[i].copy() }
+            let v = a.count.sample(mut r)!
+            println("{run} {x} {y} {z} {i} {v} {a.same(b)} {a.same(c)} {r.next_int()}")
+        }
+    }
+}

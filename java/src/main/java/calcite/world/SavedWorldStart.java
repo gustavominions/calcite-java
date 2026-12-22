@@ -2868,8 +2868,10 @@ public final class SavedWorldStart implements AutoCloseable {
     @Override public synchronized void close()throws IOException {
         if(!closed){
             closed=true;
-            try{if(rescue!=null)rescue.close();}
-            finally{try{lock.release();}finally{lockFile.close();}}
+            try(var channel=lockFile;var lease=lock;var journal=rescue){
+                if(journal!=null&&uncertainSave!=null)
+                    throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
+            }
         }
     }
 

@@ -123,6 +123,7 @@ public final class ResidentSpawnPositionTest {
                             ||!world.spawnPosition(type,behind)||world.canSpawnBody(behind,.6,1.4)!=(z==12))
                         throw new AssertionError(type+" at moving stone, progress "+(z-6)/6F);
                 }
+                if(world.spawnOriginOpen(new BlockPos(16,1,1)))throw new AssertionError("unheld origin");
                 if(world.spawnPosition(type,new BlockPos(16,1,1)))throw new AssertionError("unheld column");
             }
         }

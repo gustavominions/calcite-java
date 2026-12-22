@@ -57,6 +57,7 @@ public final class LiveItemEntities {
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}
+        default boolean spawnOriginOpen(calcite.game.BlockPos at){return false;}
         default boolean spawnPosition(String type,calcite.game.BlockPos at){return false;}
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
@@ -151,6 +152,7 @@ public final class LiveItemEntities {
     private final LiveExperienceOrbs orbs;
     private final LiveFireworks fireworks;
     private final LiveSnowballs snowballs;
+    final ResidentProjectilePlayers projectilePlayers=new ResidentProjectilePlayers();
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
     private LiveNaturalSpawning spawning;
@@ -169,7 +171,7 @@ public final class LiveItemEntities {
         this.orbs=new LiveExperienceOrbs(world,ids,uuids,dirty);
         this.fireworks=new LiveFireworks(world,ids,uuids,dirty);
         this.mobs=new LiveResidentMobs(world,ids,uuids,dirty);
-        this.snowballs=new LiveSnowballs(world,ids,uuids,dirty,mobs);
+        this.snowballs=new LiveSnowballs(world,ids,uuids,dirty,mobs,projectilePlayers);
     }
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
@@ -562,6 +564,14 @@ public final class LiveItemEntities {
         var effect=prepareStrike(strike,motion,player);
         if(effect!=null)effect.run();
     }
+    void smallFireballHit(int entity,Vec3 motion,UUID shooter)throws IOException{
+        var target=mobs.target(entity).orElse(null);
+        if(target==null)return;
+        var player=projectilePlayers.get(shooter);
+        var kind=player!=null&&player.creative()?LiveResidentMobs.HitKind.CREATIVE_FIREBALL:LiveResidentMobs.HitKind.FIREBALL;
+        var effect=prepareStrike(mobs.planStrike(target,5,kind),motion,player!=null?shooter:null);
+        if(effect!=null)effect.run();
+    }
     private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker)throws IOException{
         if(strike==null)return null;
         var target=strike.target();
@@ -575,15 +585,15 @@ public final class LiveItemEntities {
                 if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
             };
             switch(target.type()){
-                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));}
-                case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));}
+                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept(strike.burning()?"cooked_beef":"beef",1+random.nextInt(3));}
+                case "minecraft:pig" -> {add.accept(strike.burning()?"cooked_porkchop":"porkchop",1+random.nextInt(3));}
                 case "minecraft:sheep" -> {
                     var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
                             "light_gray","cyan","purple","blue","brown","green","red","black");
                     if(!target.sheared())add.accept(colors.get(target.color())+"_wool",1);
-                    add.accept("mutton",1+random.nextInt(2));
+                    add.accept(strike.burning()?"cooked_mutton":"mutton",1+random.nextInt(2));
                 }
-                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept("chicken",1);}
+                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept(strike.burning()?"cooked_chicken":"chicken",1);}
                 case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));}
                 case "minecraft:blaze" -> {if(playerKill)add.accept("blaze_rod",random.nextInt(2));}
                 default -> throw new IllegalArgumentException("unsupported resident");
@@ -659,12 +669,12 @@ public final class LiveItemEntities {
         followSnowballs(id,entity,player,-1,-1);
     }
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand){
-        check();snowballs.follow(id,entity,player);mobs.follow(id,entity,player,mainHand,offHand);
+        check();projectilePlayers.follow(id,entity,player);mobs.follow(id,entity,player,mainHand,offHand);
     }
     void forgetPlayer(int entity){
         check();
         fireworks.forgetPlayer(entity);
-        snowballs.forgetPlayer(entity);
+        projectilePlayers.forgetPlayer(entity);
         orbs.forgetPlayer(entity);
         mobs.forgetPlayer(entity);
     }
@@ -756,6 +766,7 @@ public final class LiveItemEntities {
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
         snowballs.tick(ticking,relisted,this::activate,this);
+        projectilePlayers.clear();
     }
     private long untouchedCount(String category){
         long count=0;

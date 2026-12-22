@@ -43,6 +43,9 @@ public final class LoginConfigurationTest {
             ConfigurationPackets.MainHand.RIGHT, false, true, ConfigurationPackets.ParticleStatus.DECREASED);
 
     public static void main(String[] args) throws Exception {
+        if(args.length==1&&args[0].equals("--keepalive")){
+            configurationHeartbeat();return;
+        }
         successful(PACKS, true, 20);
         successful(List.of(EXTRAS, VANILLA), false, TcpFrameCodec.DISABLED);
         deferredConfigurationSwitch();
@@ -634,6 +637,46 @@ public final class LoginConfigurationTest {
         }
     }
 
+    /** Use actual native 15 s intervals rather than making the production timer faster in tests. */
+    private static void configurationHeartbeat()throws Exception{
+        try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+            var runs=new java.util.ArrayList<java.util.concurrent.Future<Void>>();
+            for(int mode=0;mode<3;mode++){
+                final int which=mode;
+                runs.add(pool.submit(()->{
+                    var flow=new LoginConfigurationSession((n,d,p)->Optional.of(AUTHENTICATED),configuration(),
+                            SERVER_SESSION_ID,20,true);
+                    try(var f=new Fixture(flow,null,null,null,which==1?30_000:45_000)){
+                        var client=f.client;
+                        client.begin(false);client.awaitEncryption();client.awaitConfiguration(20);
+                        long challenge=0;
+                        if(which!=2)challenge=ConnectionPackets.readKeepAlive(MinecraftProtocol.State.CONFIGURATION,
+                                CLIENTBOUND,client.receive());
+                        if(which!=1){
+                            client.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+                            ConfigurationPackets.readRegistry(client.receive());ConfigurationPackets.readTags(client.receive());
+                            check(Arrays.equals(ConfigurationPackets.finish(),client.receive()),"expected finish before acknowledgement");
+                        }
+                        if(which==0){
+                            // The finish closes the listener, not its already outstanding challenge.
+                            Thread.sleep(80);
+                            client.send(ConnectionPackets.keepAlive(MinecraftProtocol.State.CONFIGURATION,SERVERBOUND,challenge));
+                            client.send(ConfigurationPackets.acceptedFinish());
+                            var result=f.result.get(3,TimeUnit.SECONDS);
+                            check(result.profile().equals(AUTHENTICATED)&&result.latencyMillis()>0,"lost measured configuration RTT");
+                        }else{
+                            check(Arrays.equals(client.receive(),configReference().get(5)),"expected native timeout, not another challenge");
+                            awaitFailure(f,"keepalive timed out");
+                        }
+                    }
+                    return null;
+                }));
+            }
+            for(var run:runs)run.get(48,TimeUnit.SECONDS);
+        }
+        System.out.println("configuration keepalive: authenticated encrypted challenge, late valid answer, idle and finish deadlines passed");
+    }
+
     private static void failsUnsolicitedConfigReply(boolean cookie) throws Exception {
         var flow=new LoginConfigurationSession((name,digest,peer) -> Optional.of(AUTHENTICATED),configuration(),
                 SERVER_SESSION_ID,TcpFrameCodec.DISABLED,true);
@@ -732,11 +775,16 @@ public final class LoginConfigurationTest {
 
         Fixture(LoginConfigurationSession flow, LoginConfigurationSession.PlayPrefixSource prefix,
                 LoginConfigurationSession.SpawnPreparation preparation, LoginConfigurationSession.PlayConversation active) throws Exception {
+            this(flow,prefix,preparation,active,4000);
+        }
+        Fixture(LoginConfigurationSession flow, LoginConfigurationSession.PlayPrefixSource prefix,
+                LoginConfigurationSession.SpawnPreparation preparation, LoginConfigurationSession.PlayConversation active,
+                int readTimeout)throws Exception{
             listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             listener.setSoTimeout(4000);
             result = new FutureTask<>(() -> {
                 try (var server = listener.accept()) {
-                    server.setSoTimeout(4000);
+                    server.setSoTimeout(readTimeout);
                     server.setTcpNoDelay(true);
                     if (active != null)
                         return flow.runWithPlayConversation(server.getInputStream(), server.getOutputStream(), server.getInetAddress(), preparation,active);
@@ -748,7 +796,7 @@ public final class LoginConfigurationTest {
             });
             Thread.ofVirtual().start(result);
             socket.connect(listener.getLocalSocketAddress(), 4000);
-            socket.setSoTimeout(4000);
+            socket.setSoTimeout(readTimeout);
             socket.setTcpNoDelay(true);
             client = new Client(socket.getInputStream(), socket.getOutputStream());
         }

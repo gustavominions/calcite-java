@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 final class ConfigurationInbox implements AutoCloseable {
     @FunctionalInterface interface Read { byte[] receive()throws IOException; }
     @FunctionalInterface interface Write { void send(ConfigurationPackets.CustomPayload payload)throws IOException; }
+    @FunctionalInterface interface Deadline { long check()throws IOException; }
     private record Frame(byte[] body,IOException error){}
     private final ArrayDeque<Object> events=new ArrayDeque<>();
     private Thread reader;
@@ -23,7 +24,9 @@ final class ConfigurationInbox implements AutoCloseable {
         notifyAll();
     }
 
-    byte[] receive(Read read,Write write)throws IOException{
+    byte[] receive(Read read,Write write)throws IOException{return receive(read,write,()->0L);}
+
+    byte[] receive(Read read,Write write,Deadline deadline)throws IOException{
         synchronized(this){
             if(closed||reader!=null)throw new IllegalStateException("inactive configuration receiver");
             // Read exactly one frame. Even a pipelined first Play packet remains in the socket.
@@ -38,15 +41,18 @@ final class ConfigurationInbox implements AutoCloseable {
             });
         }
         while(true){
+            // Never hold this monitor across a socket write (including a heartbeat).
+            long waitMillis=deadline.check();
             ConfigurationPackets.CustomPayload payload;
             synchronized(this){
-                while(events.isEmpty()&&error==null&&!closed){
-                    try{wait();}catch(InterruptedException stop){
-                        Thread.currentThread().interrupt();throw new InterruptedIOException("configuration writer interrupted");
-                    }
-                }
                 if(error!=null)throw error;
                 if(closed)throw new IOException("configuration ended");
+                if(events.isEmpty()){
+                    try{wait(waitMillis);}catch(InterruptedException stop){
+                        Thread.currentThread().interrupt();throw new InterruptedIOException("configuration writer interrupted");
+                    }
+                    continue;
+                }
                 Object event=events.removeFirst();
                 if(event instanceof Frame frame){
                     reader=null;if(frame.error()!=null)throw frame.error();return frame.body();

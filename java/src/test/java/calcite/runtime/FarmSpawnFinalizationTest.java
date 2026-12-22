@@ -56,6 +56,7 @@ public final class FarmSpawnFinalizationTest {
         public int minY(){return 60;}
         public OptionalInt surface(int x,int z){return OptionalInt.of(64);}
         public Optional<String> biome(BlockPos p){return Optional.of("minecraft:savanna");}
+        public boolean spawnOriginOpen(BlockPos p){return true;}
         public boolean spawnPosition(String type,BlockPos at){return true;}
         public boolean canStand(BlockPos at,double width,double height){return true;}
         public boolean grassBelow(BlockPos p){return true;}

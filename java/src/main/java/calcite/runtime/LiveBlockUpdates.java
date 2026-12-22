@@ -876,9 +876,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         return SignalQueries.Kind.OTHER;
     }
     public boolean conductor(int s, BlockPos pos) {
-        // Stock opaque full blocks conduct strong signals.
-        return is(s,"target") || fluids.solid(s) && !fluids.liquidBlock(s)
-                && !is(s,"redstone_wire") && !is(s,"observer") && !lightningRod(s);
+        return ResidentSpawnPosition.conductor(s,ResidentSpawnPosition.lidded(s)?world.lids.progress(pos):0);
     }
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")

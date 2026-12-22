@@ -129,6 +129,10 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   A successful write is immediately visible to `player_food` (187) in the same
   callback but only changes stock vitals and sends health after the callback commits.
   A change to saturation alone is sent too; exhaustion and the food timer are retained.
+- Stock `player_play_sound` (166) and `world_play_sound` (56) queue sounds on the master channel.
+  Directed sounds require a live player in the same dimension; broadcasts require an owned emitter
+  and use a strict distance of `16 × max(1, volume)` from actual player coordinates. Only a
+  committed sound draws from the dimension’s gameplay RNG. They do not change the published ABI.
 - Stock `player_particles` (167) queues a protocol-779 particle packet for its one live,
   region-owned recipient and publishes only on callback success. Stock `world_particles`
   (57) requires the emitter point to belong to the calling region. On commit it sends

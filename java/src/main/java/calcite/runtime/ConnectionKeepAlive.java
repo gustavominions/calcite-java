@@ -27,7 +27,14 @@ public final class ConnectionKeepAlive {
     private boolean pending,ended;
     private OptionalLong closedAt=OptionalLong.empty(),oldChallenge=OptionalLong.empty();
     private int latency;
-    public ConnectionKeepAlive(long listenerBegan){last=listenerBegan;}
+    public ConnectionKeepAlive(long listenerBegan){this(listenerBegan,0);}
+    public ConnectionKeepAlive(long listenerBegan,int latency){last=listenerBegan;this.latency=latency;}
+    /** Next decision while the listener waits for input; it has no work before this instant. */
+    public long millisUntilCheck(long now){
+        long age=now-last;
+        if(!pending&&closedAt.isPresent())age=Math.min(age,now-closedAt.getAsLong());
+        return Math.max(0,PERIOD_MILLIS-age);
+    }
     public int latencyMillis(){return latency;}
     public boolean pending(){return pending;}
     public boolean timedOut(){return ended;}

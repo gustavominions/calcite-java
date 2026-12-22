@@ -23,6 +23,7 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -181,7 +182,7 @@ public final class StockBlockLoot {
     private Table table(String key,Set<String> visiting){
         if(!visiting.add("table:"+key))throw bad("recursive loot table "+key);
         try{
-            var doc=map(documents.get(key));checkKeys(doc,Set.of("type","pools","functions","random_sequence"));
+            var doc=map(documents.get(key));checkKeys(doc,Set.of("type","pools","functions","modifier","random_sequence"));
             String type=optionalString(doc.get("type"),"minecraft:block");
             if(!Set.of("minecraft:block","minecraft:generic","minecraft:chest","minecraft:fishing",
                     "minecraft:entity","minecraft:gift","minecraft:barter","minecraft:archaeology",
@@ -197,14 +198,14 @@ public final class StockBlockLoot {
             }
             var pools=new ArrayList<Pool>();
             for(var raw:list(doc.getOrDefault("pools",List.of()))){
-                var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","entries","functions"));
+                var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","condition","entries","functions","modifier"));
                 if(p.containsKey("bonus_rolls")&&number(p.get("bonus_rolls"))!=0)throw bad("nonzero bonus rolls");
                 var entries=new ArrayList<Entry>();
                 for(var e:list(p.get("entries")))entries.add(entry(e,visiting));
                 pools.add(new Pool(value(p.getOrDefault("rolls",new JsonReader.NumberToken("1"))),
-                        conditions(p.get("conditions"),visiting),List.copyOf(entries),functions(p.get("functions"))));
+                        combinedConditions(p,visiting),List.copyOf(entries),modifiers(p)));
             }
-            var functions=functions(doc.get("functions"));
+            var functions=modifiers(doc);
             return c->{
                 var out=new ArrayList<Loot>();
                 for(var p:pools)if(p.condition.test(c)){
@@ -235,14 +236,10 @@ public final class StockBlockLoot {
 
     private Entry entry(Object raw,Set<String> visiting){
         var f=map(raw);
-        checkKeys(f,Set.of("type","name","value","children","conditions","condition","functions","function","weight","quality","expand"));
+        checkKeys(f,Set.of("type","name","value","children","conditions","condition","functions","modifier","function","weight","quality","expand"));
         String type=string(f.get("type"));
-        Condition condition=conditions(f.get("conditions"),visiting);
-        if(f.containsKey("condition")){
-            var first=condition;var second=condition(f.get("condition"),visiting);
-            condition=c->first.test(c)&&second.test(c);
-        }
-        var functions=functions(f.get("functions"));
+        Condition condition=combinedConditions(f,visiting);
+        var functions=modifiers(f);
         if(f.containsKey("function"))throw bad("singular entry function");
         int weight=integer(f.getOrDefault("weight",new JsonReader.NumberToken("1")));
         if(weight<0||integer(f.getOrDefault("quality",new JsonReader.NumberToken("0")))!=0)throw bad("entry weight or quality");
@@ -276,7 +273,8 @@ public final class StockBlockLoot {
                             if(e.success)return e;
                         }else{
                             out.addAll(e.choices);
-                            if(type.equals("minecraft:sequence")&&!e.success)return new Expansion(false,out);
+                            if((type.equals("minecraft:sequence")||children.size()==1)&&!e.success)
+                                return new Expansion(false,out);
                         }
                     }
                     return new Expansion(!type.equals("minecraft:alternatives"),out);
@@ -294,6 +292,12 @@ public final class StockBlockLoot {
         };
     }
 
+    private Condition combinedConditions(Map<String,Object> fields,Set<String> visiting){
+        var many=conditions(fields.get("conditions"),visiting);
+        if(!fields.containsKey("condition"))return many;
+        var one=condition(fields.get("condition"),visiting);
+        return c->many.test(c)&&one.test(c);
+    }
     private Condition conditions(Object raw,Set<String> visiting){
         if(raw==null)return c->true;
         var terms=new ArrayList<Condition>();
@@ -318,29 +322,58 @@ public final class StockBlockLoot {
                         c->terms.stream().allMatch(t->t.test(c));
             }
             case "minecraft:random_chance" -> {
-                double chance=number(f.get("chance"));if(chance<0||chance>1)throw bad("chance");
+                float chance=(float)number(f.get("chance"));if(chance<0||chance>1)throw bad("chance");
                 yield c->c.random.nextFloat()<chance;
             }
             case "minecraft:match_tool" -> toolPredicate(f.get("predicate"));
-            case "minecraft:block_state_property" -> {
-                String block=string(f.get("block"));
-                var props=map(f.getOrDefault("properties",Map.of()));
-                for(var value:props.values())if(!(value instanceof String))throw bad("block property range");
-                yield c->{
-                    if(c.state<0||!block.equals(c.block))return false;
-                    String text=blocks.commandText(c.state);
-                    for(var p:props.entrySet())if(!hasProperty(text,p.getKey(),(String)p.getValue()))return false;
-                    return true;
-                };
+            case "minecraft:block_state_property" -> blockCondition(f.get("block"),f.get("properties"));
+            case "minecraft:match_block" -> {
+                checkKeys(f,Set.of("type","condition","blocks","state"));
+                yield blockCondition(f.get("blocks"),f.get("state"));
             }
             case "minecraft:table_bonus" -> {
                 String enchant=string(f.get("enchantment"));
-                var chances=list(f.get("chances")).stream().mapToDouble(StockBlockLoot::number).toArray();
+                var rawChances=list(f.get("chances"));var chances=new float[rawChances.size()];
+                for(int i=0;i<chances.length;i++)chances[i]=(float)number(rawChances.get(i));
                 if(chances.length==0)throw bad("empty table bonus");
                 yield c->c.random.nextFloat()<chances[Math.min(enchant(c.tool,enchant),chances.length-1)];
             }
             default -> throw bad("condition "+type);
         };
+    }
+    private Condition blockCondition(Object holders,Object rawProperties) {
+        var allowed=new HashSet<Integer>();
+        if(holders==null){for(int i=0;i<blocks.blockTypeCount();i++)allowed.add(i);}
+        else addBlockTypes(holders,allowed);
+        var properties=rawProperties==null?Map.<String,Object>of():map(rawProperties);
+        for(var value:properties.values())if(!(value instanceof String))throw bad("block property range");
+        var states=new BitSet();
+        for(int type:allowed) {
+            int first=firstState(type),end=firstState(type+1);
+            if(properties.isEmpty()){states.set(first,end);continue;}
+            for(int id=first;id<end;id++){
+                String text=blocks.commandText(id);
+                boolean matches=true;
+                for(var p:properties.entrySet())if(!hasProperty(text,p.getKey(),(String)p.getValue())){
+                    matches=false;break;
+                }
+                if(matches)states.set(id);
+            }
+        }
+        return c->c.state>=0&&states.get(c.state);
+    }
+    private int firstState(int type){
+        int low=0,high=blocks.blockStates().size();
+        while(low<high){int middle=(low+high)>>>1;if(blocks.blockType(middle)<type)low=middle+1;else high=middle;}
+        return low;
+    }
+    private void addBlockTypes(Object holders,Set<Integer> out) {
+        if(holders instanceof List<?> entries){for(Object entry:entries)addBlockTypes(entry,out);return;}
+        String name=string(holders);
+        if(name.startsWith("#")){out.addAll(tag(blockTags,name.substring(1)));return;}
+        int type=blocks.blockTypeId(name.contains(":")?name:"minecraft:"+name);
+        if(type<0)throw bad("unknown block "+name);
+        out.add(type);
     }
     private Condition predicate(String ref,Set<String> visiting){
         String key=local(ref);
@@ -370,10 +403,14 @@ public final class StockBlockLoot {
         return c->c.tool!=null&&(allowed==null||allowed.contains(c.tool.item()))&&checks.stream().allMatch(t->t.test(c));
     }
 
+    private List<Function> modifiers(Map<String,Object> fields) {
+        if(fields.containsKey("functions")&&fields.containsKey("modifier"))throw bad("ambiguous loot modifiers");
+        return functions(fields.containsKey("modifier")?fields.get("modifier"):fields.get("functions"));
+    }
     private List<Function> functions(Object raw){
         if(raw==null)return List.of();
         var out=new ArrayList<Function>();
-        for(var one:list(raw)){
+        for(var one:raw instanceof List<?> entries?entries:List.of(raw)){
             var f=map(one);
             String type=string(f.containsKey("function")?f.get("function"):f.get("type"));
             Function operation=switch(type){
@@ -391,7 +428,7 @@ public final class StockBlockLoot {
                     var params=f.containsKey("parameters")?map(f.get("parameters")):Map.<String,Object>of();
                     int multiplier=params.containsKey("bonusMultiplier")?integer(params.get("bonusMultiplier")):1;
                     int extra=params.containsKey("extra")?integer(params.get("extra")):0;
-                    double probability=params.containsKey("probability")?number(params.get("probability")):0;
+                    float probability=params.containsKey("probability")?(float)number(params.get("probability")):0;
                     if(!Set.of("minecraft:ore_drops","minecraft:uniform_bonus_count","minecraft:binomial_with_bonus_count").contains(formula)
                             ||multiplier<0||multiplier>64||extra<0||extra>64||probability<0||probability>1)
                         throw bad("bonus formula "+formula);
@@ -412,8 +449,8 @@ public final class StockBlockLoot {
                 }
                 default -> throw bad("function "+type);
             };
-            if(f.containsKey("conditions")){
-                var gate=conditions(f.get("conditions"),new HashSet<>());var op=operation;
+            if(f.containsKey("conditions")||f.containsKey("condition")){
+                var gate=combinedConditions(f,new HashSet<>());var op=operation;
                 operation=(in,c)->gate.test(c)?op.apply(in,c):in;
             }
             out.add(operation);
@@ -436,10 +473,10 @@ public final class StockBlockLoot {
             case "minecraft:constant" -> {int n=integer(f.get("value"));yield c->n;}
             case "minecraft:uniform" -> {
                 var min=value(f.get("min"));var max=value(f.get("max"));
-                yield c->{int a=min.get(c),b=max.get(c);if(b<a||b-a>4096)throw bad("uniform range");return a+c.random.nextInt(b-a+1);};
+                yield c->{int a=min.get(c),b=max.get(c);if(a>=b)return a;if((long)b-a>4096)throw bad("uniform range");return a+c.random.nextInt(b-a+1);};
             }
             case "minecraft:binomial" -> {
-                var n=value(f.get("n"));double p=number(f.get("p"));
+                var n=value(f.get("n"));float p=(float)number(f.get("p"));
                 if(p<0||p>1)throw bad("binomial probability");
                 yield c->{int count=n.get(c);if(count<0||count>4096)throw bad("binomial count");
                     int result=0;for(int i=0;i<count;i++)if(c.random.nextFloat()<p)result++;return result;};

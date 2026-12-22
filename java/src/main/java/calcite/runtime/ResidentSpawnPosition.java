@@ -8,16 +8,20 @@ final class ResidentSpawnPosition {
     // Floor/empty bits are intersected across shulker lid and moving-piston shapes.
     // Where the live shape could change the answer we reject, rather than assume a closed lid.
     private static final int COUNT=37840;
-    private static final byte[] STATES=load();
+    private static final byte[] STATES=load("resident-spawn-states",COUNT);
+    private static final byte[] CONDUCTORS=load("resident-conductors",(COUNT+7)/8);
     private ResidentSpawnPosition(){}
-    private static byte[] load(){
-        var resource=ResidentSpawnPosition.class.getResourceAsStream("/calcite/world/resident-spawn-states-26.4.1.bin.gz");
+    private static byte[] load(String name,int length){
+        var resource=ResidentSpawnPosition.class.getResourceAsStream("/calcite/world/"+name+"-26.4.1.bin.gz");
         if(resource==null)throw new IllegalStateException("missing resident spawn states");
         try(var in=new GZIPInputStream(resource)){
-            var bytes=in.readNBytes(COUNT+1);
-            if(bytes.length!=COUNT)throw new IOException("invalid resident spawn state count");
+            var bytes=in.readNBytes(length+1);
+            if(bytes.length!=length)throw new IOException("invalid resident spawn state count");
             return bytes;
         }catch(IOException error){throw new ExceptionInInitializerError(error);}
+    }
+    static boolean conductor(int state,float lidProgress){
+        return state>=0&&state<COUNT&&(CONDUCTORS[state>>>3]&(1<<(state&7)))!=0&&(!lidded(state)||lidProgress<=0);
     }
     static boolean lidded(int state){return state>=0&&state<COUNT&&(STATES[state]&128)!=0;}
     static boolean lidSupport(int state,boolean notClosed){return (STATES[state]&(notClosed?64:32))!=0;}

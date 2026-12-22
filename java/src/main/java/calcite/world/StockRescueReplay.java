@@ -70,7 +70,7 @@ final class StockRescueReplay implements AutoCloseable {
     static Applied applyOwned(Path world, FileLock lease, String level, Map<String, byte[]> journals,
                               int timestamp) throws IOException {
         if (!lease.isValid() || lease.isShared()) throw new IOException("recovery requires an exclusive world lease");
-        return new StockRescueReplay(world, null, lease).apply(level, journals, timestamp);
+        return new StockRescueReplay(world, null, lease).apply(level, journals, timestamp, key -> {}, true);
     }
 
     synchronized Applied apply(String level, Map<String, byte[]> journals, int timestamp) throws IOException {
@@ -78,6 +78,11 @@ final class StockRescueReplay implements AutoCloseable {
     }
 
     synchronized Applied apply(String level, Map<String, byte[]> journals, int timestamp, AfterWrite witness)
+            throws IOException {
+        return apply(level,journals,timestamp,witness,false);
+    }
+
+    private Applied apply(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring)
             throws IOException {
         if (!lease.isValid()) throw new IOException("offline replay requires a held session.lock");
         if (uncertain) throw new IOException("replay interrupted: close and inspect the copy before applying again");
@@ -133,8 +138,31 @@ final class StockRescueReplay implements AutoCloseable {
                 }
             }
         }
+        if(retiring)syncBeforeRetirement(ready);
         uncertain = false;
         return new Applied(fileWrites, recordWrites);
+    }
+
+    /** Read-back can hit the page cache after a failed Anvil sync. Don't retire the last journal on that evidence. */
+    private void syncBeforeRetirement(Prepared ready)throws IOException {
+        var directories=new java.util.LinkedHashSet<Path>();
+        for(var row:ready.files){
+            if(!row.changed)forceFile(row.path); // changed files were forced before their rename
+            directories.add(row.path.getParent());
+        }
+        for(var entry:ready.regions.entrySet()){
+            var target=entry.getKey();
+            try(var region=AnvilRegionFile.openReadOnly(target.folder,target.x,target.z)){
+                for(var edit:entry.getValue().chunks)if(!edit.changed()&&region.isExternal(edit.position))
+                    forceFile(target.folder.resolve(edit.position.externalFilename()));
+            }
+            if(!entry.getValue().needsWrite())forceFile(target.path());
+            directories.add(target.folder);
+        }
+        var parents=new java.util.TreeSet<Path>(java.util.Comparator.comparingInt(Path::getNameCount).reversed()
+                .thenComparing(java.util.Comparator.naturalOrder()));
+        for(var dir:directories)for(Path at=dir;at!=null&&at.startsWith(world);at=at.getParent())parents.add(at);
+        for(var dir:parents)RescueFilesystem.syncDirectory(dir);
     }
 
     /** The caller holds the source's shared lock. Neither this check nor prepare writes anything. */

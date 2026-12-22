@@ -104,8 +104,8 @@ final class LiveNaturalSpawning {
         int min=world.minY();
         if(surface.isEmpty()||surface.getAsInt()<min)return 0;
         // getRandomPosWithin samples from the dimension floor through the surface.
-        int y=random.nextInt(min,surface.getAsInt()+1);
-        if(y<=min)return 0;
+        int y=min+random.nextInt(surface.getAsInt()-min+1);
+        if(y<=min||!world.spawnOriginOpen(new BlockPos(x,y,z)))return 0;
         int made=0;
         for(int pack=0;pack<3;pack++){
             int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);
@@ -140,8 +140,8 @@ final class LiveNaturalSpawning {
                     if(selected==null)break;
                     type=LiveResidentMobs.type(selected.type());
                     if(type==null)break;
-                    steps=random.nextInt(selected.min(),selected.max()+1);
-                }else if(entries.stream().noneMatch(selected::equals))continue;
+                    steps=selected.sample(random);
+                }else if(entries.stream().noneMatch(selected::same))continue;
                 if(!world.spawnPosition(selected.type(),pos)||!world.canSpawnBody(pos,type.width(),type.height()))continue;
                 if(mobs.overlapsSpawn(at,type.width(),type.height()))continue;
                 if(!spawnLightAndGround(selected.type(),pos,difficulty,darkening,random))continue;

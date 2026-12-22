@@ -1,0 +1,51 @@
+// Capture against 1644c95e in src/test/. Write input/plain/fallback packet bodies in the current directory.
+module test.stock_particle_state_packets
+import nbt.tag.{Tag as Nbt}
+import plugin.abi_v1.{REGISTRY_BLOCK}
+import plugin.block_views.{BlockView}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.play.{ClientboundLevelParticles,ClientboundSetEntityData,Particle}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import registry.builtin.{builtin_entries}
+import server.client_ids.{client_packet}
+import std.fs.{write as write_file}
+import world.entity_data.{CLOUD_PARTICLE,DISPLAY_BLOCK_STATE,DISPLAY_TRANSLATION,Value,block_display_data,cloud_data}
+
+fn capture(name:String,p:own List<u8>,h:NetHooks,c:ConnHooks) {
+    write_file("{name}-in",p.copy())!
+    write_file("{name}-plain",client_packet(ConnHooks(),h,State.Play,p.copy(),none,none)!)!
+    write_file("{name}-fallback",client_packet(c,h,State.Play,p,none,none)!)!
+}
+fn metadata(raw:own List<u8>) -> List<u8> {
+    var w=Writer.new();w.varint(ClientboundSetEntityData.id(State.Play));w.varint(300);w.raw(raw);return w.into_bytes()
+}
+pub fn main() {
+    let h=NetHooks {block_view:BlockView.of(37840,[1u32],1311,[1u32],49,[])}
+    var c=ConnHooks()
+    assert(c.remap.set_fallback_for_client(REGISTRY_BLOCK,[1u8,0,0,0,2,0,0,0])==0)
+    let names=builtin_entries(10)
+    var option=Writer.new();option.varint(37840);let opt=option.into_bytes()
+    for i in 0..names.len() {
+        match names[i] { "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" | "flame" => {}, _=>continue, }
+        let id=i32.wrap(i)
+        let data=if names[i]=="flame" { List<u8>() } else { opt.copy() }
+        let packet=ClientboundLevelParticles { particle:Particle {id:id,option:data.copy()},override_limiter:true,always_show:false,x:9.0,y:1.0,z:2.0,x_dist:0.5f32,y_dist:0.0f32,z_dist:0.0f32,x_speed:0.25f32,y_speed:0.25f32,z_speed:0.25f32,count:300,randomization:0 }
+        var w=Writer.new();write_packet(packet,State.Play,mut w)
+        capture("level-{names[i]}",w.into_bytes(),h,c)
+        var cloud=cloud_data(0);cloud.set(CLOUD_PARTICLE,Value.RawParticle(id,data))
+        capture("cloud-{names[i]}",metadata(cloud.pack_non_default()!),h,c)
+    }
+    var display=block_display_data(0)
+    display.set_loaded(220,some(Nbt.Str("display")),false,true)
+    display.set(DISPLAY_TRANSLATION,Value.Vector(1.0f32,2.0f32,3.0f32));_=display.pack_dirty()
+    display.set(DISPLAY_BLOCK_STATE,Value.Number(37840))
+    capture(String("display"),metadata(display.pack_non_default()!),h,c)
+    capture(String("dirty-display"),metadata(display.pack_dirty()!),h,c)
+    var mixed=Writer.new();mixed.raw([2u8,17,2,28,0,1,2,3,33,3,15]);mixed.varint(37840)
+    mixed.raw([4u8,15,0,5,1,6,6,99,23,14,9,255])
+    capture(String("optional-and-opaque"),metadata(mixed.into_bytes()),h,c)
+    var unknown=Writer.new();unknown.raw([2u8,17,1]);unknown.varint(200)
+    unknown.raw([3u8,14,42,255])
+    capture(String("unknown-list"),metadata(unknown.into_bytes()),h,c)
+}

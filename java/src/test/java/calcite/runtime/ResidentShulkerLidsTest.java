@@ -114,6 +114,13 @@ public final class ResidentShulkerLidsTest {
             level.startWork(CENTER,true);workers.submit(()->{}).get(10,TimeUnit.SECONDS);level.startWork(CENTER,false);
             var owner=new LivePlayWorld(level,false,e->{});
             var world=new LiveItemPhysics(level,MovementShapeCatalog.builtin(),0,256,owner,false,true);
+            var fluid=new LiveFluidWorld(owner,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                public void destroyWithDrops(BlockPos p,int limit){}
+                public void event(BlockPos p,int id,int data){}
+                public void sound(BlockPos p,String id){}
+                public void blockChanged(BlockPos p){}
+            },new Random(1),1,2,false,false,false);
+            var redstone=new LiveBlockUpdates(owner,n->R.blockType(R.blockStates().decode(new StringTag(n))),fluid,32);
             var a=new StockPlayInventoryOwner(null,0,()->true);var b=new StockPlayInventoryOwner(null,0,()->true);
             var spectator=new StockPlayInventoryOwner(null,0,()->true);spectator.withMode(()->Mode.SPECTATOR);
             check(!open(a,owner,BLOCKED),"blocked lid");check(open(spectator,owner,BLOCKED),"spectator menu");close(spectator,1);
@@ -129,6 +136,8 @@ public final class ResidentShulkerLidsTest {
                 if(tick==0){owner.lids.tick(Set.of());check(owner.lids.phase(BOX)==0,"non-ticking column consumed queued event");}
                 owner.lids.tick(TICK);
                 float progress=owner.lids.progress(BOX);int phase=owner.lids.phase(BOX);
+                check(world.spawnOriginOpen(BOX)==(progress>0),"origin uses lid progress, not phase");
+                check(redstone.conductor(owner.state(BOX).orElseThrow(),BOX)==(progress<=0),"live redstone uses the same shape");
                 digest.update((phase+" "+Float.floatToRawIntBits(progress)+"\n").getBytes(StandardCharsets.US_ASCII));
                 for(String n:TYPES){
                     String type="minecraft:"+n;

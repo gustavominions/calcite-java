@@ -1,0 +1,57 @@
+/// Actual stock table rolls and final random sequence state.
+module stock_block_loot_modifiers
+import rig.registries.{load_vanilla}
+import server.level.{Level}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot, LootParams, roll_table}
+import world.random_sequences.{sequence_of}
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+
+pub fn main() {
+    let loaded=load_vanilla()!
+    let r=loaded.registries.copy()
+    let b=r.find_builtin(String("block")) ?? panic("blocks")
+    let fl=r.find_builtin(String("fluid")) ?? panic("fluids")
+    let f=Facts.new(r.builtin[b].copy(),r.builtin[fl].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r.copy()))
+    let level=Level.new(10,10)
+    let cases: List<(str,str,str,bool)>=[
+        ("acacia_door","half","lower",false),("acacia_door","half","upper",false),
+        ("oak_slab","type","double",false),("oak_slab","type","bottom",false),
+        ("candle","candles","3",false),("candle","candles","4",false),
+        ("potatoes","age","0",false),("potatoes","age","7",false),
+        ("wheat","age","0",false),("wheat","age","7",false),
+        ("diamond_ore","","",true),("glowstone","","",true),("melon","","",true),
+        ("amethyst_cluster","","",true)]
+    for (name,property,value,fortune) in cases {
+        let id="minecraft:{name}"
+        let table="minecraft:blocks/{name}"
+        var props=JavaHashMap<String,Tag>()
+        if property!="" {props.insert(String(property),Tag.Str(String(value)))}
+        var block=JavaHashMap<String,Tag>()
+        block.insert(String("id"),Tag.Str(id.copy()))
+        block.insert(String("properties"),Tag.Compound(props))
+        let state=f.codec.decode(Tag.Compound(block))!
+        let tool:Tag?=if fortune {
+            loaded.items.value.stack(parse(String("\{id:\"minecraft:diamond_pickaxe\",count:1,components:\{\"minecraft:enchantments\":\{\"minecraft:fortune\":3\}\}\}"))!,false)
+        }else{none}
+        var random=sequence_of(42i64,some(table.copy()))
+        for i in 0..8 {
+            var missing=List<String>()
+            let params=LootParams {state:some(state),has_tool:true,tool:tool.copy()}
+            let drops=roll_table(loot,f,level,mut random,params,table.copy(),mut missing)
+            if not missing.is_empty(){panic("missing {table}: {missing[0]}")}
+            var row="{name}\t{property}\t{value}\t{if fortune {1} else {0}}\t{i}"
+            for drop in drops {
+                let Tag.Compound(m)=drop.copy() ?? Tag.End else continue
+                let Tag.Str(item)=m["id"] else panic("item")
+                let count=m["count"].number_int() ?? 1
+                row.push_str("\t{item}={count}")
+            }
+            let (lo,hi)=random.seeds()
+            println("{row}\t{lo}\t{hi}")
+        }
+    }
+}

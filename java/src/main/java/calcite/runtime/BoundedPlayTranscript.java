@@ -1004,7 +1004,7 @@ public final class BoundedPlayTranscript {
                 }
                 if(e.session.distance!=null)e.session.distance.enterInitial(e.latest,e.session.realm);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
-                e.liveness=new ConnectionKeepAlive(now);
+                e.liveness=new ConnectionKeepAlive(now,e.authenticated.latencyMillis());
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
                 installClientOptions(e);

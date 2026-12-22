@@ -48,14 +48,13 @@ final class LiveSnowballs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
-    private record Player(int entity,Aabb box,boolean creative,boolean riding,boolean pickable) {}
-    private final Map<UUID,Player> players=new LinkedHashMap<>();
+    private final ResidentProjectilePlayers players;
     private final LiveResidentMobs mobs;
     private java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate=ignored->true;
     private final ArrayDeque<Burst> bursts=new ArrayDeque<>();
     private long serial;
-    LiveSnowballs(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty,LiveResidentMobs mobs){
-        this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.mobs=mobs;
+    LiveSnowballs(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty,LiveResidentMobs mobs,ResidentProjectilePlayers players){
+        this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.mobs=mobs;this.players=players;
     }
     void impactGate(java.util.function.Predicate<LiveItemEntities.ProjectileImpact> gate){impactGate=Objects.requireNonNull(gate);}
     boolean load(CompoundTag root,ChunkPos column)throws IOException{
@@ -112,14 +111,6 @@ final class LiveSnowballs {
         int step=(int)index&65535;
         return switch(step){case 0,32768->0F;case 16384->1F;case 49152->-1F;default->(float)StrictMath.sin(step/SINE_SCALE);};
     }
-    void follow(UUID id,int entity,AuthoritativeMovement.Snapshot player){
-        var mode=player.profile().mode();
-        if(player.loaded())
-            players.put(id,new Player(entity,player.box(),mode==AuthoritativeMovement.Mode.CREATIVE,
-                    player.profile().posture().riding(),player.profile().body().alive()&&mode!=AuthoritativeMovement.Mode.SPECTATOR));
-        else players.remove(id);
-    }
-    void forgetPlayer(int entity){players.values().removeIf(player->player.entity()==entity);}
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
         for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
@@ -133,10 +124,7 @@ final class LiveSnowballs {
             var ray=new ResidentProjectileRay(ball.pos,solid?block.point():end,++ball.age);
             var shooter=players.get(ball.owner);
             mobs.trace(ray,ball.leftOwner?null:ball.owner);
-            for(var entry:players.entrySet()){
-                if(!entry.getValue().pickable()||!ball.leftOwner&&entry.getKey().equals(ball.owner))continue;
-                ray.consider(entry.getValue().entity(),entry.getKey(),true,entry.getValue().box());
-            }
+            players.trace(ray,ball.leftOwner?null:ball.owner);
             var hit=ray.hit();
             if(hit!=null||solid){
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
@@ -162,7 +150,6 @@ final class LiveSnowballs {
             dirty.add(from);dirty.add(to);
             if(ball.pos.y()<world.minY()-64)impact(ball,from);
         }
-        players.clear();
     }
     private void impact(Ball ball,ChunkPos from){
         dirty.add(from);balls.remove(ball.uuid);event(ball.id,ball.pos,true,1);

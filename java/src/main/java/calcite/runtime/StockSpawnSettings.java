@@ -13,7 +13,11 @@ import java.util.zip.ZipInputStream;
 public final class StockSpawnSettings {
     private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
     private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
-    public record Entry(String type,int weight,int min,int max) {}
+    public record Entry(String type,int weight,int min,int max,boolean uniform) {
+        public Entry(String type,int weight,int min,int max){this(type,weight,min,max,min!=max);}
+        int sample(java.util.random.RandomGenerator random){return uniform?min+random.nextInt(max-min+1):min;}
+        boolean same(Entry other){return type.equals(other.type)&&min==other.min&&max==other.max&&uniform==other.uniform;}
+    }
     // NetherFortressStructure.FORTRESS_ENEMIES, independent of its piece override.
     static final List<Entry> FORTRESS_ENEMIES=List.of(new Entry("minecraft:blaze",10,2,3),
             new Entry("minecraft:zombified_piglin",5,4,4),new Entry("minecraft:wither_skeleton",8,5,5),
@@ -83,11 +87,7 @@ public final class StockSpawnSettings {
                             var entries=new ArrayList<Entry>();
                             for(var row:rows){
                                 if(!(row instanceof Map<?,?> m)||!(m.get("type") instanceof String type))throw new IOException("invalid structure spawn");
-                                int weight=number(m.get("weight"));Object count=m.get("count");int min,max;
-                                if(count instanceof Map<?,?> bounds){min=number(bounds.get("min_inclusive"));max=number(bounds.get("max_inclusive"));}
-                                else min=max=number(count);
-                                if(weight<=0||min<1||max<min||max>128)throw new IOException("invalid structure spawn count");
-                                entries.add(new Entry(type,weight,min,max));
+                                entries.add(spawner(type,m));
                             }
                             boolean piece="piece".equals(rule.get("bounding_box"));
                             boolean adapted=map.get("terrain_adaptation") instanceof String mode&&!mode.equals("none");
@@ -129,19 +129,7 @@ public final class StockSpawnSettings {
                         var list=new ArrayList<Entry>();
                         for(var row:rows){
                             if(!(row instanceof Map<?,?> m)||!(m.get("type") instanceof String type))throw new IOException("invalid spawn entry");
-                            int weight=number(m.get("weight")),min,max;
-                            if(m.containsKey("count")){
-                                Object count=m.get("count");
-                                if(count instanceof Map<?,?> bounds){
-                                    if(bounds.containsKey("value"))min=max=number(bounds.get("value"));
-                                    else {min=number(bounds.get("min_inclusive"));max=number(bounds.get("max_inclusive"));}
-                                }else min=max=number(count);
-                            }else{
-                                min=number(m.get(m.containsKey("min_count")?"min_count":"minCount"));
-                                max=number(m.get(m.containsKey("max_count")?"max_count":"maxCount"));
-                            }
-                            if(weight<=0||min<1||max<min||max>128)throw new IOException("invalid spawn weight");
-                            list.add(new Entry(type,weight,min,max));categories.putIfAbsent(type,category);
+                            list.add(spawner(type,m));categories.putIfAbsent(type,category);
                         }
                         groups.put(category,List.copyOf(list));
                     }
@@ -185,6 +173,23 @@ public final class StockSpawnSettings {
         }
         return temperature>=.15f;
     }
+    private static Entry spawner(String type,Map<?,?> fields)throws IOException{
+        int weight=number(fields.get("weight")),min,max;boolean uniform=false;
+        var count=fields.get("count");
+        if(count instanceof Map<?,?> bounds){
+            if("minecraft:uniform".equals(bounds.get("type"))){
+                uniform=true;min=number(bounds.get("min_inclusive"));max=number(bounds.get("max_inclusive"));
+            }else if("minecraft:constant".equals(bounds.get("type")))min=max=number(bounds.get("value"));
+            else throw new IOException("unsupported spawn count provider "+bounds.get("type"));
+        }else if(count!=null)min=max=number(count);
+        else{
+            min=number(fields.get(fields.containsKey("min_count")?"min_count":"minCount"));
+            max=number(fields.get(fields.containsKey("max_count")?"max_count":"maxCount"));uniform=min!=max;
+        }
+        if(weight<=0||min<1||max<min||max>128)throw new IOException("invalid spawn entry");
+        return new Entry(type,weight,min,max,uniform);
+    }
+
     private static int number(Object n){if(n instanceof JsonReader.NumberToken t)return Integer.parseInt(t.text());throw new IllegalArgumentException("number");}
     private static String sha(byte[] bytes){
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}

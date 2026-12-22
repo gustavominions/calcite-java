@@ -149,6 +149,7 @@ public final class ChicoryEndpointTest {
         calcite.plugin.ChicoryPlayerParticlesFixture.run();
         calcite.runtime.ChicoryPlayerFoodFixture.run();
         calcite.runtime.ChicoryPlayerExperienceFixture.run();
+        calcite.plugin.ChicoryStockSoundFixture.run();
         System.out.println("ChicoryEndpointTest: ok (echo and scratch target fixtures, 11 linked imports, bounded profile)");
         if (args.length != 0 && args[0].equals("--bench")) {
             int[] rounds = {10000, 100000, 100000, 100000, 100000, 100000};

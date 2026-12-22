@@ -24,6 +24,7 @@ public final class ZombieSpawnFinalizationTest {
         public int minY(){return 60;}
         public OptionalInt surface(int x,int z){return OptionalInt.of(64);}
         public Optional<String> biome(BlockPos p){return Optional.of("minecraft:plains");}
+        public boolean spawnOriginOpen(BlockPos p){return true;}
         public boolean spawnPosition(String t,BlockPos p){return t.equals("minecraft:zombie");}
         public boolean canStand(BlockPos p,double width,double height){return true;}
         public int light(BlockPos p,boolean sky){return 0;}

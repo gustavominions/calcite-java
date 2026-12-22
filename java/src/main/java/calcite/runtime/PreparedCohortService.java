@@ -120,6 +120,40 @@ public final class PreparedCohortService {
         /** Resolve playing recipients on the owner when the accepted effect is published. */
         void particles(String dimension,double x,double y,double z,byte[] packet);
     }
+    /** Deferred sound parameters. The dimension's RNG is sampled once at publication, not during Wasm. */
+    public record PluginSound(UUID player,String dimension,calcite.game.Vec3 at,int id,float volume,float pitch) {
+        public PluginSound {
+            Objects.requireNonNull(dimension);Objects.requireNonNull(at);
+            if(id<0||id>=calcite.wire.ScalarItemStacks.builtin().stockSoundCount()||!(volume>=0)||!Float.isFinite(volume)
+                    ||!(pitch>=0)||!Float.isFinite(pitch))throw new IllegalArgumentException("invalid stock sound");
+        }
+        public double radius(){return 16.0*Math.max(1f,volume);}
+        public boolean receives(UUID peer,String world,calcite.game.Vec3 position){
+            if(!dimension.equals(world))return false;
+            if(player!=null)return player.equals(peer);
+            double dx=at.x()-position.x(),dy=at.y()-position.y(),dz=at.z()-position.z(),range=radius();
+            return dx*dx+dy*dy+dz*dz<range*range;
+        }
+        /** Native broadcasts consume one seed even with no listeners; directed effects first resolve the target. */
+        public <P> void deliver(Iterable<P> peers,java.util.function.Predicate<P> accepts,
+                java.util.function.BiConsumer<P,byte[]> send,java.util.function.LongSupplier next)throws calcite.wire.ProtocolException{
+            byte[] frame=player==null?encode(next.getAsLong()):null;
+            for(P peer:peers)if(accepts.test(peer)){
+                if(frame==null)frame=encode(next.getAsLong());
+                send.accept(peer,frame);
+                if(player!=null)return;
+            }
+        }
+        public byte[] encode(long seed)throws calcite.wire.ProtocolException{
+            var source=calcite.wire.PlaySoundPackets.Source.MASTER;
+            return new calcite.wire.PlaySoundPackets.At(new calcite.wire.PlaySoundPackets.Registered(id),source,
+                    calcite.wire.PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),volume,pitch,seed).encode();
+        }
+    }
+    public interface PluginSoundMessages extends PluginWorldMessages {
+        boolean hasSoundWorld(String dimension);
+        void sound(PluginSound effect);
+    }
     /** Owner-thread access to the live player controls during plugin callbacks. */
     public interface PluginPlayers {
         Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
@@ -250,6 +284,7 @@ public final class PreparedCohortService {
         default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
         default Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.empty();}
         default java.util.OptionalInt commandRandom(String dimension,int bound){return java.util.OptionalInt.empty();}
+        default Optional<java.util.function.LongSupplier> pluginSoundRandom(String dimension){return Optional.empty();}
         default calcite.world.StockGameRules stockGameRules() {
             throw new UnsupportedOperationException("game rules are unavailable");
         }
@@ -872,7 +907,20 @@ public final class PreparedCohortService {
                                 break;
                             }
                         });
-                        afterTick.bindPluginMessages(new PluginWorldMessages(){
+                        afterTick.bindPluginMessages(new PluginSoundMessages(){
+                            private Optional<java.util.function.LongSupplier> random(String dimension){
+                                if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
+                                var world=ticketed.getNow(null);return world==null?Optional.empty():world.pluginSoundRandom(dimension);
+                            }
+                            @Override public boolean hasSoundWorld(String dimension){return random(dimension).isPresent();}
+                            @Override public void sound(PluginSound fx){
+                                var random=random(fx.dimension()).orElse(null);if(random==null)return;
+                                try{
+                                    fx.deliver(gates.snapshot(),slot->slot.owner!=null&&!slot.closed&&!slot.finished
+                                                    &&slot.owner.receivesPluginSound(fx),
+                                            (slot,packet)->slot.owner.sendPeer(List.of(packet)),random);
+                                }catch(calcite.wire.ProtocolException invalid){throw new java.io.UncheckedIOException(invalid);}
+                            }
                             @Override public boolean send(UUID id,byte[] packet){
                                 if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
                                 for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished

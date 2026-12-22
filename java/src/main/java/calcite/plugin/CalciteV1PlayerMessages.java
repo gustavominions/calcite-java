@@ -40,6 +40,11 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             if(target instanceof PreparedCohortService.PluginWorldMessages sink)sink.particles(dimension,x,y,z,packet);
         }
     }
+    private record Sound(PreparedCohortService.PluginSound fx) implements Message {
+        public void publish(PreparedCohortService.PluginMessages target){
+            if(target instanceof PreparedCohortService.PluginSoundMessages sink)sink.sound(fx);
+        }
+    }
     private final class Loan implements CalciteV1HostServices.Loan {
         private final Thread owner = Thread.currentThread();
         private final CalciteV1.Invocation invocation;
@@ -48,7 +53,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
         private final CalciteV1AdmissionView admission;
         private final CalciteV1HostServices.Loan controls;
         private final List<Message> pending = new ArrayList<>();
-        private int messages, particleBytes;
+        private int messages, effectBytes;
         private boolean closed, finished;
 
         Loan(CalciteV1.Invocation invocation, CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission,
@@ -67,6 +72,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
+            if (id == 166 || id == 56) return sound(id,args);
             if (id == 167 || id == 57) return particles(id,args);
             if (id != 30) return controls == null ? Reply.status(CalciteV1.UNSUPPORTED) : controls.invoke(id, args);
             if (invocation.token().scope() != CalciteV1.Scope.REGION.code() || players == null || admission == null)
@@ -88,6 +94,39 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             }
         }
 
+        private Reply sound(int id,List<Argument> args) {
+            float volume=args.get(3).f32(),pitch=args.get(4).f32();
+            if(!(volume>=0)||!Float.isFinite(volume)||!(pitch>=0)||!Float.isFinite(pitch))return Reply.status(-1);
+            var entry=new CalciteV1.Handle(args.get(1).bits());
+            var names=calcite.wire.ScalarItemStacks.builtin();
+            if(!entry.isKind(6)||entry.generation()!=8||entry.index()>=names.stockSoundCount())return Reply.status(-2);
+            int index=(int)entry.index(),charge=256+names.stockBreakSoundName(index).length();
+            var pos=args.get(2).layout();double x=pos.getDouble(),y=pos.getDouble(),z=pos.getDouble();
+            if(!inWorld(x,y,z))return Reply.status(-1);
+            var subject=args.getFirst().bits();UUID target=null;long world=subject;
+            if(id==166){
+                var player=players==null?null:players.session(invocation.token().scope(),subject);
+                if(player==null)return Reply.status(-3);
+                if(admission==null||!admission.owns(player))return Reply.status(-11);
+                if(player.departing())return Reply.status(-3);
+                target=player.identity().uuid();world=player.world();
+            }
+            if(worlds==null||!worlds.directoryAvailable())return Reply.status(CalciteV1.WRONG_PHASE);
+            String dimension=worlds.publishedName(new CalciteV1.Handle(world));
+            if(dimension==null)return Reply.status(-3);
+            if(id==56&&(admission==null||admission.region()==null||!admission.region().ownsPoint(world,x,z)))return Reply.status(-11);
+            if(id==56&&(players==null||!players.available(invocation.token().scope())))return Reply.status(CalciteV1.WRONG_PHASE);
+            if(!(delivery.get() instanceof PreparedCohortService.PluginSoundMessages sink)||!sink.hasSoundWorld(dimension))
+                return Reply.status(CalciteV1.UNSUPPORTED);
+            if(effectBytes>8*1_048_576-charge)return Reply.status(-15);
+            pending.add(new Sound(new PreparedCohortService.PluginSound(target,dimension,new calcite.game.Vec3(x,y,z),index,volume,pitch)));
+            effectBytes+=charge;return Reply.status(0);
+        }
+
+        private static boolean inWorld(double x,double y,double z){
+            return x>=-30_000_000&&x<30_000_000&&z>=-30_000_000&&z<30_000_000&&y>=-20_000_000&&y<20_000_000;
+        }
+
         private Reply particles(int id,List<Argument> args) {
             var at=args.get(2).layout();var spread=args.get(3).layout();
             double x=at.getDouble(),y=at.getDouble(),z=at.getDouble();
@@ -100,7 +139,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             var type=PlayParticlePackets.Type.byId((int)entry.index()).orElse(null);
             if(type==null)return Reply.status(-2);
             if(type.layout()!=PlayParticlePackets.Layout.SIMPLE)return Reply.status(CalciteV1.UNSUPPORTED);
-            if(!(x>=-30_000_000 && x<30_000_000 && z>=-30_000_000 && z<30_000_000 && y>=-20_000_000 && y<20_000_000))
+            if(!inWorld(x,y,z))
                 return Reply.status(-1);
             UUID recipient=null;String dimension=null;
             long subject=args.getFirst().bits();
@@ -121,13 +160,13 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
                 if(!(delivery.get() instanceof PreparedCohortService.PluginWorldMessages))return Reply.status(CalciteV1.UNSUPPORTED);
             }
             int charge=256+type.key().length();
-            if(particleBytes>8*1_048_576-charge)return Reply.status(-15);
+            if(effectBytes>8*1_048_576-charge)return Reply.status(-15);
             try {
                 var particle=new PlayParticlePackets.Particle(type,PlayParticlePackets.Simple.INSTANCE);
                 var packet=new PlayParticlePackets.Update(particle,false,false,x,y,z,dx,dy,dz,speed,speed,speed,
                         count,PlayParticlePackets.Randomization.DEFAULT).encode();
                 pending.add(recipient==null?new Nearby(dimension,x,y,z,packet):new Direct(recipient,packet));
-                particleBytes+=charge;
+                effectBytes+=charge;
                 return Reply.status(0);
             }catch(IOException invalid){return Reply.status(-1);}
         }

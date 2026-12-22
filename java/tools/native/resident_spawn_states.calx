@@ -100,8 +100,12 @@ pub fn main() {
         respawn: none, players: [], light_test: IntProvider.Constant(0), block_light_limit: 0, slime_chances: []
     }
     var mask = List<u8>()
+    var conductors = List<u8>()
+    var conductor_byte = 0
     var mismatches = 0
     for ix in 0..f.table.len() {
+        if f.redstone_conductor(ix) { conductor_byte |= 1 << i32.wrap(ix % 8) }
+        if ix % 8 == 7 { conductors.push(u8.wrap(conductor_byte)); conductor_byte = 0 }
         var combined: i32 = 0
         var lid: i32 = 0
         var ordinary: i32 = 0
@@ -132,6 +136,8 @@ pub fn main() {
         if f.collision_full_block(ix) { combined |= 16 }
         mask.push(u8.wrap(combined | lid))
     }
+    if f.table.len() % 8 != 0 { conductors.push(u8.wrap(conductor_byte)) }
+    write_bytes(String("resident-conductors.bin"), conductors)!
     write_bytes(String("resident-spawn-states.bin"), mask)!
     println("{f.table.len()} states, {mismatches} type/state pairs differ with a moving shape")
 }

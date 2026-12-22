@@ -2174,6 +2174,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 &&play.wantsPreparedWorldPackets()
                 &&(light?play.preparedLightBorder(pos):play.preparedViewContains(pos));
     }
+    boolean receivesPluginSound(PreparedCohortService.PluginSound fx){
+        bindOwner();
+        return entry!=null&&play.preparedEntityInLevel()
+                &&fx.receives(peerId(),currentDimension(entry.join().dimension()),entry.motion().snapshot().position());
+    }
     boolean receivesPluginParticles(String dimension,double x,double y,double z) {
         bindOwner();
         if(entry==null||!play.preparedEntityInLevel()||!currentDimension(entry.join().dimension()).equals(dimension))return false;
