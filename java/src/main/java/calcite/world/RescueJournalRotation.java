@@ -96,6 +96,20 @@ final class RescueJournalRotation implements AutoCloseable {
         return true;
     }
 
+    /** Only the active, completely synced journal is eligible for a clean-stop checkpoint. */
+    synchronized Map<String,byte[]> checkpointImage(long budget)throws IOException {
+        requireActive();
+        if(metadata.isEmpty()||size>budget)return Map.of();
+        var logs=listed();
+        if(logs.size()!=1||!logs.getFirst().path.equals(path)||!Files.isRegularFile(path,NOFOLLOW_LINKS)
+                ||Files.size(path)!=size)throw new IOException("journal changed before the full-save barrier");
+        try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
+            var image=in.readNBytes(Math.toIntExact(size+1));
+            if(image.length!=size)throw new IOException("journal length changed before the full-save barrier");
+            return Map.of(path.getFileName().toString(),image);
+        }
+    }
+
     /** Full save reached disk. Preserve spatial records until their workers have flushed. */
     synchronized void base() throws IOException {
         requireActive();

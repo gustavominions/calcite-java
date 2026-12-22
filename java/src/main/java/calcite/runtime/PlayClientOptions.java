@@ -57,8 +57,7 @@ public final class PlayClientOptions {
         checkOwner();
         var next=PlayClientInformationPacket.read(packet);
         boolean hatChanged=((current.modelCustomisation()^next.modelCustomisation())&HAT)!=0;
-        if(current.mainHand()!=next.mainHand())dirty|=HAND;
-        if(current.modelCustomisation()!=next.modelCustomisation())dirty|=SKIN;
+        dirty|=appearanceChanges(current,next);
         current=next;
         if(!hatChanged||profile.isEmpty())return Optional.empty();
         // The HAT mask encodes only this trusted UUID and the new bit; all other entry fields are ignored.
@@ -92,6 +91,18 @@ public final class PlayClientOptions {
     public Optional<PlayEntityMetadata.Update> takeDirtyMetadata(){
         checkOwner();
         if(dirty==0)return Optional.empty();
+        var fields=appearanceFields(current,dirty);
+        dirty=0;
+        return Optional.of(new PlayEntityMetadata.Update(entityId,fields));
+    }
+
+    static int appearanceChanges(ClientInformation before,ClientInformation after){
+        return (before.mainHand()==after.mainHand()?0:HAND)|
+                (before.modelCustomisation()==after.modelCustomisation()?0:SKIN);
+    }
+
+    static List<PlayEntityMetadata.Field> appearanceFields(ClientInformation current,int dirty){
+        if(dirty==0)return List.of();
         var fields=new ArrayList<PlayEntityMetadata.Field>(2);
         if((dirty&HAND)!=0){
             fields.add(new PlayEntityMetadata.Field(HAND_SLOT,
@@ -100,8 +111,7 @@ public final class PlayClientOptions {
         if((dirty&SKIN)!=0){
             fields.add(new PlayEntityMetadata.Field(SKIN_SLOT,new PlayEntityMetadata.Tiny((byte)current.modelCustomisation())));
         }
-        dirty=0;
-        return Optional.of(new PlayEntityMetadata.Update(entityId,fields));
+        return List.copyOf(fields);
     }
 
     private void checkOwner(){

@@ -593,6 +593,8 @@ public final class ScalarItemStacks {
                         throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
                 }
             }
+            if(view==View.STOCK_MAP&&c.component()==Component.TOOLTIP_DISPLAY&&!liveBannerTooltip(defaults.key(),c.value()))
+                throw new ProtocolException("live tooltip must belong to a stock banner");
             if (view == View.STOCK_MAP && c.component() == Component.BLOCK_STATE && !liveStatueState(defaults.key(),c.value()))
                 throw new ProtocolException("live block state must be a stock statue pose");
             if (view == View.STOCK_MAP && c.component() == Component.SUSPICIOUS_STEW_EFFECTS
@@ -694,6 +696,8 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
+            if(view==View.STOCK_MAP&&type==Component.TOOLTIP_DISPLAY&&(!liveBannerTooltip(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("live tooltip must belong to a stock banner");
             if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE&&(!liveStatueState(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("live block state must be a stock statue pose");
             if (view != View.BASIC && !(detached && value instanceof NumberValue)) checkValue(type, value);
@@ -704,6 +708,8 @@ public final class ScalarItemStacks {
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE)
                 throw new ProtocolException("cannot remove live statue pose");
+            if(view==View.STOCK_MAP&&type==Component.TOOLTIP_DISPLAY)
+                throw new ProtocolException("cannot remove live banner tooltip");
             if (view == View.STOCK_MAP && type == Component.POT_DECORATIONS)
                 throw new ProtocolException("cannot remove live decorated pot sherds");
             if (view == View.STOCK_MAP && type == Component.SUSPICIOUS_STEW_EFFECTS)
@@ -1494,12 +1500,16 @@ public final class ScalarItemStacks {
                 Set.of("standing","sitting","running","star").contains(p.values().getOrDefault("copper_golem_pose",""));
     }
 
+    public static boolean liveBannerTooltip(String key,Value value) {
+        return key.startsWith("minecraft:")&&key.endsWith("_banner")&&value instanceof StockItemUtility.Tooltip;
+    }
+
     private static boolean liveStew(ItemFacts facts, int count) {
         return count == 1 && facts.key().equals("minecraft:suspicious_stew");
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c == Component.LOCK || c == Component.BLOCK_STATE) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
+        if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.wireOnly()) return view == View.STOCK_MODELS;
         if (c == Component.POT_DECORATIONS || c == Component.SUSPICIOUS_STEW_EFFECTS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;

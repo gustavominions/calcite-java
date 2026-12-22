@@ -156,9 +156,11 @@ public final class PreparedCohortService {
     }
     /** Owner-thread access to the live player controls during plugin callbacks. */
     @FunctionalInterface public interface PluginHealing { void heal(float amount); }
+    @FunctionalInterface public interface PluginBook { void open(calcite.wire.PlayBookPresentation book)throws IOException; }
     @FunctionalInterface public interface PluginVelocity { void set(calcite.game.Vec3 value) throws IOException; }
     @FunctionalInterface public interface PluginRegionPoint { boolean contains(double x,double z); }
     public interface PluginPlayers {
+        default Optional<PluginBook> book(UUID player){return Optional.empty();}
         default Optional<PluginVelocity> velocity(UUID player,String dimension,PluginRegionPoint region){return Optional.empty();}
         /** Only loan a live player owner that can resolve its effective health cap. */
         default Optional<PluginHealing> healing(UUID player){return Optional.empty();}
@@ -993,6 +995,10 @@ public final class PreparedCohortService {
                                         if(find(id)==player)loan.set(value);
                                     });
                                 }
+                                @Override public Optional<PluginBook> book(UUID id){
+                                    var player=find(id);
+                                    return player==null?Optional.empty():player.pluginBook().map(loan->book->{if(find(id)==player)loan.open(book);});
+                                }
                                 @Override public Optional<PluginHealing> healing(UUID id){
                                     var player=find(id);return player==null?Optional.empty():player.pluginHealing();
                                 }
@@ -1255,6 +1261,8 @@ public final class PreparedCohortService {
                 if(tickFailure.get()!=null)throw tickFailure.get();
                 if(acceptFailure.get()!=null)throw acceptFailure.get();
                 accept.interrupt();accept.join();
+                if(rescue!=null&&worldFactory!=null&&exits.stream().allMatch(exit->exit.failure().isEmpty()&&(exit.player().isEmpty()||exit.saved())))
+                    world.checkpointDrainedRescue();
                 return new Completion(ticks.completedTicks(),exits);
             }finally{
                 gates.stop();accept.interrupt();

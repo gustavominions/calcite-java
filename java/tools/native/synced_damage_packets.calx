@@ -4,7 +4,7 @@ import plugin.abi_v1.{REGISTRY_DAMAGE_TYPE}
 import plugin.net_hooks.{ConnHooks,NetHooks}
 import protocol.common.{ClientboundUpdateTags}
 import protocol.configuration.{ClientboundRegistryData}
-import protocol.play.{ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment,ClientboundUpdateRecipes,ClientboundRecipeBookAdd,ClientboundPlaceGhostRecipe,ClientboundMerchantOffers}
+import protocol.play.{ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment,ClientboundUpdateRecipes,BlastParticle,ClientboundExplode,ClientboundLevelParticles,ClientboundSetEntityData,Particle,Point,SoundHolder,ClientboundRecipeBookAdd,ClientboundPlaceGhostRecipe,ClientboundMerchantOffers}
 import protocol.state.{State}
 import protocol.wire.{Writer}
 import registry.components.{ItemCodecs}
@@ -12,7 +12,8 @@ import registry.registries.{Registries}
 import registry.registry.{Registry}
 import registry.streams.{Streams}
 import resources.identifier.{Identifier}
-import server.client_ids.{client_packet}
+import server.client_ids.{client_packet,client_explosion}
+import world.entity_data.{CLOUD_PARTICLE,Value,cloud_data}
 import std.fs.{write as write_file}
 
 fn save(name:String,state:State,packet:own List<u8>,h:NetHooks,swap:ConnHooks,fb:ConnHooks,codecs:ItemCodecs,streams:Streams) {
@@ -41,6 +42,18 @@ fn recipe(w:mut Writer,kind:i32) {
 fn merchant_cost(w:mut Writer,t:i32) {
     w.varint(1);w.varint(3);w.varint(2);w.varint(27);w.varint(4)
     w.varint(1);w.varint(129);w.varint(0);w.varint(8);w.varint(t)
+}
+fn particle_item(count:i32,t:i32) -> Particle {
+    var w=Writer.new();w.varint(1);w.varint(count)
+    if count>0 {
+        w.varint(2);w.varint(1);w.varint(8);w.varint(t)
+        w.varint(27);w.varint(5);for id in [0,1,129,0]{w.varint(id)}
+        w.varint(4)
+    }
+    return Particle{id:58,option:w.into_bytes()}
+}
+fn blast_bytes(p:ClientboundExplode) -> List<u8> {
+    var w=Writer.new();w.varint(ClientboundExplode.id(State.Play));p.write(mut w);return w.into_bytes()
 }
 pub fn main() {
     var h=NetHooks()
@@ -127,4 +140,27 @@ pub fn main() {
     }
     offers.varint(5);offers.varint(129);offers.bool(false);offers.bool(true)
     save(String("merchant"),State.Play,offers.into_bytes(),h,swap,fb,codecs,streams)
+    for empty in [false,true] {
+        let it=particle_item(if empty {0}else{3},129)
+        var lv=Writer.new();lv.varint(ClientboundLevelParticles.id(State.Play))
+        ClientboundLevelParticles{particle:it.copy(),override_limiter:true,always_show:false,x:1.25,y:64.5,z:-9.0,
+            x_dist:-0.0f32,y_dist:0.125f32,z_dist:1.0f32,x_speed:1.25f32,y_speed:-1.0f32,z_speed:-0.0f32,count:129,randomization:1}.write(mut lv)
+        save(if empty{String("particle-empty")}else{String("particle-item")},State.Play,lv.into_bytes(),h,swap,fb,codecs,streams)
+        var cloud=cloud_data(0);cloud.set(CLOUD_PARTICLE,Value.RawParticle(it.id,it.option.copy()))
+        var meta=Writer.new();meta.varint(ClientboundSetEntityData.id(State.Play));meta.varint(129);meta.raw(cloud.pack_non_default()!)
+        save(if empty{String("cloud-empty")}else{String("cloud-item")},State.Play,meta.into_bytes(),h,swap,fb,codecs,streams)
+    }
+    var mix=Writer.new();mix.varint(ClientboundSetEntityData.id(State.Play));mix.varint(129);mix.u8(1);mix.varint(7);stack(mut mix,0)
+    mix.raw([2u8,17,2,28,0,1,2,3,33,3,15,0,4,18,1,0,1,5,7]);stack(mut mix,129)
+    mix.raw([6u8,6,1,8,0,4,116,101,120,116,255])
+    save(String("meta-items"),State.Play,mix.into_bytes(),h,swap,fb,codecs,streams)
+    let p=ClientboundExplode{center:Point{x:-0.0,y:9.5,z:-4.25},radius:-0.0f32,block_count:129,
+        particle:some(particle_item(3,129)),sound:some(SoundHolder{name:"test:blast",range:some(1.25f32)}),
+        block_particles:[BlastParticle{particle:Particle{id:21,option:[0u8,0,0,1,63,128,0,0]},scaling:1.0,speed:-0.0f32,weight:129},
+            BlastParticle{particle:particle_item(0,0),scaling:0.5,speed:0.25,weight:1},
+            BlastParticle{particle:particle_item(2,1),scaling:-0.0f32,speed:0.25,weight:129}]}
+    write_file("blast-items-in",blast_bytes(p))!
+    for (label,c) in [("server",ConnHooks()),("swap",swap.copy()),("fallback",fb.copy())]{
+        write_file("blast-items-{label}",blast_bytes(client_explosion(c,h,p.copy(),some(codecs.copy()),some(streams.copy()))!))!
+    }
 }

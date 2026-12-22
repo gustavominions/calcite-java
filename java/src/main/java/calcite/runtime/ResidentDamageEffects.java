@@ -18,7 +18,10 @@ final class ResidentDamageEffects {
         }
         return out;
     }
-    static boolean handles(Kind k){return k==Kind.FIRE_RESISTANCE||k==Kind.RESISTANCE||k==Kind.POISON||k==Kind.WITHER;}
+    static boolean handles(Kind k){return k==Kind.FIRE_RESISTANCE||k==Kind.RESISTANCE||pulse(k);}
+    private static boolean pulse(Kind k){
+        return k==Kind.POISON||k==Kind.WITHER||k==Kind.REGENERATION||k==Kind.INSTANT_HEALTH||k==Kind.INSTANT_DAMAGE;
+    }
     static boolean handlesAll(Tag saved){
         if(saved==null)return true;
         if(!(saved instanceof ListTag rows))return false;
@@ -31,8 +34,8 @@ final class ResidentDamageEffects {
             var e=it.next();
             if(e.remaining()){
                 int clock=e.now().infinite()?turn:e.duration();
-                if((e.kind()==Kind.POISON||e.kind()==Kind.WITHER)&&e.kind().shouldTick(clock,e.amplifier()))
-                    owner.mobEffectPulse(entity,e.kind()==Kind.POISON);
+                if(pulse(e.kind())&&e.kind().shouldTick(clock,e.amplifier()))
+                    owner.mobEffectPulse(entity,e.kind(),e.amplifier());
                 e.tickDown();
             }
             if(!e.remaining())it.remove();

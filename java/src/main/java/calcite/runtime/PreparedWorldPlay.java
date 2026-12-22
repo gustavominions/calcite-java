@@ -11,6 +11,8 @@ import calcite.game.PlayMotionBinding;
 import calcite.game.PlayerBlockUse.Hand;
 import calcite.game.PlayerEffects;
 import calcite.game.Vec3;
+import calcite.wire.ConfigurationPackets.ClientInformation;
+import calcite.wire.PlayEntityMetadata;
 import calcite.wire.LoginConfigurationSession;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.LoginConfigurationSession.VerifiedFinish;
@@ -57,21 +59,35 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.random.RandomGenerator replayRandom;
     private BoundedPlayTranscript.PlayChannels playChannels;
     private Consumer<byte[]> tabHatAudience;
-    private boolean tabHat;
+    private ClientInformation clientAppearance=ClientInformation.defaults();
+    private int dirtyAppearance;
+    private List<PlayEntityMetadata.Field> pairedAppearance=List.of();
     void withCohortHat(Consumer<byte[]> audience){
         if(peerUsed.get()||tabHatAudience!=null)throw new IllegalStateException("tab hat audience already bound");
         tabHatAudience=Objects.requireNonNull(audience);
     }
 
-    private byte[] updateTabHat(boolean next)throws IOException{
-        if(next==tabHat)return null;
-        tabHat=next;
+    private byte[] updateAppearance(ClientInformation received)throws IOException{
+        boolean wasHat=(clientAppearance.modelCustomisation()&64)!=0;
+        dirtyAppearance|=PlayClientOptions.appearanceChanges(clientAppearance,received);
+        clientAppearance=received;
+        boolean next=(received.modelCustomisation()&64)!=0;
+        if(next==wasHat)return null;
         var subject=entry.tail().self().withHat(next);
         var packet=calcite.wire.PlayPlayerListPacket.writeUpdate(new calcite.wire.PlayPlayerListPacket.Update(
                 calcite.wire.PlayPlayerListPacket.HAT,List.of(subject)));
         tabHatAudience.accept(packet);
         return packet;
     }
+    byte[] takeDirtyAppearance()throws IOException{
+        if(dirtyAppearance==0||!entityInLevel())return null;
+        var fields=PlayClientOptions.appearanceFields(clientAppearance,dirtyAppearance);
+        pairedAppearance=PlayClientOptions.appearanceFields(clientAppearance,
+                PlayClientOptions.appearanceChanges(ClientInformation.defaults(),clientAppearance));
+        dirtyAppearance=0;
+        return PlayEntityMetadata.write(new PlayEntityMetadata.Update(entry.join().entityId(),fields));
+    }
+
     void withCohortChannels(BoundedPlayTranscript.PlayChannels listener){
         if(peerUsed.get()||playChannels!=null)throw new IllegalStateException("play channels already bound");
         playChannels=Objects.requireNonNull(listener);
@@ -242,6 +258,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
             slots.add(Optional.ofNullable(inventory.slot(id,selected)));
         }
         return Optional.of(List.copyOf(slots));
+    }
+
+    Optional<PreparedCohortService.PluginBook> pluginBook(){
+        bindOwner();var session=entry;
+        if(session==null||stockInventory==null)return Optional.empty();
+        return pluginBookLease(stockInventory,()->{
+            bindOwner();return entry==session&&play.preparedEntityInLevel();
+        },play::emitPreparedPeer);
+    }
+    static Optional<PreparedCohortService.PluginBook> pluginBookLease(StockPlayInventoryOwner inventory,
+            java.util.function.BooleanSupplier present,java.util.function.Consumer<List<byte[]>> send){
+        if(!present.getAsBoolean())return Optional.empty();
+        return Optional.of(book->{if(present.getAsBoolean())send.accept(book.packets(inventory.selected(),inventory.held()));});
     }
 
     record PluginLevelSound(String dimension,Vec3 position,byte[] packet) {}
@@ -705,8 +734,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     (ignored, reply) -> {}, null, null, null, null, anchor);
             session.playChannels=playChannels;
             if(tabHatAudience!=null){
-                tabHat=(source.clientInformation().modelCustomisation()&64)!=0;
-                session.tabHat=this::updateTabHat;
+                clientAppearance=source.clientInformation();
+                dirtyAppearance=PlayClientOptions.appearanceChanges(ClientInformation.defaults(),clientAppearance);
+                pairedAppearance=PlayClientOptions.appearanceFields(clientAppearance,dirtyAppearance);
+                session.appearance=this::updateAppearance;
             }
             if (resourcePackStatus != null) session.withResourcePackStatus(resourcePackStatus);
             if (ticketLevel != null) {
@@ -1130,7 +1161,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     calcite.wire.PlayPlayerListPacket.Entry tabEntry(int latency){
         var tab=entry.tail().self().withLatency(latency);
-        return tabHatAudience==null?tab:tab.withHat(tabHat);
+        return tabHatAudience==null?tab:tab.withHat((clientAppearance.modelCustomisation()&64)!=0);
     }
 
 
@@ -1175,13 +1206,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
     record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
                      AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,
                      LiveConsumableEffects.Presentation presentation,int level,int food,float saturation,int selectedSlot,float health,
-                     calcite.plugin.CalciteV1AdmissionView.Net connection) {
+                     calcite.plugin.CalciteV1AdmissionView.Net connection,List<PlayEntityMetadata.Field> pairedAppearance) {
         PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion,
                   java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,LiveConsumableEffects.Presentation presentation,
                   int level,int food,float saturation,int selectedSlot,float health){
-            this(entity,dimension,tab,motion,equipment,presentation,level,food,saturation,selectedSlot,health,null);
+            this(entity,dimension,tab,motion,equipment,presentation,level,food,saturation,selectedSlot,health,null,List.of());
         }
-        PeerState { equipment=java.util.Map.copyOf(equipment);Objects.requireNonNull(presentation); }
+        PeerState { equipment=java.util.Map.copyOf(equipment);Objects.requireNonNull(presentation);pairedAppearance=List.copyOf(pairedAppearance); }
         PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,AuthoritativeMovement.Snapshot motion){
             this(entity,dimension,tab,motion,java.util.Map.of(),LiveConsumableEffects.Presentation.EMPTY,0,-1,0,-1,Float.NaN);
         }
@@ -2218,7 +2249,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 presentation,
                 vitals==null?0:vitals.status().experience().level(),vitals==null?-1:vitals.status().food(),
                 vitals==null?0:vitals.status().saturation(),stockInventory==null?-1:stockInventory.selected(),
-                vitals==null?Float.NaN:vitals.status().health(),cohortConnection));
+                vitals==null?Float.NaN:vitals.status().health(),cohortConnection,pairedAppearance));
     }
 
     boolean seesPeer(PeerState peer){

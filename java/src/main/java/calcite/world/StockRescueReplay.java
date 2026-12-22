@@ -73,6 +73,17 @@ final class StockRescueReplay implements AutoCloseable {
         return new StockRescueReplay(world, null, lease).apply(level, journals, timestamp, key -> {}, true);
     }
 
+    /** Observe and force an already published snapshot. A mismatch is not a request to repair live storage. */
+    static boolean durableCheckpoint(Path world,FileLock lease,String level,Map<String,byte[]> journals)throws IOException {
+        if(!lease.isValid()||lease.isShared())throw new IOException("checkpoint requires an exclusive world lease");
+        var ready=prepare(world,level,journals,true);
+        if(ready.plan.tornBytes()!=0)throw new IOException("journal is torn at the full-save barrier");
+        if(ready.files.stream().anyMatch(FileTarget::changed)||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite))
+            return false;
+        new StockRescueReplay(world,null,lease).syncBeforeRetirement(ready);
+        return true;
+    }
+
     synchronized Applied apply(String level, Map<String, byte[]> journals, int timestamp) throws IOException {
         return apply(level, journals, timestamp, key -> {});
     }

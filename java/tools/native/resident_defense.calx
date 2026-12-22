@@ -1,0 +1,105 @@
+module test.resident_defense
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.components.{ItemCodecs}
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_only,vanilla_jar}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts,Ward,Warding}
+import world.mob.{Mob,ZOMBIE,BLAZE,COW,MOOSHROOM,PIG,CHICKEN,SHEEP,stack_of}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+import world.body.{EntitySound}
+import world.damage.{Damage}
+import world.loot.{LootParams}
+import random.source.{RandomSource}
+
+struct Bare {}
+impl Warding for Bare {
+    fn protection<R: RandomSource,V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32,List<String>){
+        _=worn;_=params;_=random;_=theirs;return (0.0f32,[])
+    }
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool,List<String>){
+        _=worn;_=params;_=random;return (false,[])
+    }
+    fn armor_effects<R: RandomSource>(self, weapon: Tag, params: LootParams, random: mut R) -> (List<(Tag,i32)>,List<String>){
+        _=weapon;_=params;_=random;return ([],[])
+    }
+}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let regs=Shared(load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!)
+    var items=ItemCodecs.new(regs.copy())
+    items.bind_defaults()
+    if items.component(stack_of(String("minecraft:iron_sword")),String("minecraft:attribute_modifiers"))==none{panic("missing stock sword modifiers")}
+    let f=Facts.new(regs.value.builtin[regs.value.find_builtin(String("block"))!].copy(),
+        regs.value.builtin[regs.value.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let mf=MobFacts.vanilla(1,[],[])
+    let kinds=builtin_entries(7)
+
+    var n=0
+    for (species,name) in [(ZOMBIE,"zombie"),(BLAZE,"blaze"),(COW,"cow"),(MOOSHROOM,"mooshroom"),(PIG,"pig"),(CHICKEN,"chicken"),(SHEEP,"sheep")]{
+        var kind=0u32;for i in 0..kinds.len(){if kinds[i]==name{kind=u32.wrap(i)}}
+        let initial=Mob.made(lf,mf,species,kind,1,155,0.5,65.0,0.5)
+        for preset in [0,1,2]{
+            var supplied=initial.copy()
+            if preset!=0{
+                var saved=List<Tag>()
+                for (key,value) in [("armor",if preset==1{9.99}else{100.0}),("armor_toughness",if preset==1{2.75}else{100.0}),
+                    ("knockback_resistance",if preset==1{-1.25}else{3.0}),("max_health",if preset==1{32.625}else{2000.0})]{
+                    var row=JavaHashMap<String,Tag>();row.insert(String("id"),Tag.Str("minecraft:{key}"));row.insert(String("base"),Tag.double(value))
+                    saved.push(Tag.Compound(row))
+                }
+                supplied.living.attributes.apply(Tag.List(saved))
+            }
+            for kit in 0..7{
+                var worn=supplied.copy()
+                if kit>0{
+                    let names=if kit==1{["leather_boots","iron_leggings","diamond_chestplate","netherite_helmet"]}
+                        else{["netherite_boots","netherite_leggings","netherite_chestplate","netherite_helmet"]}
+                    for i in 0..4{
+                        let Tag.Compound(g)=stack_of("minecraft:{names[usize.wrap(i)]}") else panic("held")
+                        var row=g;var comp=JavaHashMap<String,Tag>()
+                        if kit==3 or kit==4{comp.insert(String("minecraft:damage"),Tag.Int(9999))}
+                        if kit==4{comp.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+                        if kit==5{comp.insert(String("!minecraft:attribute_modifiers"),Tag.Compound(JavaHashMap<String,Tag>()))}
+                        if kit==6{
+                            var custom=List<Tag>()
+                            for (key,value) in [("max_health",5.5),("armor",0.75),("armor_toughness",0.25),("knockback_resistance",0.125)]{
+                                var entry=JavaHashMap<String,Tag>();entry.insert(String("type"),Tag.Str("minecraft:{key}"))
+                                entry.insert(String("id"),Tag.Str("rig:test_{i}"));entry.insert(String("amount"),Tag.double(value))
+                                entry.insert(String("operation"),Tag.Str(String("add_value")));entry.insert(String("slot"),Tag.Str(String("armor")))
+                                custom.push(Tag.Compound(entry))
+                            }
+                            comp.insert(String("minecraft:attribute_modifiers"),Tag.List(custom))
+                        }
+                        if not comp.is_empty(){row.insert(String("components"),Tag.Compound(comp))}
+                        worn.living.equipment[usize.wrap(2+i)]=some(Tag.Compound(row))
+                    }
+                }
+                for ready in [false,true]{
+                    var geared=worn.copy()
+                    if ready{geared.living.detect_equipment(items,0)}
+                    for source in ["player_attack","fall","on_fire","magic","wither","thrown","fireball"]{
+                        var mob=geared.copy()
+                        mob.living.body.on_ground=true
+                        let health=mob.living.max_health(lf);mob.living.set_health(lf,worn.living.max_health(lf).min(20.0f32))
+                        var sounds=List<EntitySound>();var missing=List<String>();var d=Damage.of(lf.damage,source)
+                        if source=="player_attack"{d.player=some((10i64,11i64));d.at=some((3.5,65.0,4.5))}
+                        if source=="thrown" or source=="fireball"{d.knock=some((3.0,4.0))}
+                        for amount in [2.0f32,7.5f32]{
+                            _=mob.hurt(lf,lf.damage,d,amount,0,Ward(),Bare(),mut sounds,mut missing)
+                            let b=mob.living.body.copy()
+                            println("{n} {health.to_bits()} {mob.living.health().to_bits()} {b.vx.to_bits()} {b.vy.to_bits()} {b.vz.to_bits()}")
+                            n+=1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

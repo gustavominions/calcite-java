@@ -38,7 +38,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
         private final Thread thread = Thread.currentThread();
         private final CalciteV1.Invocation invocation;
         private final CalciteV1WorldView worlds;
-        private int entityOrders;
+        private int entityOrders, bookBytes;
         private final CalciteV1PlayerView players;
         private final CalciteV1AdmissionView admission;
         private final Map<UUID, PlayJoinPackets.Abilities> projected = new HashMap<>();
@@ -58,13 +58,15 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             check();
             if(id==44)return entityVelocity(args);
             if (id == 37 || id >= 68 && id <= 70) return inventory(id, args);
-            if (id != 34 && id != 145 && id != 146 && id != 164 && id != 177 && id != 188) return Reply.status(CalciteV1.UNSUPPORTED);
+            if (id != 34 && id != 145 && id != 146 && id != 164 && id != 177 && id != 188 && id != 189) return Reply.status(CalciteV1.UNSUPPORTED);
             float heal = id == 164 ? args.get(1).f32() : 0;
             if (id == 164 && (!(heal >= 0) || !Float.isFinite(heal))) return Reply.status(-1);
             int food = id == 188 ? (int)args.get(1).bits() : 0;
             float saturation = id == 188 ? args.get(2).f32() : 0;
             if (id == 188 && (food < 0 || food > 20 || !(saturation >= 0 && saturation <= food)))
                 return Reply.status(-1);
+            byte[] book = id == 189 ? args.get(1).bytes() : null;
+            if (book != null && book.length > CalciteV1Books.MAX) return Reply.status(-1);
             int scope = invocation.token().scope();
             if (scope != CalciteV1.Scope.REGION.code() || players == null || admission == null)
                 return Reply.status(CalciteV1.WRONG_PHASE);
@@ -74,6 +76,16 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             var sink = owners.get();
             if (sink == null) return Reply.status(CalciteV1.UNSUPPORTED);
             UUID uuid = player.identity().uuid();
+            if (id == 189) {
+                var target=sink.book(uuid).orElse(null);
+                if(target==null)return Reply.status(CalciteV1.UNSUPPORTED);
+                var read=CalciteV1Books.read(book);
+                if(read.status()!=0)return Reply.status(read.status());
+                if(orderBytes()>(8<<20)-256-read.charge())return Reply.status(-15);
+                bookBytes+=read.charge();
+                changes.add(live->{if(live==sink)target.open(read.book());});
+                return Reply.status(0);
+            }
             if (id == 164) {
                 if (sink.healing(uuid).isEmpty()) return Reply.status(CalciteV1.UNSUPPORTED);
                 if (orderBytes() > 8 * 1024 * 1024 - 256) return Reply.status(-15);
@@ -135,7 +147,7 @@ public final class CalciteV1PlayerControls implements CalciteV1HostServices.Fact
             return Reply.status(0);
         }
 
-        private int orderBytes(){return changes.size()*256+entityOrders*40;}
+        private int orderBytes(){return changes.size()*256+entityOrders*40+bookBytes;}
 
         private Reply entityVelocity(List<Argument> args) {
             int scope=invocation.token().scope();

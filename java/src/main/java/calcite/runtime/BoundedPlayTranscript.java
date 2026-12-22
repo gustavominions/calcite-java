@@ -145,8 +145,8 @@ public final class BoundedPlayTranscript {
         private boolean tickTimeRequested;
         private PeerInput peerInput;
         PlayChannels playChannels;
-        @FunctionalInterface interface TabHat { byte[] update(boolean hat)throws IOException; }
-        TabHat tabHat;
+        @FunctionalInterface interface Appearance { byte[] update(ClientInformation options)throws IOException; }
+        Appearance appearance;
         private java.util.function.Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
         private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
@@ -1131,8 +1131,8 @@ public final class BoundedPlayTranscript {
                 }else if(id==CLIENT_INFORMATION){
                     var information=calcite.wire.PlayClientInformationPacket.read(packet);
                     if(e.chat!=null)e.chat.preferences(information);
-                    if(s.tabHat!=null){
-                        byte[] delta=s.tabHat.update((information.modelCustomisation()&64)!=0);
+                    if(s.appearance!=null){
+                        byte[] delta=s.appearance.update(information);
                         if(delta!=null)outputs.add(delta);
                     }
                     var immediately=s.options==null?Optional.<PlayPlayerListPacket.Update>empty():s.options.accept(packet);

@@ -43,7 +43,7 @@ public final class ResidentImpulseLandTest {
             new Sample(partial,2,"cow",false,false,10,true,1),
             new Sample(partial,0,"cow",false,false,10,false,0),
             new Sample(new IntArrayTag(new int[]{2,70,3}),40,"cow",true,false,10,false,0),
-            new Sample(partial,2,"chicken",false,false,10,true,1),
+            new Sample(partial,2,"chicken",false,false,4,true,1),
             new Sample(partial,1,"cow",false,true,10,true,0),
             new Sample(new IntArrayTag(new int[]{2,70}),40,"cow",false,false,3,false,0),
             new Sample(null,2,"cow",false,true,10,false,1)

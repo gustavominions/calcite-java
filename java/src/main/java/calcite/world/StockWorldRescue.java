@@ -18,11 +18,13 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** An exclusive world lease owns this format-2 journal and its recovery directory. */
 final class StockWorldRescue implements AutoCloseable {
     private final Path world;
+    private final String level;
     private final RescueJournalRotation rotation;
     private long tick;
 
-    private StockWorldRescue(Path world, RescueJournalRotation rotation) {
+    private StockWorldRescue(Path world, String level, RescueJournalRotation rotation) {
         this.world = world;
+        this.level = level;
         this.rotation = rotation;
     }
 
@@ -64,7 +66,7 @@ final class StockWorldRescue implements AutoCloseable {
             return new RescueJournalFrames.Header(level, MinecraftProtocol.DATA_VERSION, id,
                     SavedWorldWritePlan.digest(bytes), System.currentTimeMillis());
         });
-        return new StockWorldRescue(world, rotation);
+        return new StockWorldRescue(world,level,rotation);
     }
 
     private static long ordinal(String name) {
@@ -143,6 +145,16 @@ final class StockWorldRescue implements AutoCloseable {
 
     private void append(List<RescueJournalFrames.Record> records) throws IOException {
         rotation.append(tick, records.stream().map(r -> new RescueJournalRotation.Entry(r, 0, false)).toList());
+    }
+
+    synchronized boolean finishFullSave(FileLock lease)throws IOException {
+        // Replay owns the general large-journal path. Never allocate the heap needed by such a journal on stop.
+        long budget=Math.min(32L<<20,Runtime.getRuntime().maxMemory()/32);
+        var snapshot=rotation.checkpointImage(budget);
+        if(snapshot.isEmpty()||!StockRescueReplay.durableCheckpoint(world,lease,level,snapshot))return false;
+        // This synchronous writer stamps every entry with generation zero. All named targets just passed.
+        rotation.prune(1);
+        return true;
     }
 
     @Override public void close() throws IOException { rotation.close(); }

@@ -194,6 +194,16 @@ public final class SavedWorldStart implements AutoCloseable {
         if(rescue!=null)rescue.tick(gameTime);
     }
 
+    /** Called only after the player storage lane and all stock dimension owners have drained successfully. */
+    public synchronized boolean checkpointDrainedRescue()throws IOException {
+        active();requireKnownSave();
+        if(rescue==null)return false;
+        synchronized(playerSessions){
+            if(!playerSessions.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
+        }
+        return rescue.finishFullSave(lock);
+    }
+
     synchronized void rescueFile(String key,byte[] bytes)throws IOException {
         if(rescue!=null)rescue.file(key,bytes);
     }

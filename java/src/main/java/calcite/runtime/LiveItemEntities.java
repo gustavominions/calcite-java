@@ -5,7 +5,7 @@ import calcite.game.AuthoritativeMovement;
 import calcite.game.AnimalGrowth;
 import calcite.game.DroppedItem;
 import calcite.game.EntityNumbers;
-import calcite.game.EntityNumbers;
+import calcite.game.MobEffects.Kind;
 import calcite.game.PlayerInventory;
 import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
@@ -579,12 +579,21 @@ public final class LiveItemEntities {
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
-    void mobEffectPulse(int entity,boolean poison)throws IOException{
+    void mobEffectPulse(int entity,Kind effect,int amp)throws IOException{
         var target=mobs.target(entity).orElse(null);
-        if(target==null||poison&&target.health()<=1)return;
-        var kind=poison?LiveResidentMobs.HitKind.MAGIC:LiveResidentMobs.HitKind.WITHER;
-        var effect=prepareStrike(mobs.planStrike(target,1,kind),target.position(),null,false,null);
-        if(effect!=null)effect.run();
+        if(target==null)return;
+        if(effect==Kind.REGENERATION){mobs.healEffect(entity,1,true);return;}
+        float damage=1;
+        if(effect==Kind.INSTANT_DAMAGE||effect==Kind.INSTANT_HEALTH){
+            boolean inverted=target.type().equals("minecraft:zombie");
+            if((effect==Kind.INSTANT_DAMAGE)==inverted){
+                mobs.healEffect(entity,Math.max(4<<(amp&31),0),false);return;
+            }
+            damage=Math.max(6<<(amp&31),0);
+        }else if(effect==Kind.POISON&&target.health()<=1)return;
+        var kind=effect==Kind.WITHER?LiveResidentMobs.HitKind.WITHER:LiveResidentMobs.HitKind.MAGIC;
+        var hit=prepareStrike(mobs.planStrike(target,damage,kind),target.position(),null,false,null);
+        if(hit!=null)hit.run();
     }
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null,false,null);

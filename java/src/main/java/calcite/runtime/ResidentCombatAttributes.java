@@ -8,10 +8,17 @@ import calcite.wire.StockItemAttributes;
 import calcite.world.StockItemData;
 import java.util.HashMap;
 
-/** The two attributes read by the stock zombie and blaze's target and melee goals. */
-record ResidentCombatAttributes(double follow,double damage) {
-    private static final String FOLLOW="minecraft:follow_range",DAMAGE="minecraft:attack_damage";
-    private static final int FOLLOW_ID=StockItemAttributes.typeId(FOLLOW),DAMAGE_ID=StockItemAttributes.typeId(DAMAGE);
+/** Saved bases, persistent modifiers and stock equipment in the order Living applies them. */
+record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,Defense equipped) {
+    record Defense(double armor,double toughness,double resistance,double maxHealth){}
+    double maxHealth(){return equipped.maxHealth();}
+    double maxHealthBeforeGear(){return beforeGear.maxHealth();}
+    private enum Key {
+        FOLLOW("follow_range",0,2048),DAMAGE("attack_damage",0,2048),ARMOR("armor",0,30),
+        TOUGHNESS("armor_toughness",0,20),RESISTANCE("knockback_resistance",-2,1),HEALTH("max_health",1,1024);
+        final int id;final double min,max;
+        Key(String name,double min,double max){id=StockItemAttributes.typeId("minecraft:"+name);this.min=min;this.max=max;}
+    }
     private record Modifier(String id,double amount,int op){
         int hash(){
             int split=id.indexOf(':');
@@ -61,10 +68,11 @@ record ResidentCombatAttributes(double follow,double damage) {
     }
 
     private static final class Attribute {
+        final Key key;
         double base;
         Operation[] ops;
         HashMap<String,Modifier> byId;
-        Attribute(double base){this.base=base;}
+        Attribute(Key key,double base){this.key=key;this.base=base;}
         void put(Modifier mod,boolean equip){
             if(ops==null){ops=new Operation[3];byId=new HashMap<>();}
             var old=byId.put(mod.id(),mod);
@@ -75,15 +83,25 @@ record ResidentCombatAttributes(double follow,double damage) {
         double value(){
             double x=base;
             if(ops!=null)for(int i=0;i<3;i++)if(ops[i]!=null)x=ops[i].apply(x,i);
-            return Double.isNaN(x)||x<0?0:x>2048?2048:x;
+            return Double.isNaN(x)||x<key.min?key.min:x>key.max?key.max:x;
         }
     }
 
     static ResidentCombatAttributes read(CompoundTag root,boolean blaze){
-        var follow=new Attribute(blaze?48:35);var damage=new Attribute(blaze?6:3);
+        return read(root,blaze?"minecraft:blaze":"minecraft:zombie",20);
+    }
+    static ResidentCombatAttributes read(CompoundTag root,String species,float defaultHealth){
+        boolean blaze=species.equals("minecraft:blaze"),zombie=species.equals("minecraft:zombie");
+        var follow=new Attribute(Key.FOLLOW,blaze?48:zombie?35:16);
+        var damage=new Attribute(Key.DAMAGE,blaze?6:zombie?3:0);
+        var armor=new Attribute(Key.ARMOR,zombie?2:0);var tough=new Attribute(Key.TOUGHNESS,0);
+        var resistance=new Attribute(Key.RESISTANCE,0);var health=new Attribute(Key.HEALTH,defaultHealth);
+        var attrs=new HashMap<Integer,Attribute>();
+        for(var attr:new Attribute[]{follow,armor,tough,resistance,health})attrs.put(attr.key.id,attr);
+        if(blaze||zombie)attrs.put(damage.key.id,damage);
         if(root.children().get("attributes") instanceof ListTag list)for(var entry:list.elements()){
             if(!(entry instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag id))continue;
-            var name=canonical(id.value());Attribute attr=FOLLOW.equals(name)?follow:DAMAGE.equals(name)?damage:null;
+            var attr=attrs.get(StockItemAttributes.typeId(canonical(id.value())));
             if(attr==null)continue;
             var fields=row.children();var base=SavedPlayerPosition.number(fields.get("base"));
             if(base==null&&fields.containsKey("base"))continue;
@@ -97,6 +115,7 @@ record ResidentCombatAttributes(double follow,double damage) {
                 if(k>=0)attr.put(new Modifier(mid,amount.doubleValue(),k),false);
             }
         }
+        var base=new Defense(armor.value(),tough.value(),resistance.value(),health.value());
         if(root.children().get("equipment") instanceof CompoundTag gear)for(var slot:Equipment.values()){
             if(!(gear.children().get(slot.saveKey()) instanceof CompoundTag item))continue;
             var held=StockItemData.savedMobAttributeItem(item);if(held==null)continue;
@@ -106,11 +125,12 @@ record ResidentCombatAttributes(double follow,double damage) {
                     &&codec.effective(held,Component.UNBREAKABLE)==null)continue;
             if(codec.effective(held,Component.ATTRIBUTE_MODIFIERS) instanceof StockItemAttributes.Modifiers mods)
                 for(var m:mods.entries()){
-                    var attr=m.attribute()==FOLLOW_ID?follow:m.attribute()==DAMAGE_ID?damage:null;
+                    var attr=attrs.get(m.attribute());
                     if(attr!=null&&matches(m.slot(),slot))attr.put(new Modifier(m.id(),m.amount(),m.operation().ordinal()),true);
                 }
         }
-        return new ResidentCombatAttributes(follow.value(),damage.value());
+        return new ResidentCombatAttributes(follow.value(),damage.value(),base,
+                new Defense(armor.value(),tough.value(),resistance.value(),health.value()));
     }
 
     private static String canonical(String id){

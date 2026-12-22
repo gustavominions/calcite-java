@@ -48,15 +48,14 @@ public final class SyncedDamageView {
                 }
                 r.finish();return patch.finish();
             }
-            case "level_particles" -> requireSafe(PlayParticlePackets.decode(body).particle());
-            case "explode" -> {
-                var blast=PlayExplosionPackets.decode(body);
-                if(blast.particle().isPresent())requireSafe(blast.particle().get());
-                for(var row:blast.blockParticles())requireSafe(row.particle());
-            }
-            case "set_entity_data" -> {
-                for(var field:PlayEntityMetadata.read(body).fields())
-                    if(field.value() instanceof PlayEntityMetadata.ItemStack item&&item.value()!=null)throw components();
+            case "level_particles","explode","set_entity_data" -> {
+                var patch=new Edits(body);
+                switch(kind){
+                    case "level_particles" -> PlayParticlePackets.visitLevelItem(body,patch::particleTemplate);
+                    case "explode" -> PlayExplosionPackets.visitItems(body,patch::particleTemplate);
+                    default -> patch.metadata(r);
+                }
+                return patch.finish();
             }
             case "place_ghost_recipe" -> {
                 var patch=new Edits(body);r.varInt();patch.recipe(r);r.finish();return patch.finish();
@@ -91,12 +90,9 @@ public final class SyncedDamageView {
         }
         return body;
     }
-    private static void requireSafe(PlayParticlePackets.Particle p)throws ProtocolException {
-        if(p.options() instanceof PlayParticlePackets.ItemTemplate)throw components();
-    }
     private static ProtocolException components(){return new ProtocolException("unsupported embedded item stream for damage type projection");}
 
-    private final class Edits {
+    private final class Edits implements StockMetadataFields {
         private final byte[] input;
         private java.io.ByteArrayOutputStream out;
         private int copied;
@@ -165,6 +161,24 @@ public final class SyncedDamageView {
                 case 10 -> {int n=r.count(Math.min(65536,r.remaining()));for(int i=0;i<n;i++)slotDisplay(r,depth+1);}
                 default -> throw components();
             }
+        }
+        public void state(PacketReader r,boolean optional)throws ProtocolException {r.varInt();}
+        public void item(PacketReader r)throws ProtocolException {stack(r);}
+        public void particle(PacketReader r)throws ProtocolException {PlayParticlePackets.visitItemOption(r,this::particleTemplate);}
+        void particleTemplate(PacketReader r)throws ProtocolException {
+            r.varInt();if(r.varInt()>0)componentValues(r,true);
+        }
+        void metadata(PacketReader r)throws IOException {
+            var end=StockParticleStates.walk(r,this);
+            if(end==StockParticleStates.End.OPAQUE){
+                // Unknown server serializers stop the native walk. Only admit a tail that the stock codec
+                // can independently prove contains no unexamined item; never scan for a later field by bytes.
+                for(var field:PlayEntityMetadata.read(input).fields())
+                    if(field.value() instanceof PlayEntityMetadata.ItemStack v&&v.value()!=null)throw components();
+                return;
+            }
+            if(end==StockParticleStates.End.CLOUD&&r.u8()!=255)throw components();
+            r.finish();
         }
         void stack(PacketReader r)throws ProtocolException {
             if(r.varInt()<=0)return;

@@ -135,6 +135,10 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   Only committed changes reach the live border owner and its `world_border.dat` settings.
   Stock player melee/sweep and natural spawning use the local override, or the global
   rule when unset. Other damage sources and spawn causes are not covered by these hooks.
+- Stock `player_open_book` (189) requires the virtual capability and an active player
+  owned by the calling region. After commit, it displays a supported written book in
+  the selected physical slot, opens the main-hand reader, and restores that slot
+  without changing the inventory. Unhandled components are refused, not stripped.
 - Stock `entity_set_velocity` (44) accepts a live player's entity handle in the owning
   region with `world_write`. Each component must be finite and at most 10 in magnitude.
   On commit the same player receives one motion packet and retains the server velocity

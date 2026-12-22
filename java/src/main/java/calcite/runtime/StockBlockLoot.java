@@ -508,11 +508,14 @@ public final class StockBlockLoot {
                 }
                 case "minecraft:copy_components" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","source","include","exclude"));
+                    var include=list(f.get("include")).stream().map(StockBlockLoot::string).toList();
+                    boolean banner=include.equals(List.of("minecraft:custom_name","minecraft:item_name","minecraft:tooltip_display",
+                            "minecraft:banner_patterns","minecraft:rarity"));
                     if(!"block_entity".equals(string(f.get("source")))||
-                            !List.of("minecraft:custom_name").equals(list(f.get("include")))||
+                            (!banner&&!List.of("minecraft:custom_name").equals(include))||
                             (f.containsKey("exclude")&&!list(f.get("exclude")).isEmpty()))
                         throw bad("unsupported block entity copy components");
-                    yield (in,c)->copyCustomName(in,c);
+                    yield (in,c)->copyComponents(in,c,include,banner);
                 }
                 case "minecraft:copy_state" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","block","properties"));
@@ -579,25 +582,32 @@ public final class StockBlockLoot {
             "minecraft:barrel","minecraft:shulker_box","minecraft:dispenser","minecraft:dropper","minecraft:crafter",
             "minecraft:hopper","minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand",
             "minecraft:banner","minecraft:beacon","minecraft:enchanting_table","minecraft:command_block");
-    private static List<Loot> copyCustomName(List<Loot> in,Context c) {
+    private static List<Loot> copyComponents(List<Loot> in,Context c,List<String> include,boolean banner) {
         if(c.block.blockEntity.isEmpty())return in;
         var fields=c.block.blockEntity.orElseThrow().children();
         var id=fields.get("id");
         if(!(id instanceof StringTag type)||type.value().equals("DUMMY"))throw bad("block entity not materialized");
-        Tag name=null;
-        if(fields.get("components") instanceof CompoundTag components)name=components.children().get("minecraft:custom_name");
-        if(IMPLICIT_NAMES.contains(type.value()))name=fields.get("CustomName");
-        else if(type.value().equals("minecraft:skull"))name=fields.get("custom_name");
-        if(name==null)return in;
+        var selected=new java.util.LinkedHashMap<String,Tag>();
+        if(fields.get("components") instanceof CompoundTag components)
+            for(var row:components.children().entrySet())if(include.contains(row.getKey()))selected.put(row.getKey(),row.getValue());
+        if(banner) {
+            if(!type.value().equals("minecraft:banner"))throw bad("wrong banner block entity");
+            selected.put("minecraft:banner_patterns",fields.getOrDefault("patterns",new ListTag(0,List.of())));
+        }
+        if(IMPLICIT_NAMES.contains(type.value())||type.value().equals("minecraft:skull")){
+            Tag name=fields.get(type.value().equals("minecraft:skull")?"custom_name":"CustomName");
+            if(name==null)selected.remove("minecraft:custom_name");else selected.put("minecraft:custom_name",name);
+        }
+        if(selected.isEmpty())return in;
         var out=new ArrayList<Loot>(in.size());
         for(var item:in) {
             var read=StockItemData.fromSavedPlay(new CompoundTag(Map.of("id",new StringTag(StockItemData.name(item.item)),
-                    "count",new IntTag(1),"components",new CompoundTag(Map.of("minecraft:custom_name",name)))));
+                    "count",new IntTag(1),"components",new CompoundTag(selected))));
             if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)
-                throw bad("unsupported copied custom name: "+read.diagnostic());
-            var copy=ScalarItemStacks.builtin().effective(read.stack(),Component.CUSTOM_NAME);
-            if(copy==null)throw bad("missing copied custom name");
-            out.add(item.set(Component.CUSTOM_NAME,copy));
+                throw bad("unsupported copied block entity components: "+read.diagnostic());
+            Loot copied=item;
+            for(var change:read.stack().patch())copied=copied.set(change.component(),change.value());
+            out.add(copied);
         }
         return out;
     }

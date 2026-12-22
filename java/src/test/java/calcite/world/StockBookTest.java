@@ -91,7 +91,10 @@ public final class StockBookTest {
         var styled = stack("written_book","""
                 {"written_book_content":{"title":"t","author":"a","pages":[{"text":"n","bold":true}]}}
                 """);
-        if(styled.to("wire").unsupported() == null) throw new AssertionError("styled page is outside this projection");
+        var styledResult=styled.to("wire");
+        equal(Map.of("empty",false),styledResult.output(),"native passive styled book");
+        equal("01f50a01003a017400016100010a0800047465787400016e010004626f6c6401000000",
+                java.util.HexFormat.of().formatHex(styledResult.data().getFirst()),"native styled page bytes");
 
         var nbt = (CompoundTag)SnbtInspection.parse("""
                 {id:"writable_book",components:{writable_book_content:{pages:["a"]}}}

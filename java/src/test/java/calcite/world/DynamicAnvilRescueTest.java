@@ -68,6 +68,7 @@ public final class DynamicAnvilRescueTest {
             matchingBytesDoNotProveDurability(world,journals,log,regionPath,logBody);
             externalDurability(world,journals,log,header,folder);
             partialStop(scratch);
+            drainedCheckpoint(scratch);
             System.out.println("DynamicAnvilRescueTest: POI recovery, durability barrier, retained journal and retry");
         } finally {
             try (var paths = Files.walk(scratch)) {
@@ -132,6 +133,37 @@ public final class DynamicAnvilRescueTest {
         try(var recovered=SavedWorldStart.openWithRescueJournal(world,journals,"world",16L<<20)){
             assert recovered.localClockStart().metadata().time()==time;
             assert recovered.localClockStart().clocks().clocks().equals(clocks);
+        }
+    }
+
+    private static void drainedCheckpoint(Path scratch)throws Exception{
+        Path world=Files.createDirectory(scratch.resolve("drained")),journals=Files.createDirectory(scratch.resolve("drained-journal"));
+        PreparedWorldEditTest.seed(world,new java.util.UUID(506,827));
+        Path current=journals.resolve("journal-1.bin");
+        try(var owner=SavedWorldStart.openWithRescueJournal(world,journals,"world",16L<<20)){
+            var clock=owner.prepareLocalClockSave();
+            clock.flush(clock.start().metadata().time()+1,clock.start().clocks().tick(true,true),123456789L,()->{},at->{});
+            byte[] before=Files.readAllBytes(current);
+            var clocks=world.resolve("data/minecraft/world_clocks.dat");
+            byte[] target=Files.readAllBytes(clocks);
+            // A good write to level.dat alone cannot retire the rest of this full save.
+            Files.delete(clocks);
+            assert !owner.checkpointDrainedRescue();
+            assert Files.notExists(clocks)&&Arrays.equals(before,Files.readAllBytes(current));
+            Files.write(clocks,target);
+            var stranger=journals.resolve("journal-9.bin");
+            Files.write(stranger,before);
+            refuses(owner::checkpointDrainedRescue,"journal changed");
+            assert Arrays.equals(before,Files.readAllBytes(current))&&Arrays.equals(before,Files.readAllBytes(stranger));
+            Files.delete(stranger);
+            assert owner.checkpointDrainedRescue();
+            assert Files.notExists(current);
+            var replacement=RescueJournalFrames.read(Files.readAllBytes(journals.resolve("journal-2.bin")));
+            assert replacement.header()!=null&&replacement.batches().isEmpty()&&replacement.torn()==0&&replacement.problem()==null;
+            assert !owner.checkpointDrainedRescue();
+        }
+        try(var reopened=SavedWorldStart.openWithRescueJournal(world,journals,"world",16L<<20)){
+            assert reopened.localClockStart().metadata().time()>0;
         }
     }
 

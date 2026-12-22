@@ -104,7 +104,19 @@ final class PreparedPeerTracking {
         public boolean send(PreparedWorldPlay peer,List<byte[]> packets){return peer.sendPeer(packets);}
     };
 
-    void update(List<PreparedWorldPlay> owners)throws IOException {update(owners,WORLD_PLAY);}
+    void update(List<PreparedWorldPlay> owners)throws IOException {
+        update(owners,WORLD_PLAY);
+        for(var subject:owners){
+            byte[] dirty=subject.takeDirtyAppearance();
+            if(dirty==null)continue;
+            int target=subject.listedEntity().orElse(-1);
+            if(target<0)continue;
+            var packets=List.of(dirty);
+            for(var viewer:owners)if(viewer!=subject&&paired(viewer.listedEntity().orElse(-1),target))
+                viewer.sendPeer(packets);
+            subject.sendPeer(packets);
+        }
+    }
 
     /** Whether the recipient's successfully queued tab list contains the subject. */
     boolean knowsTab(UUID subject,UUID recipient) {
@@ -192,7 +204,13 @@ final class PreparedPeerTracking {
         packets.add(delimiter);
         packets.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(entity,target.tab().id(),playerType,
                 position(target),new PackedVelocity.Vec(0,0,0),pitch(target),yaw(target),yaw(target),0)));
-        if(!now.metadata().isEmpty())packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,now.metadata())));
+        var metadata=now.metadata();
+        if(!target.pairedAppearance().isEmpty()){
+            metadata=new ArrayList<>(metadata);
+            metadata.addAll(target.pairedAppearance());
+            metadata.sort(java.util.Comparator.comparingInt(PlayEntityMetadata.Field::slot));
+        }
+        if(!metadata.isEmpty())packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,metadata)));
         if(!now.attributes().isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,now.attributes())));
         var worn=equipment(target,null);
         if(!worn.isEmpty())packets.add(PlayEquipmentPackets.write(entity,worn));

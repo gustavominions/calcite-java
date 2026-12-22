@@ -1,0 +1,42 @@
+/// Actual native banners, including the wall alias and copied display components.
+module stock_banner_loot
+import rig.registries.{load_vanilla}
+import server.level.{Level}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,roll_table}
+import world.be_components.{collect_components}
+import world.drops.{loot_table_of}
+import world.random_sequences.{sequence_of}
+import nbt.snbt.{parse}
+
+pub fn main() {
+    let loaded=load_vanilla()!
+    let r=loaded.registries.copy()
+    let b=r.find_builtin(String("block"))!
+    let fl=r.find_builtin(String("fluid"))!
+    let f=Facts.new(r.builtin[b].copy(),r.builtin[fl].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r.copy()))
+    let level=Level.new(10,10)
+    let cases: List<(str,str)>=[
+      ("white_banner","\{id:\"minecraft:banner\",patterns:[\{pattern:\"minecraft:creeper\",color:\"red\"\}],CustomName:\{text:\"red flag\",color:\"gold\"\}\}"),
+      ("white_banner","\{id:\"minecraft:banner\"\}"),
+      ("white_banner","\{id:\"minecraft:banner\",patterns:[\{pattern:\"minecraft:rhombus\",color:\"cyan\"\}],components:\{\"minecraft:item_name\":\{translate:\"block.minecraft.ominous_banner\"\},\"minecraft:tooltip_display\":\{hidden_components:[\"minecraft:banner_patterns\"]\},\"minecraft:rarity\":\"uncommon\"\}\}"),
+      ("black_wall_banner","\{id:\"minecraft:banner\",patterns:[\{pattern:\"minecraft:creeper\",color:\"white\"\}],CustomName:\"wall\",components:\{\"minecraft:custom_name\":\"stale\"\}\}")]
+    for (name,be_text) in cases {
+      let block=f.named_block(String(name))!
+      let state=f.default_state(block)
+      let be=parse(String(be_text))!
+      let table=loot_table_of(f,block)!
+      var random=sequence_of(42i64,some(table.copy()))
+      var missing=List<String>()
+      let components=collect_components(loaded.items.value,be.copy())
+      let params=LootParams{state:some(state),has_tool:true,block_entity:some(components)}
+      let drops=roll_table(loot,f,level,mut random,params,table.copy(),mut missing)
+      if not missing.is_empty(){panic("missing {missing[0]}")}
+      if drops.len()!=1{panic("unexpected drops {name}")}
+      let output=drops[0].copy() ?? panic("empty")
+      let (lo,hi)=random.seeds()
+      println("{name}\t{table}\t{be.to_snbt()}\t{output.to_snbt()}\t{lo}\t{hi}")
+    }
+}
