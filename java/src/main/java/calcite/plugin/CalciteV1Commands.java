@@ -203,8 +203,19 @@ public final class CalciteV1Commands {
         return new Argument(name, parser, min, max, minLong, maxLong, wire);
     }
     private static double bound(String parser, Tag tag, DataOutputStream out) throws IOException {
-        if (!(tag instanceof ByteTag || tag instanceof ShortTag || tag instanceof IntTag || tag instanceof LongTag
-                || tag instanceof FloatTag || tag instanceof DoubleTag)) throw new IllegalArgumentException();
+        if (parser.equals("integer") || parser.equals("long")) {
+            long value = switch (tag) {
+                case ByteTag v -> v.value(); case ShortTag v -> v.value();
+                case IntTag v -> v.value(); case LongTag v -> v.value();
+                default -> throw new IllegalArgumentException();
+            };
+            if (parser.equals("long")) out.writeLong(value);
+            else {
+                if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) throw new IllegalArgumentException();
+                out.writeInt((int)value);
+            }
+            return value;
+        }
         double n = switch (tag) {
             case ByteTag v -> v.value(); case ShortTag v -> v.value(); case IntTag v -> v.value();
             case LongTag v -> v.value(); case FloatTag v -> v.value(); case DoubleTag v -> v.value();
@@ -212,8 +223,6 @@ public final class CalciteV1Commands {
         };
         if (!Double.isFinite(n)) throw new IllegalArgumentException();
         switch (parser) {
-            case "integer" -> { if (n < Integer.MIN_VALUE || n > Integer.MAX_VALUE) throw new IllegalArgumentException(); out.writeInt((int)n); }
-            case "long" -> { if (n < Long.MIN_VALUE || n >= 0x1.0p63) throw new IllegalArgumentException(); out.writeLong(tag instanceof LongTag v ? v.value() : (long)n); }
             case "float" -> { if (!Float.isFinite((float)n)) throw new IllegalArgumentException(); out.writeFloat((float)n); }
             case "double" -> out.writeDouble(n);
             default -> throw new IllegalArgumentException();

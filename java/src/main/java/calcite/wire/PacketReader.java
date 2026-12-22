@@ -43,6 +43,13 @@ public final class PacketReader {
         throw new ProtocolException("VarInt too big");
     }
 
+    public int ordinal(int length) throws ProtocolException {
+        int value = varInt();
+        if (value < 0 || value >= length)
+            throw new ProtocolException("Index " + value + " out of bounds for length " + length);
+        return value;
+    }
+
     public long varLong() throws ProtocolException {
         long value = 0;
         for (int i = 0; i < 10; i++) {

@@ -72,8 +72,17 @@ public final class PlayBossEventPacketsTest {
                 "reserved property bit stays distinct from known flags");
         denied(()->read(head(6).toByteArray()));
         denied(()->read(head(-1).toByteArray()));
-        denied(()->read(head(4).varInt(-1).varInt(0).toByteArray()));
-        denied(()->read(head(4).varInt(1).varInt(5).toByteArray()));
+        for (int kind : new int[]{0,4}) {
+            for (int[] v : new int[][]{{-1,0,7},{7,0,7},{0,-1,5},{0,5,5}}) {
+                var w = head(kind);
+                if (kind == 0) w.raw(NbtCodec.writeNetwork(PLAIN)).f32(.5f);
+                w.varInt(v[0]).varInt(v[1]);
+                if (kind == 0) w.u8(0);
+                int ordinal = v[2] == 7 ? v[0] : v[1];
+                PlayScoreboardPacketsTest.denied("Index " + ordinal + " out of bounds for length " + v[2],
+                        () -> read(w.toByteArray()));
+            }
+        }
         denied(()->read(head(3).raw(NbtCodec.writeNetwork(new NbtCodec.IntTag(3))).toByteArray()));
         denied(()->write(new Event(BAR,new Name(new NbtCodec.IntTag(3)))));
         System.out.println("Boss events: 14 exact pinned broadcaster frames, six variants, ordered property changes and binary32 NaN");

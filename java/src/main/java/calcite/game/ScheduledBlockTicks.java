@@ -94,7 +94,7 @@ public final class ScheduledBlockTicks {
         for (Saved n : c.pending) {
             var tick = new Tick(n.kind(), n.position(), gameTime + n.delay(), n.priority(), order++);
             c.queue.add(tick);
-            if (tick.equals(c.queue.peek())) noteNext(key, tick.trigger());
+            if (tick == c.queue.peek()) noteByPosition(tick);
         }
         c.pending = List.of();
     }
@@ -175,11 +175,16 @@ public final class ScheduledBlockTicks {
         while (entries.hasNext()) {
             var entry = entries.next();
             long key = entry.getKey();
-            if (entry.getValue() > time || stalled.contains(key)) continue;
+            if (entry.getValue() > time) continue;
             Container c = containers.get(key);
             Tick n = c == null ? null : c.queue.peek();
-            if (n == null) entries.remove();
-            else if (n.trigger() > time) entry.setValue(n.trigger());
+            if (n == null) {
+                entries.remove();
+                stalled.remove(key);
+            } else if (n.trigger() > time) {
+                entry.setValue(n.trigger());
+                stalled.remove(key);
+            } else if (stalled.contains(key)) continue;
             else if (ticking.contains(ChunkPos.unpack(key))) {
                 selected.add(new Due(key, n));
                 entries.remove();
@@ -242,7 +247,7 @@ public final class ScheduledBlockTicks {
             if (after == null) {
                 next.remove(key);
                 stalled.remove(key);
-            } else noteNext(key, after.trigger());
+            } else noteByPosition(after);
         });
     }
 

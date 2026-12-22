@@ -103,7 +103,10 @@ public final class PlayTeamPackets {
         w.u8(p.options());
     }
     private static List<String> readNames(PacketReader r) throws IOException {
-        int size = count(r, MAX_PAYLOAD, 1);
+        int size = r.varInt();
+        if (size < 0) throw new ProtocolException(size + " elements is negative");
+        if (size > r.remaining())
+            throw new ProtocolException(size + " elements, but only " + r.remaining() + " bytes left");
         var names = new ArrayList<String>(Math.min(size, 4096));
         for (int i = 0; i < size; i++) names.add(r.string(MAX_STRING));
         return names;

@@ -33,8 +33,7 @@ final class LiveGliding {
     }
     void command(byte[] body,PlayMotionBinding motion,TicketedStockLevel level,Consumer<byte[]> out)throws IOException {
         var r=new PacketReader(body);if(r.varInt()!=COMMAND)throw new IOException("not a player command");
-        r.varInt();int action=r.varInt();r.varInt();r.finish();
-        if(action<0||action>6)throw new IOException("invalid player command action");
+        r.varInt();int action=r.ordinal(7);r.varInt();r.finish();
         var p=motion.snapshot();if(!p.loaded()||p.awaitingTeleport()||!p.profile().body().alive())return;
         if(action==2&&p.profile().posture().sleeping()){wake.run();return;}
         if(action==6)set(motion,!p.profile().body().gliding()&&canGlide(p,level),out);

@@ -66,25 +66,17 @@ public final class PlayBossEventPackets {
         UUID uuid=r.uuid();
         int kind=r.varInt();
         Operation operation=switch(kind){
-            case 0 -> new Add(name(r),r.f32(),color(r.varInt()),overlay(r.varInt()),new Flags(r.u8()));
+            case 0 -> new Add(name(r),r.f32(),COLORS[r.ordinal(COLORS.length)],OVERLAYS[r.ordinal(OVERLAYS.length)],new Flags(r.u8()));
             case 1 -> new Remove();
             case 2 -> new Progress(r.f32());
             case 3 -> new Name(name(r));
-            case 4 -> new Style(color(r.varInt()),overlay(r.varInt()));
+            case 4 -> new Style(COLORS[r.ordinal(COLORS.length)],OVERLAYS[r.ordinal(OVERLAYS.length)]);
             case 5 -> new Properties(new Flags(r.u8()));
             default -> throw new ProtocolException("Index "+kind+" out of bounds for length 6");
         };
         r.finish();return new Event(uuid,operation);
     }
 
-    private static Color color(int id)throws ProtocolException {
-        if(id<0||id>=COLORS.length)throw new ProtocolException("invalid boss bar color "+id);
-        return COLORS[id];
-    }
-    private static Overlay overlay(int id)throws ProtocolException {
-        if(id<0||id>=OVERLAYS.length)throw new ProtocolException("invalid boss bar overlay "+id);
-        return OVERLAYS[id];
-    }
     private static NbtCodec.Tag checkedName(NbtCodec.Tag tag)throws ProtocolException{
         if(tag.type()!=8&&tag.type()!=9&&tag.type()!=10)
             throw new ProtocolException("boss bar name needs a text component NBT root");

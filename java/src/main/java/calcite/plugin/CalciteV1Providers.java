@@ -85,14 +85,15 @@ public final class CalciteV1Providers {
             answering = true;
             try {
                 Reply reply = invoker.call(winner, input);
-                if (reply == null || reply.status() < 0 || reply.output().length != 1) return PluginHost.PermissionAnswer.DEFAULT;
+                if (reply == null || reply.status() < 0) return PluginHost.PermissionAnswer.DENIED;
+                if (reply.output().length != 1) return PluginHost.PermissionAnswer.DEFAULT;
                 return switch (reply.output()[0]) {
                     case 0 -> PluginHost.PermissionAnswer.DENIED;
                     case 1 -> PluginHost.PermissionAnswer.GRANTED;
                     default -> PluginHost.PermissionAnswer.DEFAULT;
                 };
             } catch (RuntimeException failure) {
-                return PluginHost.PermissionAnswer.DEFAULT;
+                return PluginHost.PermissionAnswer.DENIED;
             } finally { answering = false; }
         };
     }

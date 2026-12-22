@@ -338,9 +338,9 @@ public final class AnvilRegionFile implements AutoCloseable {
             int sectors = external ? 1 : needed;
             writes.add(new Placement(chunk, slot, allocate(allocated, sectors), sectors, old, external));
         }
-        try {
+        try (var sidecars = new Sidecars()) {
             for (var write : writes)
-                writeRecord(write.chunk().position(), write.chunk().packed(), compression.id(), write.start(), write.external());
+                writeRecord(write.chunk().position(), write.chunk().packed(), compression.id(), write.start(), write.external(), sidecars);
             pad();
             dirty = true;
             if (durable) file.force(true);
@@ -349,6 +349,7 @@ public final class AnvilRegionFile implements AutoCloseable {
                 timestamps[write.slot()] = timestamp;
             }
             writeHeader();
+            sidecars.publish();
             for (var write : writes) {
                 if (!write.external()) Files.deleteIfExists(regionDirectory.resolve(write.chunk().position().externalFilename()));
             }
@@ -374,8 +375,8 @@ public final class AnvilRegionFile implements AutoCloseable {
         int n = external ? 1 : needed;
         int start = allocate(used, n);
         Path externalPath = regionDirectory.resolve(pos.externalFilename());
-        try {
-            writeRecord(pos, packed, compressionId, start, external);
+        try (var sidecars = new Sidecars()) {
+            writeRecord(pos, packed, compressionId, start, external, sidecars);
             pad();
             dirty = true;
             if (durable) file.force(true);
@@ -383,6 +384,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             locations[slot] = (start << 8) | n;
             timestamps[slot] = timestamp;
             writeHeader();
+            sidecars.publish();
             if (!external) Files.deleteIfExists(externalPath);
             release(old);
         } catch (IOException failure) {
@@ -392,11 +394,11 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
     }
 
-    private void writeRecord(ChunkPos pos, byte[] packed, int compressionId, int start, boolean external) throws IOException {
+    private void writeRecord(ChunkPos pos, byte[] packed, int compressionId, int start, boolean external, Sidecars sidecars) throws IOException {
         if (external) {
             if (fixtureDiagnostics != null) note(1, "Saving oversized chunk " + shown(pos) + " (" + (packed.length + 5)
                     + " bytes) to external file " + pos.externalFilename());
-            replaceSidecar(regionDirectory.resolve(pos.externalFilename()), packed);
+            sidecars.stage(regionDirectory.resolve(pos.externalFilename()), packed);
         }
         var record = ByteBuffer.allocate(external ? 5 : packed.length + 5);
         record.putInt(external ? 1 : packed.length + 1);
@@ -510,20 +512,44 @@ public final class AnvilRegionFile implements AutoCloseable {
             writeFully(file, ByteBuffer.wrap(new byte[]{0}), padded - 1);
         }
     }
-    private void replaceSidecar(Path destination, byte[] bytes) throws IOException {
-        Path temp = Files.createTempFile(regionDirectory, "calcite-anvil-", ".tmp");
-        try {
-            try (FileChannel out = FileChannel.open(temp, StandardOpenOption.WRITE)) {
+    // An existing external slot still reads its old .mcc until the new header is on disk.
+    private final class Sidecars implements AutoCloseable {
+        private record Move(Path temp, Path destination) {}
+        private List<Move> staged;
+
+        void stage(Path destination, byte[] bytes) throws IOException {
+            if (staged == null) staged = new ArrayList<>();
+            Path temp = Files.createTempFile(regionDirectory, "calcite-anvil-", ".tmp");
+            staged.add(new Move(temp, destination));
+            try (var out = FileChannel.open(temp, StandardOpenOption.WRITE)) {
                 writeFully(out, ByteBuffer.wrap(bytes), 0);
                 if (durable) out.force(true);
             }
-            try {
-                Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        void publish() throws IOException {
+            if (staged == null) return;
+            for (var move : staged) {
+                try {
+                    Files.move(move.temp(), move.destination(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException ignored) {
+                    Files.move(move.temp(), move.destination(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                if (durable) RescueFilesystem.syncDirectory(regionDirectory);
             }
-        } finally {
-            Files.deleteIfExists(temp);
+            staged.clear();
+        }
+
+        @Override public void close() throws IOException {
+            if (staged == null) return;
+            IOException failed = null;
+            for (var move : staged) {
+                try { Files.deleteIfExists(move.temp()); }
+                catch (IOException e) {
+                    if (failed == null) failed = e; else failed.addSuppressed(e);
+                }
+            }
+            if (failed != null) throw failed;
         }
     }
     private static void readFully(FileChannel ch, ByteBuffer target, long at) throws IOException {

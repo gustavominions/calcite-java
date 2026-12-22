@@ -50,7 +50,7 @@ final class ChunkNbtSnapshot {
 
         var upgrade = upgrade(fields.get("UpgradeData"), sectionCount, log);
         var blending = optional(fields.get("blending_data"), "blending_data", log, ChunkNbtSnapshot::blending);
-        var retrogen = optional(fields.get("retrogen"), "retrogen", log, ChunkNbtSnapshot::retrogen);
+        var retrogen = retrogen(fields.get("retrogen"), log);
         var block = ticks(fields.get("block_ticks"), "block_ticks", false, null, pos, log);
         var fluid = ticks(fields.get("fluid_ticks"), "fluid_ticks", true, null, pos, log);
         var sections = new ArrayList<Section>();
@@ -246,26 +246,42 @@ final class ChunkNbtSnapshot {
         return new CompoundTag(out);
     }
 
-    private static CompoundTag retrogen(Tag input) {
-        if (!(input instanceof CompoundTag tag)) throw new IllegalArgumentException("Not a map: " + ChunkSidecarNbt.render(input,false));
+    private static CompoundTag retrogen(Tag input, Consumer<String> log) {
+        if (input == null) return null;
+        if (!(input instanceof CompoundTag tag)) {
+            log.accept(fieldError("retrogen", input, "Not a map: " + ChunkSidecarNbt.render(input,false)));
+            return null;
+        }
         var fields = tag.children();
+        var errors = new ArrayDeque<String>();
+        String status = null;
         var target = fields.get("target_status");
-        if (target == null) throw new IllegalArgumentException(missing("target_status",tag));
-        String status = nonemptyStatus(target);
+        if (target == null) errors.addFirst(missing("target_status",tag));
+        else try { status = nonemptyStatus(target); }
+        catch (IllegalArgumentException e) { errors.addFirst(e.getMessage()); }
+
         Tag givenRerun = fields.get("statuses_to_rerun");
-        if (givenRerun == null) throw new IllegalArgumentException(missing("statuses_to_rerun",tag));
-        if (!(givenRerun instanceof ListTag supplied))
-            throw new IllegalArgumentException("Not a list: " + ChunkSidecarNbt.render(givenRerun,false));
+        var supplied = ChunkSidecarNbt.elements(givenRerun);
         var rerun = new ArrayList<Tag>();
-        for (int i = 0; i < supplied.elements().size(); i++) rerun.add(new StringTag(nonemptyStatus(ChunkSidecarNbt.item(supplied,i))));
+        if (givenRerun == null) errors.addFirst(missing("statuses_to_rerun",tag));
+        else if (supplied == null) errors.addFirst("Not a list: " + ChunkSidecarNbt.render(givenRerun,false));
+        else for (var element : supplied) {
+            try { rerun.add(new StringTag(nonemptyStatus(element))); }
+            catch (IllegalArgumentException e) { errors.addFirst(e.getMessage()); }
+        }
+
+        boolean belowZero = false;
+        if (fields.containsKey("has_below_zero_retrogen")) {
+            var number = ChunkSidecarNbt.number(fields.get("has_below_zero_retrogen"));
+            if (number == null) errors.addFirst("Not a number");
+            else belowZero = number.doubleValue() != 0.0;
+        }
+        if (!errors.isEmpty()) log.accept(fieldError("retrogen", tag, String.join("; ",errors)));
+        if (status == null || supplied == null) return null;
         var out = new HashMap<String,Tag>();
         out.put("target_status",new StringTag(status));
         out.put("statuses_to_rerun",ChunkSidecarNbt.mixedList(rerun));
-        if (fields.containsKey("has_below_zero_retrogen")) {
-            Tag flag = fields.get("has_below_zero_retrogen");
-            if (!(flag instanceof ByteTag number)) throw new IllegalArgumentException("Not a boolean: " + ChunkSidecarNbt.render(flag,false));
-            if (number.value() != 0) out.put("has_below_zero_retrogen", new ByteTag((byte)1));
-        }
+        if (belowZero) out.put("has_below_zero_retrogen", new ByteTag((byte)1));
         long[] bedrock = longs(fields.get("missing_bedrock"));
         if (bedrock != null) {
             int length = bedrock.length;

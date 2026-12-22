@@ -2,7 +2,6 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.CompoundTag;
-import calcite.wire.NbtCodec.Tag;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -119,13 +118,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
                             FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk)));
                 }
                 else {
-                    var held=new LinkedHashMap<String,Tag>();
-                    for(var start:starts.startsAt(pos.x(),pos.z())){
-                        var fields=new LinkedHashMap<String,Tag>(start.tag().children());
-                        fields.put("id",new StringTag(start.id()));
-                        held.put(start.id(),new CompoundTag(fields));
-                    }
-                    var saved=new CompoundTag(Map.of("starts",new CompoundTag(held),
+                    var saved=new CompoundTag(Map.of("starts",StructureStarts.keyedTags(starts.startsAt(pos.x(),pos.z())),
                             "References",new StructureReferences(assets,starts,pos.x(),pos.z()).saved()));
                     result.put(pos,new FreshStockDecoration.Column(body.terrain(),body.ticks(),saved,
                             FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk)));

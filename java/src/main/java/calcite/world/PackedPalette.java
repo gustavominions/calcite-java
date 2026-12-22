@@ -55,6 +55,7 @@ public final class PackedPalette {
     }
     private int indexAt(int index) {
         if (bits == 0) return 0;
+        if (bits == 4) return (int) (words[index >>> 4] >>> ((index & 15) << 2)) & 15;
         int group = 64 / bits;
         return (int) ((words[index / group] >>> ((index % group) * bits)) & ((1L << bits) - 1));
     }

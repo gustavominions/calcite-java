@@ -1,7 +1,6 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec.CompoundTag;
-import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 
 import java.util.LinkedHashMap;
@@ -67,14 +66,8 @@ public final class FreshWorldTerrain {
     private Column generate(ChunkPos position,List<RuntimePalette> quarts) {
         StructureReferences refs=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z());
         var filled=terrain(position,refs);
-        var held=new LinkedHashMap<String,Tag>();
-        if(starts!=null) for(var start:starts.startsAt(position.x(),position.z())) {
-            var fields=new LinkedHashMap<String,Tag>(start.tag().children());
-            fields.put("id",new StringTag(start.id()));
-            held.put(start.id(),new CompoundTag(fields));
-        }
         var structures=new LinkedHashMap<String,Tag>();
-        structures.put("starts",new CompoundTag(held));
+        structures.put("starts",starts==null?new CompoundTag(Map.of()):StructureStarts.keyedTags(starts.startsAt(position.x(),position.z())));
         structures.put("References",refs==null?new CompoundTag(Map.of()):refs.saved());
         return new Column(position,filled,quarts,new CompoundTag(structures));
     }
@@ -132,14 +125,8 @@ public final class FreshWorldTerrain {
     CompoundTag savedStructures(ChunkPos position) {
         requireBounds(position);
         if(starts==null) throw new IllegalStateException("structure generation is disabled");
-        var held=new LinkedHashMap<String,Tag>();
-        for(var start:starts.startsAt(position.x(),position.z())) {
-            var fields=new LinkedHashMap<String,Tag>(start.tag().children());
-            fields.put("id",new StringTag(start.id()));
-            held.put(start.id(),new CompoundTag(fields));
-        }
         var fields=new LinkedHashMap<String,Tag>();
-        fields.put("starts",new CompoundTag(held));
+        fields.put("starts",StructureStarts.keyedTags(starts.startsAt(position.x(),position.z())));
         fields.put("References",new StructureReferences(assets,starts,position.x(),position.z()).saved());
         return new CompoundTag(fields);
     }

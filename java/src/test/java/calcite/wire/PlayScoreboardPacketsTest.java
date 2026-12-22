@@ -67,7 +67,9 @@ public final class PlayScoreboardPacketsTest {
         denied(() -> decode(new PacketWriter().varInt(DISPLAY).varInt(19).string("", 32).toByteArray()));
         denied(() -> decode(head(OBJECTIVE).u8(3).toByteArray()));
         denied(() -> decode(head(OBJECTIVE).u8(0).u8(0).varInt(0).bool(false).toByteArray()));
-        denied(() -> decode(head(OBJECTIVE).u8(0).raw(NbtCodec.writeNetwork(text("x"))).varInt(2).bool(false).toByteArray()));
+        for (int ordinal : new int[]{-1, 2})
+            denied("Index " + ordinal + " out of bounds for length 2",
+                    () -> decode(head(OBJECTIVE).u8(0).raw(NbtCodec.writeNetwork(text("x"))).varInt(ordinal).bool(false).toByteArray()));
         denied(() -> decode(scoreTail().varInt(3).toByteArray()));
         denied(() -> decode(scoreTail().varInt(1).raw(NbtCodec.writeNetwork(text("not-style"))).toByteArray()));
         denied(() -> decode(scoreTail().varInt(2).raw(NbtCodec.writeNetwork(new NbtCodec.IntTag(1))).toByteArray()));
@@ -115,6 +117,13 @@ public final class PlayScoreboardPacketsTest {
     }
     static void check(boolean ok, String why) { if (!ok) throw new AssertionError(why); }
     @FunctionalInterface interface Checked { void run() throws Exception; }
+    static void denied(String expected, Checked work) throws Exception {
+        try { work.run(); } catch (ProtocolException refused) {
+            check(expected.equals(refused.getMessage()), expected + " != " + refused.getMessage());
+            return;
+        }
+        throw new AssertionError("expected " + expected);
+    }
     static void denied(Checked work) throws Exception {
         try { work.run(); } catch (ProtocolException refused) { return; }
         throw new AssertionError("malformed scoreboard packet accepted");

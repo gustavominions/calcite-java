@@ -84,7 +84,10 @@ public final class PlaySoundPacketsTest {
         refuse(() -> decode(new PacketWriter().varInt(SOUND).varInt(-1).toByteArray()));
         refuse(() -> decode(new PacketWriter().varInt(ENTITY).varInt(1).varInt(11).toByteArray()));
         refuse(() -> decode(new PacketWriter().varInt(STOP).u8(4).toByteArray()));
-        refuse(() -> decode(new PacketWriter().varInt(STOP).u8(1).varInt(-1).toByteArray()));
+        for (int ordinal : new int[]{-1, 11})
+            PlayScoreboardPacketsTest.denied("Index " + ordinal + " out of bounds for length 11",
+                    () -> decode(new PacketWriter().varInt(STOP).u8(1).varInt(ordinal).toByteArray()));
+
         refuse(() -> decode(new PacketWriter().varInt(STOP).u8(2).string("bad:Name", 32).toByteArray()));
         System.out.println("Sound: 21 exact pinned Calx bodies, registry/direct refs, eighth-block truncation/saturation, all sources and stop flags");
     }

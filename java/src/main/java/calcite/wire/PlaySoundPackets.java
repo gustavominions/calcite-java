@@ -91,7 +91,7 @@ public final class PlaySoundPackets {
         } else if (id == STOP) {
             int flags = r.u8();
             if ((flags & ~3) != 0) throw new ProtocolException("unknown stop-sound flags");
-            var source = (flags & 1) != 0 ? Optional.of(source(r.varInt())) : Optional.<Source>empty();
+            var source = (flags & 1) != 0 ? Optional.of(SOURCES[r.ordinal(SOURCES.length)]) : Optional.<Source>empty();
             var name = (flags & 2) != 0 ? Optional.of(checkedName(r.string(MAX_STRING))) : Optional.<String>empty();
             packet = new Stop(source, name);
         } else {

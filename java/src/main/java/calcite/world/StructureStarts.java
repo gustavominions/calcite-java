@@ -40,12 +40,10 @@ final class StructureStarts {
     record Start(String id,int cx,int cz,List<Piece> pieces) {
         CompoundTag tag() {
             var fields=new HashMap<String,Tag>();
-            fields.put("id",new StringTag(id));
             fields.put("ChunkX",new IntTag(cx));
             fields.put("ChunkZ",new IntTag(cz));
             fields.put("references",new IntTag(0));
             fields.put("Children",new ListTag(10,pieces.stream().map(p->(Tag)p.tag()).toList()));
-            fields.remove("id");
             return new CompoundTag(fields);
         }
     }
@@ -110,10 +108,14 @@ final class StructureStarts {
         return flatColumn==null?terrain.column(x,z,level):flatColumn;
     }
 
-    byte[] serialized(int cx,int cz) throws IOException {
+    static CompoundTag keyedTags(List<Start> starts) {
         var result=new HashMap<String,Tag>();
-        for(var start:startsAt(cx,cz)) result.put(start.id,start.tag());
-        return NbtCodec.writeNetwork(new CompoundTag(result));
+        for(var start:starts) result.put(start.id(),start.tag());
+        return new CompoundTag(result);
+    }
+
+    byte[] serialized(int cx,int cz) throws IOException {
+        return NbtCodec.writeNetwork(keyedTags(startsAt(cx,cz)));
     }
 
     void bearded(int cx,int cz,DataOutputStream out) throws IOException {

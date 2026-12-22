@@ -146,7 +146,7 @@ public final class PlayScoreboardPackets {
     }
 
     private static ObjectiveView readView(PacketReader r) throws IOException {
-        return new ObjectiveView(readText(r), byId(RENDERS, r.varInt(), "scoreboard render type"), readFormat(r));
+        return new ObjectiveView(readText(r), RENDERS[r.ordinal(RENDERS.length)], readFormat(r));
     }
     private static void writeView(PacketWriter w, ObjectiveView view) throws IOException {
         writeText(w, view.title());

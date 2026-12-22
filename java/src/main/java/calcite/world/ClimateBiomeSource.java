@@ -37,7 +37,10 @@ public final class ClimateBiomeSource {
         this.biomeRegistry=biomeRegistry;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
         if (points.isEmpty()) tree=null;
-        else tree=build(this.points.stream().map(p->new Node(p.lo,p.hi,List.of(),p.biome)).toList());
+        else {
+            Node root=build(this.points.stream().map(p->new Node(p.lo,p.hi,List.of(),p.biome)).toList());
+            tree=canPack(this.points)?root.pack():root;
+        }
     }
 
     /** Keeps the last leaf just as an original climate parameter list does on each thread. */
@@ -65,7 +68,11 @@ public final class ClimateBiomeSource {
             if (tree==null) throw new IllegalStateException("not a multi-noise biome source");
             if (tree.children.isEmpty()) { last=tree; return tree.biome; }
             var search=new Closest(last,last==null?Long.MAX_VALUE:last.distance(target));
-            tree.search(target,search);
+            if(tree.boxes!=null && canPack(target)) {
+                long floor=tree.distance(target);
+                if(tree.lo[6]<=0 && tree.hi[6]>=1) floor++;
+                if(search.distance!=floor) tree.searchPacked(target,search,floor);
+            } else tree.search(target,search);
             last=search.node;
             if (last==null) throw new NullPointerException("Cannot read field \"value\" because \"leaf\" is null");
             return last.biome;
@@ -244,7 +251,70 @@ public final class ClimateBiomeSource {
         throw new IllegalArgumentException("expected biome object");
     }
 
-    private record Node(long[] lo,long[] hi,List<Node> children,String biome) {
+    private static boolean canPack(List<Point> points) {
+        for (Point p:points) {
+            for (int d=0;d<6;d++) if(p.lo[d]<-13000 || p.hi[d]>13000) return false;
+            if(p.lo[6]!=p.hi[6] || p.lo[6]<0 || p.hi[6]>10000) return false;
+        }
+        return true;
+    }
+
+    private static boolean canPack(ClimateRouter.Target target) {
+        for(int d=0;d<6;d++) if(target.coordinate(d)<-13000 || target.coordinate(d)>13000) return false;
+        return true;
+    }
+
+    private record Node(long[] lo,long[] hi,List<Node> children,String biome,int[] boxes) {
+        Node(long[] lo,long[] hi,List<Node> children,String biome) { this(lo,hi,children,biome,null); }
+
+        // offset squared, then pairs of signed bounds, in upstream's 8/8/4 child groups.
+        Node pack() {
+            int count=children.size();
+            if(count==0) return this;
+            var packed=new int[(count<=8?8:count<=16?16:20)*7];
+            var kids=new ArrayList<Node>(count);
+            for(int i=0;i<count;i++) {
+                Node child=children.get(i);
+                kids.add(child.pack());
+                int start=i&~7, width=start==16?4:8, at=start*7+(i-start);
+                int offset=(int)Math.max(0,Math.max(1-child.hi[6],child.lo[6]));
+                packed[at]=offset*offset;
+                for(int d=0;d<6;d+=2) {
+                    packed[at+(d+1)*width]=packPair(child.lo[d],child.lo[d+1]);
+                    packed[at+(d+2)*width]=packPair(child.hi[d],child.hi[d+1]);
+                }
+            }
+            return new Node(lo,hi,List.copyOf(kids),biome,packed);
+        }
+
+        private static int packPair(long a,long b) { return ((int)a&0xffff) | ((int)b<<16); }
+
+        private static int pairDistance(int lo,int hi,int u,int v) {
+            int a=Math.max(0,Math.max((short)lo-u,u-(short)hi+1));
+            int b=Math.max(0,Math.max((lo>>16)-v,v-(hi>>16)+1));
+            return a*a+b*b;
+        }
+
+        void searchPacked(ClimateRouter.Target t,Closest best,long floor) {
+            int count=children.size();
+            for(int start=0;start<count;start+=8) {
+                int width=start==16?4:8, base=start*7;
+                for(int j=0;j<Math.min(width,count-start);j++) {
+                    int at=base+j;
+                    int dist=boxes[at]
+                            +pairDistance(boxes[at+width],boxes[at+2*width],(int)t.temperature(),(int)t.humidity())
+                            +pairDistance(boxes[at+3*width],boxes[at+4*width],(int)t.continentalness(),(int)t.erosion())
+                            +pairDistance(boxes[at+5*width],boxes[at+6*width],(int)t.depth(),(int)t.weirdness());
+                    long unsigned=Integer.toUnsignedLong(dist);
+                    if(unsigned>=best.distance) continue;
+                    Node child=children.get(start+j);
+                    if(child.children.isEmpty()) { best.node=child;best.distance=unsigned; }
+                    else child.searchPacked(t,best,floor);
+                    if(best.distance==floor) return;
+                }
+            }
+        }
+
         long center(int axis) { return (lo[axis]+hi[axis])/2; }
         long magnitude() {
             long sum=0;

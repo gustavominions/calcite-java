@@ -28,6 +28,7 @@ public final class BitStorage {
     public long[] words() { return words.clone(); }
     public int get(int index) {
         Objects.checkIndex(index, capacity);
+        if (bits == 4) return (int) (words[index >>> 4] >>> ((index & 15) << 2)) & 15;
         int word = index / perWord, shift = (index - word * perWord) * bits;
         return (int) ((words[word] >>> shift) & mask);
     }

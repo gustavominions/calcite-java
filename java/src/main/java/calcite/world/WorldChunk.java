@@ -19,7 +19,8 @@ public final class WorldChunk {
             Heightmap.OCEAN_FLOOR,Heightmap.WORLD_SURFACE};
     private final Section[] sections;
     private final BitStorage[] heights;
-    private final int minY,maxY;
+    private final int minY,maxY,bottomSection;
+    private long nonEmptyMask;
     private final ChunkProperties properties;
     private final int initialBiome;
 
@@ -33,7 +34,7 @@ public final class WorldChunk {
         this.properties=Objects.requireNonNull(properties,"properties");
         if (initialBiome < 0 || initialBiome >= properties.biomeCount()) throw new IllegalArgumentException("invalid initial biome");
         this.initialBiome=initialBiome;
-        this.minY=minY; maxY=minY+sections*16; this.sections=new Section[sections];
+        this.minY=minY; bottomSection=minY>>4; maxY=minY+sections*16; this.sections=new Section[sections];
         int bits=Integer.SIZE-Integer.numberOfLeadingZeros(sections*16);
         this.heights=new BitStorage[Heightmap.values().length];
         Arrays.setAll(this.sections,i->new Section());
@@ -47,8 +48,8 @@ public final class WorldChunk {
     public int block(int x,int y,int z) {
         int col=column(x,z);
         if(y<minY || y>=maxY) return 0;
-        Section s=sectionFor(y);
-        return s.nonEmpty==0 ? 0 : s.blocks.get((y&15)*256+col);
+        int i=(y>>4)-bottomSection;
+        return sectionOnlyAir(i) ? 0 : sections[i].blocks.get((y&15)*256+col);
     }
 
     /** Returns the replaced state, or -1 if the chunk does not consider it a change. */
@@ -59,6 +60,7 @@ public final class WorldChunk {
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
         s.count(old,-1); s.count(state,1);
+        updateOccupancy((y>>4)-bottomSection,s);
         for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
         return old;
     }
@@ -92,15 +94,16 @@ public final class WorldChunk {
         if (blocks != null) {
             if (blocks.kind() != RuntimePalette.Kind.BLOCK_STATES || blocks.registrySize() != properties.stateCount())
                 throw new IllegalArgumentException("wrong section block registry");
-            target.blocks = blocks;
         }
         if (biomes != null) {
             if (biomes.kind() != RuntimePalette.Kind.BIOMES || biomes.registrySize() != properties.biomeCount())
                 throw new IllegalArgumentException("wrong section biome registry");
             target.biomes = biomes;
         }
+        if (blocks != null) target.blocks = blocks;
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
         for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
+        updateOccupancy((y>>4)-bottomSection,target);
     }
     ChunkSectionNbt copySectionPalettes(ChunkSectionNbt section, ChunkSectionNbt.Registry blocks,
                                       ChunkSectionNbt.Registry biomes) {
@@ -111,8 +114,17 @@ public final class WorldChunk {
         return section;
     }
 
+    private boolean sectionOnlyAir(int i) {
+        return i<Long.SIZE ? (nonEmptyMask & (1L<<i))==0 : sections[i].nonEmpty==0;
+    }
+    private void updateOccupancy(int i,Section section) {
+        if(i>=Long.SIZE) return;
+        if(section.nonEmpty==0) nonEmptyMask &= ~(1L<<i);
+        else nonEmptyMask |= 1L<<i;
+    }
+
     public int highestSectionBase() {
-        for(int i=sections.length-1;i>=0;i--) if(sections[i].nonEmpty>0) return minY+i*16;
+        for(int i=sections.length-1;i>=0;i--) if(!sectionOnlyAir(i)) return minY+i*16;
         return minY;
     }
 
@@ -166,9 +178,11 @@ public final class WorldChunk {
     }
 
     public void recount() {
-        for(Section s : sections) {
+        for(int i=0;i<sections.length;i++) {
+            Section s=sections[i];
             s.nonEmpty=s.ticking=s.fluid=s.tickingFluid=0;
             for(RuntimePalette.Count entry : s.blocks.counts()) s.count(entry.value(),entry.count());
+            updateOccupancy(i,s);
         }
     }
 

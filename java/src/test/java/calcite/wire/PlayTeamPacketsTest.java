@@ -53,8 +53,8 @@ public final class PlayTeamPacketsTest {
         var empty = new Team(GUIDES, new AddPlayers(List.of()));
         check(decode(empty.encode()).equals(empty), "empty membership delta");
         denied(() -> decode(team(5).toByteArray()));
-        denied(() -> decode(team(3).varInt(-1).toByteArray()));
-        denied(() -> decode(team(4).varInt(Integer.MAX_VALUE).toByteArray()));
+        denied("-1 elements is negative", () -> decode(team(3).varInt(-1).toByteArray()));
+        denied("2147483647 elements, but only 0 bytes left", () -> decode(team(4).varInt(Integer.MAX_VALUE).toByteArray()));
         denied(() -> decode(params().varInt(4).varInt(0).bool(false).u8(0).toByteArray()));
         denied(() -> decode(params().varInt(0).varInt(-1).bool(false).u8(0).toByteArray()));
         denied(() -> decode(params().varInt(0).varInt(0).bool(true).varInt(16).u8(0).toByteArray()));

@@ -27,9 +27,9 @@ highest priority wins, with the earliest successful load breaking ties. The
 host can specify an operator override. `permissions(override, invoker)` bridges
 to `CalciteV1PermissionService` using the ABI's operation, player and UTF-8 node
 input. The supplied invoker must enter the selected plugin in an authorized
-region invocation and return its status and output. Failures and unrecognized
-answers produce the default permission decision. Recursive permission checks
-also fall back to the default. Other provider kinds and continuation calls are
+region invocation and return its status and output. A fault, missing result or
+negative status denies the check. A successful but unrecognized answer, or a
+recursive permission check, leaves the decision to the node default. Other provider kinds and continuation calls are
 unbound, so this is not a complete `providers` feature.
 
 ## Custom events
