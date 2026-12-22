@@ -94,6 +94,7 @@ public final class LiveItemEntities {
                                   java.util.function.DoubleUnaryOperator effective){
             return landingDamage(body,feet,moved,effective.applyAsDouble(distance),safe,multiplier);
         }
+        default boolean residentInLava(Aabb body){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();
@@ -572,6 +573,10 @@ public final class LiveItemEntities {
         check();
         return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker,attacker!=null,
                 held==null?null:()->held);
+    }
+    void mobBurned(LiveResidentMobs.Target target)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
+        if(effect!=null)effect.run();
     }
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null,false,null);

@@ -67,8 +67,12 @@ public final class FeatureHeightUpdateTest {
             boolean dynamic=name.endsWith("shulker_box")||name.equals("minecraft:moving_piston")||name.equals("minecraft:bamboo")
                     ||name.equals("minecraft:pointed_dripstone")||name.equals("minecraft:sulfur_spike");
             int mask=SavedPostProcessing.supportMask(s);
-            if(dynamic){assert mask==-1;continue;}
-            for(int face=0;face<6;face++)assert ((mask & (1<<face))!=0)==facts.sturdy(s,face):name;
+            int attach=SavedPostProcessing.attachmentMask(s);
+            if(dynamic){assert mask==-1&&attach==-1;continue;}
+            for(int face=0;face<6;face++){
+                assert ((mask & (1<<face))!=0)==facts.sturdy(s,face):name;
+                assert ((attach & (1<<face))!=0)==(facts.sturdy(s,face)||facts.collisionFace(s,face)):name;
+            }
             assert ((mask & 64)!=0)==facts.sturdyCenter(s,1):name;
         }
         var level=new NoiseTerrain.Level(0,16);

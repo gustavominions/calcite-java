@@ -212,6 +212,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
                 return world.difficulty();
             }
+            public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension) {
+                return world.difficulty(dimension);
+            }
+            public java.util.Optional<DifficultyPolicy> pluginDifficulty(String dimension) { return world.pluginDifficulty(dimension); }
+            public java.util.Map<String,List<byte[]>> drainDimensionDifficulties() { return world.drainDimensionDifficulties(); }
             public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
                 return world.changeDifficulty(value);
             }

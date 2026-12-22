@@ -3001,6 +3001,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 var spawning=ChunkSidecarNbt.number(settings.children().get("spawning"));
                 if(pvp!=null)border.setPvp(pvp.doubleValue()!=0);
                 if(spawning!=null)border.setSpawning(spawning.doubleValue()!=0);
+                var difficulty=ChunkSidecarNbt.number(settings.children().get("difficulty"));
+                if(difficulty!=null&&difficulty.intValue()>=0&&difficulty.intValue()<=3)
+                    border.restoreDifficulty(PlayJoinPackets.Difficulty.values()[difficulty.intValue()]);
             }
             explicit.put(realm.name(),border);
         }

@@ -531,7 +531,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
         var bootstrap = presentation.bootstrap();
         if(ticketWorld!=null) {
-            var difficulty=ticketWorld.difficulty();
+            var difficulty=ticketWorld.difficulty(joined.dimension());
             if(difficulty.isPresent()) {
                 var oldPrefix=bootstrap.prefix();
                 var prefix=new calcite.wire.PlayJoinPackets.Prefix(oldPrefix.login(),difficulty.orElseThrow(),oldPrefix.abilities(),oldPrefix.heldSlot());
@@ -919,7 +919,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{if(vitals.health()<=0&&!deathSettled)settleDeath(true);}
             catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
-        int difficulty=ticketWorld==null?playDifficulty:ticketWorld.difficulty()
+        int difficulty=ticketWorld==null||entry==null?playDifficulty:ticketWorld.difficulty(currentDimension(entry.join().dimension()))
                 .map(d->d.difficulty().ordinal()).orElse(playDifficulty);
         if(combat!=null&&play.hasActivePreparedPlay()){
             playerTicks++;
@@ -1650,7 +1650,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var active=vitals==null?List.<PlayDimensionTransition.ActiveEffect>of():vitals.effects().transferEffects();
         var view=new PlayDimensionTransition.View(ticketBootstrap.commands(),tracked,level,entry.tail().inventory(),active,List.of());
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source,
-                null,ticketWorld.difficulty().orElse(null));
+                null,ticketWorld.difficulty(request.dimension()).orElse(null));
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
         if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(orbTracker!=null)orbTracker.reset();if(fireworkTracker!=null)fireworkTracker.reset();if(snowballTracker!=null)snowballTracker.reset();if(blazeFireballTracker!=null)blazeFireballTracker.reset();if(residentMobTracker!=null)residentMobTracker.reset();
             if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.dimension(source.dimension(),request.dimension(),advancementTime));

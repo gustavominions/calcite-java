@@ -280,7 +280,7 @@ public final class PreparedVerifiedSpawnTest {
             var constructor=channel.getDeclaredConstructor(InputStream.class,OutputStream.class);
             var method=PreparedScope.class.getDeclaredMethod("completePlay",channel,Result.class,
                     LoginConfigurationSession.PlayPrefixSource.class,LoginConfigurationSession.PlayConversation.class,
-                    LoginConfigurationSession.StopPlayRead.class,boolean.class,boolean.class,boolean.class,calcite.world.SyncedDimensionView.class);
+                    LoginConfigurationSession.StopPlayRead.class,boolean.class,boolean.class,boolean.class,LoginConfigurationSession.PlayIds.class);
             expect(true,Modifier.isPrivate(method.getModifiers()));
             expect(true,Modifier.isPrivate(channel.getModifiers()));
             constructor.setAccessible(true);

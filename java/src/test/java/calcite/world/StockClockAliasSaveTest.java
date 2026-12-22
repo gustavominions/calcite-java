@@ -1,6 +1,14 @@
 package calcite.world;
 
 import calcite.wire.MinecraftProtocol;
+import calcite.wire.PlayJoinPackets;
+import calcite.runtime.TicketedStockWorld;
+import calcite.runtime.TicketedStockSimulation;
+import calcite.plugin.CalciteV1;
+import calcite.plugin.CalciteV1HostServices;
+import calcite.plugin.CalciteV1WorldPlayerServices;
+import calcite.plugin.CalciteV1WorldView;
+import java.util.List;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
@@ -31,7 +39,7 @@ public final class StockClockAliasSaveTest {
                     "damage_per_block", new DoubleTag(.2), "safe_zone", new DoubleTag(5),
                     "warning_blocks", new IntTag(8), "warning_time", new IntTag(300), "size", new DoubleTag(3000),
                     "lerp_time", new LongTag(0), "lerp_target", new DoubleTag(0),
-                    "calcite:world_settings", compound(Map.of("clocks", override, "unrelated", MARKER, "pvp", new DoubleTag(-.25), "spawning", new IntTag(0)))));
+                    "calcite:world_settings", compound(Map.of("clocks", override, "unrelated", MARKER, "pvp", new DoubleTag(-.25), "spawning", new IntTag(0), "difficulty", new DoubleTag(1.9)))));
             write(clocks, shared);
             Files.createDirectories(border.getParent());
             write(border, borderState);
@@ -48,6 +56,9 @@ public final class StockClockAliasSaveTest {
                 require(start.liveBorder(DEEP).pvp(false) && !start.liveBorder(DEEP).spawning(true));
                 start.liveBorder(DEEP).setPvp(false);
                 start.liveBorder(DEEP).setSpawning(true);
+                var normal=new calcite.wire.PlayJoinPackets.DifficultyChange(calcite.wire.PlayJoinPackets.Difficulty.NORMAL,false);
+                require(start.liveBorder(DEEP).difficulty(normal).difficulty()==calcite.wire.PlayJoinPackets.Difficulty.EASY);
+                start.liveBorder(DEEP).setDifficulty(calcite.wire.PlayJoinPackets.Difficulty.PEACEFUL,false,true);
                 save.checkpoint(12346, stepped, 20001, null, null, start.borderSettings());
                 var marker = FileTime.fromMillis(946684800000L);
                 Files.setLastModifiedTime(clocks, marker);
@@ -84,6 +95,9 @@ public final class StockClockAliasSaveTest {
                 require(!reopened.liveBorder(DEEP).pvp(true) && reopened.liveBorder(DEEP).spawning(false));
                 require(reopened.liveBorder(OVERWORLD).pvp(true) && !reopened.liveBorder(OVERWORLD).pvp(false));
                 require(reopened.liveBorder(END).spawning(true) && !reopened.liveBorder(END).spawning(false));
+                require(reopened.liveBorder(DEEP).settings().difficulty()==calcite.wire.PlayJoinPackets.Difficulty.PEACEFUL);
+                require(!reopened.liveBorder(END).hasDifficulty() && reopened.liveBorder(DEEP).drainUpdates().isEmpty());
+                stockDifficulty(world,reopened);
                 require(reopened.border(DEEP).x() == 40 && reopened.border(DEEP).warningBlocks() == 8);
             }
             var global = body(clocks);
@@ -94,6 +108,7 @@ public final class StockClockAliasSaveTest {
             require(MARKER.equals(settings.children().get("unrelated")));
             require(new ByteTag((byte)0).equals(settings.children().get("pvp")));
             require(new ByteTag((byte)1).equals(settings.children().get("spawning")));
+            require(new IntTag(0).equals(settings.children().get("difficulty")));
             verifyBank((CompoundTag)settings.children().get("clocks"), Set.of(OVERWORLD, END));
 
             var duplicate = new LinkedHashMap<>(shared.children());
@@ -110,6 +125,39 @@ public final class StockClockAliasSaveTest {
             }
         }
         System.out.println("Stock clock aliases and numeric fields round-trip with the saved border and unknown fields");
+    }
+
+    private static void stockDifficulty(Path root,SavedWorldStart save)throws Exception {
+        var path=root.resolve("data/minecraft/world_gen_settings.dat");
+        var doc=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(path)).tag();
+        var settings=(CompoundTag)doc.children().get("data");
+        var specs=List.of(OVERWORLD,DEEP).stream().map(d->new TicketedStockWorld.Spec(d,settings,SavedChunkTicks.stockOwner(),
+                pos->{throw new AssertionError("a local rule must not request chunks");},owner->new TicketedStockSimulation.Hooks(){
+                    public void block(calcite.game.ScheduledBlockTicks.Owned tick){throw new AssertionError();}
+                    public void fluid(calcite.game.ScheduledBlockTicks.Owned tick){throw new AssertionError();}
+                    public void save(calcite.game.BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long t){throw new AssertionError();}
+                },2,2,d.equals(OVERWORLD),1,1,()->false,t->{})).toList();
+        try(var stock=new TicketedStockWorld.MultiDimension(save,specs)){
+            var deep=stock.difficulty(DEEP).orElseThrow();var home=stock.difficulty(OVERWORLD).orElseThrow();
+            require(deep.difficulty()==PlayJoinPackets.Difficulty.PEACEFUL && home.difficulty()==PlayJoinPackets.Difficulty.HARD);
+            stock.changeDifficulty(PlayJoinPackets.Difficulty.EASY);
+            var updates=stock.drainDimensionDifficulties();
+            require(updates.size()==2 && PlayJoinPackets.readDifficulty(updates.get(DEEP).getFirst()).equals(deep)
+                    && PlayJoinPackets.readDifficulty(updates.get(OVERWORLD).getFirst()).equals(home));
+            require(stock.drainDifficultyUpdate().isEmpty());
+            long raw=CalciteV1.Handle.make(3,1,1).raw();
+            var view=new CalciteV1WorldView(List.of(new CalciteV1WorldView.Entry(1,raw,DEEP)),Map.of(),null);
+            var ctx=new CalciteV1.Invocation(CalciteV1.ContextToken.make(CalciteV1.Scope.GLOBAL,false,1,1),5,1);
+            try(var changes=new CalciteV1WorldPlayerServices(stock,null).begin("settings",ctx,view,null,null)){
+                require(changes.invoke(195,List.of(new CalciteV1HostServices.Argument("handle:world",raw,new byte[0]),
+                        new CalciteV1HostServices.Argument("i32",1,new byte[0]))).status()==0);
+                changes.finish(true);
+            }
+            var packets=stock.drainBorderUpdates();
+            require(packets.keySet().equals(Set.of(DEEP)) && packets.get(DEEP).size()==1);
+            require(PlayJoinPackets.readDifficulty(packets.get(DEEP).getFirst()).equals(home));
+            require(home.locked() && stock.difficulty(DEEP).orElseThrow().equals(home));
+        }
     }
 
     private static void refuse(Path world,Path clocks,CompoundTag data,String message) throws IOException {

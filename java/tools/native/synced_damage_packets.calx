@@ -4,7 +4,7 @@ import plugin.abi_v1.{REGISTRY_DAMAGE_TYPE}
 import plugin.net_hooks.{ConnHooks,NetHooks}
 import protocol.common.{ClientboundUpdateTags}
 import protocol.configuration.{ClientboundRegistryData}
-import protocol.play.{ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment}
+import protocol.play.{ClientboundContainerSetContent,ClientboundDamageEvent,ClientboundSetCursorItem,ClientboundSetEquipment,ClientboundUpdateRecipes}
 import protocol.state.{State}
 import protocol.wire.{Writer}
 import registry.components.{ItemCodecs}
@@ -79,5 +79,13 @@ pub fn main() {
         w.varint(8);w.varint(129)
         save(if named {String("named")}else{String("holders")},State.Play,w.into_bytes(),h,swap,fb,codecs,streams)
     }
+    var cuts=Writer.new();cuts.varint(ClientboundUpdateRecipes.id(State.Play));cuts.varint(0);cuts.varint(2)
+    cuts.varint(0);cuts.string(String("test:stones"),32767);cuts.varint(10);cuts.varint(2)
+    cuts.varint(5);cuts.varint(1);cuts.varint(3);cuts.varint(2);cuts.varint(0)
+    cuts.varint(8);cuts.varint(129);cuts.varint(27);cuts.varint(4);cuts.varint(1);cuts.varint(0);cuts.varint(129)
+    cuts.varint(4);cuts.varint(129)
+    cuts.varint(3);cuts.varint(1);cuts.varint(129);cuts.varint(9);cuts.varint(0);cuts.varint(3)
+    cuts.varint(6);cuts.varint(0);cuts.string(String("test:tool"),32767);cuts.varint(8)
+    save(String("stonecut"),State.Play,cuts.into_bytes(),h,swap,fb,codecs,streams)
 
 }

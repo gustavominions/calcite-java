@@ -64,7 +64,9 @@ public final class SyncedDamageView {
             case "update_recipes" -> {
                 int count=r.count(r.remaining());
                 for(int i=0;i<count;i++){r.string(32767);int n=r.count(r.remaining());for(int j=0;j<n;j++)r.varInt();}
-                if(r.varInt()!=0)throw components();
+                int cuts=r.count(Math.min(65536,r.remaining()));var patch=new Edits(body);
+                for(int i=0;i<cuts;i++){patch.itemHolders(r);patch.slotDisplay(r,0);}
+                r.finish();return patch.finish();
             }
             case "place_ghost_recipe" -> throw components();
         }
@@ -105,9 +107,32 @@ public final class SyncedDamageView {
                 replace(at,r.position(),w.toByteArray());
             }
         }
+        void itemHolders(PacketReader r)throws ProtocolException {
+            int n=r.varInt();
+            if(n==0){ConfigurationPackets.id(r.string(32767));return;}
+            if(n<0||n-1>65536||n-1>r.remaining())throw new ProtocolException("invalid recipe ingredient holder set");
+            for(int i=1;i<n;i++)r.varInt(); // item IDs are not damage type IDs
+        }
+        void slotDisplay(PacketReader r,int depth)throws ProtocolException {
+            if(depth>=512)throw new ProtocolException("slot display nesting exceeds limit");
+            int kind=r.varInt();
+            switch(kind) {
+                case 0,1 -> {}
+                case 2 -> slotDisplay(r,depth+1);
+                case 3 -> {slotDisplay(r,depth+1);r.varInt();}
+                case 4 -> r.varInt();
+                case 5 -> {r.varInt();r.varInt();patch(r);}
+                case 6 -> itemHolders(r);
+                case 7,9 -> {slotDisplay(r,depth+1);slotDisplay(r,depth+1);}
+                case 10 -> {int n=r.count(Math.min(65536,r.remaining()));for(int i=0;i<n;i++)slotDisplay(r,depth+1);}
+                default -> throw components();  // smithing trim has an unframed pattern; no guessed boundary
+            }
+        }
         void stack(PacketReader r)throws ProtocolException {
             if(r.varInt()<=0)return;
-            r.varInt();
+            r.varInt();patch(r);
+        }
+        private void patch(PacketReader r)throws ProtocolException {
             int add=r.count(Math.min(65536,r.remaining())),remove=r.count(Math.min(65536,r.remaining()));
             for(int i=0;i<add;i++) {
                 int component=r.varInt();

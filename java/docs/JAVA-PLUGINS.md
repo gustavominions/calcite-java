@@ -121,6 +121,10 @@ Use a separate process or a metered runtime before accepting untrusted plugins.
   [original-host reference](../optional/chicory/fixtures/reference/CHUNK-SCRATCH.md).
   `CalciteV1RegionChunkTest` uses two actual Java scheduler actors, including an ownership handoff,
   and [compares ABI behavior with upstream](../optional/chicory/fixtures/reference/REGION-CHUNK.md).
+- Stock `world_set_difficulty` (195) uses the same global write grant and transactional
+  staging as PvP. The dimension stores its own difficulty, clamps changes to hard in
+  hardcore, and sends effective difficulty and the existing lock flag to local players.
+  Joining, realm transfer, player ticks and resident spawning use the destination's setting.
 - Stock `world_set_pvp` (193) and `world_set_spawning` (194) stage per-dimension
   overrides in writable global event, command and task callbacks with `world_write`.
   Only committed changes reach the live border owner and its `world_border.dat` settings.

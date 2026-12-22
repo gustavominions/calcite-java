@@ -232,10 +232,23 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
         check();return java.util.Optional.of(timeline.difficulty);
     }
+    @Override public calcite.world.PreparedWorldBorder border(String dimension) {
+        check();if(!spec.dimension().equals(dimension))throw new IllegalArgumentException("dimension is not open: "+dimension);
+        return border;
+    }
+    @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension) {
+        return java.util.Optional.of(border(dimension).difficulty(timeline.difficulty));
+    }
+    @Override public java.util.Optional<DifficultyPolicy> pluginDifficulty(String dimension) {
+        border(dimension);return java.util.Optional.of(new DifficultyPolicy(timeline.hardcore,timeline.difficulty.locked()));
+    }
     @Override public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
         check();return timeline.difficulty(value);
     }
-    @Override public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
+    @Override public java.util.Optional<byte[]> drainDifficultyUpdate(){
+        check();return timeline.drainDifficulty().map(p->border.hasDifficulty()?
+                calcite.wire.PlayJoinPackets.writeDifficulty(border.difficulty(timeline.difficulty)):p);
+    }
     @Override public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
         check();return timeline.change(name,add,amount);
     }
@@ -286,7 +299,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(items==null){if(lids!=null)lids.animate(simulation.tickingNow());return;}
         var full=level.fullDemand();
         var ticking=level.entityTickingColumns();
-        if(normal)items.tick(ticking,level.entityListing(),timeline.gameTime,timeline.difficulty.difficulty().ordinal());
+        if(normal)items.tick(ticking,level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
         if(lids!=null)lids.animate(simulation.tickingNow());
         // Release only after persisting moved, merged or collected items.
         var held=new java.util.HashSet<>(full);
@@ -516,6 +529,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         public WorldClockBanks clocks(){check();return timeline.clocks;}
         @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){check();return java.util.Optional.of(timeline.difficulty);}
+        @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension){
+            return world(dimension).difficulty(dimension);
+        }
+        @Override public java.util.Optional<DifficultyPolicy> pluginDifficulty(String dimension){
+            return world(dimension).pluginDifficulty(dimension);
+        }
+        @Override public Map<String,List<byte[]>> drainDimensionDifficulties(){
+            check();
+            if(!timeline.difficultyChanged||dimensions.values().stream().noneMatch(w->w.border.hasDifficulty()))return Map.of();
+            timeline.difficultyChanged=false;
+            var out=new LinkedHashMap<String,List<byte[]>>();
+            dimensions.forEach((name,w)->out.put(name,List.of(calcite.wire.PlayJoinPackets.writeDifficulty(w.border.difficulty(timeline.difficulty)))));
+            return Map.copyOf(out);
+        }
         public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value){check();return timeline.difficulty(value);}
         public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
         public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {

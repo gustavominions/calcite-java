@@ -267,7 +267,7 @@ public final class PreparedVerifiedEditTest {
         var ctor = channel.getDeclaredConstructor(InputStream.class, OutputStream.class);
         var method = PreparedScope.class.getDeclaredMethod("completePlay", channel, Result.class,
                 LoginConfigurationSession.PlayPrefixSource.class, LoginConfigurationSession.PlayConversation.class,
-                LoginConfigurationSession.StopPlayRead.class, boolean.class, boolean.class, boolean.class, calcite.world.SyncedDimensionView.class);
+                LoginConfigurationSession.StopPlayRead.class, boolean.class, boolean.class, boolean.class, LoginConfigurationSession.PlayIds.class);
         ctor.setAccessible(true);
         method.setAccessible(true);
         try {

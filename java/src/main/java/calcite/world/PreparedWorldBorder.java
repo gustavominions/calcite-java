@@ -11,6 +11,7 @@ import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.NbtCodec.Tag;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.wire.PlayBorderPackets;
+import calcite.wire.PlayJoinPackets;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,10 +25,14 @@ public final class PreparedWorldBorder {
 
     public record Settings(double x, double z, double damagePerBlock, double safeZone,
                            int warningBlocks, int warningTime, double size, long lerpTime, double target,
-                           Boolean pvp, Boolean spawning) {
+                           Boolean pvp, Boolean spawning, PlayJoinPackets.Difficulty difficulty) {
         public Settings(double x,double z,double damagePerBlock,double safeZone,int warningBlocks,int warningTime,
                         double size,long lerpTime,double target) {
-            this(x,z,damagePerBlock,safeZone,warningBlocks,warningTime,size,lerpTime,target,null,null);
+            this(x,z,damagePerBlock,safeZone,warningBlocks,warningTime,size,lerpTime,target,null,null,null);
+        }
+        public Settings(double x,double z,double damagePerBlock,double safeZone,int warningBlocks,int warningTime,
+                        double size,long lerpTime,double target,Boolean pvp,Boolean spawning) {
+            this(x,z,damagePerBlock,safeZone,warningBlocks,warningTime,size,lerpTime,target,pvp,spawning,null);
         }
         public static Settings defaults() {
             return new Settings(0, 0, .2, 5, 5, 300, MAX_SIZE, 0, 0);
@@ -37,7 +42,10 @@ public final class PreparedWorldBorder {
     private double x, z, damagePerBlock, safeZone;
     private int warningBlocks, warningTime;
     private final int absoluteMaxSize;
-    private final List<PlayBorderPackets.Update> updates = new ArrayList<>();
+    @FunctionalInterface private interface Update { byte[] encode() throws IOException; }
+    private final List<Update> updates = new ArrayList<>();
+    private void queue(PlayBorderPackets.Update update) { updates.add(update::encode); }
+    private PlayJoinPackets.Difficulty difficulty;
     private double size, previous, from, to, duration;
     private long progress;
     private boolean moving, dirty = true;
@@ -49,7 +57,7 @@ public final class PreparedWorldBorder {
         warningBlocks = settings.warningBlocks(); warningTime = settings.warningTime();
         this.absoluteMaxSize = absoluteMaxSize;
         size = settings.size();
-        pvp = settings.pvp(); spawning = settings.spawning();
+        pvp = settings.pvp(); spawning = settings.spawning(); difficulty = settings.difficulty();
         if (settings.lerpTime() > 0) lerp(size, settings.target(), settings.lerpTime());
     }
 
@@ -75,12 +83,12 @@ public final class PreparedWorldBorder {
         double current = size;
         if (ticks > 0) {
             lerp(current, diameter, ticks);
-            updates.add(new PlayBorderPackets.LerpSize(current, diameter, ticks));
+            queue(new PlayBorderPackets.LerpSize(current, diameter, ticks));
         } else {
             moving = false;
             size = diameter;
             dirty = true;
-            updates.add(new PlayBorderPackets.Size(diameter));
+            queue(new PlayBorderPackets.Size(diameter));
         }
         return true;
     }
@@ -90,15 +98,15 @@ public final class PreparedWorldBorder {
             throw new IllegalArgumentException("invalid border center");
         if (this.x == x && this.z == z) return false;
         this.x = x; this.z = z; dirty = true;
-        updates.add(new PlayBorderPackets.Center(x, z));
+        queue(new PlayBorderPackets.Center(x, z));
         return true;
     }
 
     public synchronized boolean setWarning(boolean time, int value) {
         if (value < 0) throw new IllegalArgumentException("invalid border warning");
         if ((time ? warningTime : warningBlocks) == value) return false;
-        if (time) { warningTime = value; updates.add(new PlayBorderPackets.WarningDelay(value)); }
-        else { warningBlocks = value; updates.add(new PlayBorderPackets.WarningDistance(value)); }
+        if (time) { warningTime = value; queue(new PlayBorderPackets.WarningDelay(value)); }
+        else { warningBlocks = value; queue(new PlayBorderPackets.WarningDistance(value)); }
         dirty = true;
         return true;
     }
@@ -141,6 +149,18 @@ public final class PreparedWorldBorder {
     public synchronized void setPvp(boolean enabled) { pvp = enabled; dirty = true; }
     public synchronized void setSpawning(boolean enabled) { spawning = enabled; dirty = true; }
 
+    synchronized void restoreDifficulty(PlayJoinPackets.Difficulty saved) { difficulty = saved; }
+    public synchronized boolean hasDifficulty() { return difficulty != null; }
+    public synchronized PlayJoinPackets.DifficultyChange difficulty(PlayJoinPackets.DifficultyChange global) {
+        return difficulty == null ? global : new PlayJoinPackets.DifficultyChange(difficulty,global.locked());
+    }
+    public synchronized void setDifficulty(PlayJoinPackets.Difficulty wanted,boolean hardcore,boolean locked) {
+        difficulty = hardcore ? PlayJoinPackets.Difficulty.HARD : Objects.requireNonNull(wanted);
+        var result = new PlayJoinPackets.DifficultyChange(difficulty,locked);
+        updates.add(()->PlayJoinPackets.writeDifficulty(result));
+        dirty = true;
+    }
+
     public synchronized boolean dirty() { return dirty; }
     public synchronized double size() { return size; }
     public synchronized long lerpTime() { return moving ? progress : 0; }
@@ -174,7 +194,7 @@ public final class PreparedWorldBorder {
     }
 
     public synchronized Settings settings() {
-        return new Settings(x, z, damagePerBlock, safeZone, warningBlocks, warningTime, size, lerpTime(), target(), pvp, spawning);
+        return new Settings(x, z, damagePerBlock, safeZone, warningBlocks, warningTime, size, lerpTime(), target(), pvp, spawning, difficulty);
     }
 
     public synchronized PlayLevelInfoPackets.Border packet() {

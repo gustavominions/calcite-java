@@ -263,13 +263,14 @@ final class WorldTimeFiles {
                 var fields=new LinkedHashMap<>(data.children());
                 var state=entry.getValue();
                 fields.putAll(PreparedWorldBorder.pack(state).children());
-                if(state.pvp()!=null||state.spawning()!=null){
+                if(state.pvp()!=null||state.spawning()!=null||state.difficulty()!=null){
                     var previous=fields.get("calcite:world_settings");
                     if(previous!=null&&!(previous instanceof CompoundTag))throw new IOException("expected saved world settings compound");
                     var settings=new LinkedHashMap<String,Tag>();
                     if(previous instanceof CompoundTag old)settings.putAll(old.children());
                     if(state.pvp()!=null)settings.put("pvp",new NbtCodec.ByteTag((byte)(state.pvp()?1:0)));
                     if(state.spawning()!=null)settings.put("spawning",new NbtCodec.ByteTag((byte)(state.spawning()?1:0)));
+                    if(state.difficulty()!=null)settings.put("difficulty",new IntTag(state.difficulty().ordinal()));
                     fields.put("calcite:world_settings",new CompoundTag(settings));
                 }
                 borderUpdates.put(dimension,new NbtCodec.Named(doc.name(),replace(root,"data",new CompoundTag(fields))));

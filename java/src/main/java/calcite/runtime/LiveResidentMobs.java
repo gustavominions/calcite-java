@@ -4,6 +4,7 @@ import calcite.game.Aabb;
 import calcite.game.AnimalGrowth;
 import calcite.game.BlockPos;
 import calcite.game.CombatRules;
+import calcite.game.MobEffects.Kind;
 import calcite.game.EntityNumbers;
 import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
@@ -99,7 +100,7 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    enum HitKind { ORDINARY, FALL, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+    enum HitKind { ORDINARY, FALL, ON_FIRE, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
         boolean fireball(){return this==FIREBALL||this==CREATIVE_FIREBALL;}
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
@@ -138,10 +139,10 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
-        calcite.game.MobEffects.Active fireResistance;
-        final boolean hadFireResistance;
+        final ResidentDamageEffects wards;
         double fallDistance;final ResidentAttributes.Fall landing;final double projectileResistance,burningTime;
         final double followRange;
+        final float attackDamage;
         final ResidentMeleeReach meleeReach;
         final StockLanding.Impulse impulse;
         float lastHurt;
@@ -185,7 +186,10 @@ final class LiveResidentMobs {
             var impactAt=SavedBodyMotion.vector(fields.get("current_explosion_impact_pos"));
             int impulseGrace=EntityNumbers.intOr(fields.get("current_impulse_context_reset_grace_time"),0);
             impulse=impactAt!=null||impulseGrace!=0?new StockLanding.Impulse(impactAt,impulseGrace):null;
-            followRange=ResidentHostileSight.follow(original,name.equals("minecraft:blaze")?48:35);
+            boolean blazeType=name.equals("minecraft:blaze");
+            var attributes=hostile()?ResidentCombatAttributes.read(original,blazeType):null;
+            followRange=attributes==null?0:attributes.follow();
+            attackDamage=attributes==null?0:(float)attributes.damage();
             landing=ResidentAttributes.fall(original);
             burningTime=ResidentAttributes.plainBase(fields,"minecraft:burning_time",1,0,1024);
             projectileResistance=ResidentAttributes.plainBase(fields,"minecraft:knockback_resistance",0,-2,1);
@@ -197,9 +201,7 @@ final class LiveResidentMobs {
             invulnerable=EntityNumbers.byteOr(fields.get("Invulnerable"),0)!=0;
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
             fireTicks=Math.max(0,EntityNumbers.shortOr(fields.get("Fire"),0));
-            fireResistance=calcite.game.MobEffects.readAll(fields.get("active_effects")).stream()
-                    .filter(e->e.kind()==calcite.game.MobEffects.Kind.FIRE_RESISTANCE).findFirst().orElse(null);
-            hadFireResistance=fireResistance!=null;
+            wards=ResidentDamageEffects.read(fields.get("active_effects"));
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
@@ -284,14 +286,7 @@ final class LiveResidentMobs {
             f.put("Rotation",new ResidentRotation(yaw,pitch).save());
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
-            if(hadFireResistance&&f.get("active_effects") instanceof ListTag effects){
-                var kept=new ArrayList<Tag>();boolean replaced=false;
-                for(var row:effects.elements()){
-                    if(calcite.game.MobEffects.read(row).filter(e->e.kind()==calcite.game.MobEffects.Kind.FIRE_RESISTANCE).isEmpty())kept.add(row);
-                    else if(!replaced){if(fireResistance!=null)kept.add(fireResistance.saved());replaced=true;}
-                }
-                if(kept.isEmpty())f.remove("active_effects");else f.put("active_effects",new ListTag(10,kept));
-            }
+            if(wards!=null)wards.save(f);
             if(fireTicks>0||f.containsKey("Fire"))f.put("Fire",new ShortTag((short)fireTicks));
             if(lastLivingAttacker!=null){
                 f.put("last_hurt_by_mob",LiveItemEntities.uuidTag(lastLivingAttacker));
@@ -505,8 +500,7 @@ final class LiveResidentMobs {
     private static boolean plainLifecycle(Map<String,Tag> fields){
         if(fields.containsKey("Passengers")||fields.containsKey("Vehicle")||fields.containsKey("Leash")
                 ||fields.containsKey("leash")||fields.containsKey("sleeping_pos"))return false;
-        return !fields.containsKey("active_effects")
-                ||fields.get("active_effects") instanceof ListTag effects&&effects.elements().isEmpty();
+        return ResidentDamageEffects.handlesAll(fields.get("active_effects"));
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player){
         follow(id,entity,player,-1,-1);
@@ -662,16 +656,15 @@ final class LiveResidentMobs {
             }
             m.visualFireShown=m.presentation.visualFire();
             if(m.invulnerableTime>0)m.invulnerableTime--;
+            if(m.fireTicks>0){
+                if(m.blaze!=null)m.fireTicks=0;
+                else{
+                    boolean pulse=m.fireTicks--%20==0;
+                    if(pulse&&m.health>0&&!world.residentInLava(m.box()))owner.mobBurned(targetRow(m));
+                }
+            }
             if(m.hurtTime>0)m.hurtTime--;
             if(m.damageCooldown>0)m.damageCooldown--;
-            if(m.fireTicks>0){
-                if(m.fireTicks%20==0&&m.blaze==null&&m.fireResistance==null&&!m.protectsFromOrdinaryDamage()){
-                    var target=target(m.id).orElse(null);
-                    var hurt=target==null?null:owner.prepareMobStrike(target,1,m.pos);
-                    if(hurt!=null)hurt.run();
-                }
-                m.fireTicks--;
-            }
             // baseTick forgets the player on the turn after the counter reaches zero.
             if(m.playerMemory>0)m.playerMemory--;else m.lastPlayer=null;
             if(m.lastLivingAttacker!=null){
@@ -684,10 +677,7 @@ final class LiveResidentMobs {
                     if(!alive||m.ticksSinceAttack>100)m.lastLivingAttacker=null;
                 }
             }
-            if(m.fireResistance!=null){
-                m.fireResistance.tickDown();
-                if(!m.fireResistance.remaining())m.fireResistance=null;
-            }
+            if(m.wards!=null)m.wards.tick();
             if(m.health<=0){
                 m.tickImpulse();dirty.add(from);
                 if(++m.death>=20){
@@ -1041,7 +1031,7 @@ final class LiveResidentMobs {
             double dist=distanceSquared(mob.pos,target.position());
             var goal=mob.blaze.tick(dist,mob.followRange,canSee(mob,target));
             if(goal.action()==LiveBlazeBehavior.Action.MELEE){
-                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,6,0,mob.id));
+                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id));
             }else if(goal.action()==LiveBlazeBehavior.Action.SHOOT){
                 var delta=new Vec3(dx,target.position().y()+(target.box().maxY()-target.box().minY())*.5-(mob.pos.y()+mob.height()*.5),dz);
                 var direction=LiveBlazeBehavior.shotDirection(delta,dist,mob.aiRandom);
@@ -1060,7 +1050,7 @@ final class LiveResidentMobs {
             mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
             if(mob.attackDelay<=0){
                 mob.attackDelay=20;
-                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,3,0,mob.id));
+                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id));
                 while(attacks.size()>4096)attacks.removeFirst();
             }
             return true;
@@ -1098,12 +1088,15 @@ final class LiveResidentMobs {
         var m=mobs.get(target.uuid());
         if(m==null||m.id!=target.entity()||m.health<=0||m.health!=target.health()
                 ||m.protectsFromOrdinaryDamage()&&!kind.creative()
-                ||kind.fireball()&&(m.blaze!=null||m.fireResistance!=null||!Double.isFinite(m.burningTime))
+                ||(kind.fireball()||kind==HitKind.ON_FIRE)&&(m.blaze!=null||m.wards!=null&&m.wards.amplifier(Kind.FIRE_RESISTANCE)>=0)
+                ||kind==HitKind.FALL&&StockLanding.immuneResident(m.name)
+                ||kind.fireball()&&!Double.isFinite(m.burningTime)
                 ||!Float.isFinite(amount)||amount<0||amount==0&&!kind.thrown())return null;
         var timing=CombatRules.cooldown(amount,m.lastHurt,m.damageCooldown,false);
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
         float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
-        if(kind!=HitKind.FALL&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
+        if(kind!=HitKind.FALL&&kind!=HitKind.ON_FIRE&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
+        if(m.wards!=null)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
         int fire=kind.fireball()?Math.max(m.fireTicks,(int)Math.ceil(100.0*m.burningTime)):m.fireTicks;
         return new Strike(target,amount,dealt,timing,kind,m.playerMemory>0,m.jockey,fire);
     }
@@ -1149,7 +1142,7 @@ final class LiveResidentMobs {
         dirty.add(m.column());return m.health;
     }
     private static Vec3 knocked(Mob m,Strike strike,Vec3 source,WorldgenRandom.Legacy random){
-        if(strike.kind()!=HitKind.FALL&&strike.timing().hit()==CombatRules.Hit.FULL){
+        if(strike.kind()!=HitKind.FALL&&strike.kind()!=HitKind.ON_FIRE&&strike.timing().hit()==CombatRules.Hit.FULL){
             boolean thrown=strike.kind().thrown();
             double dx=thrown?-source.x():source.x()-m.pos.x(),dz=thrown?-source.z():source.z()-m.pos.z();
             double resistance=thrown?m.projectileResistance:0;

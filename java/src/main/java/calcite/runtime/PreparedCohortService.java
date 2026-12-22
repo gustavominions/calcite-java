@@ -339,6 +339,11 @@ public final class PreparedCohortService {
             return java.util.Map.of();
         }
         default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(){return Optional.empty();}
+        default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension){return difficulty();}
+        record DifficultyPolicy(boolean hardcore,boolean locked){}
+        default Optional<DifficultyPolicy> pluginDifficulty(String dimension){return Optional.empty();}
+        /** Global difficulty broadcasts use effective per-realm values if any override is present. */
+        default java.util.Map<String,List<byte[]>> drainDimensionDifficulties(){return java.util.Map.of();}
         /** Apply an authorized weather command to the shared weather bank. */
         default void changeWeather(String dimension,StockWeatherCommands.Kind kind,java.util.OptionalInt duration)throws IOException {
             throw new IOException("weather writes are unavailable");
@@ -1127,6 +1132,7 @@ public final class PreparedCohortService {
                     if(worldFactory!=null) {
                         sendClockChanges(ticketed.getNow(null).drainClockUpdates(registries),live,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainBorderUpdates(),gates,afterTick);
+                        sendWeatherChanges(ticketed.getNow(null).drainDimensionDifficulties(),gates,afterTick);
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
                         if(difficulty.isPresent())sendGroup(live,List.of(difficulty.orElseThrow()));
                     }

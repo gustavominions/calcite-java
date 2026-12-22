@@ -52,9 +52,13 @@ public final class CombatRules {
 
     public static Damage resistanceStep(Reduction r, float damage) {
         if (r.bypassEffects() || r.resistance() < 0 || r.bypassResistance()) return new Damage(damage, 0);
-        int absorb = 25 - (r.resistance() + 1) * 5;
-        float left = Math.max(damage * absorb / 25F, 0);
+        float left = afterResistance(damage, r.resistance());
         return new Damage(left, damage - left);
+    }
+
+    public static float afterResistance(float damage, int amplifier) {
+        if (amplifier < 0) return damage;
+        return Math.max(damage * (25 - (amplifier + 1) * 5) / 25F, 0);
     }
 
     public static boolean drawsProtection(Reduction r, float damage) {

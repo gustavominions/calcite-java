@@ -8,11 +8,12 @@ import java.util.*;
 public final class SavedPostProcessing {
     private SavedPostProcessing() {}
     private static final int UP_CENTER=6;
+    private static final int[] SHAPE_ORDER={4,5,2,3,0,1}; // west, east, north, south, down, up
     private static final class Shapes {
         static final BitSet PLAIN=load();
         static final byte[] SUPPORT=loadSupport();
         private static byte[] loadSupport(){
-            int count=ChunkProperties.vanilla26_4_1().stateCount();
+            int count=2*ChunkProperties.vanilla26_4_1().stateCount();
             try(var file=Objects.requireNonNull(SavedPostProcessing.class.getResourceAsStream("post-support-26.4.1.b64"));
                 var in=new java.util.zip.GZIPInputStream(Base64.getMimeDecoder().wrap(file))){
                 byte[] rows=in.readNBytes(count+1);
@@ -60,38 +61,68 @@ public final class SavedPostProcessing {
         return rows;
     }
     @FunctionalInterface private interface Read{int state(int x,int y,int z);}
-    public record Pass(List<BlockPos> removals){
-        public Pass{removals=List.copyOf(removals);}
+    public record Change(BlockPos position,int state){}
+    public record Pass(List<Change> changes){
+        public Pass{changes=List.copyOf(changes);}
+    }
+    private record Reads(ChunkPos column,int minY,int maxY,Read source,Map<BlockPos,Integer> written){
+        int get(BlockPos pos){
+            if(!pos.chunk().equals(column))return -1;
+            if(pos.y()<minY||pos.y()>=maxY)return 0;
+            var previous=written.get(pos);
+            return previous!=null?previous:source.state(pos.x()&15,pos.y(),pos.z()&15);
+        }
+        int neighbor(BlockPos at,int dir){
+            var p=FeaturePredicates.step(new FeatureRegion.Pos(at.x(),at.y(),at.z()),dir);
+            return get(new BlockPos(p.x(),p.y(),p.z()));
+        }
     }
     private static Optional<Pass> plan(ChunkNbtDocument doc,int minY,int count,Read source){
         var rows=offsets(doc,minY,count);
-        var order=new LinkedHashSet<BlockPos>();var cp=doc.position();
+        var changes=new ArrayList<Change>();var cp=doc.position();
+        var reads=new Reads(cp,minY,minY+16*count,source,new HashMap<>());
         for(int i=0;i<count;i++)for(int p:rows.get(i)){
-            int x=(cp.x()<<4)+(p&15),y=minY+16*i+((p>>4)&15),z=(cp.z()<<4)+((p>>8)&15);
-            var at=new BlockPos(x,y,z);
-            int state=order.contains(at)?0:source.state(x&15,y,z&15);
+            var at=new BlockPos((cp.x()<<4)+(p&15),minY+16*i+((p>>4)&15),(cp.z()<<4)+((p>>8)&15));
+            int state=reads.get(at);
             if(inert(state))continue;
             if(ChunkProperties.vanilla26_4_1().fluid(state))return Optional.empty();
-            int face;
-            switch(FeatureFacts.block(state)){
-                case "minecraft:torch","minecraft:soul_torch" -> face=UP_CENTER;
-                case "minecraft:hanging_roots" -> face=0;
-                case "minecraft:wall_torch","minecraft:soul_wall_torch","minecraft:ladder" -> face=FeaturePredicates.facing(state);
-                default -> {return Optional.empty();}
+            int next=switch(FeatureFacts.block(state)){
+                case "minecraft:torch","minecraft:soul_torch" -> mounted(reads,at,state,UP_CENTER);
+                case "minecraft:hanging_roots" -> mounted(reads,at,state,0);
+                case "minecraft:wall_torch","minecraft:soul_wall_torch","minecraft:ladder" -> mounted(reads,at,state,FeaturePredicates.facing(state));
+                case "minecraft:glow_lichen","minecraft:sculk_vein","minecraft:resin_clump" -> multiface(reads,at,state);
+                default -> -1;
+            };
+            if(next<0)return Optional.empty();
+            if(next!=state){
+                reads.written().put(at,next);
+                changes.add(new Change(at,next));
             }
-            int outward=face==UP_CENTER?1:face;
-            var neighbor=FeaturePredicates.step(new FeatureRegion.Pos(x,y,z),outward^1);
-            var support=new BlockPos(neighbor.x(),neighbor.y(),neighbor.z());
-            if(!support.chunk().equals(cp))return Optional.empty();
-            boolean outside=support.y()<minY||support.y()>=minY+16*count;
-            int neighborState=outside||order.contains(support)?0:source.state(support.x()&15,support.y(),support.z()&15);
-            int mask=supportMask(neighborState);
-            if(mask<0)return Optional.empty();
-            if((mask&(1<<face))==0)order.add(at);
         }
-        return Optional.of(new Pass(List.copyOf(order)));
+        return Optional.of(new Pass(changes));
+    }
+    private static int mounted(Reads reads,BlockPos at,int state,int face){
+        int neighbor=reads.neighbor(at,(face==UP_CENTER?1:face)^1);
+        int mask=neighbor<0?-1:supportMask(neighbor);
+        return mask<0?-1:(mask&(1<<face))==0?0:state;
+    }
+    private static int multiface(Reads reads,BlockPos at,int state){
+        boolean any=false;
+        for(int d:SHAPE_ORDER){
+            String face=FeaturePredicates.direction(d);
+            if(FeatureFacts.property(state,face,"true")!=state)continue;
+            int neighbor=reads.neighbor(at,d);
+            int mask=neighbor<0?-1:attachmentMask(neighbor);
+            if(mask<0)return -1;
+            if((mask&(1<<(d^1)))!=0)any=true;
+            else state=FeatureFacts.property(state,face,"false");
+        }
+        return any?state:0;
     }
 
+    static int attachmentMask(int state){
+        return supportMask(state)<0?-1:Shapes.SUPPORT[Shapes.SUPPORT.length/2+state];
+    }
     static int supportMask(int state){
         String block=FeatureFacts.block(state);
         // Native sturdy_face uses the live lid/piston or position-offset collision for these.
@@ -118,7 +149,7 @@ public final class SavedPostProcessing {
     }
     /** No-op-only callers must not clear a list that still requires live block writes. */
     public static Optional<ChunkNbtDocument> afterInertMarks(ChunkNbtDocument doc,WorldChunk world){
-        return prepare(doc,world).filter(pass->pass.removals().isEmpty()).map(pass->clear(doc,world));
+        return prepare(doc,world).filter(pass->pass.changes().isEmpty()).map(pass->clear(doc,world));
     }
     public static ChunkNbtDocument clear(ChunkNbtDocument doc,WorldChunk world){
         var fields=new LinkedHashMap<>(doc.tag().children());

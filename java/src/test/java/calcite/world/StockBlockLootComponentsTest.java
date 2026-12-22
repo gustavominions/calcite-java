@@ -42,9 +42,8 @@ public final class StockBlockLootComponentsTest {
                     result=live.drops(state,null,()->{throw new AssertionError("wrong random source");},new StockBlockLoot.BlockContext(
                             true,(x,y,z)->OptionalInt.empty(),Optional.of(be)));
                 } catch(StockBlockLoot.UnsupportedLoot unsupported) {
-                    // The live stock slot reader still accepts only plain/composed labels.
-                    assert (f[0].equals("barrel")&&unsupported.getMessage().contains("plain stock item labels"))||
-                            (f[0].endsWith("copper_golem_statue")&&unsupported.getMessage().contains("copy_state")):line;
+                    // The block state component isn't admitted by the live stock projection yet.
+                    assert f[0].endsWith("copper_golem_statue")&&unsupported.getMessage().contains("copy_state"):line;
                     refused++;continue;
                 }
                 assert result.size()==1:line;
@@ -56,7 +55,11 @@ public final class StockBlockLootComponentsTest {
                 rows++;
             }
         }
-        assert rows==3&&refused==3:rows+"/"+refused;
-        System.out.println("three stock component loot outputs + RNG states exact; styled label and block state projection refused");
+        assert rows==4&&refused==2:rows+"/"+refused;
+        var interactive=new CompoundTag(Map.of("id",new StringTag("minecraft:chest"),"components",new CompoundTag(Map.of(
+                "minecraft:custom_name",new CompoundTag(Map.of("text",new StringTag("click"),
+                        "click_event",new CompoundTag(Map.of("action",new StringTag("run_command"),"command",new StringTag("/say test")))))))));
+        assert StockItemData.fromSavedPlay(interactive).status()==StockItemData.Read.DecodedStatus.UNSUPPORTED;
+        System.out.println("four stock component loot outputs + RNG states exact; interactive names and block state projection refused");
     }
 }

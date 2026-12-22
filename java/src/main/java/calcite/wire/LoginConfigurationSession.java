@@ -155,7 +155,8 @@ public final class LoginConfigurationSession {
         private final boolean resourcePackRequired;
         private final byte[] resourcePack, resourcePackInPlay;
         private final PinnedVanillaRegistrySnapshot checkedVanilla;
-        private final boolean biomeIdsBound,blockTagsBound,damageIdsBound;
+        private final boolean biomeIdsBound,blockTagsBound;
+        private final SyncedDamageView damageIds;
         private final SyncedDimensionView dimensionIds;
 
         public Configuration(String brand, List<String> features, List<ConfigurationPackets.KnownPack> offeredPacks,
@@ -179,7 +180,7 @@ public final class LoginConfigurationSession {
                              List<Registry> registries, List<ConfigurationPackets.RegistryTags> tags, List<Conduct> conduct,
                              Optional<ConfigurationPackets.ResourcePackOffer> resourcePack, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            this.checkedVanilla=null;biomeIdsBound=false;blockTagsBound=false;damageIdsBound=false;dimensionIds=null;
+            this.checkedVanilla=null;biomeIdsBound=false;blockTagsBound=false;damageIds=null;dimensionIds=null;
             this.resourcePackRequired=resourcePack.isPresent() && resourcePack.get().required();
             this.resourcePack=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(resourcePack.get()):null;
             this.resourcePackInPlay=resourcePack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,resourcePack.get()):null;
@@ -232,7 +233,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(PinnedVanillaRegistrySnapshot snapshot, String brand, List<ServerLinkPackets.Link> serverLinks)
                 throws IOException {
-            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;blockTagsBound=false;damageIdsBound=false;dimensionIds=null;
+            checkedVanilla=snapshot.verifiedExport()?snapshot:null;biomeIdsBound=false;blockTagsBound=false;damageIds=null;dimensionIds=null;
             offeredPacks=snapshot.knownPacks();
             var links = List.copyOf(serverLinks);
             opening = opening(brand, List.of("minecraft:vanilla"), snapshot.offerPacket(), links);
@@ -248,7 +249,7 @@ public final class LoginConfigurationSession {
 
         private Configuration(Configuration base,List<Conduct> conduct,
                 Optional<ConfigurationPackets.ResourcePackOffer> pack,List<ServerLinkPackets.Link> links)throws IOException {
-            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;blockTagsBound=base.blockTagsBound;damageIdsBound=base.damageIdsBound;dimensionIds=base.dimensionIds;
+            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;blockTagsBound=base.blockTagsBound;damageIds=base.damageIds;dimensionIds=base.dimensionIds;
             offeredPacks=base.offeredPacks;
             knownRegistryPackets=base.knownRegistryPackets;
             fullRegistryPackets=base.fullRegistryPackets;
@@ -288,7 +289,7 @@ public final class LoginConfigurationSession {
             full.set(index,view.registryPacket(full.get(index)));
             compact.set(index,view.registryPacket(compact.get(index)));
             return new BiomeRecipient(new Configuration(this,List.copyOf(compact),List.copyOf(full),
-                    view.tagPacket(CONFIGURATION,tags),true,blockTagsBound,damageIdsBound,dimensionIds),view);
+                    view.tagPacket(CONFIGURATION,tags),true,blockTagsBound,damageIds,dimensionIds),view);
         }
 
         private int registryIndex(String name)throws IOException {
@@ -306,13 +307,13 @@ public final class LoginConfigurationSession {
         public record DamageRecipient(Configuration configuration,SyncedDamageView view) {}
         public DamageRecipient withDamageTypeIds(Map<Integer,Integer> server,SyncedRegistryIds.Connection mode,
                                                   Map<Integer,Integer> connection)throws IOException {
-            if(damageIdsBound)throw new IllegalStateException("start from the unprojected damage type registry");
+            if(damageIds!=null)throw new IllegalStateException("start from the unprojected damage type registry");
             int index=registryIndex("minecraft:damage_type");
             var view=new SyncedDamageView(fullRegistryPackets.get(index),server,mode,connection);
             var full=new ArrayList<>(fullRegistryPackets);var compact=new ArrayList<>(knownRegistryPackets);
             full.set(index,view.registryPacket(full.get(index)));compact.set(index,view.registryPacket(compact.get(index)));
             return new DamageRecipient(new Configuration(this,List.copyOf(compact),List.copyOf(full),
-                    view.tagPacket(CONFIGURATION,tags),biomeIdsBound,blockTagsBound,true,dimensionIds),view);
+                    view.tagPacket(CONFIGURATION,tags),biomeIdsBound,blockTagsBound,view,dimensionIds),view);
         }
 
         /** The same layout follows this configuration through both the Play prefix and the live transport. */
@@ -324,23 +325,24 @@ public final class LoginConfigurationSession {
             var full=new ArrayList<>(fullRegistryPackets);var compact=new ArrayList<>(knownRegistryPackets);
             full.set(index,view.registryPacket(full.get(index)));compact.set(index,view.registryPacket(compact.get(index)));
             return new Configuration(this,List.copyOf(compact),List.copyOf(full),view.tagPacket(CONFIGURATION,tags),
-                    biomeIdsBound,blockTagsBound,damageIdsBound,view);
+                    biomeIdsBound,blockTagsBound,damageIds,view);
         }
 
         /** Omit custom block types from tag membership for an explicitly selected vanilla representation. */
         public Configuration withStockBlockTags(StockChunkBlockView view)throws ProtocolException {
             if(blockTagsBound)throw new IllegalStateException("block tags already projected");
             byte[] projected=view.configurationBlockTags(tags);
-            return projected==tags?this:new Configuration(this,knownRegistryPackets,fullRegistryPackets,projected,biomeIdsBound,true,damageIdsBound,dimensionIds);
+            return projected==tags?this:new Configuration(this,knownRegistryPackets,fullRegistryPackets,projected,biomeIdsBound,true,damageIds,dimensionIds);
         }
 
-        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean biomes,boolean blocks,boolean damage,SyncedDimensionView dimensions) {
-            biomeIdsBound=biomes;blockTagsBound=blocks;damageIdsBound=damage;dimensionIds=dimensions;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
+        private Configuration(Configuration base,List<byte[]> compact,List<byte[]> full,byte[] tags,boolean biomes,boolean blocks,SyncedDamageView damage,SyncedDimensionView dimensions) {
+            biomeIdsBound=biomes;blockTagsBound=blocks;damageIds=damage;dimensionIds=dimensions;checkedVanilla=null; // a projected recipient must not enter the unmodified pinned-registry fast path
             offeredPacks=base.offeredPacks;opening=base.opening;linksInPlay=base.linksInPlay;conduct=base.conduct;
             resourcePackRequired=base.resourcePackRequired;resourcePack=base.resourcePack;resourcePackInPlay=base.resourcePackInPlay;
             knownRegistryPackets=compact;fullRegistryPackets=full;this.tags=tags;
         }
 
+        private PlayIds playIds(){return dimensionIds==null&&damageIds==null?null:new PlayIds(dimensionIds,damageIds);}
         public boolean resourcePackRequired(){return resourcePackRequired;}
 
         private static List<byte[]> opening(String brand, List<String> features, byte[] packOffer,
@@ -588,6 +590,23 @@ public final class LoginConfigurationSession {
         }
     }
 
+    /** One outbound registry layout for the prelude and all writers of the same verified connection. */
+    record PlayIds(SyncedDimensionView dimensions,SyncedDamageView damage) {
+        byte[] project(byte[] raw)throws IOException {
+            byte[] mapped=dimensions==null?raw:dimensions.play(raw);
+            return damage==null?mapped:damage.play(mapped);
+        }
+        List<byte[]> project(List<byte[]> bodies)throws IOException {
+            ArrayList<byte[]> changed=null;
+            for(int i=0;i<bodies.size();i++){
+                byte[] raw=bodies.get(i),mapped=project(raw);
+                if(raw!=mapped&&changed==null)changed=new ArrayList<>(bodies.subList(0,i));
+                if(changed!=null)changed.add(mapped);
+            }
+            return changed==null?bodies:changed;
+        }
+    }
+
     private static final class ScopedPlayChannel implements ActivePlayChannel {
         private final Channel channel;
         private final Thread reader = Thread.currentThread();
@@ -598,17 +617,33 @@ public final class LoginConfigurationSession {
         private final boolean resourcePackRequired;
         private volatile RegistryReconfiguration reload;
         private boolean chatBound,pinned;
-        private record DimensionPhase(SyncedDimensionView before,SyncedDimensionView after,RegistryReconfiguration reload) {
-            SyncedDimensionView active(){return reload==null||reload.phase()==RegistryReconfiguration.Phase.COMPLETE?after:before;}
+        private record RegistryPhase(PlayIds before,PlayIds after,RegistryReconfiguration reload) {
+            private static final int START=PlayPacketSupport.id(CLIENTBOUND,"start_configuration");
+            PlayIds active(){return reload==null||reload.phase()==RegistryReconfiguration.Phase.COMPLETE?after:before;}
             boolean switching(){return reload!=null&&reload.phase()!=RegistryReconfiguration.Phase.NEW&&reload.phase()!=RegistryReconfiguration.Phase.COMPLETE;}
-            void guard(byte[] raw)throws ProtocolException {
-                if(switching()&&SyncedDimensionView.isPlaySpecific(raw))throw new ProtocolException("Play dimension data during configuration");
+            void control(byte[] raw)throws ProtocolException {
+                int id=new PacketReader(raw).varInt();
+                if(reload.phase()==RegistryReconfiguration.Phase.WAIT_PLAY_ACK&&id==START)return;
+                String name=PacketRegistry.name(CONFIGURATION,CLIENTBOUND,id);
+                // These are the only control bodies emitted by RegistryReconfiguration. Their IDs can overlap Play.
+                switch(name){
+                    case "select_known_packs","registry_data","update_tags","finish_configuration","keep_alive","disconnect" -> {}
+                    default -> throw new ProtocolException("unexpected frame during registry configuration");
+                }
+            }
+            byte[] project(byte[] raw)throws IOException {
+                if(switching()){control(raw);return raw;}
+                var ids=active();return ids==null?raw:ids.project(raw);
+            }
+            List<byte[]> project(List<byte[]> bodies)throws IOException {
+                if(switching()){for(var raw:bodies)control(raw);return bodies;}
+                var ids=active();return ids==null?bodies:ids.project(bodies);
             }
         }
-        private volatile DimensionPhase dimensions;
-        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla,boolean resourcePackRequired,SyncedDimensionView dimensionIds) {
+        private volatile RegistryPhase registryPhase;
+        private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla,boolean resourcePackRequired,PlayIds ids) {
             this.channel=channel;this.authenticated=authenticated;this.secureChat=secureChat;this.pinned=verifiedVanilla;
-            dimensions=dimensionIds==null?null:new DimensionPhase(null,dimensionIds,null);
+            registryPhase=ids==null?null:new RegistryPhase(null,ids,null);
             this.resourcePackRequired=resourcePackRequired;
         }
         private boolean resourcePackRequired() {
@@ -635,9 +670,10 @@ public final class LoginConfigurationSession {
                     reload!=null && reload.phase()!=RegistryReconfiguration.Phase.COMPLETE)
                 throw new IllegalStateException("registry reload already pending or outside authenticated Play");
             Result previous=reload==null?authenticated:reload.completedConnection();
-            var previousIds=dimensions==null?null:dimensions.active();
+            var previousIds=registryPhase==null?null:registryPhase.active();
+            var nextIds=Objects.requireNonNull(updated).playIds();
             reload=Objects.requireNonNull(updated).reload(previous,pinned,()->!ended,modList());
-            dimensions=previousIds==null&&updated.dimensionIds==null?null:new DimensionPhase(previousIds,updated.dimensionIds,reload);
+            registryPhase=previousIds==null&&nextIds==null?null:new RegistryPhase(previousIds,nextIds,reload);
             pinned=updated.checkedVanilla!=null;
             return reload;
         }
@@ -648,20 +684,16 @@ public final class LoginConfigurationSession {
         }
         @Override public void send(byte[] body) throws IOException {
             claimWriter();
-            var phase=dimensions;
-            if(phase!=null){phase.guard(body);var view=phase.active();if(view!=null)body=view.play(body);}
+            var phase=registryPhase;
+            if(phase!=null)body=phase.project(body);
             channel.send(body);
         }
         @Override public void sendShared(SharedPlayPackets bodies) throws IOException {
             claimWriter();
-            var phase=dimensions;
+            var phase=registryPhase;
             if(phase!=null) {
-                if(phase.switching())for(var packet:bodies)phase.guard(packet);
-                var view=phase.active();
-                if(view!=null) {
-                    var mapped=view.play(bodies);
-                    if(mapped!=bodies){for(var packet:mapped)channel.send(packet);return;}
-                }
+                var mapped=phase.project(bodies);
+                if(mapped!=bodies){for(var packet:mapped)channel.send(packet);return;}
             }
             bodies.writeTo(channel.outbound, channel.output);
         }
@@ -713,7 +745,7 @@ public final class LoginConfigurationSession {
         @Override public void close() throws IOException { if (spawn != null) spawn.close(); }
 
         private void completePlay(Channel channel,Result result,PlayPrefixSource source,PlayConversation play,
-                                  StopPlayRead stopReading,boolean online,boolean pinned,boolean resourcePackRequired,SyncedDimensionView dimensions)throws IOException {
+                                  StopPlayRead stopReading,boolean online,boolean pinned,boolean resourcePackRequired,PlayIds ids)throws IOException {
             if(stopReading!=null&&!(spawn instanceof VerifiedScope))
                 throw new ProtocolException("active prepared Play requires a verified spawn");
             List<byte[]> bodies = List.of();
@@ -738,10 +770,10 @@ public final class LoginConfigurationSession {
                 if (online) requireOnline(prefix);
                 bodies = prefix.encode();
             }
-            if(dimensions!=null)bodies=dimensions.play(bodies);
+            if(ids!=null)bodies=ids.project(bodies);
             for (byte[] packet : bodies) channel.send(packet);
             if (play!=null||stopReading!=null) {
-                var scoped = new ScopedPlayChannel(channel,result,secureChat,pinned,resourcePackRequired,dimensions);
+                var scoped = new ScopedPlayChannel(channel,result,secureChat,pinned,resourcePackRequired,ids);
                 try {
                     if (stopReading!=null) {
                         stopReading.beginPlay();
@@ -816,7 +848,7 @@ public final class LoginConfigurationSession {
         try (var prepared = new PreparedScope(preparation)) {
             Result result = configure(channel, profile, prepared, address);
             prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,configuration.checkedVanilla!=null,
-                    configuration.resourcePackRequired(),configuration.dimensionIds);
+                    configuration.resourcePackRequired(),configuration.playIds());
             return result;
         }
     }

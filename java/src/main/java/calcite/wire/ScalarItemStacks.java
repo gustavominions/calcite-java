@@ -597,7 +597,7 @@ public final class ScalarItemStacks {
                     && (!liveStew(defaults, stack.count()) || !(c.value() instanceof StewEffects stew) || !stew.pinnedRecipe()))
                 throw new ProtocolException("live stew must have one pinned stock recipe effect");
             if (preservePatch && c.component().wireOnly()) throw new ProtocolException("wire-only component in detached template");
-            if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel || c.value() instanceof StockItemLabel.Lore
+            if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel && view != View.STOCK_MAP || c.value() instanceof StockItemLabel.Lore
                     || c.value() instanceof StockBookCodec.StyledBook || c.value() instanceof StockItemWorldData.Hive))
                 throw new ProtocolException("styled item labels only belong to the detached projection");
             if (!composedLabels(view) && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
@@ -903,7 +903,7 @@ public final class ScalarItemStacks {
             case PROFILE -> readDisplayProfile(r);
             case LOCK -> StockItemLock.read(r);
             case CUSTOM_NAME -> view == View.STOCK_MODELS ? StockItemLabel.read(r)
-                    : composedLabels(view) ? readItemLabel(r) : new ItemLiteral(readItemLiteral(r));
+                    : composedLabels(view) ? readItemLabel(r,view==View.STOCK_MAP) : new ItemLiteral(readItemLiteral(r));
             case LORE -> {
                 int count = view == View.STOCK_MODELS ? StockItemLabel.loreCount(r) : r.count(ITEM_LORE_LINES);
                 if (view == View.STOCK_MODELS && count != 0) {
@@ -1048,21 +1048,28 @@ public final class ScalarItemStacks {
         if (potion.customName() != null) w.string(potion.customName(), ITEM_LITERAL_UNITS);
     }
 
-    private static ItemLiteral readItemLabel(PacketReader reader) throws ProtocolException {
+    private static Value readItemLabel(PacketReader reader,boolean styled) throws ProtocolException {
         try {
-            var tag = NbtCodec.readNetwork(reader, ITEM_LABEL_READ);
+            var tag = styled?StockItemLabel.readRaw(reader):NbtCodec.readNetwork(reader, ITEM_LABEL_READ);
             if (tag instanceof NbtCodec.StringTag text && itemLiteralAllowed(text.value())) return new ItemLiteral(text.value());
             if (tag instanceof NbtCodec.CompoundTag record && record.children().size() == 2
                     && record.children().get("text") instanceof NbtCodec.StringTag text && itemLiteralAllowed(text.value())
                     && record.children().get("extra") instanceof NbtCodec.ListTag parts && parts.elementType() == 8
                     && !parts.elements().isEmpty() && parts.elements().size() <= ITEM_LITERAL_SIBLINGS) {
                 var siblings = new ArrayList<String>();
+                boolean valid=true;
                 for (var part : parts.elements()) {
-                    if (!(part instanceof NbtCodec.StringTag plain) || !itemLiteralAllowed(plain.value()))
-                        throw new ProtocolException("nonliteral item name sibling");
+                    if (!(part instanceof NbtCodec.StringTag plain) || !itemLiteralAllowed(plain.value())){
+                        valid=false;break;
+                    }
                     siblings.add(plain.value());
                 }
-                return new ItemLiteral(text.value(), siblings);
+                if(valid)return new ItemLiteral(text.value(), siblings);
+                if(!styled)throw new ProtocolException("nonliteral item name sibling");
+            }
+            if(styled){
+                var parsed=StockItemLabel.project(tag);
+                if(parsed!=null&&parsed.error()==null&&parsed.tag()!=null)return new StockItemLabel(parsed.tag());
             }
         } catch (IOException unsupported) {
             throw new ProtocolException("NBT name outside the detached stock literal subset");

@@ -1,0 +1,72 @@
+module test.resident_melee_attributes
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.components.{ItemCodecs}
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_only,vanilla_jar}
+import server.log.{Entry}
+import world.attributes.{attribute_id}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts}
+import world.mob.{Mob,ZOMBIE,BLAZE,stack_of}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn modifier(i:i32)->Tag{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("id"),Tag.Str(if i==0{String("minecraft:base_attack_damage")}else{"a:b{i}"}))
+    m.insert(String("operation"),Tag.Str(String(["add_value","add_multiplied_base","add_multiplied_total"][usize.wrap((i/32)%3)])))
+    let amount=if i<32 {if i==0{1.0e16}else if i==2{-1.0e16}else{0.13}}else{if i%2==0{0.01}else{-0.003}}
+    m.insert(String("amount"),Tag.double(amount))
+    return Tag.Compound(m)
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let regs=Shared(load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!)
+    var items=ItemCodecs.new(regs.copy())
+    items.bind_defaults()
+    if items.component(stack_of(String("minecraft:iron_sword")),String("minecraft:attribute_modifiers"))==none{panic("missing stock sword modifiers")}
+    let f=Facts.new(regs.value.builtin[regs.value.find_builtin(String("block"))!].copy(),
+        regs.value.builtin[regs.value.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let mf=MobFacts.vanilla(1,[],[])
+    let kinds=builtin_entries(7)
+    let attack=attribute_id("minecraft:attack_damage")!
+    var n=0
+    for species in [ZOMBIE,BLAZE]{
+        var kind=0u32
+        for i in 0..kinds.len(){if kinds[i]==(if species==ZOMBIE{"zombie"}else{"blaze"}){kind=u32.wrap(i)}}
+        let initial=Mob.made(lf,mf,species,kind,1,155,0.0,0.0,0.0)
+        for count in [-1,0,3,31,32,64,96]{
+            var configured=initial.copy()
+            if count>=0{
+                var row=JavaHashMap<String,Tag>();row.insert(String("id"),Tag.Str(String("minecraft:attack_damage")))
+                row.insert(String("base"),Tag.double(7.25))
+                var mods=List<Tag>();for i in 0..count {mods.push(modifier(i))}
+                row.insert(String("modifiers"),Tag.List(mods))
+                configured.living.attributes.apply(Tag.List([Tag.Compound(row)]))
+            }
+            for tool in ["air","iron_sword","iron_shovel","diamond_axe","netherite_sword","iron_spear","mace","stone"]{
+                for slot in [0,1,5]{
+                    for mode in [0,1,2]{
+                        var mob=configured.copy()
+                        if tool!="air"{
+                            let Tag.Compound(t)=stack_of("minecraft:{tool}") else panic("stack")
+                            var item=t
+                            if mode>0{
+                                var p=JavaHashMap<String,Tag>();p.insert(String("minecraft:damage"),Tag.Int(2031))
+                                if mode==2{p.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+                                item.insert(String("components"),Tag.Compound(p))
+                            }
+                            mob.living.equipment[usize.wrap(slot)]=some(Tag.Compound(item))
+                        }
+                        mob.living.detect_equipment(items,0)
+                        let value=mob.living.attributes.value(attack)
+                        println("{n} {value.to_bits()}")
+                        n+=1
+                    }
+                }
+            }
+        }
+    }
+}

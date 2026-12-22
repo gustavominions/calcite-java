@@ -677,10 +677,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(calcite.world.SavedPostProcessing.hasMarks(doc)){
             var pass=calcite.world.SavedPostProcessing.prepare(doc,world);
             if(pass.isEmpty())return;
-            var removals=pass.get().removals();
-            for(var pos:removals)if(!LiveChunkEditor.canReplace(column,pos,0))return;
-            if(!removals.isEmpty()){
-                for(var pos:removals)lighting.editBlock(pos,0);
+            var changes=pass.get().changes();
+            for(var change:changes)if(!LiveChunkEditor.canReplace(column,change.position(),change.state()))return;
+            if(!changes.isEmpty()){
+                for(var change:changes)lighting.editBlock(change.position(),change.state());
                 // Flag 276 excludes a client block update and drops, but light still propagates.
                 collectLighting();
                 flushLighting();

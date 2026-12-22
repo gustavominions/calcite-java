@@ -498,7 +498,7 @@ final class OnlineServer {
                         if(scores.isPresent())return scores;
                         var data=dataCommands.execute(command,permission,commandFeedback.get(),player,players);
                         if(data.isPresent())return data;
-                        var difficulty=world.difficulty().orElseThrow(()->new IOException("difficulty unavailable"));
+                        var difficulty=world.difficulty(player.dimension()).orElseThrow(()->new IOException("difficulty unavailable"));
                         var requestedDifficulty=StockPlayerCommands.difficultyEdit(command,permission);
                         if(requestedDifficulty.isPresent()) {
                             var wanted=requestedDifficulty.orElseThrow();

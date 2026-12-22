@@ -171,6 +171,62 @@ public final class LoginConfigurationTest {
         for(int i=0;i<groupNames.size();i++)check(Arrays.equals(group.get(i),rows.get(groupNames.get(i)+"-in")),"shared server source changed");
     }
 
+    public static void checkDamageWire(LoginConfigurationSession.Configuration first,LoginConfigurationSession.Configuration next,
+            List<ConfigurationPackets.KnownPack> packs,Map<String,byte[]> damage,Map<String,byte[]> dimensions)throws Exception {
+        var verifies=new AtomicInteger();
+        var flow=new LoginConfigurationSession((name,digest,peer)->{verifies.incrementAndGet();return Optional.of(AUTHENTICATED);},first,SERVER_SESSION_ID,20,true);
+        var original=PlayJoinBootstrapTest.fixture();var p=original.prefix();
+        var login=PlayJoinPackets.readLogin(dimensions.get("join129-in"));
+        var cuts=new PacketReader(damage.get("stonecut-in"));cuts.varInt();
+        check(cuts.varInt()==0,"no item sets");int n=cuts.varInt();
+        var recipe=new PlayRecipePackets.Update(List.of(),new PlayRecipePackets.RegistryEntries(n,cuts.bytes(cuts.remaining())));
+        var bootstrap=new PlayJoinBootstrap.Bootstrap(new PlayJoinPackets.Prefix(login,p.difficulty(),p.abilities(),p.heldSlot()),
+                recipe,original.permissions(),original.commands(),original.bookSettings(),original.book(),original.position(),original.data());
+        var keys=List.of("hit129","items0","items1","items2","holders","play-tags","stonecut");
+        var packets=new java.util.ArrayList<byte[]>();for(var key:keys)packets.add(damage.get(key+"-in"));packets.add(dimensions.get("respawn129-3-in"));
+        var group=(SharedPlayPackets)SharedPlayPackets.forRecipients(packets,2);
+        var unknown=damage.get("items0-in").clone();unknown[5]=126;
+        var invalid=(SharedPlayPackets)SharedPlayPackets.forRecipients(List.of(group.get(0),unknown),2);
+        try(var f=new Fixture(flow,null,start->new LoginConfigurationSession.PreparedSpawn(){
+            public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result r){return bootstrap;}
+            public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result r){return Optional.of(PlayLevelInfoPacketsTest.tail(r.profile()));}
+            public void close(){}
+        },(result,c)->{
+            try{c.sendShared(invalid);throw new AssertionError("partially published a refused item group");}catch(ProtocolException expected){}
+            c.sendShared(group);
+            var reload=c.bindRegistryReload(next);c.send(reload.begin().packets().getFirst());
+            try{c.send(group.get(0));throw new AssertionError("damage during reload");}catch(ProtocolException expected){}
+            c.send(reload.receive(c.receive()).packets().getFirst());
+            for(var packet:reload.receive(c.receive()).packets())c.send(packet);
+            check(reload.receive(c.receive()).resume().isPresent(),"completed registry handoff");
+            c.sendShared(group);c.send(damage.get("hit0-in"));
+        })){
+            var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20,packs);
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,packs));
+            check(Arrays.equals(c.receive(),damage.get("compact-server"))&&Arrays.equals(c.receive(),dimensions.get("compact-swap")),"combined compact layout");
+            check(Arrays.equals(c.receive(),damage.get("config-tags-server"))&&Arrays.equals(c.receive(),ConfigurationPackets.finish()),"combined config tags and finish");
+            c.send(ConfigurationPackets.acceptedFinish());
+            for(int i=0;i<22;i++){
+                byte[] raw=c.receive();check(raw!=null,"complete Play prelude");
+                if(i==0)check(Arrays.equals(raw,dimensions.get("join129-swap")),"Play prelude dimension holder");
+                if(i==4)check(Arrays.equals(raw,damage.get("stonecut-server")),"Play prelude recipe damage holder translated exactly once");
+            }
+            for(var key:keys)check(Arrays.equals(c.receive(),damage.get(key+"-server")),"first Play "+key);
+            check(Arrays.equals(c.receive(),dimensions.get("respawn129-3-swap")),"first respawn");
+            RegistryReconfiguration.readStart(c.receive());c.send(RegistryReconfiguration.ackPacket());
+            check(ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive()).equals(packs),"replacement packs");
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of()));
+            check(Arrays.equals(c.receive(),damage.get("full-fallback"))&&Arrays.equals(c.receive(),dimensions.get("full-server")),"combined replacement full layout");
+            check(Arrays.equals(c.receive(),damage.get("config-tags-fallback"))&&Arrays.equals(c.receive(),ConfigurationPackets.finish()),"raw CONFIG bypasses Play projection");
+            c.send(ConfigurationPackets.acceptedFinish());
+            for(var key:keys)check(Arrays.equals(c.receive(),damage.get(key+"-fallback")),"resumed Play "+key);
+            check(Arrays.equals(c.receive(),dimensions.get("respawn129-3-server")),"new dimension in same grouped write");
+            check(Arrays.equals(c.receive(),damage.get("hit0-fallback")),"single resumed damage event");
+            f.result.get(4,TimeUnit.SECONDS);check(c.receive()==null&&verifies.get()==1,"one authenticated identity");
+        }
+        for(int i=0;i<packets.size();i++)check(Arrays.equals(group.get(i),packets.get(i)),"immutable shared source");
+    }
+
     public static void checkRecipientConfiguration(LoginConfigurationSession.Configuration config,
             List<ConfigurationPackets.KnownPack> packs,boolean accept,byte[] registry,byte[] tags)throws Exception {
         var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),config,SERVER_SESSION_ID,20,true);

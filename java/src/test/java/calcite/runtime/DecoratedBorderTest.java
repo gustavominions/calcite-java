@@ -145,6 +145,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"features-items");
                     productionSaved(root,world,overworld,"features-torches");
                     productionSaved(root,world,overworld,"features-wall-torches");
+                    productionSaved(root,world,overworld,"features-multiface");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -352,20 +353,23 @@ public final class DecoratedBorderTest {
         return new CompoundTag(Map.of("i",new StringTag(kind),"x",new IntTag(x),"y",new IntTag(70),
                 "z",new IntTag(5),"t",new IntTag(delay),"p",new IntTag(priority)));
     }
-    private static int state(String key,String property,String value){
+    private static int state(String key,String... properties){
+        var tags=new HashMap<String,NbtCodec.Tag>();
+        for(int i=0;i<properties.length;i+=2)tags.put(properties[i],new StringTag(properties[i+1]));
         return VanillaWorldRegistries.v26_4_1().blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:"+key),
-                "properties",new CompoundTag(Map.of(property,new StringTag(value))))));
+                "properties",new CompoundTag(tags))));
     }
     private static void productionSaved(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk,String stage)throws Exception{
         boolean edited=stage.equals("terrain-edited"),withdrawn=stage.equals("terrain-withdrawn");
         String status=stage.startsWith("terrain")?"terrain":stage.startsWith("features")?"features":stage;
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
-        boolean torches=stage.endsWith("-torches"),wall=stage.equals("features-wall-torches");
+        boolean faces=stage.equals("features-multiface");
+        boolean torches=stage.endsWith("-torches")||faces,wall=stage.equals("features-wall-torches");
         int floatingId=wall?state("wall_torch","facing","west"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:torch"));
         int heldId=wall?state("soul_wall_torch","facing","east"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:soul_torch"));
         boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending||torches;
-        var originalMarks=wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
+        var originalMarks=faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
         var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
                 "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         if(loot||items){
@@ -395,6 +399,14 @@ public final class DecoratedBorderTest {
                 keep.set(11,6,3,roots);keep.set(11,7,3,state("oak_slab","type","bottom"));
                 keep.set(12,6,3,roots);keep.set(12,7,3,state("oak_slab","type","top"));
             }else keep.set(9,5,8,stone);
+            if(faces){
+                keep.set(2,6,13,state("glow_lichen","north","true","east","true"));
+                keep.set(2,6,12,state("oak_leaves","persistent","true")); // collision face, not a sturdy face
+                keep.set(4,6,13,state("glow_lichen","west","true"));
+                keep.set(11,6,12,state("sculk_vein","west","true","down","true"));keep.set(10,6,12,stone);
+                keep.set(11,6,14,state("resin_clump","south","true","up","true"));keep.set(11,6,15,stone);
+                keep.set(11,7,14,state("oak_slab","type","top"));keep.set(12,6,14,state("resin_clump"));
+            }
         }
         if(pending)keep.set(4,6,5,registries.blockStates().decode(new StringTag("minecraft:chest")));
         if(marks)keep.set(2,3,1,registries.blockStates().decode(new StringTag("minecraft:stone")));
@@ -508,15 +520,16 @@ public final class DecoratedBorderTest {
             try{disk.readForTicket(at,new AtomicBoolean(true),generator,null);throw new AssertionError("unsupported water marks discarded");}
             catch(IOException e){assert e.getMessage().contains("unsupported"):e;}
             assert Arrays.equals(water.bytes(),file.read(at).orElseThrow());
-            if(wall)for(String reason:List.of("border","piston","wet")){
+            if(wall||faces)for(String reason:List.of("border","piston","wet")){
                 var cells=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();
                 bad=new LinkedHashMap<>(original.tag().children());
                 if(reason.equals("border")){
-                    cells.set(0,6,6,state("wall_torch","facing","east"));
+                    cells.set(0,6,6,faces?state("glow_lichen","west","true"):state("wall_torch","facing","east"));
                     bad.put("PostProcessing",marks(8,0x666,0x660));
                 }else if(reason.equals("piston")){
-                    cells.set(7,6,6,registries.blockStates().decode(new StringTag("minecraft:moving_piston")));
-                }else cells.set(10,6,10,state("ladder","waterlogged","true"));
+                    cells.set(faces?3:7,6,faces?13:6,registries.blockStates().decode(new StringTag("minecraft:moving_piston")));
+                }else if(faces)cells.set(2,6,13,state("glow_lichen","north","true","waterlogged","true"));
+                else cells.set(10,6,10,state("ladder","waterlogged","true"));
                 layers=new ArrayList<>(((ListTag)bad.get("sections")).elements());
                 layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),cells).tag());
                 bad.put("sections",new ListTag(10,layers));
@@ -649,6 +662,11 @@ public final class DecoratedBorderTest {
                     assert level.block(floating).orElseThrow()==floatingId;
                     assert level.block(held).orElseThrow()==heldId;
                 }
+                var departing=new calcite.game.BlockPos(4,70,13);
+                if(faces){
+                    assert level.light(departing,false)==7;
+                    assert level.block(new calcite.game.BlockPos(2,70,13)).orElseThrow()==state("glow_lichen","north","true","east","true");
+                }
                 var side=new ChunkPos(at.x()+1,at.z());
                 var beside=disk.load(side).orElseThrow().document().bytes();
                 var promote=List.of(new TicketSavedData.Restored(at,new Ticket(Type.ENDER_PEARL,32)));
@@ -685,6 +703,13 @@ public final class DecoratedBorderTest {
                         assert resumed.world().block(12,70,12)==0;
                         assert resumed.world().block(11,70,3)==registries.blockStates().decode(new StringTag("minecraft:hanging_roots"));
                         assert resumed.world().block(12,70,3)==0;
+                    }
+                    if(faces){
+                        assert resumed.world().block(2,70,13)==state("glow_lichen","north","true");
+                        assert resumed.world().block(4,70,13)==0&&level.light(departing,false)==5;
+                        assert resumed.world().block(11,70,12)==state("sculk_vein","west","true");
+                        assert resumed.world().block(11,70,14)==state("resin_clump","south","true");
+                        assert resumed.world().block(12,70,14)==0;
                     }
                     var live=level.view().ready(at).orElseThrow();var stored=disk.load(at).orElseThrow().packet();
                     var current=level.editable(at).orElseThrow().world();

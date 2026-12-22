@@ -1,0 +1,75 @@
+// Copy to src/test/ in the pinned Calx checkout; stdout is the Java fixture (without its header).
+module test.resident_resistance
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import random.source.{RandomSource}
+import world.loot.{LootParams}
+import world.effects.{ActiveEffect,RESISTANCE}
+import world.body.{EntitySound}
+import world.chunk.{BlockStates}
+import world.damage.{Damage}
+import world.living.{LivingFacts, Ward, Warding}
+import world.mob.{BLAZE, COW, ZOMBIE, Mob}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+struct Bare {}
+impl Warding for Bare {
+    fn protection<R: RandomSource,V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32,List<String>){
+        _=worn;_=params;_=random;_=theirs;return (0.0f32,[])
+    }
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool,List<String>){
+        _=worn;_=params;_=random;return (false,[])
+    }
+    fn armor_effects<R: RandomSource>(self, weapon: Tag, params: LootParams, random: mut R) -> (List<(Tag,i32)>,List<String>){
+        _=weapon;_=params;_=random;return ([],[])
+    }
+}
+
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7)
+    let variants=MobFacts.vanilla(4,[1],[2])
+    for species in [COW,ZOMBIE,BLAZE]{
+        let name=if species==COW{"cow"}else if species==ZOMBIE{"zombie"}else{"blaze"}
+        var kind=0u32
+        for n in 0..kinds.len(){if kinds[n]==name{kind=u32.wrap(n)}}
+        for attack in [0,1,2,3,4]{
+            let what=if attack==0{"player_attack"}else if attack==1{"thrown"}else if attack==2{"fireball"}else if attack==3{"fall"}else{"on_fire"}
+            let amount=if attack==0{10.0f32}else if attack==1{if species==BLAZE{3.0f32}else{0.0f32}}else if attack==2{5.0f32}else if attack==3{6.0f32}else{1.0f32}
+            for amp in [-1,0,1,3,4,255]{
+                for cooldown in [0,1]{
+                    var m=Mob.made(lf,variants,species,kind,9,155,8.0,65.0,8.0)
+                    var sounds=List<EntitySound>();var missing=List<String>()
+                    if amp>=0{_=m.living.add_effect(lf,ActiveEffect.new(RESISTANCE,47,amp),mut sounds)}
+                    var d=Damage.of(lf.damage,what)
+                    if attack<=2{d.player=some((1i64,2i64));d.knock=some((3.0,4.0))}
+                    let first=if cooldown==0{0.0f32}else{2.0f32}
+                    if cooldown!=0{
+                        _=m.hurt(lf,lf.damage,Damage.of(lf.damage,"player_attack"),first,0,Ward(),Bare(),mut sounds,mut missing)
+                    }
+                    let h=m.hurt(lf,lf.damage,d,amount,1,Ward(),Bare(),mut sounds,mut missing)
+                    println("{name} {attack} {amp} {cooldown} {m.living.health().to_bits()} {m.living.hurt_time} {m.living.damage_cooldown} {h.hurt}")
+                }
+            }
+        }
+    }
+}

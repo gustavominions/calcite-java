@@ -1,6 +1,5 @@
 package calcite.world;
 
-import calcite.runtime.SavedChunkViewSource;
 import calcite.runtime.StockBlockDeltaViewTest;
 import calcite.wire.*;
 import calcite.wire.NbtCodec.CompoundTag;
@@ -12,21 +11,14 @@ import java.util.zip.GZIPInputStream;
 public final class SyncedDamageViewTest {
     private static final Map<Integer,Integer> SERVER=Map.of(0,129,129,0);
     public static void main(String[] args)throws Exception {
-        var f=new HashMap<String,byte[]>();
-        try(var in=SyncedDamageViewTest.class.getResourceAsStream("synced-damage-26.4.1.tsv")) {
-            for(var line:new String(Objects.requireNonNull(in).readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).split("\n")){
-                if(line.startsWith("#"))continue;
-                var p=line.split("\t");try(var gzip=new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(p[1])))){f.put(p[0],gzip.readAllBytes());}
-            }
-        }
+        var f=rows("synced-damage-26.4.1.tsv");
         var stock=StockChunkBlockView.of(GeneratedBlockRegistry.stock(),Map.of());
-        var dim=new SavedChunkFeed.Dimension(0,1,false);
         var packs=List.of(new ConfigurationPackets.KnownPack("minecraft","core","26.4.1"));
         var values=ConfigurationPackets.readRegistry(f.get("compact-in")).entries().stream().map(e->new LoginConfigurationSession.RegistryValue(e.id(),
                 e.data()==null?new CompoundTag(Map.of()):e.data(),e.data()==null?packs.getFirst():null)).toList();
         var base=new LoginConfigurationSession.Configuration("calcite",List.of("minecraft:vanilla"),packs,
                 List.of(new LoginConfigurationSession.Registry("minecraft:damage_type",values)),ConfigurationPackets.readTags(f.get("config-tags-in")));
-        var names=List.of("hit0","hit1","hit2","hit129","play-tags","items0","items1","items2","holders","named");
+        var names=List.of("hit0","hit1","hit2","hit129","play-tags","items0","items1","items2","holders","named","stonecut");
         var input=names.stream().map(key->f.get(key+"-in").clone()).toList();
         var folder=Files.createTempDirectory("damage-ids");
         try {
@@ -40,8 +32,14 @@ public final class SyncedDamageViewTest {
                         f.get((compact?"compact":"full")+"-"+key),f.get("config-tags-"+key));
                 var expected=names.stream().map(n->f.get(n+"-"+key)).toList();
                 for(int i=0;i<names.size();i++)check(Arrays.equals(policy.view().play(input.get(i)),expected.get(i)),"native "+names.get(i)+" "+key);
-                var reader=SavedChunkViewSource.forConfiguredClient(folder,dim,stock,policy.view());
-                StockBlockDeltaViewTest.checkPublication(reader,input,expected);
+                for(int wrappers:List.of(511,512)) {
+                    var r=new PacketReader(f.get("stonecut-in"));
+                    var deep=new PacketWriter().varInt(r.varInt()).varInt(0).varInt(1).varInt(1);
+                    for(int i=0;i<wrappers;i++)deep.varInt(2);
+                    deep.varInt(0);
+                    if(wrappers==511)check(Arrays.equals(policy.view().play(deep.toByteArray()),deep.toByteArray()),"deep display lost");
+                    else try{policy.view().play(deep.toByteArray());throw new AssertionError("excessive display depth");}catch(ProtocolException limit){}
+                }
                 // A component with no encoded length cannot be skipped to find another damage type.
                 byte[] unknown=f.get("items0-in").clone();unknown[5]=126;
                 try{policy.view().play(unknown);throw new AssertionError("opaque component escaped");}catch(ProtocolException accepted){}
@@ -56,7 +54,29 @@ public final class SyncedDamageViewTest {
                 base.withDamageTypeIds(bad,SyncedRegistryIds.Connection.INHERIT,Map.of());throw new AssertionError("invalid permutation");
             }catch(ProtocolException accepted){}
         }finally{Files.delete(folder);}
-        System.out.println("synced damage types: 7 encrypted configuration exchanges, 30 native Play outputs, 4 actual recipient writers; fallback holders deduplicated, unknown embedded components rejected");
+        var dims=rows("synced-dimension-26.4.1.tsv");
+        var dvalues=ConfigurationPackets.readRegistry(dims.get("compact-in")).entries().stream().map(e->new LoginConfigurationSession.RegistryValue(e.id(),
+                e.data()==null?new CompoundTag(Map.of()):e.data(),e.data()==null?packs.getFirst():null)).toList();
+        var both=new LoginConfigurationSession.Configuration("calcite",List.of("minecraft:vanilla"),packs,
+                List.of(new LoginConfigurationSession.Registry("minecraft:damage_type",values),new LoginConfigurationSession.Registry("minecraft:dimension_type",dvalues)),
+                ConfigurationPackets.readTags(f.get("config-tags-in")));
+        var swap=Map.of(1,129,129,1);var fb=Map.of(1,0,129,0);
+        var a=both.withDimensionTypeIds(SERVER,SyncedRegistryIds.Connection.PERMUTATION,swap)
+                .withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.INHERIT,Map.of()).configuration();
+        var b=both.withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.FALLBACK,fb).configuration()
+                .withDimensionTypeIds(SERVER,SyncedRegistryIds.Connection.INHERIT,Map.of());
+        LoginConfigurationTest.checkDamageWire(a,b,packs,f,dims);
+        System.out.println("synced damage: 33 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer and same-connection reload");
+    }
+    private static Map<String,byte[]> rows(String file)throws IOException {
+        var f=new HashMap<String,byte[]>();
+        try(var in=SyncedDamageViewTest.class.getResourceAsStream(file)) {
+            for(var line:new String(Objects.requireNonNull(in).readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).split("\n")){
+                if(line.startsWith("#"))continue;
+                var p=line.split("\t");try(var gzip=new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(p[1])))){f.put(p[0],gzip.readAllBytes());}
+            }
+        }
+        return f;
     }
     private static void check(boolean b,String m){if(!b)throw new AssertionError(m);}
 }

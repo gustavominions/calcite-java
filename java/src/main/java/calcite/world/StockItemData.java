@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,34 +80,38 @@ public final class StockItemData {
 
     public static Read fromSaved(CompoundTag input) { return fromSaved(input, false); }
 
-    /** Read only the main-hand reach of a saved mob; this does not admit the stack to the live item codec. */
+    /** Read-only stock projections; neither admits a patched stack to the live inventory codec. */
+    private static final Set<String> MELEE_COMPONENTS=Set.of("minecraft:attack_range");
+    private static final Set<String> MOB_ATTRIBUTE_COMPONENTS=Set.of("minecraft:attribute_modifiers",
+            "minecraft:damage","minecraft:max_damage","minecraft:unbreakable");
+
     public static StockItemUseData.Range savedMeleeRange(CompoundTag item) {
-        var fields=item.children();
-        if(!(fields.get("id") instanceof StringTag id))return null;
-        String name=whole(id.value());Integer itemId=ITEMS.get(name);
-        if(itemId==null||itemId==0)return null;
-        if(fields.containsKey("count")){
-            Integer count=intValue(fields.get("count"),true);
-            if(count==null||count<1||count>99)return null;
-        }
+        var stack=savedMobComponents(item,MELEE_COMPONENTS);
+        return stack!=null&&REGISTRY.effective(stack,Component.ATTACK_RANGE) instanceof StockItemUseData.Range r?r:null;
+    }
+
+    public static Stack savedMobAttributeItem(CompoundTag item) {
+        return savedMobComponents(item,MOB_ATTRIBUTE_COMPONENTS);
+    }
+
+    private static Stack savedMobComponents(CompoundTag item,Set<String> accepted) {
+        var fields=item.children();var project=new LinkedHashMap<String,Object>();
+        if(fields.containsKey("id"))project.put("id",fields.get("id"));
+        if(fields.containsKey("count"))project.put("count",fields.get("count"));
         if(fields.containsKey("components")){
             if(!(fields.get("components") instanceof CompoundTag patch))return null;
-            Tag value=null;boolean remove=false;
+            var included=new LinkedHashMap<String,Tag>();var seen=new HashSet<String>();
             for(var entry:patch.children().entrySet()){
-                String key=entry.getKey();
-                boolean removed=key.startsWith("!");
-                if(!whole(removed?key.substring(1):key).equals("minecraft:attack_range"))continue;
-                if(value!=null)return null;
-                value=entry.getValue();remove=removed;
+                var key=entry.getKey();boolean removed=key.startsWith("!");
+                String name=whole(removed?key.substring(1):key);
+                if(!accepted.contains(name))continue;
+                if(!seen.add(name))return null;
+                included.put(removed?"!"+name:name,entry.getValue());
             }
-            if(remove)return null;
-            if(value!=null){
-                var decoded=readUseData(Component.ATTACK_RANGE,value,true);
-                return decoded!=null&&decoded.error()==null&&decoded.value() instanceof StockItemUseData.Range r?r:null;
-            }
+            if(!included.isEmpty())project.put("components",new CompoundTag(included));
         }
-        var stack=new Stack(itemId,1,List.of());
-        return REGISTRY.effective(stack,Component.ATTACK_RANGE) instanceof StockItemUseData.Range r?r:null;
+        var read=fromFields(project,true,true,new StockTree(true),0);
+        return read.partial()?null:read.stack();
     }
 
     /** The live inventory accepts the stock book and presentation projection. */
@@ -232,7 +237,7 @@ public final class StockItemData {
                 if (detached) {
                     var label = StockItemText.read(value, nbt);
                     if (label != null) { typed = label.text(); why = label.error(); }
-                    else if (tree.extended) {
+                    else if (tree.extended || tree.savedCosmetics) {
                         var styled=StockItemText.styled(value,nbt);
                         if (styled==null) return Read.unsupported("item label outside the passive literal subset");
                         why=styled.error();

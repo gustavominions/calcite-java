@@ -10,10 +10,6 @@ public final class SyncedDimensionView {
     private final SyncedRegistryIds ids;
     private static final int LOGIN=playId("login"),RESPAWN=playId("respawn"),TAGS=playId("update_tags");
     private static int playId(String s){return PacketRegistry.id(State.PLAY,PacketRegistry.Direction.CLIENTBOUND,s);}
-    /** These three protocol-779 PLAY IDs cannot be configuration bodies, including re-offered update_tags. */
-    public static boolean isPlaySpecific(byte[] packet)throws ProtocolException {
-        int id=new PacketReader(packet).varInt();return id==LOGIN||id==RESPAWN||id==TAGS;
-    }
     public SyncedDimensionView(byte[] source,Map<Integer,Integer> server,SyncedRegistryIds.Connection mode,
                                 Map<Integer,Integer> connection)throws IOException {
         ids=new SyncedRegistryIds("minecraft:dimension_type",source,server,mode,connection);
@@ -35,15 +31,5 @@ public final class SyncedDimensionView {
         return PlayJoinPackets.writeLogin(new PlayJoinPackets.Login(p.entityId(),p.hardcore(),p.dimensions(),p.maxPlayers(),
                 p.chunkRadius(),p.simulationDistance(),p.reducedDebug(),p.showDeathScreen(),p.limitedCrafting(),spawn,
                 p.onlineMode(),p.enforcesSecureChat()));
-    }
-    /** Validate a whole shared group before the recipient's first frame is queued. Keep shared frames when unchanged. */
-    public List<byte[]> play(List<byte[]> packets)throws ProtocolException {
-        ArrayList<byte[]> changed=null;
-        for(int i=0;i<packets.size();i++) {
-            byte[] raw=packets.get(i),sent=play(raw);
-            if(raw!=sent&&changed==null)changed=new ArrayList<>(packets.subList(0,i));
-            if(changed!=null)changed.add(sent);
-        }
-        return changed==null?packets:changed;
     }
 }
