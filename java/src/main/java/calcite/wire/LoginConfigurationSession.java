@@ -52,6 +52,11 @@ public final class LoginConfigurationSession {
     @FunctionalInterface public interface ResourcePackObserver {
         void received(ConfigurationPackets.ResourcePackReply reply) throws IOException;
     }
+    @FunctionalInterface public interface ConfigurationStartObserver {
+        void started(LoginPackets.Profile profile) throws IOException;
+    }
+    private ConfigurationStartObserver startObserver;
+    public void observeConfigurationStart(ConfigurationStartObserver observer){startObserver=Objects.requireNonNull(observer);}
     private ResourcePackObserver resourcePackObserver = reply -> {};
 
     /** Bind before running this connection. Reports precede required-pack policy. */
@@ -712,7 +717,10 @@ public final class LoginConfigurationSession {
 
     private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared,
                              Optional<VelocityForwarding.Address> address) throws IOException {
-        for (byte[] packet : configuration.opening) channel.send(packet);
+        int offer=configuration.opening.size()-1;
+        for(int i=0;i<offer;i++)channel.send(configuration.opening.get(i));
+        if(startObserver!=null)startObserver.started(profile);
+        channel.send(configuration.opening.get(offer));
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
         var debugInfo = new ClientDebugInfo();
         String brand = null;

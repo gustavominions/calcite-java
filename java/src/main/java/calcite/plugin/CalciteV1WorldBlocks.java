@@ -134,7 +134,7 @@ public final class CalciteV1WorldBlocks {
             var w = world(world);
             if (w == null) return Read.fail(NOT_FOUND);
             if (!chunkRecords.inWorld(world,location)) return Read.fail(OUT_OF_REGION);
-            var doc = w.level().fullSnapshot(location.position()).orElse(null);
+            var doc = chunkRecords.snapshot(location,w.level());
             if (doc == null) return Read.fail(NOT_FOUND);
             try { return Read.ok(doc.bytes()); }
             catch (IOException unavailable) { return Read.fail(NOT_FOUND); }

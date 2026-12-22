@@ -170,8 +170,15 @@ public final class TickLoop implements AutoCloseable {
             }
             pacing.start(now, step, sprint, overload);
             if(watch!=null)watch.next(pacing.deadline(),(float)interval/1_000_000f);
-            boolean accepted=tick.test(now);
-            long done = nanoTime.getAsLong();
+            boolean accepted=false;
+            long done;
+            var profile=TickWorkEvent.start();
+            try {
+                accepted=tick.test(now);
+                done=nanoTime.getAsLong();
+            } finally {
+                if(profile!=null)profile.complete(accepted);
+            }
             if(accepted){
                 previousWorkNanos=done-now;
                 rate.recordWork(previousWorkNanos);

@@ -63,6 +63,26 @@ public final class SavedChunkFeed {
         return new SavedChunkFeed(regionFolder, dimension, ChunkProperties.vanilla26_4_1(), names.blockStates(), names.biomes(), projection);
     }
 
+    @FunctionalInterface public interface ClientReader {
+        Optional<ChunkPacket> read(ChunkPos position) throws IOException;
+    }
+
+    /** A connection-specific FULL-chunk reader; never publishes the owner's unprojected custom IDs. */
+    public static ClientReader forStockClient(Path regionFolder,Dimension dimension,StockChunkBlockView view) {
+        var registry=view.registry();
+        var feed=new SavedChunkFeed(regionFolder,dimension,registry.properties(),registry.names(),
+                VanillaWorldRegistries.v26_4_1().biomes(),(chunk,entity)-> {
+                    if(!(entity.children().get("id") instanceof calcite.wire.NbtCodec.StringTag key)
+                            ||VanillaWorldRegistries.v26_4_1().blockEntityType(key.value())<0)
+                        throw new IOException("custom block entity requires a client block entity view");
+                    return FreshStockLighting.project(chunk,entity);
+                });
+        return position-> {
+            var loaded=feed.readLoaded(position,false);
+            return loaded.isEmpty()?Optional.empty():Optional.of(view.project(loaded.get().packet()));
+        };
+    }
+
     /** Owner-side storage view with no client projection or raw packet. Always requires saved FULL and light. */
     public record StoredColumn(WorldChunk world, List<NibbleLayer> sky, List<NibbleLayer> block, ChunkNbtDocument document) {}
 

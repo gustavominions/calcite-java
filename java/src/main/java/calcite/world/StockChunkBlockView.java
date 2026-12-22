@@ -1,0 +1,141 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.Tag;
+import calcite.wire.PacketReader;
+import calcite.wire.PacketWriter;
+import calcite.wire.ProtocolException;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+
+/** One frozen world's block-state representations, with an immutable connection-local fallback map. */
+public final class StockChunkBlockView {
+    private static final VanillaWorldRegistries STOCK=VanillaWorldRegistries.v26_4_1();
+    private static final int STATES=STOCK.blockStates().size();
+    private static final int BITS=Integer.SIZE-Integer.numberOfLeadingZeros(STATES-1);
+    private final GeneratedBlockRegistry registry;
+    private final int[] shown;
+    private final Map<Integer,Integer> fallback;
+
+    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback) {
+        this.registry=registry;this.shown=shown;this.fallback=fallback;
+    }
+
+    /** Only already-approved stock representations. This does not admit plugin definitions or verify physics. */
+    public static StockChunkBlockView of(GeneratedBlockRegistry registry,Map<Tag,String> approved) {
+        Objects.requireNonNull(registry);
+        if(!registry.hasStockPrefix())throw new IllegalArgumentException("missing stock state registry");
+        var ids=new int[registry.names().size()-STATES];
+        Arrays.fill(ids,-1);
+        for(var row:Map.copyOf(approved).entrySet()) {
+            var name=row.getKey();
+            int state=registry.names().decode(name);
+            if(state<STATES||!registry.names().encode(state).equals(name))
+                throw new IllegalArgumentException("not a canonical custom state");
+            ids[state-STATES]=matchingState(name,row.getValue());
+        }
+        return new StockChunkBlockView(registry,ids,Map.of());
+    }
+
+    /** Explicit state pairs apply to this connection only. Many server states may share one stock ID. */
+    public StockChunkBlockView withFallbacks(Map<Integer,Integer> pairs) {
+        var copy=Map.copyOf(pairs);
+        for(var pair:copy.entrySet())
+            if(pair.getKey()<0||pair.getKey()>=registry.names().size()||pair.getValue()<0||pair.getValue()>=STATES)
+                throw new IllegalArgumentException("fallback outside source or stock registry");
+        return new StockChunkBlockView(registry,shown,copy);
+    }
+
+    /** ClientFacts.shown: inherit valid common property values; explicit shown properties override those. */
+    private static int matchingState(Tag name,String text) {
+        int open=text.indexOf('[');
+        String key=open<0?text:text.substring(0,open);
+        if(key.indexOf(':')<0)key="minecraft:"+key;
+        else if(key.startsWith(":"))key="minecraft"+key;
+        var block=STOCK.definedBlock(key);
+        if(block==null)throw new IllegalArgumentException("unknown shown block: "+key);
+        var props=new HashMap<String,Tag>();
+        if(name instanceof CompoundTag c && c.children().get("properties") instanceof CompoundTag p)
+            for(var prop:block.props()) {
+                if(p.children().get(prop.name()) instanceof StringTag value && known(prop,value.value()))
+                    props.put(prop.name(),value);
+            }
+        if(open>=0) {
+            if(!text.endsWith("]"))throw new IllegalArgumentException("invalid shown state: "+text);
+            var inner=text.substring(open+1,text.length()-1);
+            if(!inner.isEmpty())for(var entry:inner.split(",",-1)) {
+                var pair=entry.split("=",-1);
+                if(pair.length!=2)throw new IllegalArgumentException("invalid shown property: "+entry);
+                var property=pair[0].strip();var value=pair[1].strip();
+                if(Arrays.stream(block.props()).noneMatch(p->p.name().equals(property)&&known(p,value)))
+                    throw new IllegalArgumentException("unknown shown property or value: "+entry);
+                props.put(property,new StringTag(value));
+            }
+        }
+        return STOCK.blockStates().decode(new CompoundTag(Map.of("id",new StringTag(key),"properties",new CompoundTag(props))));
+    }
+
+    private static boolean known(VanillaWorldRegistries.Property property,String value) {
+        return Arrays.asList(property.options()).contains(value);
+    }
+
+    GeneratedBlockRegistry registry() { return registry; }
+
+    public int clientState(int id) throws ProtocolException {
+        if(id<0||id>=registry.names().size())throw new ProtocolException("unknown server block state: "+id);
+        var direct=fallback.get(id);
+        if(direct!=null)return direct;
+        if(id<STATES)return id;
+        int view=shown[id-STATES];
+        if(view<0)throw new ProtocolException("no approved stock representation for block state "+id);
+        return fallback.getOrDefault(view,view);
+    }
+
+    ChunkPacket project(ChunkPacket source) throws ProtocolException {
+        byte[] sections=source.sections();
+        var in=new PacketReader(sections);
+        var out=new PacketWriter(sections.length);
+        int count=0;
+        while(in.remaining()>0) {
+            if(++count>254)throw new ProtocolException("too many chunk sections");
+            out.i32(in.i32());
+            palette(in,out,true);
+            palette(in,out,false);
+        }
+        return new ChunkPacket(source.position(),source.heightmaps(),out.toByteArray(),source.blockEntities(),source.light());
+    }
+
+    /** server/client_ids.calx: retain local slots and padding, repack global IDs in non-straddling longs. */
+    private void palette(PacketReader in,PacketWriter out,boolean blocks) throws ProtocolException {
+        int bits=in.u8();
+        if(bits==0) {
+            out.u8(0).varInt(blocks?clientState(in.varInt()):in.ordinal(STOCK.biomes().size()));
+            return;
+        }
+        if(bits>32)throw new ProtocolException("invalid section palette width: "+bits);
+        int size=4096,per=64/bits;
+        if(bits<=8) {
+            if(blocks&&bits<4)throw new ProtocolException("invalid local block palette width");
+            int n=in.count(1<<bits);
+            if(n==0)throw new ProtocolException("empty local palette");
+            out.u8(bits).varInt(n);
+            for(int i=0;i<n;i++)out.varInt(blocks?clientState(in.varInt()):in.ordinal(STOCK.biomes().size()));
+            out.raw(in.bytes(((size+per-1)/per)*8));
+            return;
+        }
+        // Stock biomes fit a local palette; this reader does not negotiate a larger biome registry.
+        if(!blocks)throw new ProtocolException("unsupported global biome registry");
+        out.u8(BITS);
+        long mask=(1L<<bits)-1,word=0,packed=0;
+        int targetPer=64/BITS;
+        for(int i=0;i<size;i++) {
+            if(i%per==0)word=in.i64();
+            int mapped=clientState((int)((word>>>(i%per*bits))&mask));
+            packed|=(long)mapped<<(i%targetPer*BITS);
+            if((i+1)%targetPer==0||i+1==size) { out.i64(packed);packed=0; }
+        }
+    }
+}

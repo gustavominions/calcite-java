@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.game.Vec3;
 import calcite.world.ChunkPos;
+import calcite.world.StockFarmSpawn;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
@@ -96,7 +97,7 @@ final class LiveNaturalSpawning {
         }
     }
 
-    private int attempt(ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
+    int attempt(ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
                         RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
         var surface=world.surface(x,z);
@@ -108,6 +109,7 @@ final class LiveNaturalSpawning {
         int made=0;
         for(int pack=0;pack<3;pack++){
             int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);
+            int groupSize=0;
             StockSpawnSettings.Entry selected=null;
             LiveResidentMobs.Type type=null;
             for(int step=0;step<steps;step++){
@@ -145,9 +147,10 @@ final class LiveNaturalSpawning {
                 if(!spawnLightAndGround(selected.type(),pos,difficulty,darkening,random))continue;
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
-                boolean baby=category.equals("creature")&&made>0&&random.nextInt(20)==0;
-                int color=selected.type().equals("minecraft:sheep")?sheepColor(random):0;
-                var reserved=mobs.reserve(selected.type(),at,random.nextFloat()*360,color,baby);
+                float yaw=random.nextFloat()*360;
+                var reserved=category.equals("creature")
+                        ?mobs.reserveFarm(selected.type(),at,yaw,StockFarmSpawn.draw(selected.type(),biome,groupSize++,random))
+                        :mobs.reserve(selected.type(),at,yaw,0);
                 if(reserved==null||!gate.test(new LiveItemEntities.NaturalSpawn(
                         reserved.entity(),reserved.uuid(),reserved.type(),reserved.position(),reserved.yaw(),
                         type.health(),reserved.baby())))continue;
@@ -228,14 +231,5 @@ final class LiveNaturalSpawning {
         double angle=t+(eased-t)/3;
         double darkness=1-(Math.cos(angle*Math.PI*2)*2+.5);
         return (int)(Math.max(0,Math.min(1,darkness))*11);
-    }
-
-    private static int sheepColor(RandomGenerator random){
-        int roll=random.nextInt(100);
-        if(roll<5)return 15;
-        if(roll<10)return 7;
-        if(roll<15)return 8;
-        if(roll<18)return 12;
-        return random.nextInt(500)==0?6:0;
     }
 }

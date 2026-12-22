@@ -51,6 +51,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
     }
 
+    /** Reading a saved slot can hand its remaining feature passes back to the ticket scheduler. */
+    public sealed interface SavedRead {
+        record Loaded(Optional<FreshStockLighting.Full> body) implements SavedRead {}
+        @FunctionalInterface interface Finish {
+            Optional<FreshStockLighting.Full> save(Map<ChunkPos,FreshStockDecoration.Column> columns)throws IOException;
+        }
+        record Resume(StockWorldGeneration.Cohort cohort,Finish finish) implements SavedRead {}
+    }
+
     public interface Storage {
         /** Read only a saved start index; never promote a proto or publish a generated column. */
         default Optional<calcite.world.SavedStructureIndex> savedStarts(ChunkPos at)throws IOException{return Optional.empty();}
@@ -73,6 +82,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 throws IOException {
             return border instanceof SavedSpawn spawned?load(at,permit,generate,spawned):load(at,permit,generate);
         }
+        default SavedRead readForTicket(ChunkPos at,AtomicBoolean permit,Generate generate,SavedBorder held)throws IOException {
+            return new SavedRead.Loaded(held==null?load(at,permit,generate):load(at,permit,generate,held));
+        }
         /** Detached saved inputs around a generation cohort. Reading never creates a column. */
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
@@ -80,6 +92,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         /** Recheck absence and the permit under the storage lock; return the existing column if present. */
         Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos position,FreshStockLighting.Generated generated,
                                                           AtomicBoolean permitted)throws IOException;
+        /** Report the outcome while holding the storage publication lock, not from a prior existence check. */
+        default Optional<FreshStockLighting.Full> publishForTicket(ChunkPos at,FreshStockLighting.Generated body,
+                AtomicBoolean permit,java.util.function.Consumer<Boolean> outcome)throws IOException {
+            return publishIfAbsent(at,body,permit); // unknown provenance: no load event for this publication
+        }
         /** Compare and persist an edited document under the same storage lease. */
         default void save(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
                           AtomicBoolean permitted)throws IOException {
@@ -111,6 +128,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         long haloRevision;
         boolean haloPreparing;
         long readyOrder;
+        boolean beenFull;
+        Boolean generated = false;
         SavedChunkFeed.LoadedChunk editable;
         boolean pinned;
         IOException failure;
@@ -130,6 +149,29 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final SavedChunkTicks tickCodec;
     private final LongSupplier gameTime;
     private final java.util.function.Consumer<ChunkPos> becameFull;
+    private TicketedStockLevel.ChunkEvents chunkEvents;
+
+    Runnable listen(TicketedStockLevel.ChunkEvents sink) {
+        check();
+        if (chunkEvents != null) throw new IllegalStateException("chunk event owner already bound");
+        chunkEvents = Objects.requireNonNull(sink);
+        return () -> {
+            if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign chunk event owner");
+            if(chunkEvents==sink)chunkEvents=null;
+        };
+    }
+
+    private void notice(ChunkPos at,Work body,Boolean generated) {
+        var sink=chunkEvents;
+        if (sink == null) return;
+        boolean[] live={true};
+        try {
+            sink.changed(at,generated,() -> {
+                if(Thread.currentThread()!=owner||!live[0])throw new IllegalStateException("expired chunk snapshot");
+                return lighting.snapshot(at).orElseGet(() -> body.full==null?null:body.full.document());
+            });
+        } finally { live[0]=false; }
+    }
     private final java.util.function.Consumer<LiveChunkEditor.Edit> lightPublished;
     private final LiveChunkLighting lighting;
     private final Map<ChunkPos,FreshStockLighting.Full> lightWrites=new java.util.LinkedHashMap<>();
@@ -234,9 +276,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             long time=gameTime.getAsLong();
             created.job=decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
-                var existing=prior instanceof SavedBorder saved?storage.load(position,created.permitted,generate,saved)
-                        :storage.load(position,created.permitted,generate);
+                var read=storage.readForTicket(position,created.permitted,generate,prior instanceof SavedBorder saved?saved:null);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
+                if(read instanceof SavedRead.Resume resume){
+                    created.generated=true; // Calx generated() owns a generator-finished proto, not a loaded FULL.
+                    var staged=decorations.advance(resume.cohort(),created.permitted);
+                    return LiveDecorationJobs.then(staged,columns->columns==null||!created.permitted.get()?Optional.empty():
+                            prepareHalo(position,resume.finish().save(columns),created));
+                }
+                var existing=((SavedRead.Loaded)read).body();
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,created));
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
@@ -247,7 +295,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     if(!created.permitted.get()||columns==null)return Optional.empty();
                     var full=FreshStockLighting.finish(position,columns,sky,tickCodec,time);
                     if(!created.permitted.get())return Optional.empty();
-                    return prepareHalo(position,storage.publishIfAbsent(position,full,created.permitted),created);
+                    created.generated=null;
+                    return prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
+                            won -> created.generated=won),created);
                 });
             });
             work.put(position,created);
@@ -580,6 +630,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 current.readyOrder=++lastReadyOrder;
                 current.halo=Map.of();
                 becameFull.accept(entry.getKey());
+                if (!current.beenFull) {
+                    current.beenFull=true;
+                    if(current.generated!=null)notice(entry.getKey(),current,current.generated);
+                }
             }
         }
     }
@@ -624,7 +678,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty())retire(position,current);
     }
 
+    private void beforeEviction(ChunkPos at,Work current) {
+        if(current.beenFull) {
+            current.beenFull=false;
+            notice(at,current,null);
+        }
+    }
+
     private void retire(ChunkPos position,Work current){
+        beforeEviction(position,current);
         if(current.editable!=null){
             try {
                 flushLighting();
@@ -642,7 +704,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     @Override public void close(){
         check();
-        try { flushLighting(); }
+        try {
+            flushLighting();
+            for(var slot:List.copyOf(work.entrySet()))beforeEviction(slot.getKey(),slot.getValue());
+        }
         catch(IOException failure){throw new UncheckedIOException(failure);}
         finally {
             closed=true;

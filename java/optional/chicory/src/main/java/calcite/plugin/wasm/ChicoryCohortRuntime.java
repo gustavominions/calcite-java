@@ -24,6 +24,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     private final Map<Long, UUID> identities = new HashMap<>();
     private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
     private long nextPlayer = 1;
+    private volatile boolean configurationStart;
     private ChicoryPluginHost host;
     private CalciteV1DataService data;
     private Set<String> stockRoots;
@@ -40,6 +41,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
     public ChicoryCohortRuntime(List<ChicoryPluginHost.Module> modules, Path dataRoot,
             PreparedCohortService.AfterTick next, Function<String, CalciteV1WorldBlocks.World> worldLevels) {
         this.modules = List.copyOf(modules);
+        configurationStart=!modules.isEmpty();
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
         this.worldLevels = worldLevels;
@@ -132,6 +134,7 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             }
         }
         host.start(tick);
+        configurationStart=host.listensForConfigurationStart();
     }
 
     @Override public void beforeTick(long tick) throws IOException {
@@ -396,6 +399,12 @@ public final class ChicoryCohortRuntime implements PreparedCohortService.AfterTi
             }
         }
         return next.allowConsumption(player,item);
+    }
+
+    @Override public boolean listensForConfigurationStart(){return configurationStart||next.listensForConfigurationStart();}
+    @Override public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile)throws IOException{
+        if(host!=null && configurationStart)host.configurationStarted(connection,profile,tick);
+        next.configurationStarted(connection,profile);
     }
 
     @Override public void configurationResourcePackStatus(long connection,

@@ -14,7 +14,41 @@ final class CalciteV1StockChunkRecords implements AutoCloseable {
     private final Map<Long,String> worlds;
     final CalciteV1Core.ScratchSequence scratch = new CalciteV1Core.ScratchSequence(0);
 
-    CalciteV1ChunkView.Location location(CalciteV1.Handle h) { return handles.location(h); }
+    private final java.util.Set<Integer> epochs = new HashSet<>();
+    private final java.security.SecureRandom epochSource = new java.security.SecureRandom();
+    private int epoch, eventSerial;
+    private Event active;
+
+    final class Event implements AutoCloseable {
+        final long handle;
+        final CalciteV1ChunkView.Location at;
+        final java.util.function.Supplier<calcite.world.ChunkNbtDocument> snapshot;
+        Event(long handle,CalciteV1ChunkView.Location at,java.util.function.Supplier<calcite.world.ChunkNbtDocument> snapshot) {
+            this.handle=handle;this.at=at;this.snapshot=snapshot;
+        }
+        public void close() { if(active==this)active=null; }
+    }
+
+    Event begin(CalciteV1ChunkView.Location at,java.util.function.Supplier<calcite.world.ChunkNbtDocument> snapshot) {
+        if(active!=null)throw new IllegalStateException("nested chunk event");
+        if(epochs.isEmpty()||eventSerial==0x7f_ffff) {
+            do { epoch=epochSource.nextInt(); } while(!epochs.add(epoch));
+            eventSerial=0;
+        }
+        long index=(Integer.toUnsignedLong(epoch)&0x1ff)<<23|++eventSerial;
+        long raw=CalciteV1.Handle.make(4,index,(epoch>>>9)|0x80_0000).raw();
+        return active=new Event(raw,at,snapshot);
+    }
+
+    void unloaded(CalciteV1ChunkView.Location at) { resident.remove(at); retired.add(at); }
+
+    private boolean loaned(CalciteV1ChunkView.Location at) { return active!=null&&active.at.equals(at); }
+    calcite.world.ChunkNbtDocument snapshot(CalciteV1ChunkView.Location at,TicketedStockLevel level) {
+        return loaned(at)?active.snapshot.get():level.fullSnapshot(at.position()).orElse(null);
+    }
+    CalciteV1ChunkView.Location location(CalciteV1.Handle h) {
+        return active!=null&&active.handle==h.raw()?active.at:handles.location(h);
+    }
     boolean inWorld(long rawWorld, CalciteV1ChunkView.Location location) {
         return location.world().equals(worlds.get(rawWorld));
     }
@@ -26,8 +60,8 @@ final class CalciteV1StockChunkRecords implements AutoCloseable {
     long issue(long rawWorld, TicketedStockLevel level, ChunkPos pos) {
         String world = worlds.get(rawWorld);
         if (world == null) return -3;
-        if (!level.fullResident(pos)) return -9;
         var location = new CalciteV1ChunkView.Location(world,pos);
+        if (!loaned(location) && !level.fullResident(pos)) return -9;
         long handle = handles.remember(location);
         if (handle == 0) return -15;
         watches.computeIfAbsent(world, ignored -> level.onFullExit(at -> {
@@ -40,9 +74,9 @@ final class CalciteV1StockChunkRecords implements AutoCloseable {
 
     CalciteV1ChunkView.Location resolve(long rawWorld, TicketedStockLevel level, long raw) {
         String world = worlds.get(rawWorld);
-        var location = handles.location(new CalciteV1.Handle(raw));
-        return location != null && location.world().equals(world) && resident.contains(location)
-                && level.fullResident(location.position()) ? location : null;
+        var location = location(new CalciteV1.Handle(raw));
+        return location != null && location.world().equals(world) && (loaned(location) || resident.contains(location)
+                && level.fullResident(location.position())) ? location : null;
     }
 
     void settle(CalciteV1DataService data) {

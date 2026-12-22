@@ -87,6 +87,10 @@ public final class CalciteV1ModerationHost {
                     throws IOException { return next.allowNaturalSpawn(dimension,spawn); }
             @Override public boolean allowBreedingSpawn(String dimension,calcite.runtime.LiveItemEntities.NaturalSpawn spawn)
                     throws IOException { return next.allowBreedingSpawn(dimension,spawn); }
+            @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+                    calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+                return next.suggestions(player,request);
+            }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,
                     String command) throws IOException { return next.command(player, command); }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,

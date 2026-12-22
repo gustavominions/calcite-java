@@ -78,9 +78,25 @@ public final class StockScoreboardCommands {
         Tag title=obj.children().get("DisplayName");
         return title instanceof StringTag||title instanceof CompoundTag||title instanceof ListTag?title:new StringTag(fallback);
     }
+    private static Optional<NumberFormat> formatOnWire(Tag tag) {
+        if(!(tag instanceof CompoundTag format))return Optional.empty();
+        String type=str(format,"type","");
+        if(type.equals("blank")||type.equals("minecraft:blank"))return Optional.of(Blank.INSTANCE);
+        if(type.equals("styled")||type.equals("minecraft:styled")) {
+            var fields=new LinkedHashMap<>(format.children());
+            fields.remove("type");
+            return Optional.of(new Styled(new CompoundTag(fields)));
+        }
+        if(type.equals("fixed")||type.equals("minecraft:fixed")) {
+            Tag value=format.children().get("value");
+            if(value instanceof StringTag||value instanceof CompoundTag||value instanceof ListTag)
+                return Optional.of(new Fixed(value));
+        }
+        return Optional.empty();
+    }
     private static ObjectiveView view(String name,CompoundTag obj) {
         return new ObjectiveView(title(obj,name),str(obj,"RenderType","").equals("hearts")?Render.HEARTS:Render.INTEGER,
-                Optional.empty());
+                formatOnWire(obj.children().get("format")));
     }
     private Set<String> tracked(){return new LinkedHashSet<>(slots.values());}
     public synchronized List<byte[]> snapshot()throws IOException {
@@ -91,7 +107,7 @@ public final class StockScoreboardCommands {
         for(var e:slots.entrySet())packets.add(new SetDisplayObjective(e.getKey(),Optional.of(e.getValue())).encode());
         for(var e:scores.entrySet())if(tracked.contains(e.getKey().objective))
             packets.add(new SetScore(e.getKey().holder,e.getKey().objective,value(e.getValue()),
-                    Optional.ofNullable(e.getValue().children().get("display")),Optional.empty()).encode());
+                    Optional.ofNullable(e.getValue().children().get("display")),formatOnWire(e.getValue().children().get("format"))).encode());
         return List.copyOf(packets);
     }
     private void save()throws IOException {
@@ -128,9 +144,103 @@ public final class StockScoreboardCommands {
         if(arg.startsWith("@"))return StockPlayerSelectors.select(arg,source,players).stream().map(PreparedCohortService.Player::name).toList();
         return List.of(arg);
     }
+    public synchronized calcite.wire.PlayCommandSuggestions.Response triggerSuggestions(
+            PreparedCohortService.Player player,calcite.wire.PlayCommandSuggestions.Request request) {
+        var command=request.command();
+        int prefix=command.startsWith("/trigger ")?9:command.startsWith("trigger ")?8:-1;
+        if(prefix<0||player==null)return calcite.wire.PlayCommandSuggestions.empty(request);
+        String typed=command.substring(prefix);
+        if(typed.indexOf(' ')>=0)return calcite.wire.PlayCommandSuggestions.empty(request);
+        String remaining=typed.toLowerCase(java.util.Locale.ROOT);
+        var choices=new ArrayList<String>();
+        for(var entry:objectives.entrySet()) {
+            var score=scores.get(new ScoreKey(player.name(),entry.getKey()));
+            if(score==null||locked(score)||!str(entry.getValue(),"CriteriaName","dummy").equals("trigger"))continue;
+            String name=entry.getKey();
+            String lower=name.toLowerCase(java.util.Locale.ROOT);
+            boolean matches=false;
+            for(int at=0;at>=0&&at<=lower.length();) {
+                if(lower.startsWith(remaining,at)){matches=true;break;}
+                int next=lower.indexOf('_',at);
+                at=next<0?-1:next+1;
+            }
+            if(matches&&!name.equals(typed))choices.add(name);
+        }
+        choices.sort(String.CASE_INSENSITIVE_ORDER.thenComparing(java.util.Comparator.naturalOrder()));
+        if(choices.size()>256)choices.subList(256,choices.size()).clear();
+        return new calcite.wire.PlayCommandSuggestions.Response(request.id(),prefix,typed.length(),choices);
+    }
+
+    private static CompoundTag newScore(String holder,String objective) {
+        return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
+                "Score",new IntTag(0),"Locked",new ByteTag((byte)1)));
+    }
+    private static boolean locked(CompoundTag score) {
+        return switch(score.children().get("Locked")) {
+            case null -> false;
+            case ByteTag n -> n.value()!=0;
+            case ShortTag n -> n.value()!=0;
+            case IntTag n -> n.value()!=0;
+            case LongTag n -> n.value()!=0;
+            default -> false;
+        };
+    }
+    private static TranslatableText.Text formattedObjective(String name,CompoundTag object) {
+        var component=title(object,name);
+        var fields=new LinkedHashMap<String,Tag>();
+        if(component instanceof CompoundTag compound)fields.putAll(compound.children());
+        else if(component instanceof StringTag literal)fields.put("text",literal);
+        else {
+            fields.put("text",new StringTag(""));
+            fields.put("extra",component);
+        }
+        fields.put("hover_event",new CompoundTag(Map.of("action",new StringTag("show_text"),
+                "value",new StringTag(name))));
+        return new TranslatableText.Text(new TranslatableText("chat.square_brackets",Optional.empty(),
+                List.of(new TranslatableText.Text(new CompoundTag(fields)))).toNbt());
+    }
+    private Optional<List<byte[]>> trigger(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.CommandAccess access)throws IOException {
+        if(!StockCommandInput.valid(command,permission))return Optional.empty();
+        if(source==null||players.stream().noneMatch(p->p.id().equals(source.id())))
+            return reply(true,true,"permissions.requires.player");
+        var input=new StockCommandInput(command);
+        input.take();
+        String name=input.take();
+        String action=input.more()?input.take():"simple";
+        int amount=action.equals("simple")?1:Integer.parseInt(input.take());
+        if(input.more()||!List.of("simple","add","set").contains(action))return Optional.empty();
+        var objective=objectives.get(name);
+        if(objective==null)return reply(true,true,"arguments.objective.notFound",text(name));
+        if(!str(objective,"CriteriaName","dummy").equals("trigger"))
+            return reply(true,true,"commands.trigger.failed.invalid");
+        var key=new ScoreKey(source.name(),name);
+        var score=scores.get(key);
+        if(score==null||locked(score))return reply(true,true,"commands.trigger.failed.unprimed");
+        int before=value(score);
+        int after=action.equals("set")?amount:before+amount;
+        var updated=with(with(score,"Locked",new ByteTag((byte)1)),"Score",new IntTag(after));
+        boolean autoUpdate=objective.children().get("display_auto_update") instanceof ByteTag flag&&flag.value()!=0;
+        if(autoUpdate) {
+            var shown=StockChatNames.context(chatData(),players,p->Optional.empty()).player(source);
+            if(shown.isPresent())updated=with(updated,"display",shown.orElseThrow());
+        }
+        boolean changed=after!=before||!java.util.Objects.equals(score.children().get("display"),updated.children().get("display"));
+        scores.put(key,updated);
+        try{save();}catch(IOException failure){scores.put(key,score);throw failure;}
+        if(changed&&tracked().contains(name))
+            access.broadcast(List.of(new SetScore(source.name(),name,after,
+                    Optional.ofNullable(updated.children().get("display")),formatOnWire(updated.children().get("format"))).encode()));
+        var formatted=formattedObjective(name,objective);
+        return action.equals("simple")?reply(feedback,false,"commands.trigger.simple.success",formatted):
+                reply(feedback,false,"commands.trigger."+action+".success",formatted,number(amount));
+    }
     public synchronized Optional<List<byte[]>> execute(String command,int permission,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
-        if(permission<2||permission>4||!command.startsWith("scoreboard "))return Optional.empty();
+        if(permission<0||permission>4)return Optional.empty();
+        if(command.startsWith("trigger "))return trigger(command,permission,feedback,source,players,access);
+        if(permission<2||!command.startsWith("scoreboard "))return Optional.empty();
         if(!StockCommandInput.valid(command,permission))return Optional.empty();
         var in=new StockCommandInput(command);in.take();
         String group=in.take(),verb=in.take();
@@ -225,9 +335,9 @@ public final class StockScoreboardCommands {
                 int changed=0;
                 for(String h:who) {
                     var key=new ScoreKey(h,name);var score=scores.get(key);
-                    if(score!=null&&score.children().get("Locked") instanceof ByteTag b&&b.value()==0)continue;
-                    if(score==null)score=new CompoundTag(Map.of("Name",new StringTag(h),"Objective",new StringTag(name),"Score",new IntTag(0)));
-                    scores.put(key,with(score,"Locked",new ByteTag((byte)0)));changed++;
+                    if(score!=null&&!locked(score))continue;
+                    if(score==null)score=newScore(h,name);
+                    scores.put(key,with(score,"Locked",null));changed++;
                 }
                 if(changed==0)return reply(true,true,"commands.scoreboard.players.enable.failed");
                 publish(previous,access);
@@ -246,8 +356,8 @@ public final class StockScoreboardCommands {
                 int total=0;
                 for(String h:who)for(String s:sources) {
                     var targetKey=new ScoreKey(h,name);var sourceKey=new ScoreKey(s,fromName);
-                    var targetScore=scores.getOrDefault(targetKey,new CompoundTag(Map.of("Name",new StringTag(h),"Objective",new StringTag(name))));
-                    var sourceScore=scores.getOrDefault(sourceKey,new CompoundTag(Map.of("Name",new StringTag(s),"Objective",new StringTag(fromName))));
+                    var targetScore=scores.getOrDefault(targetKey,newScore(h,name));
+                    var sourceScore=scores.getOrDefault(sourceKey,newScore(s,fromName));
                     int a=value(targetScore),b=value(sourceScore);
                     if((op.equals("/=")||op.equals("%="))&&b==0)return reply(true,true,"arguments.operation.div0");
                     int after=switch(op){case "=" , "><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
@@ -264,7 +374,7 @@ public final class StockScoreboardCommands {
             int amount=Integer.parseInt(in.take()),total=0;
             for(String h:who) {
                 var key=new ScoreKey(h,name);var score=scores.get(key);
-                if(score==null)score=new CompoundTag(Map.of("Name",new StringTag(h),"Objective",new StringTag(name)));
+                if(score==null)score=newScore(h,name);
                 int after=verb.equals("set")?amount:verb.equals("add")?value(score)+amount:value(score)-amount;
                 total+=after;scores.put(key,with(score,"Score",new IntTag(after)));
             }

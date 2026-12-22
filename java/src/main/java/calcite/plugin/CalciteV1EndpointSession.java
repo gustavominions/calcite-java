@@ -320,6 +320,26 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 frame, hooks.call(), null, tick, new RegionBinding(directory, new CalciteV1AdmissionView(region, null), state));
     }
 
+    public Result configurationStarted(CalciteV1AdmissionView.Net connection, calcite.wire.LoginPackets.Profile profile,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,long tick) {
+        require(State.LOADED);
+        if(connection.protocolState()!=3)throw new IllegalArgumentException("expected a configuring peer");
+        var subject=connection.configuringPeer(profile);
+        var players=new CalciteV1PlayerView(null,List.of(),null,List.of(),subject,null);
+        var fields=new java.util.HashMap<String,NbtCodec.Tag>();
+        fields.put("connection",new NbtCodec.LongTag(connection.liveConnection()));
+        fields.put("player",new NbtCodec.LongTag(subject.handle()));
+        byte[] frame;
+        try{frame=NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields));}
+        catch(IOException impossible){throw new UncheckedIOException(impossible);}
+        var state=new CalciteV1Core.EventState(){
+            public byte[] input(){return frame.clone();}
+            public int set(String field,byte[] memory,long ptr,long len){return fields.containsKey(field)?-10:-9;}
+        };
+        return run(Phase.CALL,0,CalciteV1EventRegistration.target(2,priority,subscriptions),frame,hooks.call(),null,
+                tick,new RegionBinding(players,new CalciteV1AdmissionView(null,connection),state));
+    }
+
     /** Observe a configuration reply on the connection's server-owner turn. */
     public Result resourcePackStatus(CalciteV1AdmissionView.Net connection,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply,
@@ -479,6 +499,21 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                         new CalciteV1AdmissionView(Objects.requireNonNull(region),null),edits));
         return new EntitySpawnResult(result,result.status()>=0?edits.cancelled()!=0:cancelled);
     }
+    Result chunkEvent(CalciteV1AdmissionView.Region region,long target,byte[] frame,long tick) {
+        require(State.LOADED);
+        var info=CalciteV1Catalog.event((int)target);
+        if(info==null || (info.id()!=33 && info.id()!=34))throw new IllegalArgumentException("not a chunk event");
+        var observation=new CalciteV1Core.EventState() {
+            public int eventId(){return info.id();}
+            public byte[] input(){return frame;}
+            public int set(String key,byte[] memory,long at,long length){
+                return CalciteV1EventMapping.field(info,key).isPresent() ? -10 : -9;
+            }
+        };
+        return run(Phase.CALL,0,target,frame,hooks.call(),null,tick,
+                new RegionBinding(null,new CalciteV1AdmissionView(region,null),observation));
+    }
+
     public record EntitySpawnResult(Result result,boolean cancelled) {}
 
     private static final class InteractionState implements CalciteV1Core.EventState {

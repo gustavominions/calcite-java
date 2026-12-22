@@ -74,6 +74,11 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return plugins.listens(block ? "player_move_block" : "player_move") || next.listensForMovement(block);
     }
 
+    @Override public boolean listensForConfigurationStart(){return next.listensForConfigurationStart();}
+    @Override public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile)throws IOException{
+        next.configurationStarted(connection,profile);
+    }
+
     @Override public void resourcePackStatus(PreparedCohortService.Player player,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
         if (plugins.listens("resource_pack_status"))
@@ -109,6 +114,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         next.changedWorld(player,from);
     }
 
+    @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+            calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+        return next.suggestions(player,request);
+    }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return next.command(player, command);
     }

@@ -40,7 +40,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<ChunkPos>> fullExit =
             new java.util.concurrent.CopyOnWriteArrayList<>();
     private long bodyClock;
-    private boolean closed,dirty,blockBodiesDirty;
+    private boolean closed,closing,dirty,blockBodiesDirty;
     private java.util.function.IntConsumer playerLeft;
     private int nextHold=-1;
     /** An independent temporary player-distance ticket, released after a respawn handoff. */
@@ -296,6 +296,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         return chunks.lighting().snapshot(at).or(() -> chunks.full(at).map(calcite.world.FreshStockLighting.Full::document));
     }
 
+    /** A null generated flag marks physical eviction; the snapshot may only be used inside this callback. */
+    @FunctionalInterface public interface ChunkEvents {
+        void changed(ChunkPos at,Boolean generated,java.util.function.Supplier<calcite.world.ChunkNbtDocument> snapshot);
+    }
+
+    public Runnable onChunkEvents(ChunkEvents listener) { check(); return chunks.listen(listener); }
+
     /** Receipts are invalidated on the owner thread before the same position can become FULL again. */
     public Runnable onFullExit(java.util.function.Consumer<ChunkPos> listener) {
         check(); fullExit.add(Objects.requireNonNull(listener));
@@ -410,7 +417,11 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("ticket level owner scope");}
     @Override public void close(){
-        check();closed=true;chunks.close();players.clear();blockBodies.clear();
+        check();
+        if(closing)throw new IllegalStateException("chunk level already closing");
+        closing=true;
+        try { chunks.close(); } finally { closed=true; }
+        players.clear();blockBodies.clear();
         if (!fullExit.isEmpty()) fullAt.keySet().forEach(key -> leftFull(ChunkPos.unpack(key)));
         fullExit.clear();fullAt.clear();waitingSince.clear();
         awaitingEntityList.clear();entityList.clear();

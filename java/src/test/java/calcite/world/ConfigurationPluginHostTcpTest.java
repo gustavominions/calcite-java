@@ -37,13 +37,17 @@ public final class ConfigurationPluginHostTcpTest {
         var notices=new ArrayBlockingQueue<Map<String,Tag>>(2);
         var policy=new PreparedCohortService.Policy("fixture",SERVER,32,true,new TickRate(),
                 ()->17L,2,2000,Duration.ofSeconds(4));
+        var starts=new ArrayBlockingQueue<Long>(1);
+        var release=new ArrayBlockingQueue<Boolean>(1);
+        var seen=new java.util.HashSet<Long>();
+        var rejectedByVerifier=new AtomicBoolean();
         var module=new CalciteV1CohortRuntime.Module("view",1,1,()->new CalciteV1PluginRuntime.Module(){
             public int abiVersion(){return 0x10001;}
             public void close(){}
             public int onLoad(CalciteV1.ContextToken t, CalciteV1Core api){
                 byte[] out=new byte[8];
                 check(api.eventFlags(t,out,0)==CalciteV1.WRONG_PHASE,"load is not an event");
-                if (api.dispatch(74,t,out,42,1,0)!=0) return -1;
+                if (api.dispatch(74,t,out,42,1,0)!=0 || api.dispatch(74,t,out,2,1,0)!=0) return -1;
                 return api.dispatch(74,t,out,CalciteV1ResourcePackStatus.EVENT,1,0);
             }
             public int onCall(CalciteV1.ContextToken t,int kind,long target,int length,CalciteV1Core api) throws Exception {
@@ -53,11 +57,28 @@ public final class ConfigurationPluginHostTcpTest {
                 check(started.get(),"missing startup notification");
                 var frame=new byte[length];
                 check(api.dispatch(6,t,frame,0,length)==length,"event input");
-                long raw=((LongTag)((CompoundTag)NbtCodec.readNetwork(frame)).children().get("connection")).value();
+                var fields=((CompoundTag)NbtCodec.readNetwork(frame)).children();
+                long raw=((LongTag)fields.get("connection")).value();
+                if(target==2){
+                    check(t.scope()==CalciteV1.Scope.NET.code() && seen.add(raw) && fields.size()==2,"duplicate or non-net start");
+                    long subject=((LongTag)fields.get("player")).value();
+                    var name=new byte[16];int n=api.dispatch(27,t,name,subject,0,name.length);
+                    check(n==PLAYER.name().length() && new String(name,0,n,java.nio.charset.StandardCharsets.UTF_8).equals(PLAYER.name()),"verified name");
+                    var buf=java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    check(api.dispatch(28,t,buf.array(),subject,0,16)==16 && buf.getLong(0)==PLAYER.id().getMostSignificantBits()
+                            && buf.getLong(8)==PLAYER.id().getLeastSignificantBits(),"verified uuid, not client claim");
+                    check(api.dispatch(38,t,buf.array(),subject,0)==0 && buf.getLong(0)==raw,"configuring subject connection");
+                    check(api.dispatch(174,t,buf.array(),raw,0)==CalciteV1.WRONG_PHASE,"cannot treat configuration as play");
+                    check(api.connectionStateRead(t,raw,name,0,1)==0 && api.connectionStateWrite(t,raw,new byte[]{99},0,1)==0,"new socket state");
+                    starts.add(raw);
+                    check(release.poll(5,TimeUnit.SECONDS)!=null,"opening packets must precede start");
+                    return 0;
+                }
                 int action=((IntTag)((CompoundTag)NbtCodec.readNetwork(frame)).children().get("action")).value();
                 var marker=new byte[]{11,22,33};
                 if(action==3){
-                    check(api.connectionStateRead(t,raw,marker,0,3)==0,"state from previous socket leaked");
+                    var prior=new byte[1];
+                    check(api.connectionStateRead(t,raw,prior,0,1)==1 && prior[0]==99,"start state not committed before the reply");
                     check(api.connectionStateWrite(t,raw,marker,0,3)==0,"store accepted");
                 }else{
                     byte[] stored=new byte[3];
@@ -91,14 +112,38 @@ public final class ConfigurationPluginHostTcpTest {
                 var executor=Executors.newSingleThreadExecutor()){
                 var address=listener.boundAddress();
                 var drive=executor.submit(()->PreparedCohortService.run(listener,root,registries,
-                        (name,digest,peer)-> name.equals(PLAYER.name()) && peer.isLoopbackAddress() ? Optional.of(PLAYER) : Optional.empty(),
+                        (name,digest,peer)->{
+                            if(name.equals(PLAYER.name()) && peer.isLoopbackAddress())return Optional.of(PLAYER);
+                            rejectedByVerifier.set(true);return Optional.empty();
+                        },
                         policy,(ack,placed)->{ throw new AssertionError("unexpected play admission"); },runtime));
                 try {
+                    try(var refused=new Socket(address.getAddress(),address.getPort())){
+                        refused.setSoTimeout(5000);
+                        var client=new SavedWorldTcpAdmissionTest.Client(refused);
+                        client.send(new MinecraftProtocol.Handshake(778,"old.example",address.getPort(),MinecraftProtocol.Intent.LOGIN).encode());
+                        var refusal=new PacketReader(client.read());
+                        check(refusal.varInt()==0 && refusal.string(262144).contains("multiplayer.disconnect.incompatible"),"unclaimed protocol must be refused");
+                    }
+                    try(var unverified=new Socket(address.getAddress(),address.getPort())){
+                        unverified.setSoTimeout(5000);
+                        var client=new SavedWorldTcpAdmissionTest.Client(unverified);
+                        var stranger=new LoginPackets.Profile(new UUID(1,2),"Unverified",List.of());
+                        try{client.enterConfiguration(stranger,address.getPort(),PLAYER.id(),SERVER,"test.example");
+                            throw new AssertionError("unverified profile reached configuration");
+                        }catch(ProtocolException expected){
+                            check(rejectedByVerifier.get() && expected.getMessage().equals("Expected login packet 6")
+                                    && starts.isEmpty(),"auth refusal must precede configuration_start");
+                        }
+                    }
                     for(String host:List.of("node.example?_o=play.example%3A25565\0FML3","plain.example")){
                         try(var socket=new Socket(address.getAddress(),address.getPort())){
                             socket.setSoTimeout(5000);
                             var client=new SavedWorldTcpAdmissionTest.Client(socket);
-                            client.enterConfiguration(PLAYER,address.getPort(),PLAYER.id(),SERVER,host);
+                            client.readConfigurationOpening(PLAYER,address.getPort(),new UUID(99,99),SERVER,host);
+                            check(starts.poll(5,TimeUnit.SECONDS)!=null,"missing start after authenticated opening");
+                            release.add(true);
+                            check(ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,client.read()).size()==1,"missing offer after callback");
                             client.send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(
                                     UUID.randomUUID(),ConfigurationPackets.ResourcePackAction.ACCEPTED)));
                             var info=notices.poll(5,TimeUnit.SECONDS);

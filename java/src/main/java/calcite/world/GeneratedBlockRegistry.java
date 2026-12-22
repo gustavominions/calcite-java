@@ -13,20 +13,24 @@ public final class GeneratedBlockRegistry {
     private final ChunkProperties properties;
     private final ChunkSectionNbt.Registry names;
     private final LightStates light;
+    private final boolean stockPrefix;
 
     public GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.Registry names) {
-        this(properties,names,null);
+        this(properties,names,null,names==VanillaWorldRegistries.v26_4_1().blockStates());
     }
 
-    private GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.Registry names,LightStates light) {
+    private GeneratedBlockRegistry(ChunkProperties properties,ChunkSectionNbt.Registry names,LightStates light,boolean stockPrefix) {
         this.properties=Objects.requireNonNull(properties);
         this.names=Objects.requireNonNull(names);
         this.light=light;
+        this.stockPrefix=stockPrefix;
         if(names.size()!=properties.stateCount() || names.decode(new StringTag("minecraft:air"))!=0)
             throw new IllegalArgumentException("generated state facts and names do not match");
     }
     public ChunkProperties properties() { return properties; }
     public ChunkSectionNbt.Registry names() { return names; }
+
+    boolean hasStockPrefix() { return stockPrefix; }
 
     LightStates lighting() {
         if(light==null) throw new IllegalArgumentException("generated registry lacks light facts");
@@ -34,7 +38,7 @@ public final class GeneratedBlockRegistry {
     }
     private static final class Stock {
         static final GeneratedBlockRegistry VALUE=new GeneratedBlockRegistry(
-                ChunkProperties.vanilla26_4_1(),VanillaWorldRegistries.v26_4_1().blockStates(),LightStates.vanilla26_4_1());
+                ChunkProperties.vanilla26_4_1(),VanillaWorldRegistries.v26_4_1().blockStates(),LightStates.vanilla26_4_1(),true);
     }
     public static GeneratedBlockRegistry stock() { return Stock.VALUE; }
 
@@ -77,7 +81,7 @@ public final class GeneratedBlockRegistry {
                 Integer id=ids.get(value);
                 return id==null?stock.names.decode(value):id;
             }
-        },light.size()==states.size()?stock.light.withAppendedStates(light):null);
+        },light.size()==states.size()?stock.light.withAppendedStates(light):null,true);
     }
 
     /** Read just the blocks and their current surface/floor for a generation neighbor; never requeue saved ticks. */

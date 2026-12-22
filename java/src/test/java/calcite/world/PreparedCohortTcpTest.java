@@ -125,6 +125,11 @@ public final class PreparedCohortTcpTest {
             var group=List.of(new PlayChatPresentation.SystemMessage(new StringTag("short"),false).encode(),
                     new PlayChatPresentation.SystemMessage(new StringTag("shared ".repeat(300)),false).encode());
             var observer=new PreparedCohortService.AfterTick(){
+                @Override public PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+                        PlayCommandSuggestions.Request request) {
+                    return new PlayCommandSuggestions.Response(request.id(),9,1,
+                            player.id().equals(A)?List.of("quest"):List.of());
+                }
                 public Optional<List<byte[]>> command(PreparedCohortService.Player sender,String command,
                         List<PreparedCohortService.Player> current,PreparedCohortService.CommandAccess access)throws java.io.IOException {
                     if(!command.equals("group"))return Optional.empty();
@@ -168,6 +173,20 @@ public final class PreparedCohortTcpTest {
                             new ConfigurationPackets.ResourcePackReply(new UUID(0,7),ConfigurationPackets.ResourcePackAction.ACCEPTED));
                     first.client().send(playAck);second.client().send(playAck);
                     SavedWorldTcpAdmissionTest.until(()->lifecycle.postChecks()==2);
+                    var request=new PlayCommandSuggestions.Request(73,"/trigger q");
+                    first.client().send(request.encode());second.client().send(request.encode());
+                    for(var peer:List.of(first,second)) {
+                        byte[] expected=new PlayCommandSuggestions.Response(73,9,1,
+                                peer==first?List.of("quest"):List.of()).encode();
+                        boolean seen=false;
+                        for(int i=0;i<128&&!seen;i++) {
+                            byte[] body=peer.readAndObserve();
+                            if(!name(body).equals("command_suggestions"))continue;
+                            SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(body,expected),"suggestion bytes differ");
+                            seen=true;
+                        }
+                        SavedWorldTcpAdmissionTest.require(seen,"missing command suggestions");
+                    }
                     first.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("group")));
                     for(var peer:List.of(first,second)) {
                         int seen=0;

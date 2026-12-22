@@ -322,7 +322,7 @@ public final class StockCommandTree {
     private static List<Integer> eligibleChildren(CommandGrammar.Node node,int permission) {
         return node.children().stream().filter(child->Pinned.GRAMMAR.nodes.get(child).level()<=permission)
                 .filter(child->node!=Pinned.GRAMMAR.nodes.getFirst()||
-                        List.of("help","list").contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
+                        List.of("help","list","trigger").contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
     }
 
     private static String usageText(int id) {
@@ -338,7 +338,7 @@ public final class StockCommandTree {
         copied.put(id,new Visible(children,target));
         for(int child:node.children()) {
             if(Pinned.GRAMMAR.nodes.get(child).level()>permission)continue;
-            if(id==0&&!List.of("help","list").contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
+            if(id==0&&!List.of("help","list","trigger").contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
             children.add(child);
             copy(child,permission,copied);
         }

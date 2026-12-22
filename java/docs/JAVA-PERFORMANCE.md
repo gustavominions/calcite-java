@@ -98,3 +98,9 @@ finish separately. A rejected packet phase or failed callback has
 recordings do not allocate a phase event. This is a Java profiling boundary
 inspired by upstream CAL-2866, not a reader/writer for the native capture
 format or a claim of split-region profiling parity.
+
+`calcite.TickWork` covers each paced turn, including rejected turns. On
+Linux it also records scheduler run/queue-wait counter deltas from the tick
+thread when available; the counters are read only while the event is
+enabled. An unavailable counter is reported as such, not as a measured zero.
+Cgroup quota and host steal counters are not included in this Java event.

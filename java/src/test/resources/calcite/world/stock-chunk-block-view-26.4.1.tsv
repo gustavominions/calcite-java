@@ -1,0 +1,6 @@
+# ellipog/calcite 1644c95e, src/test/block_views.calx::chunk(70000,17,[])
+# src/server/client_ids.calx::client_packet, state 70000 shown as lit redstone lamp 11626; alternate connection fallback 11626 -> 2
+# input/plain/fallback: gzip-compressed complete protocol-779 packet bodies, base64
+input	H4sIAAAAAAACA+3aMRGAQAwEwDw8ArBBgwqk0KMJJRjACxLgH5BAxaa4vZkYSJEx7ulSm966z1cOcaw5utJyU/uzJUmSP7LeAn3kaYvULyRJkiRJkiRJkiRJkiRJkuQnlrfVVOIErGhuK+syAAA=
+plain	H4sIAAAAAAACA+3ayw2AIBBAwUXlbh0mxlY8WwIt2aFVKH4SWzAOCbzN0AAHprhWTm16xnU+ziG2JXIduqaO952qqqr+qOdToB/LWCKu/Z4455xzzjnnnHPOOeecc84555xz/iGv3wBSPXY4Twp7OSgAAA==
+fallback	H4sIAAAAAAACA+3awQ2AIBAAwQPlbx1+bMX27FbwNLEF45DAXoYGeLBFrlam8ozH3s81arTRufbpvlFVVdUf9XoJLJFPgdzviXPOOeecc84555xzzjnnnHPOOeff8fENoIzjBLw1qXc3KAAA

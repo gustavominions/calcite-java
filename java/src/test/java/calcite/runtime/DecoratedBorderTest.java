@@ -3,6 +3,8 @@ package calcite.runtime;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.ChunkTickets.*;
 import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.StringTag;
@@ -28,6 +30,21 @@ public final class DecoratedBorderTest {
         var root=Files.createTempDirectory("calcite-decorated-border");
         try{
             SavedWorldStartTest.setUp(root);
+            // Give the retrogen input the normal -64..319 noise generator.
+            var file=root.resolve("data/minecraft/world_gen_settings.dat");
+            NbtCodec.Named named;
+            try(var in=new GZIPInputStream(Files.newInputStream(file))){named=NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS);}
+            var wrapper=new LinkedHashMap<>(((CompoundTag)named.tag()).children());
+            var data=new LinkedHashMap<>(((CompoundTag)wrapper.get("data")).children());
+            var dimensions=new LinkedHashMap<>(((CompoundTag)data.get("dimensions")).children());
+            dimensions.put("minecraft:overworld",new CompoundTag(Map.of("type",new StringTag("minecraft:overworld"),"generator",
+                    new CompoundTag(Map.of("type",new StringTag("minecraft:noise"),"settings",new StringTag("minecraft:overworld"),
+                        "biome_source",new CompoundTag(Map.of("type",new StringTag("minecraft:fixed"),"biome",new StringTag("minecraft:the_void"))))))));
+            data.put("dimensions",new CompoundTag(dimensions));data.put("generate_structures",new ByteTag((byte)0));
+            wrapper.put("data",new CompoundTag(data));
+            try(var out=new java.util.zip.GZIPOutputStream(Files.newOutputStream(file))){
+                out.write(NbtCodec.writeNamed(new NbtCodec.Named(named.name(),new CompoundTag(wrapper))));
+            }
             try(var world=SavedWorldStart.open(root);
                 var in=new GZIPInputStream(Files.newInputStream(root.resolve("data/minecraft/world_gen_settings.dat")))){
                 var nbt=(CompoundTag)NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
@@ -57,6 +74,8 @@ public final class DecoratedBorderTest {
                 assert capture(root).equals(before);
                 try(var chunks=new TicketedStockChunks(graph,storage,generator,workers,false,TICKS,()->0L,
                         BOUNDS,p->{},e->{})){
+                    var origins=new java.util.ArrayList<Boolean>();
+                    chunks.listen((at,origin,snapshot)->{if(at.equals(pos))origins.add(origin);});
                     add(graph,pos,34);
                     var epoch=graph.borderDemand(pos.pack()).orElseThrow();
                     assert chunks.advance(pos,true);
@@ -76,7 +95,13 @@ public final class DecoratedBorderTest {
                     assert chunks.advance(pos,true);workers.next();chunks.advance(pos,false);
                     assert generated.get()==count : "the FULL promotion regenerated its decorated center";
                     assert chunks.ready(pos).isPresent()&&!capture(root).equals(before);
-                    assert storage.load(pos).orElseThrow().document().position().equals(pos);
+                    var persisted=storage.load(pos).orElseThrow();
+                    assert persisted.document().position().equals(pos);
+                    assert origins.equals(List.of(true)):origins;
+                    var duplicate=new FreshStockLighting.Generated(persisted,persisted.document(),List.of(),Map.of());
+                    var won=new java.util.ArrayList<Boolean>();
+                    storage.publishForTicket(pos,duplicate,new AtomicBoolean(true),won::add).orElseThrow();
+                    assert won.equals(List.of(false)):won;
 
                     var late=new ChunkPos(-100,-100);
                     var committed=capture(root);
@@ -107,7 +132,12 @@ public final class DecoratedBorderTest {
                 }
                 reheldWhileFinishing(root,storage,generator,generated);
                 savedSpawnAtBorder(root,storage);
-                overlappingPasses(root,storage);
+                overlappingPasses(root,storage,false);
+                var overworld=world.openStockChunkStorage("minecraft:overworld",(CompoundTag)nbt.children().get("data"),
+                        TICKS,FreshStockLighting::project);
+                overlappingPasses(root,overworld,true);
+                if(System.getenv("CALCITE_TEST_SURFACE_ASSETS")!=null&&System.getenv("CALCITE_TEST_CARVER_ASSETS")!=null
+                        &&System.getenv("CALCITE_TEST_FEATURE_FACTS")!=null)productionRetrogen(root,world,overworld);
             }
         }finally{try(var paths=Files.walk(root)){
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
@@ -217,36 +247,116 @@ public final class DecoratedBorderTest {
         }
     }
 
-    private static void overlappingPasses(Path root,TicketedStockChunks.Storage disk)throws Exception{
+    private static ChunkNbtDocument proto(ChunkPos at) {
+        var doc=ChunkNbtDocument.createFull(at,-4);
+        var fields=new LinkedHashMap<>(doc.tag().children());
+        fields.put("fixture:kept",new IntTag(73));
+        fields.put("status",new StringTag("minecraft:noise_biomes"));
+        fields.put("retrogen",new CompoundTag(Map.of("has_below_zero_retrogen",new ByteTag((byte)1),
+                "target_status",new StringTag("minecraft:full"),"statuses_to_rerun",new ListTag(8,
+                List.of(new StringTag("minecraft:terrain"),new StringTag("minecraft:features"))))));
+        return doc.withTag(new CompoundTag(fields));
+    }
+
+    private static void productionRetrogen(Path root,SavedWorldStart world,TicketedStockChunks.Storage disk)throws Exception{
+        var at=new ChunkPos(78,78);
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var registries=VanillaWorldRegistries.v26_4_1();
+        int marker=registries.blockStates().decode(new StringTag("minecraft:gold_block"));
+        var keep=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates().size(),0);
+        keep.set(3,6,5,marker);
+        var section=ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),keep);
+        var quiet=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registries.biomes().size(),
+                registries.biomes().decode(new StringTag("minecraft:the_void")));
+        var inputs=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(at,1));
+        for(var p:inputs){
+            var document=p.equals(at)?proto(at):ChunkNbtDocument.createFull(p,-4);
+            var fields=new LinkedHashMap<>(document.tag().children());
+            var layers=new ArrayList<NbtCodec.Tag>();
+            for(int y=-4;y<20;y++){
+                var layer=p.equals(at)&&y==4?section:ChunkSectionNbt.create(y);
+                layers.add(layer.withPalette(RuntimePalette.Kind.NOISE_BIOMES,registries.biomes(),quiet).tag());
+            }
+            fields.put("sections",new ListTag(10,layers));
+            if(!p.equals(at))fields.put("isLightOn",new ByteTag((byte)1));
+            try(var file=AnvilRegionFile.open(folder,p.regionX(),p.regionZ(),true)){
+                document.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,12);
+            }
+        }
+        var generator=world.stockGeneration("minecraft:overworld",
+                SurfaceAssets.open(Path.of(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))),
+                CarverAssets.open(Path.of(System.getenv("CALCITE_TEST_CARVER_ASSETS"))),
+                Path.of(System.getenv("CALCITE_TEST_FEATURE_FACTS")),null);
+        var graph=new ChunkDistanceManager();var bounds=new SavedChunkFeed.Dimension(-64,24,true);
+        var jobs=new Jobs();var before=capture(root);
+        try(var chunks=new TicketedStockChunks(graph,disk,generator,jobs,true,TICKS,()->0L,bounds,p->{},e->{})){
+            add(graph,at,34);assert chunks.advance(at,true);jobs.next();
+            assert !chunks.advance(at,false)&&chunks.ready(at).isEmpty()&&capture(root).equals(before);
+            add(graph,at,33);assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
+            assert chunks.ready(at).isPresent();
+        }
+        var result=disk.load(at).orElseThrow().document();
+        assert result.status().orElseThrow().equals("minecraft:full")&&!result.tag().children().containsKey("retrogen");
+        assert result.tag().children().get("fixture:kept").equals(new IntTag(73));
+        assert result.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates())
+                .orElseThrow().get(3,6,5)==marker;
+        assert result.section(-4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates())
+                .orElseThrow().get(8,0,8)!=0;
+        System.out.println("retrogen: saved Overworld marker retained above Y=0; real noise, features and light below");
+    }
+
+    private static void overlappingPasses(Path root,TicketedStockChunks.Storage disk,boolean retrogen)throws Exception{
         // Request centers do not overlap: the *individual feature pass* owns its surrounding 3x3.
         var old=new ChunkPos(300,30);var next=new ChunkPos(400,40);var far=new ChunkPos(500,50);
         var passes=Map.of(old,new ChunkPos(-334,-272),next,new ChunkPos(-336,-274),far,new ChunkPos(-331,-272));
         var running=new CountDownLatch(1);var release=new CountDownLatch(1);
         var prepared=new CountDownLatch(1);var overlap=new CountDownLatch(1);var independent=new CountDownLatch(1);
-        TicketedStockChunks.Generate gen=p->new StockWorldGeneration.Cohort(){
-            int step;
-            public ChunkPos nextDecoration(){return step==1?passes.get(p):null;}
-            public boolean advance(){
-                if(step++==0){if(p.equals(next))prepared.countDown();return true;}
-                if(step==2){
-                    if(p.equals(old)){
-                        running.countDown();
-                        try{if(!release.await(10,TimeUnit.SECONDS))throw new AssertionError("hold timed out");}
-                        catch(InterruptedException e){throw new AssertionError(e);}
-                    }else if(p.equals(next))overlap.countDown();else independent.countDown();
-                    return true;
-                }
-                return false;
+        var bounds=retrogen?new SavedChunkFeed.Dimension(-64,24,true):BOUNDS;
+        if(retrogen){
+            var folder=root.resolve("dimensions/minecraft/overworld/region");
+            try(var file=AnvilRegionFile.open(folder,next.regionX(),next.regionZ(),true)){
+                proto(next).writeTo(file,AnvilCompression.DEFLATE,12);
             }
-            public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return Optional.of(terrain(p));}
+        }
+        var resumes=new AtomicInteger();
+        TicketedStockChunks.Generate gen=new TicketedStockChunks.Generate(){
+            public StockWorldGeneration.Cohort begin(ChunkPos p){
+                if(retrogen&&p.equals(next))throw new AssertionError("saved proto was regenerated from scratch");
+                return cohort(p);
+            }
+            public StockWorldGeneration.Cohort resume(ChunkPos p,List<ChunkNbtDocument> neighbors){
+                assert retrogen&&p.equals(next);
+                assert neighbors.stream().anyMatch(c->c.position().equals(next)&&c.tag().children().containsKey("retrogen"));
+                resumes.incrementAndGet();
+                return cohort(p);
+            }
+            private StockWorldGeneration.Cohort cohort(ChunkPos p){return new StockWorldGeneration.Cohort(){
+                int step;
+                public ChunkPos nextDecoration(){return step==1?passes.get(p):null;}
+                public boolean advance(){
+                    if(step++==0){if(p.equals(next))prepared.countDown();return true;}
+                    if(step==2){
+                        if(p.equals(old)){
+                            running.countDown();
+                            try{if(!release.await(10,TimeUnit.SECONDS))throw new AssertionError("hold timed out");}
+                            catch(InterruptedException e){throw new AssertionError(e);}
+                        }else if(p.equals(next))overlap.countDown();else independent.countDown();
+                        return true;
+                    }
+                    return false;
+                }
+                public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return Optional.of(terrain(p,bounds));}
+            };}
         };
         var before=capture(root);var graph=new ChunkDistanceManager();
         try(var pool=Executors.newFixedThreadPool(2);
-                var chunks=new TicketedStockChunks(graph,disk,gen,pool,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+                var chunks=new TicketedStockChunks(graph,disk,gen,pool,bounds.hasSky(),TICKS,()->0L,bounds,p->{},e->{})){
+            var origins=new java.util.ArrayList<Boolean>();
+            chunks.listen((at,origin,snapshot)->{if(at.equals(next))origins.add(origin);});
             try{
                 add(graph,old,34);assert chunks.advance(old,true)&&running.await(10,TimeUnit.SECONDS);
                 remove(graph,old,34);chunks.reap();
-                add(graph,next,34);assert chunks.advance(next,true)&&prepared.await(10,TimeUnit.SECONDS);
+                add(graph,next,retrogen?33:34);assert chunks.advance(next,true)&&prepared.await(10,TimeUnit.SECONDS);
                 // The next feature pass would overlap the withdrawn worker at the corner.
                 // Its executor slot remains usable; a disjoint pass can run before release.
                 pool.submit(()->{}).get(10,TimeUnit.SECONDS);
@@ -254,9 +364,15 @@ public final class DecoratedBorderTest {
                 add(graph,far,34);assert chunks.advance(far,true)&&independent.await(10,TimeUnit.SECONDS);
                 assert overlap.getCount()==1&&chunks.ready(old).isEmpty()&&chunks.ready(next).isEmpty();
                 assert capture(root).equals(before);
+                if(retrogen){
+                    remove(graph,next,33);chunks.reap();
+                    assert resumes.get()==1&&overlap.getCount()==1;
+                    add(graph,next,33);assert !chunks.advance(next,true);
+                }
             }finally{release.countDown();}
-            assert overlap.await(10,TimeUnit.SECONDS);
-            add(graph,next,33);
+            if(!retrogen)assert overlap.await(10,TimeUnit.SECONDS);
+            else assert capture(root).equals(before);
+            if(!retrogen)add(graph,next,33);
             long timeout=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
             while(!chunks.advance(next,true)){
                 if(System.nanoTime()>timeout)throw new AssertionError("overlap never promoted");
@@ -267,8 +383,17 @@ public final class DecoratedBorderTest {
                 if(System.nanoTime()>timeout)throw new AssertionError("promoted chunk never arrived");
                 Thread.sleep(1);
             }
+            assert origins.equals(List.of(true)):origins;
             assert disk.load(next).isPresent()&&disk.load(old).isEmpty()&&disk.load(far).isEmpty();
             assert !capture(root).equals(before)&&chunks.ready(far).isEmpty();
+            if(retrogen){
+                var committed=disk.load(next).orElseThrow().document();
+                assert resumes.get()==2&&overlap.getCount()==0;
+                assert committed.status().orElseThrow().equals("minecraft:full")&&!committed.tag().children().containsKey("retrogen");
+                assert committed.tag().children().get("fixture:kept").equals(new IntTag(73));
+                assert committed.section(-4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,
+                        VanillaWorldRegistries.v26_4_1().blockStates()).orElseThrow().get(0,0,0)==1;
+            }
         }
     }
 
@@ -285,16 +410,17 @@ public final class DecoratedBorderTest {
         }
         return all;
     }
-    private static Map<ChunkPos,FreshStockDecoration.Column> terrain(ChunkPos center){
+    private static Map<ChunkPos,FreshStockDecoration.Column> terrain(ChunkPos center){return terrain(center,BOUNDS);}
+    private static Map<ChunkPos,FreshStockDecoration.Column> terrain(ChunkPos center,SavedChunkFeed.Dimension bounds){
         var props=ChunkProperties.vanilla26_4_1();
         var plains=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,props.biomeCount(),props.plainsBiome());
-        var biomes=Collections.nCopies(16,plains);
+        var biomes=Collections.nCopies(bounds.sections(),plains);
         var columns=new HashMap<ChunkPos,FreshStockDecoration.Column>();
         for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){
             var at=new ChunkPos(center.x()+x,center.z()+z);
             var quart=new HashMap<ChunkPos,List<RuntimePalette>>();
             for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++)quart.put(new ChunkPos(at.x()+dx,at.z()+dz),biomes);
-            var terrain=TerrainHandoff.assembleFlat(at,new NoiseTerrain.Level(0,256),new int[]{1},42,quart,props);
+            var terrain=TerrainHandoff.assembleFlat(at,new NoiseTerrain.Level(bounds.minY(),bounds.sections()*16),new int[]{1},42,quart,props);
             columns.put(at,new FreshStockDecoration.Column(terrain,new SavedChunkTicks.Queues(List.of(),List.of())));
         }
         return columns;

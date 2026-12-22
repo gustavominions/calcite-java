@@ -103,7 +103,12 @@ final class LiveResidentMobs {
     record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
-    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground) {}
+    record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
+                 calcite.world.StockFarmSpawn farm) {
+        Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground){
+            this(entity,uuid,type,position,yaw,color,baby,variant,ground,null);
+        }
+    }
     record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes) {}
     record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
@@ -280,10 +285,17 @@ final class LiveResidentMobs {
         return reserve(name,pos,yaw,color,baby,null,true);
     }
     private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground)throws IOException{
+        return reserve(name,pos,yaw,color,baby,variant,ground,null);
+    }
+    private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground,
+                          calcite.world.StockFarmSpawn farm)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
         if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
-        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground);
+        return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground,farm);
+    }
+    Spawn reserveFarm(String name,Vec3 pos,float yaw,calcite.world.StockFarmSpawn farm)throws IOException {
+        return reserve(name,pos,yaw,farm.color(),farm.baby(),farm.variant(),true,farm);
     }
     boolean spawn(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
@@ -299,6 +311,16 @@ final class LiveResidentMobs {
         if(name.equals("minecraft:mooshroom"))
             fields.put("Type",new StringTag("brown".equals(spawn.variant())?"brown":"red"));
         else if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
+        if(spawn.farm()!=null){
+            var farm=spawn.farm();
+            if(farm.sound()!=null)fields.put("sound_variant",new StringTag(farm.sound()));
+            fields.put("LeftHanded",new ByteTag((byte)(farm.leftHanded()?1:0)));
+            var modifier=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),
+                    "amount",new DoubleTag(farm.followBonus()),"operation",new StringTag("add_multiplied_base")));
+            var follow=new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
+                    "base",new DoubleTag(16),"modifiers",new ListTag(10,List.of(modifier))));
+            fields.put("attributes",new ListTag(10,List.of(follow)));
+        }
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.rotation(yaw,0);m.ground=spawn.ground();
         add(m);dirty.add(m.column());return true;
@@ -382,19 +404,21 @@ final class LiveResidentMobs {
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand){
         var mode=player.profile().mode();
-        if(!player.loaded()||player.awaitingTeleport()||!player.profile().body().alive()
+        if(!player.loaded()||!player.profile().body().alive()
                 ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
-            nearbyPlayers.remove(id);players.remove(id);return;
+            if(nearbyPlayers.remove(id)!=null)despawnPlayers.clear();
+            players.remove(id);return;
         }
         var body=player.profile().body();
         var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()));
-        nearbyPlayers.put(id,seen);
+        var old=nearbyPlayers.put(id,seen);
+        if(old==null||!old.position().equals(seen.position()))despawnPlayers.clear();
         if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
         else players.put(id,seen);
     }
     void forgetPlayer(int entity){
         players.values().removeIf(player->player.entity()==entity);
-        nearbyPlayers.values().removeIf(player->player.entity()==entity);
+        if(nearbyPlayers.values().removeIf(player->player.entity()==entity))despawnPlayers.clear();
     }
     List<Attack> attacks(){return List.copyOf(attacks);}
     List<Death> deaths(){return List.copyOf(deaths);}
@@ -516,11 +540,6 @@ final class LiveResidentMobs {
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
-        despawnPlayers.clear();
-        if(nearbyPlayers.size()>12&&!mobs.isEmpty()){
-            for(var player:nearbyPlayers.values())despawnPlayers.add(player.position());
-            despawnPlayers.sort();
-        }
         for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
             m.growthParticles=List.of();
             m.eggSound=null;
@@ -608,7 +627,7 @@ final class LiveResidentMobs {
             if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,players,owner);
-        players.clear();nearbyPlayers.clear();
+        players.clear();nearbyPlayers.clear();despawnPlayers.clear();
     }
     private static double snapSmall(double v){return Math.abs(v)<.003?0:v;}
     private static boolean hasHeadCover(Mob mob){
@@ -828,8 +847,13 @@ final class LiveResidentMobs {
     }
     private boolean despawn(Mob mob,int difficulty){
         double nearest=Double.POSITIVE_INFINITY;
-        if(!despawnPlayers.empty())nearest=despawnPlayers.bandDistance(mob.pos);
-        else for(var player:nearbyPlayers.values())
+        if(nearbyPlayers.size()>12){
+            if(despawnPlayers.empty()){
+                for(var player:nearbyPlayers.values())despawnPlayers.add(player.position());
+                despawnPlayers.sort();
+            }
+            nearest=despawnPlayers.bandDistance(mob.pos);
+        }else for(var player:nearbyPlayers.values())
             nearest=Math.min(nearest,distanceSquared(mob.pos,player.position()));
         boolean persistent=mob.persistent()
                 ||mob.growth!=null&&!plainLifecycle(mob.original.children());

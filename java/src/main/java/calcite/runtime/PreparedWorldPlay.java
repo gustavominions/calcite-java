@@ -913,10 +913,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 var items=ticketWorld.liveItems(dimension).orElse(null);
                 if(items!=null&&play.hasActivePreparedPlay()){
                     var motion=entry.motion().snapshot();
-                    var offhand=stockInventory.equipment().get(calcite.game.PlayerInventory.Equipment.OFFHAND);
-                    var mainhand=stockInventory.held();
-                    items.followSnowballs(peerId(),entry.join().entityId(),motion,
-                            mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item());
+                    followResidents(items,motion);
                     var mobHits=mobDamage.tick(items,entry.motion(),vitals,stockInventory,ticketRegistries,
                             entry.join().entityId(),difficulty,canHandleDeath(),this::publishTracked);
                     if(!mobHits.isEmpty())play.emitPreparedPeer(mobHits);
@@ -1112,6 +1109,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     @FunctionalInterface interface PeerCommand {
         Optional<List<byte[]>> execute(String command)throws IOException;
         default int permission(){return 0;}
+        default calcite.wire.PlayCommandSuggestions.Response suggestions(
+                calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+            return calcite.wire.PlayCommandSuggestions.empty(request);
+        }
         default Optional<List<byte[]>> executeValidated(calcite.wire.AuthenticatedPlayChat.CommandAccepted command)
                 throws IOException {
             if(!command.arguments().isEmpty())return Optional.empty();
@@ -1595,8 +1596,30 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private AuthoritativeMovement.World ticketCollision(String dimension,TicketedStockLevel level) {
         var border=world.liveBorder(dimension);
         boolean overworld=dimension.equals("minecraft:overworld");
-        return new MovementCollisionWorld(new LiveMovementGeometry(level::block,ticketShapes,border::bounds,
-                overworld?-64:0,overworld?320:256));
+        return residentMovement(new LiveMovementGeometry(level::block,ticketShapes,border::bounds,
+                overworld?-64:0,overworld?320:256),player->{
+            if(entry==null||stockInventory==null||!play.hasActivePreparedPlay()
+                    ||!dimension.equals(currentDimension(entry.join().dimension())))return;
+            try{
+                ticketWorld.liveItems(dimension).ifPresent(items->followResidents(items,player));
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        });
+    }
+
+    static MovementCollisionWorld residentMovement(MovementCollisionWorld.Geometry geometry,
+            java.util.function.Consumer<AuthoritativeMovement.Snapshot> publish){
+        return new MovementCollisionWorld(geometry){
+            @Override public void teleported(AuthoritativeMovement.Snapshot player,Vec3 previous,AuthoritativeMovement.Teleport correction){
+                if(player.loaded()&&!player.profile().posture().changingDimension())publish.accept(player);
+            }
+        };
+    }
+
+    private void followResidents(LiveItemEntities items,AuthoritativeMovement.Snapshot motion){
+        var offhand=stockInventory.equipment().get(calcite.game.PlayerInventory.Equipment.OFFHAND);
+        var mainhand=stockInventory.held();
+        items.followSnowballs(peerId(),entry.join().entityId(),motion,
+                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item());
     }
 
     UUID peerId(){return admitted.profile().id();}

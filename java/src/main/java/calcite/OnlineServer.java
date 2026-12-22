@@ -426,6 +426,10 @@ final class OnlineServer {
                             return Optional.empty();
                         }
                     }
+                    @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+                            calcite.wire.PlayCommandSuggestions.Request request) {
+                        return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
+                    }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
                         return dispatch(player,command,players,access,operatorLevel(player.id()));

@@ -31,9 +31,11 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     private final Map<Long, UUID> identities = new HashMap<>();
     private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
     private long nextPlayer = 1;
+    private volatile boolean configurationStart;
     private CalciteV1CohortHost host;
     private CalciteV1DataService data;
     private CalciteV1StockChunkRecords chunkRecords;
+    private final java.util.List<Runnable> chunkListeners = new java.util.ArrayList<>();
     private Set<String> stockRoots;
     private Thread owner;
     private long tick;
@@ -55,6 +57,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             Map<String,String> language) {
         this.language = Map.copyOf(language);
         this.modules = List.copyOf(modules);
+        configurationStart=!modules.isEmpty();
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
         this.worldLevels = worldLevels;
@@ -161,6 +164,16 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             }
         }
         host.start(tick);
+        if(host.listensForChunks())levels.forEach((name,w) -> {
+            long raw=worlds.get(name);
+            var region=CalciteV1AdmissionView.Region.forOwner(0,raw);
+            chunkListeners.add(w.level().onChunkEvents((pos,generated,snapshot) -> {
+                var location=new CalciteV1ChunkView.Location(name,pos);
+                try {host.chunkEvent(region,raw,location,generated,chunkRecords,snapshot,this.tick);}
+                finally {if(generated==null)chunkRecords.unloaded(location);}
+            }));
+        });
+        configurationStart=host.listensForConfigurationStart();
     }
 
     @Override public void beforeTick(long tick) throws IOException {
@@ -428,6 +441,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return next.allowConsumption(player,item);
     }
 
+    @Override public boolean listensForConfigurationStart(){return configurationStart||next.listensForConfigurationStart();}
+    @Override public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile)throws IOException{
+        if(host!=null && configurationStart)host.configurationStarted(connection,profile,tick);
+        next.configurationStarted(connection,profile);
+    }
+
     @Override public void configurationResourcePackStatus(long connection,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
         configurationResourcePackStatus(new CalciteV1AdmissionView.Net(connection, 3), reply);
@@ -506,6 +525,10 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         }
         next.changedWorld(player,from);
     }
+    @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+            calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+        return next.suggestions(player,request);
+    }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return command(player,command,List.of());
     }
@@ -560,6 +583,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             // Ordinary departures have already been delivered by continuePlaying.
             if(host!=null)host.stop(tick);
         } finally {
+            chunkListeners.forEach(Runnable::run);chunkListeners.clear();
             host=null;
             if (chunkRecords != null) chunkRecords.close();
             openedWorld=null;

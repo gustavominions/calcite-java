@@ -464,6 +464,10 @@ public final class SavedWorldTcpAdmissionTest {
             require(!ConfigurationPackets.readTags(read()).isEmpty(),"actual synchronized tags");
         }
         void enterConfiguration(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId,String host)throws Exception{
+            readConfigurationOpening(profile,port,claimedId,sessionId,host);
+            equal(ConfigurationPackets.readKnownPacks(CLIENTBOUND,read()).size(),1);
+        }
+        void readConfigurationOpening(LoginPackets.Profile profile,int port,UUID claimedId,UUID sessionId,String host)throws Exception{
             send(new MinecraftProtocol.Handshake(779,host,port,MinecraftProtocol.Intent.LOGIN).encode());
             send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),claimedId)));
             var k=LoginPackets.readServerKey(read());var pair=SessionCrypto.generateKey();
@@ -477,7 +481,7 @@ public final class SavedWorldTcpAdmissionTest {
             send(LoginPackets.writeLoginAcknowledged());frames=new TcpFrameCodec(THRESHOLD);
             equal(ConfigurationPackets.readCustomPayload(CLIENTBOUND,read()).channel(),"minecraft:brand");
             equal(ConfigurationPackets.readEnabledFeatures(read()),List.of("minecraft:vanilla"));
-            equal(ConfigurationPackets.readKnownPacks(CLIENTBOUND,read()).size(),1);
+
         }
     }
     static final List<String> PLAY_ORDER=List.of(

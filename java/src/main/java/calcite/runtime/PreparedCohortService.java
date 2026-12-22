@@ -156,6 +156,9 @@ public final class PreparedCohortService {
         }
         default void resourcePackStatus(Player player, calcite.wire.ConfigurationPackets.ResourcePackReply reply)
                 throws IOException {}
+        default boolean listensForConfigurationStart(){return false;}
+        default void configurationStarted(calcite.plugin.CalciteV1AdmissionView.Net connection,
+                calcite.wire.LoginPackets.Profile profile)throws IOException {}
         default void configurationResourcePackStatus(long connection,
                 calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {}
         default void configurationResourcePackStatus(calcite.plugin.CalciteV1AdmissionView.Net connection,
@@ -190,6 +193,10 @@ public final class PreparedCohortService {
         default void changedWorld(Player player,String from)throws IOException {}
         /** Execute an unsigned command for this verified player on the world owner. */
         default Optional<List<byte[]>> command(Player player,String command)throws IOException { return Optional.empty(); }
+        default calcite.wire.PlayCommandSuggestions.Response suggestions(Player player,
+                calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+            return calcite.wire.PlayCommandSuggestions.empty(request);
+        }
         /** The live, admitted players at the moment the command is dispatched. */
         default Optional<List<byte[]>> command(Player player,String command,List<Player> players)throws IOException {
             return command(player,command);
@@ -507,22 +514,13 @@ public final class PreparedCohortService {
                         try{
                             var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
                                     policy.compressionThreshold(),policy.verifyAddress());
-                            session.observeResourcePacks(reply->{
-                                var done=new CompletableFuture<Void>();
+                            if(afterTick.listensForConfigurationStart())session.observeConfigurationStart(profile->{
                                 var snapshot=slot.directPeer(policy.compressionThreshold());
-                                configurationEvents.add(()->{
-                                    if(done.isDone())return;
-                                    try { afterTick.configurationResourcePackStatus(snapshot,reply); done.complete(null); }
-                                    catch (Throwable failure) { done.completeExceptionally(failure); }
-                                });
-                                try { done.get(10,TimeUnit.SECONDS); }
-                                catch (InterruptedException failure) {
-                                    done.cancel(false);
-                                    Thread.currentThread().interrupt(); throw new IOException("resource-pack dispatch interrupted",failure);
-                                } catch (ExecutionException | TimeoutException failure) {
-                                    done.cancel(false);
-                                    throw new IOException("resource-pack dispatch failed",failure);
-                                }
+                                configurationTurn(configurationEvents,()->afterTick.configurationStarted(snapshot,profile));
+                            });
+                            session.observeResourcePacks(reply->{
+                                var snapshot=slot.directPeer(policy.compressionThreshold());
+                                configurationTurn(configurationEvents,()->afterTick.configurationResourcePackStatus(snapshot,reply));
                             });
                             var factory=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->{
                                 if(worldFactory!=null)storageResult(ticketed);
@@ -629,6 +627,11 @@ public final class PreparedCohortService {
                                   @Override public int permission(){
                                     var source=owner.peerState().orElse(null);
                                     return source==null?0:afterTick.operatorLevel(player(source).id());
+                                  }
+                                  @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(
+                                          calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+                                    var source=owner.peerState().orElse(null);
+                                    return source==null?calcite.wire.PlayCommandSuggestions.empty(request):afterTick.suggestions(player(source),request);
                                   }
                                   @Override public Optional<List<byte[]>> execute(String command)throws IOException {
                                     return dispatch(command,null);
@@ -1105,6 +1108,22 @@ public final class PreparedCohortService {
             if(rested<required)continue;
             owner.skipNight(entry.getKey());
             for(var player:players)if(player.sleeping())player.wakeFromSleep();
+        }
+    }
+
+    @FunctionalInterface private interface ConfigurationTurn {void run()throws IOException;}
+    private static void configurationTurn(ConcurrentLinkedQueue<Runnable> events,ConfigurationTurn turn)throws IOException {
+        var done=new CompletableFuture<Void>();
+        events.add(()->{
+            if(done.isDone())return;
+            try{turn.run();done.complete(null);}
+            catch(Throwable error){done.completeExceptionally(error);}
+        });
+        try{done.get(10,TimeUnit.SECONDS);}
+        catch(InterruptedException error){
+            done.cancel(false);Thread.currentThread().interrupt();throw new IOException("configuration callback interrupted",error);
+        }catch(ExecutionException|TimeoutException error){
+            done.cancel(false);throw new IOException("configuration callback failed",error);
         }
     }
 

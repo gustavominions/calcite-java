@@ -1062,6 +1062,13 @@ public final class BoundedPlayTranscript {
                     if(!e.chat.commandProcessed()){
                         endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
                     }
+                }else if(id==calcite.wire.PlayCommandSuggestions.REQUEST){
+                    var request=calcite.wire.PlayCommandSuggestions.read(packet);
+                    var response=s.peerCommand==null?calcite.wire.PlayCommandSuggestions.empty(request):
+                            s.peerCommand.suggestions(request);
+                    if(response.id()!=request.id()||response.start()+response.length()>request.command().length())
+                        throw new ProtocolException("invalid owner command suggestion range");
+                    outputs.add(response.encode());
                 }else if(s.peerCommand!=null&&id==PreparedOrdinaryHelp.PACKET){
                     var inbound=calcite.wire.PlayChatPackets.readInbound(packet);
                     if(!(inbound instanceof calcite.wire.PlayChatPackets.Command command))throw new ProtocolException("expected unsigned command");

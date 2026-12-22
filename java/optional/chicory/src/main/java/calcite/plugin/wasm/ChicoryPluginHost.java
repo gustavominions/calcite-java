@@ -259,21 +259,35 @@ public final class ChicoryPluginHost implements AutoCloseable {
         }finally{busy=false;}
     }
 
+    public boolean listensForConfigurationStart(){
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(2L,0)!=0);
+    }
+
+    public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile,long tick){
+        configurationEvent(2,tick,(loaded,priority,mask)->loaded.endpoint().configurationStarted(connection,profile,priority,mask,tick));
+    }
+
     public void resourcePackStatus(CalciteV1AdmissionView.Net connection,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply, long tick) {
+        configurationEvent(57,tick,(loaded,priority,mask)->loaded.endpoint().resourcePackStatus(connection,reply,priority,mask,tick));
+    }
+
+    @FunctionalInterface private interface ConfigurationDelivery{
+        void send(Loaded loaded,CalciteV1JoinQuit.Priority priority,int subscriptions);
+    }
+    private void configurationEvent(int event,long tick,ConfigurationDelivery delivery){
         idle();
-        if (!started || tick < now) throw new IllegalStateException("invalid resource-pack phase");
+        if (!started || tick < now) throw new IllegalStateException("invalid configuration event phase");
         busy = true;
         try {
             now = tick;
             var plans = plugins.values().stream().map(Loaded::plan).toList();
-            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(57);
+            var routes = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet())).routes(event);
             for (var route : routes) {
                 var loaded = plugins.get(route.plugin());
                 if (loaded == null) continue;
                 try {
-                    loaded.endpoint().resourcePackStatus(connection, reply, route.priority(),
-                            loaded.plan().eventMasks().get(57L), tick);
+                    delivery.send(loaded,route.priority(),loaded.plan().eventMasks().get((long)event));
                 } catch (RuntimeException failure) {
                     if (failure instanceof CalciteV1WorldBlocks.CommitFailure) throw failure;
                     plugins.remove(route.plugin());

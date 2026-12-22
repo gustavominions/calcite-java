@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.runtime.TicketedStockChunks;
+import calcite.runtime.TicketedStockChunks.SavedRead;
 
 import calcite.game.*;
 import calcite.pack.ServerDataPacks;
@@ -854,19 +855,30 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
                     TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held)throws IOException {
+                // Initial spawn preparation has no parallel ticket frontier.
+                var read=readForTicket(at,permitted,generator,held);
+                if(read instanceof SavedRead.Loaded loaded)return loaded.body();
+                var resume=(SavedRead.Resume)read;
+                while(permitted.get()&&resume.cohort().advance()) {}
+                if(!permitted.get())return Optional.empty();
+                return resume.finish().save(resume.cohort().take().orElseThrow(
+                        ()->new IOException("legacy protochunk generation did not complete")));
+            }
+            public SavedRead readForTicket(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
+                    TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held)throws IOException {
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
-                    if(bytes.isEmpty()||!permitted.get())return Optional.empty();
+                    if(bytes.isEmpty()||!permitted.get())return new SavedRead.Loaded(Optional.empty());
                     boolean unchanged=held!=null&&java.util.Arrays.equals(held.document().bytes(),bytes.orElseThrow());
                     original=unchanged?held.document():ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                     // The modern root layout can be compared with the original bytes at commit.
                     // Older nested Level layouts need a separate region migration.
                     int version=integer(original.tag().children().get("DataVersion"),-1);
-                    if(version<2844)return load(at,permitted);
+                    if(version<2844)return new SavedRead.Loaded(load(at,permitted));
                     normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
                     var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at));
                     if(promotion.isPresent()) {
@@ -879,42 +891,46 @@ public final class SavedWorldStart implements AutoCloseable {
                             readForPoi.put(promoted,normalized.sections());
                             normalizedForPoi.put(promoted,normalized);
                             sourceForPromotion.put(promoted,original);
-                            return Optional.of(new FreshStockLighting.Full(packet,ticks.read(at,promoted.tag()),promoted));
+                            return new SavedRead.Loaded(Optional.of(new FreshStockLighting.Full(packet,ticks.read(at,promoted.tag()),promoted)));
                         }
                         readForPoi.put(original,normalized.sections());
                         normalizedForPoi.put(original,normalized);
                         save(at,original,promoted,permitted);
-                        return permitted.get()?loaded(at):Optional.empty();
+                        return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
-                    if(!LegacyProtoCompletion.supported(normalized))return load(at,permitted);
+                    if(!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
                     neighborhood=neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
                             .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
                     if(!java.util.Arrays.equals(normalized.bytes(),center.bytes()))
                         throw new IOException("legacy protochunk changed while reading its neighborhood");
                 }
-                if(!permitted.get())return Optional.empty();
-                var cohort=generator.resume(at,neighborhood);
-                while(permitted.get()&&cohort.advance()) {}
-                if(!permitted.get())return Optional.empty();
-                var columns=cohort.take().orElseThrow(()->new IOException("legacy protochunk generation did not complete"));
-                var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
-                var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds());
-                synchronized(SavedWorldStart.this) {
+                if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
+                return new SavedRead.Resume(generator.resume(at,neighborhood),columns->{
                     if(!permitted.get())return Optional.empty();
-                    readForPoi.put(original,normalized.sections());
-                    normalizedForPoi.put(original,normalized);
-                    save(at,original,completed,permitted);
-                    if(!permitted.get())return Optional.empty();
-                    return loaded(at);
-                }
+                    var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
+                    var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds());
+                    synchronized(SavedWorldStart.this) {
+                        if(!permitted.get())return Optional.empty();
+                        readForPoi.put(original,normalized.sections());
+                        normalizedForPoi.put(original,normalized);
+                        save(at,original,completed,permitted);
+                        if(!permitted.get())return Optional.empty();
+                        return loaded(at);
+                    }
+                });
             }
             public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
+                return publishForTicket(at,generated,permitted,unused -> {});
+            }
+            public Optional<FreshStockLighting.Full> publishForTicket(ChunkPos at,FreshStockLighting.Generated generated,
+                    java.util.concurrent.atomic.AtomicBoolean permitted,java.util.function.Consumer<Boolean> origin)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
                     var existing=loaded(at);
-                    if(existing.isPresent()||!permitted.get())return existing;
+                    if(existing.isPresent()){origin.accept(false);return existing;}
+                    if(!permitted.get())return Optional.empty();
                     if(VoidChunkFrontier.read(entities,at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent())
                         throw new IOException("missing terrain has an existing entity or POI sidecar");
                     var document=generated.document();
@@ -952,6 +968,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                         throw failure;
                     }
+                    origin.accept(true);
                     return Optional.of(full);
                 }
             }
