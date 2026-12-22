@@ -28,7 +28,8 @@ final class FeatureFacts {
     private final byte[] fluid=new byte[STATE_COUNT],entity=new byte[STATE_COUNT];
     private final short[] poi=new short[STATE_COUNT];
     private final Map<?,?> tags;
-    private final Set<String> keepsLeaves;
+    private final byte[] treeDistances=new byte[STATE_COUNT];
+    private final int[] distanceStride;
     private final java.util.BitSet flammable=new java.util.BitSet();
 
     private FeatureFacts(byte[] payload) throws IOException {
@@ -38,7 +39,30 @@ final class FeatureFacts {
             flags[i]=input.readInt(); fluid[i]=input.readByte(); entity[i]=input.readByte(); poi[i]=input.readShort();
         }
         tags=SurfaceAssets.map(JsonReader.parseFrame(new String(input.readAllBytes(),StandardCharsets.US_ASCII)));
-        keepsLeaves=Set.copyOf(resolve("block","#minecraft:prevents_nearby_leaf_decay"));
+        var keeps=Set.copyOf(resolve("block","#minecraft:prevents_nearby_leaf_decay"));
+        var shapes=ClimateRouter.list(tags.get("shape_classes"));
+        distanceStride=new int[REGISTRY.blockTypeCount()];
+        java.util.Arrays.fill(treeDistances,(byte)-1);
+        for(int type=0;type<distanceStride.length;type++) {
+            var block=REGISTRY.definitionAt(type);
+            int end=type+1==distanceStride.length?STATE_COUNT:REGISTRY.definitionAt(type+1).first();
+            if(keeps.contains(block.name())) {
+                java.util.Arrays.fill(treeDistances,block.first(),end,(byte)0);
+            } else if("LeavesBlock".equals(shapes.get(type))) {
+                int stride=1;
+                for(int j=block.props().length-1;j>=0;j--) {
+                    var prop=block.props()[j];
+                    if(prop.name().equals("distance")) {
+                        if(!Integer.valueOf(1).equals(prop.firstInteger())||prop.options().length!=7)
+                            throw new IOException("unexpected stock leaf distance property");
+                        distanceStride[type]=stride;
+                        for(int i=block.first();i<end;i++)treeDistances[i]=(byte)(1+((i-block.first())/stride)%7);
+                        break;
+                    }
+                    stride*=prop.options().length;
+                }
+            }
+        }
         for(var block:ClimateRouter.list(tags.get("flammable"))) flammable.set(SurfaceAssets.i(block));
     }
 
@@ -68,11 +92,16 @@ final class FeatureFacts {
     boolean precipitates(String biome) { return Boolean.TRUE.equals(SurfaceAssets.map(tags.get("precipitation")).get(biome)); }
     boolean liquid(int state) { return (flags[state]&16)!=0; }
     String shape(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("shape_classes")).get(blockId(state))); }
+    int optionalLeafDistance(int state) { return treeDistances[state]; }
     int leafDistance(int state) {
-        if(keepsLeaves.contains(block(state)))return 0;
-        if(shape(state).equals("LeavesBlock"))
-            for(int d=1;d<7;d++)if(property(state,"distance",Integer.toString(d))==state)return d;
-        return 7;
+        int value=treeDistances[state];
+        return value<0?7:value;
+    }
+    int withLeafDistance(int state,int value) {
+        int prior=treeDistances[state];
+        if(prior>0&&value>=1&&value<=7)
+            return state+(value-prior)*distanceStride[blockId(state)];
+        return property(state,"distance",Integer.toString(value));
     }
     String survive(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("survive_classes")).get(blockId(state))); }
     boolean doublePlant(int state) {

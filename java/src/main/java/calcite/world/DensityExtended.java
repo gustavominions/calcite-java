@@ -247,7 +247,7 @@ final class DensityExtended {
         final DirectDensitySlice.Sampler child;
         final Axis ax,ay,az;
         AxisPlan px,py,pz;
-        TerrainNoise.Volume output;
+        TerrainNoise.Volume output,nearestGrid;
         float[] cells;
 
         UpscaleSampler(DirectDensitySlice.Sampler child,Axis ax,Axis ay,Axis az) {
@@ -283,7 +283,15 @@ final class DensityExtended {
         }
 
         @Override public void beginVolume(TerrainNoise.Volume volume) {
-            output=null;cells=null;
+            output=null;cells=null;nearestGrid=null;
+            if(ax.mode==Mode.NEAREST && ay.mode==Mode.NEAREST && az.mode==Mode.NEAREST) {
+                nearestGrid=nearestCells(volume);
+                if(nearestGrid!=null) {
+                    fillCells(nearestGrid);
+                    output=volume;
+                    return;
+                }
+            }
             px=AxisPlan.read(ax,volume.x(),volume.width(),volume.stepX());
             py=AxisPlan.read(ay,volume.y(),volume.height(),volume.stepY());
             pz=AxisPlan.read(az,volume.z(),volume.depth(),volume.stepZ());
@@ -295,18 +303,47 @@ final class DensityExtended {
             }
             var samples=new TerrainNoise.Volume(px.samples,py.samples,pz.samples,px.firstSample,py.firstSample,pz.firstSample,
                     px.sampleStep,py.sampleStep,pz.sampleStep);
+            fillCells(samples);
+            output=volume;
+        }
+
+        private void fillCells(TerrainNoise.Volume samples) {
             child.beginVolume(samples);
             cells=new float[samples.size()];
             int at=0;
             for(int z=0;z<samples.depth();z++) for(int x=0;x<samples.width();x++) for(int y=0;y<samples.height();y++)
                 cells[at++]=child.inVolume(samples.x()+x*samples.stepX(),samples.y()+y*samples.stepY(),samples.z()+z*samples.stepZ());
-            output=volume;
+        }
+
+        // Compiled nearest-neighbor volume (op 32): sample each input cell once, without interpolation.
+        private TerrainNoise.Volume nearestCells(TerrainNoise.Volume v) {
+            long x1=v.x()+(v.width()-1L)*v.stepX(), y1=v.y()+(v.height()-1L)*v.stepY(),
+                    z1=v.z()+(v.depth()-1L)*v.stepZ();
+            if(x1>Integer.MAX_VALUE || y1>Integer.MAX_VALUE || z1>Integer.MAX_VALUE) return null;
+            if(onGrid(v.x(),v.width(),v.stepX(),ax.cell) && onGrid(v.y(),v.height(),v.stepY(),ay.cell)
+                    && onGrid(v.z(),v.depth(),v.stepZ(),az.cell)) return v;
+            long qx=Math.floorDiv(v.x(),ax.cell),qy=Math.floorDiv(v.y(),ay.cell),qz=Math.floorDiv(v.z(),az.cell);
+            long w=Math.floorDiv(x1,ax.cell)-qx+1,h=Math.floorDiv(y1,ay.cell)-qy+1,d=Math.floorDiv(z1,az.cell)-qz+1;
+            if(qx*ax.cell<Integer.MIN_VALUE || qy*ay.cell<Integer.MIN_VALUE || qz*az.cell<Integer.MIN_VALUE
+                    || w>65536 || h>65536 || d>65536 || w*h*d>65536) return null;
+            return new TerrainNoise.Volume((int)w,(int)h,(int)d,(int)(qx*ax.cell),(int)(qy*ay.cell),(int)(qz*az.cell),
+                    ax.cell,ay.cell,az.cell);
+        }
+
+        private static boolean onGrid(int min,int count,int step,int cell) {
+            return min%cell==0 && (count==1 || step%cell==0);
         }
 
         @Override public float inVolume(int x,int y,int z) {
             if(output==null||!inside(x,output.x(),output.width(),output.stepX())
                     ||!inside(y,output.y(),output.height(),output.stepY())||!inside(z,output.z(),output.depth(),output.stepZ()))
                 return sample(x,y,z);
+            if(nearestGrid!=null) {
+                int ix=(int)(((long)x-nearestGrid.x())/nearestGrid.stepX());
+                int iy=(int)(((long)y-nearestGrid.y())/nearestGrid.stepY());
+                int iz=(int)(((long)z-nearestGrid.z())/nearestGrid.stepZ());
+                return cells[(iz*nearestGrid.width()+ix)*nearestGrid.height()+iy];
+            }
             float[] wx=px.weights(x),wy=py.weights(y),wz=pz.weights(z);
             float[] alongY=new float[wy.length];
             for(int j=0;j<wy.length;j++) {

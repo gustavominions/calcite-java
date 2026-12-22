@@ -32,6 +32,16 @@ negative status denies the check. A successful but unrecognized answer, or a
 recursive permission check, leaves the decision to the node default. Other provider kinds and continuation calls are
 unbound, so this is not a complete `providers` feature.
 
+If the elected provider is disabled after faults, the host does not immediately
+promote a lower-priority claimant. Registered nodes and namespaces open to
+players or lower-level operators require operator level 4; nodes registered
+for nobody remain closed. The permission version changes so hosts can refresh
+their command trees. A successful new claim or an explicit owner reselection
+of a surviving claim restores normal checks. Graceful unloads and losing a
+standby do not trigger this rule. An embedding host can explicitly construct
+`CalciteV1Providers(true)` to retain node defaults on loss; the default is
+false. The stock launcher does not negotiate this optional provider binding.
+
 ## Custom events
 
 `CalciteV1CustomEvents.Host` publishes definitions and subscriptions after a

@@ -55,6 +55,11 @@ final class PluginPermissions {
         if (changed) version++;
     }
 
+    boolean anyOpenDefaults() {
+        return nodes.values().stream().anyMatch(n -> n.defaultLevel() < OP_LEVEL_4)
+                || namespaces.values().stream().anyMatch(n -> n.defaultLevel() < OP_LEVEL_4);
+    }
+
     long version() { return version; }
     void invalidate() { version++; }
 

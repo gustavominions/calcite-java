@@ -16,6 +16,8 @@ public final class CalciteV1PermissionService {
     @FunctionalInterface
     public interface Provider {
         PluginHost.PermissionAnswer answer(long handle, UUID uuid, String node);
+        default boolean restrictDefaults() { return false; }
+        default long version() { return 0; }
     }
 
     private final Thread owner = Thread.currentThread();
@@ -45,7 +47,16 @@ public final class CalciteV1PermissionService {
         permissions.removeOwner(Objects.requireNonNull(plugin));
     }
 
-    public long version() { requireOwner(); return permissions.version(); }
+    public long version() { requireOwner(); return permissions.version() + provider.version(); }
+
+    boolean anyOpenDefaults() { requireIdle(); return permissions.anyOpenDefaults(); }
+
+    private boolean allows(PluginPermissions nodes, long player, Subject subject, String node) {
+        var answer = Objects.requireNonNull(provider.answer(player, subject.uuid(), node));
+        if (answer == PluginHost.PermissionAnswer.DEFAULT && provider.restrictDefaults()
+                && subject.operatorLevel() < PluginPermissions.OP_LEVEL_4) return false;
+        return nodes.allows(node, subject.operatorLevel(), answer);
+    }
 
     /** Resolve a live command sender using the same provider and defaults as permission_check. */
     public boolean allows(long player, String node) {
@@ -53,8 +64,7 @@ public final class CalciteV1PermissionService {
         if (node == null || node.isEmpty()) return node != null;
         if (!PluginPermissions.validNode(node)) return false;
         Subject subject = players.apply(player);
-        return subject != null && permissions.allows(node, subject.operatorLevel(),
-                Objects.requireNonNull(provider.answer(player, subject.uuid(), node)));
+        return subject != null && allows(permissions, player, subject, node);
     }
 
     private void requireOwner() {
@@ -101,8 +111,7 @@ public final class CalciteV1PermissionService {
             requireLive();
             Subject subject = players.apply(player);
             if (subject == null) return -3; // stale handle
-            var answer = Objects.requireNonNull(provider.answer(player, subject.uuid(), node));
-            return (staged == null ? permissions : staged).allows(node, subject.operatorLevel(), answer) ? 1 : 0;
+            return allows(staged == null ? permissions : staged, player, subject, node) ? 1 : 0;
         }
 
         /** Publish only after the host has accepted the enclosing callback. */

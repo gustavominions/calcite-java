@@ -26,13 +26,15 @@ public final class PreparedCohortListener implements AutoCloseable {
     private final ServerSocket listener;
     private final Set<Connection> connections = new HashSet<>();
     private final int readTimeout, capacity;
+    private final PendingConnectionLimit pending;
     private final boolean loopbackOnly,acceptsTransfers;
     private final Optional<Supplier<WireServer.Status>> status;
     private int admitted;
     private boolean closed;
 
     private PreparedCohortListener(ServerSocket listener,int readTimeout,int capacity,boolean loopbackOnly,boolean acceptsTransfers,
-            Optional<Supplier<WireServer.Status>> status) {
+            Optional<Supplier<WireServer.Status>> status,PendingConnectionLimit pending) {
+        this.pending=pending;
         this.listener=listener;this.readTimeout=readTimeout;this.capacity=capacity;this.loopbackOnly=loopbackOnly;
         this.acceptsTransfers=acceptsTransfers;this.status=status;
     }
@@ -63,6 +65,11 @@ public final class PreparedCohortListener implements AutoCloseable {
         return bind(address,acceptTimeout,readTimeout,capacity,false,acceptsTransfers,Optional.of(Objects.requireNonNull(status)));
     }
 
+    public static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
+            Supplier<WireServer.Status> status,int perAddress,boolean logIps)throws IOException {
+        return bind(address,acceptTimeout,readTimeout,capacity,false,false,Optional.of(Objects.requireNonNull(status)),perAddress,logIps);
+    }
+
     private static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
             boolean loopbackOnly,Optional<Supplier<WireServer.Status>> status)throws IOException {
         return bind(address,acceptTimeout,readTimeout,capacity,loopbackOnly,false,status);
@@ -70,13 +77,19 @@ public final class PreparedCohortListener implements AutoCloseable {
 
     private static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
             boolean loopbackOnly,boolean acceptsTransfers,Optional<Supplier<WireServer.Status>> status)throws IOException {
+        return bind(address,acceptTimeout,readTimeout,capacity,loopbackOnly,acceptsTransfers,status,PendingConnectionLimit.DEFAULT,true);
+    }
+
+    private static PreparedCohortListener bind(InetSocketAddress address,int acceptTimeout,int readTimeout,int capacity,
+            boolean loopbackOnly,boolean acceptsTransfers,Optional<Supplier<WireServer.Status>> status,int perAddress,boolean logIps)throws IOException {
         if(address==null||address.isUnresolved()||acceptTimeout<1||readTimeout<1||capacity<2||capacity>4096)
             throw new IllegalArgumentException("invalid cohort listener limits or address");
         var socket=new ServerSocket();
         try {
             socket.setSoTimeout(acceptTimeout);
             socket.bind(address,capacity);
-            return new PreparedCohortListener(socket,readTimeout,capacity,loopbackOnly,acceptsTransfers,status);
+            return new PreparedCohortListener(socket,readTimeout,capacity,loopbackOnly,acceptsTransfers,status,
+                    new PendingConnectionLimit(perAddress,logIps,System.err::println));
         } catch(IOException|RuntimeException failure) {
             try { socket.close(); } catch(IOException close) { failure.addSuppressed(close); }
             throw failure;
@@ -95,10 +108,16 @@ public final class PreparedCohortListener implements AutoCloseable {
             socket.setSoTimeout(readTimeout);
             socket.setTcpNoDelay(true);
             synchronized(this) {
-                if(closed||connections.size()-admitted>=MAX_PENDING_HANDSHAKES||
-                        loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
+                if(closed||loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
                     throw new IOException("cohort listener cannot admit this connection");
-                var connection=new Connection(socket);
+                var ip=socket.getInetAddress();
+                long key=pending.key(ip);
+                if(!pending.acquire(key,ip,System.nanoTime()))throw new IOException("pre-join address limit reached");
+                if(connections.size()-admitted>=MAX_PENDING_HANDSHAKES){
+                    pending.release(key);
+                    throw new IOException("cohort listener cannot admit this connection");
+                }
+                var connection=new Connection(socket,key);
                 connections.add(connection);
                 return connection;
             }
@@ -116,7 +135,14 @@ public final class PreparedCohortListener implements AutoCloseable {
         private boolean used,loginAdmitted;
         private volatile MinecraftProtocol.HandshakeInfo handshakeInfo;
         public Optional<MinecraftProtocol.HandshakeInfo> handshakeInfo(){return Optional.ofNullable(handshakeInfo);}
-        private Connection(Socket socket){this.socket=socket;}
+        private long pendingKey;
+        private Connection(Socket socket,long key){this.socket=socket;this.pendingKey=key;}
+        private void joinedOrClosed(){
+            synchronized(PreparedCohortListener.this){
+                pending.release(pendingKey);
+                pendingKey=PendingConnectionLimit.EXEMPT;
+            }
+        }
 
         /** Returns null for a status-only connection, which never enters login. */
         public LoginConfigurationSession.Result run(LoginConfigurationSession session,
@@ -161,8 +187,7 @@ public final class PreparedCohortListener implements AutoCloseable {
                     refuse("multiplayer.disconnect.server_full");
                     throw new ProtocolException("server is full");
                 }
-                return loopbackOnly ? session.runWithPreparedLoopback(socket,preparation)
-                        : session.runWithPreparedConnection(socket,preparation);
+                return session.runWithPreparedConnection(socket,preparation,loopbackOnly,this::joinedOrClosed);
             }
         }
 
@@ -207,6 +232,7 @@ public final class PreparedCohortListener implements AutoCloseable {
         @Override public void close()throws IOException {
             try { socket.close(); }
             finally { synchronized(PreparedCohortListener.this){
+                joinedOrClosed();
                 if(connections.remove(this)&&loginAdmitted)admitted--;
             } }
         }

@@ -51,6 +51,9 @@ public final class PreparedCohortTcpTest {
             exercise(root,registries,false);
             checkStored(saves,A,A_MOVED,16,7);
             checkStored(saves,B,B_START,0,0);
+            for(var id:List.of(A,B))
+                SavedWorldTcpAdmissionTest.require(Files.size(root.resolve("players/stats/"+id+".json"))>0,
+                        "missing statistics after a verified save for "+id);
             exercise(root,registries,true);
             checkStored(saves,A,A_MOVED,16,7);
             checkStored(saves,B,B_START,0,0);

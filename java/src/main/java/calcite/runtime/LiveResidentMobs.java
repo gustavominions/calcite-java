@@ -233,6 +233,7 @@ final class LiveResidentMobs {
     private final java.util.function.Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
+    private final Map<Integer,Mob> byId=new HashMap<>();
     private final ResidentTurns<Mob> turns=new ResidentTurns<>();
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
@@ -257,13 +258,13 @@ final class LiveResidentMobs {
     private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
-        if(uuid==null||id<0||mobs.containsKey(uuid))throw new IOException("invalid spawned mob identity");
+        if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
         return new Spawn(id,uuid,name,pos,yaw,color,baby,variant,ground);
     }
     boolean spawn(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
         UUID uuid=spawn.uuid();int id=spawn.entity();var type=type(name);
-        if(type==null||mobs.containsKey(uuid))throw new IllegalStateException("reserved mob changed");
+        if(type==null||mobs.containsKey(uuid)||byId.containsKey(id))throw new IllegalStateException("reserved mob changed");
         var fields=new LinkedHashMap<String,Tag>();
         fields.put("id",new StringTag(name));fields.put("UUID",LiveItemEntities.uuidTag(uuid));
         fields.put("Pos",vector(pos));fields.put("Motion",vector(new Vec3(0,0,0)));
@@ -276,7 +277,7 @@ final class LiveResidentMobs {
         else if(spawn.variant()!=null)fields.put("variant",new StringTag(spawn.variant()));
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
         m.yaw=yaw;m.ground=spawn.ground();
-        mobs.put(uuid,m);dirty.add(m.column());return true;
+        add(m);dirty.add(m.column());return true;
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
     List<Vec3> population(String category,StockSpawnSettings settings){
@@ -337,14 +338,14 @@ final class LiveResidentMobs {
         if(health<0)health=0;
         var rotation=ResidentRotation.load(f.get("Rotation"));
         if(rotation==null)return false;
-        int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid))throw new IOException("duplicate resident mob");
+        int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("duplicate resident mob");
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
         mob.yaw=rotation.yaw();mob.pitch=rotation.pitch();
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
-        mobs.put(uuid,mob);return true;
+        add(mob);return true;
     }
     private static boolean plainLifecycle(Map<String,Tag> fields){
         if(fields.containsKey("Passengers")||fields.containsKey("Vehicle")||fields.containsKey("Leash")
@@ -505,13 +506,13 @@ final class LiveResidentMobs {
             if(m.health<=0){
                 dirty.add(from);
                 if(++m.death>=20){
-                    mobs.remove(m.uuid);deaths.addLast(new Death(m.id,m.uuid));
+                    remove(m);deaths.addLast(new Death(m.id,m.uuid));
                     if(deaths.size()>4096)deaths.removeFirst();
                 }
                 continue;
             }
             if(despawn(m,difficulty)){
-                mobs.remove(m.uuid);dirty.add(from);continue;
+                remove(m);dirty.add(from);continue;
             }
             if(m.name.equals("minecraft:zombie")){
                 var p=m.pos;
@@ -557,7 +558,7 @@ final class LiveResidentMobs {
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             tickAnimal(m,owner);
             m.age++;dirty.add(from);dirty.add(to);
-            if(m.pos.y()<world.minY()-64)mobs.remove(m.uuid);
+            if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,players,owner);
         players.clear();nearbyPlayers.clear();
@@ -912,14 +913,22 @@ final class LiveResidentMobs {
         return new Strike(target,amount,dealt,timing);
     }
     Optional<Target> target(int id){
-        for(var m:mobs.values())if(m.id==id&&m.health>0)
-            return Optional.of(new Target(id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,
-                    m.sheared,m.baby()));
-        return Optional.empty();
+        var m=byId.get(id);
+        return m!=null&&m.health>0?Optional.of(targetRow(m)):Optional.empty();
+    }
+    private static Target targetRow(Mob m){
+        return new Target(m.id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,m.sheared,m.baby());
+    }
+    boolean monsterNearBed(BlockPos head){
+        double x=head.x()+.5,y=head.y(),z=head.z()+.5;
+        var range=new Aabb(x-8,y-5,z-8,x+8,y+5,z+8);
+        // The class query sees dying mobs until their section actually removes them.
+        for(var m:mobs.values())if(m.hostile()&&m.box().intersects(range))return true;
+        return false;
     }
     List<Target> targetsIn(calcite.game.Aabb area) {
         return mobs.values().stream().filter(m->m.health>0&&m.box().intersects(area))
-                .map(m->new Target(m.id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,m.sheared,m.baby())).toList();
+                .map(LiveResidentMobs::targetRow).toList();
     }
     float damage(Strike strike,Vec3 source){
         if(!strike.equals(planStrike(strike.target(),strike.incoming())))
@@ -951,6 +960,15 @@ final class LiveResidentMobs {
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
         rows.addAll(fireballs.save(pos));return rows;
     }
-    void unload(ChunkPos pos){mobs.values().removeIf(m->m.column().equals(pos));fireballs.unload(pos);}
+    private void add(Mob m){mobs.put(m.uuid,m);byId.put(m.id,m);}
+    private void remove(Mob m){mobs.remove(m.uuid,m);byId.remove(m.id,m);}
+    void unload(ChunkPos pos){
+        var it=mobs.values().iterator();
+        while(it.hasNext()){
+            var m=it.next();
+            if(m.column().equals(pos)){it.remove();byId.remove(m.id,m);}
+        }
+        fireballs.unload(pos);
+    }
     private static ListTag vector(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
 }

@@ -41,6 +41,7 @@ public final class AnvilRegionFile implements AutoCloseable {
     private final BitSet used = new BitSet();
     private final List<String> diagnostics = new ArrayList<>();
     private boolean closed, dirty, failedWrite;
+    private ByteBuffer headerBuffer;
 
     private enum Mode { OPEN_OR_CREATE, READ_ONLY, CREATE_NEW, EXISTING }
 
@@ -96,6 +97,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             else note(1, "Region file " + filename() + " has truncated header: " + size);
         }
         ByteBuffer header = ByteBuffer.allocate(HEADER_BYTES);
+        if (writable) headerBuffer = header;
         long n = Math.min(size, HEADER_BYTES);
         if (n > 0) {
             header.limit((int) n);
@@ -505,7 +507,8 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
     }
     private void writeHeader() throws IOException {
-        ByteBuffer data = ByteBuffer.allocate(HEADER_BYTES);
+        if (headerBuffer == null) headerBuffer = ByteBuffer.allocate(HEADER_BYTES);
+        ByteBuffer data = headerBuffer.clear();
         for (int v : locations) data.putInt(v);
         for (int v : timestamps) data.putInt(v);
         data.flip();

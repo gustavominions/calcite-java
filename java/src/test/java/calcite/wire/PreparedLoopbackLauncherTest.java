@@ -35,9 +35,32 @@ public final class PreparedLoopbackLauncherTest {
         exercise(PreparedLoopbackLauncher.Family.IPV4,fixture);
         cancelled(fixture);
         cohortHandshakeInfo(fixture);
+        localStatusSlots(fixture);
         boolean ipv6=ipv6Available();
         if(ipv6)exercise(PreparedLoopbackLauncher.Family.IPV6,fixture);
         System.out.println("Prepared loopback launcher: exact LOGIN handshake, one accept and socket cleanup; IPv6 "+(ipv6?"verified":"unavailable"));
+    }
+
+    private static void localStatusSlots(LoginConfigurationSession fixture)throws Exception {
+        var at=new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0);
+        try(var listener=PreparedCohortListener.bind(at,TIMEOUT,TIMEOUT,2,()->new WireServer.Status(2,0,"local"),1,false);
+            var first=new Socket();var second=new Socket()){
+            first.connect(listener.boundAddress(),TIMEOUT);
+            second.connect(listener.boundAddress(),TIMEOUT);
+            first.setSoTimeout(TIMEOUT);second.setSoTimeout(TIMEOUT);
+            try(var a=listener.accept();var b=listener.accept()){
+                int nonce=0;
+                for(var pair:List.of(java.util.Map.entry(first,a),java.util.Map.entry(second,b))){
+                    var sock=pair.getKey();
+                    FRAMES.write(sock.getOutputStream(),handshake(779,MinecraftProtocol.Intent.STATUS));
+                    FRAMES.write(sock.getOutputStream(),new PacketWriter().varInt(1).i64(++nonce).toByteArray());
+                    sock.getOutputStream().flush();
+                    expect(null,pair.getValue().run(fixture,UNUSED));
+                    var pong=new PacketReader(FRAMES.read(sock.getInputStream()));
+                    expect(1,pong.varInt()); expect((long)nonce,pong.i64()); pong.finish();
+                }
+            }
+        }
     }
 
     private static void cohortHandshakeInfo(LoginConfigurationSession fixture)throws Exception {

@@ -454,15 +454,16 @@ public final class LoginConfigurationSession {
      * This does not open a listener.
      */
     public Result runWithPreparedLoopback(Socket accepted,VerifiedSpawnPreparation preparation)throws IOException {
-        try(var transport=PreparedLoopbackTransport.claim(accepted)) {
-            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport);
-        }
+        return runWithPreparedConnection(accepted,preparation,true,()->{});
     }
 
     /** The explicitly bound cohort listener owns this directly verified connection. */
-    Result runWithPreparedConnection(Socket accepted,VerifiedSpawnPreparation preparation)throws IOException {
-        try(var transport=PreparedLoopbackTransport.claim(accepted,false)) {
-            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,transport);
+    Result runWithPreparedConnection(Socket accepted,VerifiedSpawnPreparation preparation,boolean loopbackOnly,Runnable joined)throws IOException {
+        try(var transport=PreparedLoopbackTransport.claim(accepted,loopbackOnly)) {
+            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,new StopPlayRead() {
+                @Override public void beginPlay()throws IOException { transport.beginPlay(); joined.run(); }
+                @Override public void stopReading()throws IOException { transport.stopReading(); }
+            });
         }
     }
 

@@ -16,6 +16,14 @@ public final class CalciteV1Providers {
     private Stage active;
     private boolean frozen, answering;
     private long nextPluginIndex;
+    private final boolean permissionFallback;
+    private long version;
+    private boolean bound, lost;
+    private String selectedOverride;
+
+    public CalciteV1Providers() { this(false); }
+    public CalciteV1Providers(boolean permissionFallback) { this.permissionFallback = permissionFallback; }
+    boolean usesFallback() { return permissionFallback; }
 
     public record Result(int status, long handle) {}
     public record Claim(String plugin, long handle, int priority) {}
@@ -54,16 +62,38 @@ public final class CalciteV1Providers {
         frozen = true;
     }
 
-    /** Remove a disabled provider from subsequent selections. */
+    /** Remove a normally unloaded provider from subsequent selections. */
     public void forget(String plugin) {
         checkOwner();
         if (active != null) throw new IllegalStateException("providers are lent");
-        claims.removeIf(claim -> claim.plugin().equals(plugin));
+        if (claims.removeIf(claim -> claim.plugin().equals(plugin))) version++;
+    }
+
+    /** A fault retired a plugin. Only losing the elected provider suspends its decisions. */
+    public boolean disable(String plugin) {
+        checkOwner();
+        if (active != null) throw new IllegalStateException("providers are lent");
+        var winner = bound ? select(selectedOverride) : null;
+        boolean selected = winner != null && winner.plugin().equals(plugin);
+        if (selected) lost = true;
+        forget(plugin);
+        return selected;
+    }
+
+    /** After a successful provider reload the owner may select a surviving claim again. */
+    public void reselect() {
+        checkOwner();
+        if (active != null) throw new IllegalStateException("providers are lent");
+        if (lost && !claims.isEmpty()) {
+            lost = false;
+            version++;
+        }
     }
 
     /** Higher priority wins, with the earliest committed load winning ties. */
     public Claim select(String operatorOverride) {
         checkOwner();
+        if (lost) return null;
         Claim winner = null;
         for (var claim : claims) {
             if (claim.plugin().equals(operatorOverride)) return claim;
@@ -75,27 +105,43 @@ public final class CalciteV1Providers {
     /** Supply this bridge to the permission service after all load stages have settled. */
     public CalciteV1PermissionService.Provider permissions(String operatorOverride, Invoker invoker) {
         Objects.requireNonNull(invoker);
-        return (player, uuid, node) -> {
-            checkOwner();
-            var winner = select(operatorOverride);
-            if (winner == null || answering || !PluginPermissions.validNode(node)) return PluginHost.PermissionAnswer.DEFAULT;
-            byte[] text = node.getBytes(StandardCharsets.UTF_8);
-            byte[] input = ByteBuffer.allocate(12 + text.length).order(ByteOrder.LITTLE_ENDIAN)
-                    .putInt(0).putLong(player).put(text).array();
-            answering = true;
-            try {
-                Reply reply = invoker.call(winner, input);
-                if (reply == null || reply.status() < 0) return PluginHost.PermissionAnswer.DENIED;
-                if (reply.output().length != 1) return PluginHost.PermissionAnswer.DEFAULT;
-                return switch (reply.output()[0]) {
-                    case 0 -> PluginHost.PermissionAnswer.DENIED;
-                    case 1 -> PluginHost.PermissionAnswer.GRANTED;
-                    default -> PluginHost.PermissionAnswer.DEFAULT;
-                };
-            } catch (RuntimeException failure) {
-                return PluginHost.PermissionAnswer.DENIED;
-            } finally { answering = false; }
+        checkOwner();
+        if (bound && !Objects.equals(selectedOverride, operatorOverride))
+            throw new IllegalStateException("a permission override is already bound");
+        selectedOverride = operatorOverride;
+        bound = true;
+        return new CalciteV1PermissionService.Provider() {
+            @Override public boolean restrictDefaults() {
+                checkOwner();
+                return !permissionFallback && lost;
+            }
+            @Override public long version() { checkOwner(); return version; }
+            @Override public PluginHost.PermissionAnswer answer(long player, java.util.UUID uuid, String node) {
+                return vote(operatorOverride, invoker, player, node);
+            }
         };
+    }
+
+    private PluginHost.PermissionAnswer vote(String operatorOverride, Invoker invoker, long player, String node) {
+        checkOwner();
+        var winner = select(operatorOverride);
+        if (winner == null || answering || !PluginPermissions.validNode(node)) return PluginHost.PermissionAnswer.DEFAULT;
+        byte[] text = node.getBytes(StandardCharsets.UTF_8);
+        byte[] input = ByteBuffer.allocate(12 + text.length).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0).putLong(player).put(text).array();
+        answering = true;
+        try {
+            Reply reply = invoker.call(winner, input);
+            if (reply == null || reply.status() < 0) return PluginHost.PermissionAnswer.DENIED;
+            if (reply.output().length != 1) return PluginHost.PermissionAnswer.DEFAULT;
+            return switch (reply.output()[0]) {
+                case 0 -> PluginHost.PermissionAnswer.DENIED;
+                case 1 -> PluginHost.PermissionAnswer.GRANTED;
+                default -> PluginHost.PermissionAnswer.DEFAULT;
+            };
+        } catch (RuntimeException failure) {
+            return PluginHost.PermissionAnswer.DENIED;
+        } finally { answering = false; }
     }
 
     private void checkOwner() {
@@ -129,9 +175,11 @@ public final class CalciteV1Providers {
         public void finish(boolean success) {
             checkOwner();
             if (active != this) throw new IllegalStateException("provider stage expired");
-            if (success && pending != null) claims.add(pending);
+            boolean published = success && pending != null;
+            if (published) { claims.add(pending); version++; }
             pending = null;
             active = null;
+            if (published) reselect();
         }
 
         @Override public void close() { checkOwner(); if (active == this) finish(false); }

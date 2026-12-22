@@ -656,7 +656,10 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         for (var entry : plugins.entrySet()) {
             if (!entry.getValue().module().faultLimitReached()) continue;
             retired.add(entry.getKey());
-            try { entry.getValue().close(); }
+            try {
+                try { entry.getValue().module().session().disable(); }
+                finally { entry.getValue().close(); }
+            }
             catch (RuntimeException failure) { System.err.println("plugin " + entry.getKey() + " close failed: " + failure); }
             System.err.println("plugin " + entry.getKey() + " disabled after repeated faults");
         }

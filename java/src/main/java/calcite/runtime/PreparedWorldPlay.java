@@ -420,12 +420,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
                     else if (editable == null) lease.drained(source, close);
                     else editable.drainPlayback(source, close);
+                    // Progress writes use the exact reservation; source is the final Play acknowledgement.
                     if(advancementLedger!=null&&lease.hasDetachedWrite()) {
                         byte[] snapshot=advancementLedger.snapshot();
-                        if(snapshot!=null)lease.stageAdvancements(source,snapshot);
+                        if(snapshot!=null)lease.stageAdvancements(admitted,snapshot);
                     }
                     if(preparedStatistics!=null&&statisticsWritable&&lease.hasDetachedWrite())
-                        lease.stageStatistics(source,preparedStatistics.saveJson());
+                        lease.stageStatistics(admitted,preparedStatistics.saveJson());
                     if((finalized.get()!=null||replayFinal!=null)&&close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN
                             &&close.failure().isEmpty()&&lease.hasDetachedWrite())verifiedOwnerShutdownSnapshot=true;
                     if((finalized.get()!=null||replayFinal!=null)&&close.reason()==BoundedPlayTranscript.CloseReason.TRANSPORT_FAILURE
@@ -1453,9 +1454,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             int day=(int)Math.floorMod(time,24000L);
             if(day<12542||day>23460){bedMessage("block.minecraft.bed.no_sleep");return true;}
             var items=ticketWorld.liveItems(dimension).orElse(null);
-            if(items!=null&&items.mobViews().stream().anyMatch(m->(m.type().equals("minecraft:zombie")||m.type().equals("minecraft:blaze"))
-                    &&m.health()>0&&Math.abs(m.position().x()-head.x())<8&&Math.abs(m.position().y()-head.y())<5
-                    &&Math.abs(m.position().z()-head.z())<8)){
+            if(items!=null&&items.bedBlocked(head,state.profile().mode())){
                 bedMessage("block.minecraft.bed.not_safe");return true;
             }
             if(hooks.world().replace(bed.head(),PlayerBedUse.occupied(bed.headState(),true)).isEmpty())return true;

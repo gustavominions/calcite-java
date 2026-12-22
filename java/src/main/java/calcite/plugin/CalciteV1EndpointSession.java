@@ -504,7 +504,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                     : run(Phase.UNLOAD, 0, 0, EMPTY, hooks.unload().orElseThrow(), null, tick);
         } finally {
             retire();
-            releaseServices();
+            releaseServices(false);
         }
     }
 
@@ -583,7 +583,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             return result;
         } catch (RuntimeException | Error stopped) {
             retire();
-            releaseServices();
+            releaseServices(phase == Phase.CALL);
             throw stopped;
         } finally {
             inCall = false;
@@ -595,7 +595,14 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
 
-    private void releaseServices() {
+    void disable() {
+        checkOwner();
+        if (inCall) throw new IllegalStateException("cannot disable a running hook");
+        retire();
+        releaseServices(true);
+    }
+
+    private void releaseServices(boolean disabled) {
         if (services!=null) {
             services.tasks().forgetPlugin(plugin);
             services.permissions().forgetPlugin(plugin);
@@ -606,7 +613,12 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 customAccepted = false;
             }
             if (providersAccepted && services.providers() != null) {
-                services.providers().forget(plugin);
+                var providers = services.providers();
+                if (!disabled) providers.forget(plugin);
+                else if (providers.disable(plugin) && services.permissions().anyOpenDefaults()) {
+                    System.err.println("plugin " + plugin + " no longer decides permissions; "
+                            + (providers.usesFallback() ? "using registered defaults" : "open nodes require operator level 4"));
+                }
                 providersAccepted = false;
             }
         }
@@ -632,6 +644,6 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         checkOwner();
         if (inCall) throw new IllegalStateException("cannot revoke from a running hook");
         retire();
-        releaseServices();
+        releaseServices(false);
     }
 }

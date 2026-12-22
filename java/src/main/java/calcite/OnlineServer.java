@@ -85,6 +85,7 @@ final class OnlineServer {
         Grant authenticated player operator levels 1 through 4 with --operator UUID=LEVEL.
         Rescue journaling is opt-in. Use a dedicated directory outside the world; the rotation
         threshold defaults to 256 MiB and accepts 16 through 256 MiB.
+        calcite.properties sets pending-connections-per-address (default 32; 0 disables the per-address limit).
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
         """;
 
@@ -210,8 +211,7 @@ final class OnlineServer {
         return player.id().toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static calcite.config.OrderedProperties settings() {
-        var path=Path.of("server.properties");
+    private static calcite.config.OrderedProperties settings(Path path) {
         try {
             return calcite.config.OrderedProperties.decode(Files.readAllBytes(path)).properties();
         }catch(java.nio.file.NoSuchFileException missing){
@@ -220,6 +220,11 @@ final class OnlineServer {
             System.err.println("Failed to read server settings from "+path+": "+invalid.getMessage());
         }
         return new calcite.config.OrderedProperties();
+    }
+
+    static int pendingConnections(String value) {
+        if(value!=null)try{return Math.max(0,Integer.parseInt(value));}catch(NumberFormatException ignored){}
+        return 32;
     }
 
     private static TickLoop.WatchPolicy watchdog(calcite.config.OrderedProperties properties) {
@@ -252,7 +257,11 @@ final class OnlineServer {
         var catalog = PinnedStockRecipeBook.load(opts.assets.resolve("recipe-book.tsv"));
         var publications = new LiveBlockPublications();
         var rate = new TickRate();
-        var properties=settings();
+        var properties=settings(Path.of("server.properties"));
+        var calciteProperties=settings(Path.of("calcite.properties"));
+        int perAddress=pendingConnections(calciteProperties.get("pending-connections-per-address"));
+        String rawLogIps=properties.get("log-ips");
+        boolean logIps=rawLogIps==null||Boolean.parseBoolean(rawLogIps);
         var chat=opts.chatKeys==null?null:new PreparedCohortService.ChatPolicy(
                 calcite.wire.TrustedChatKeys.load(opts.chatKeys),seconds(properties,"chat-spam-threshold-seconds"),
                 seconds(properties,"command-spam-threshold-seconds"));
@@ -297,7 +306,7 @@ final class OnlineServer {
             loaded.rejected().forEach((id, reason) -> System.err.println("Plugin " + id + " rejected: " + reason));
             var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
-                    () -> status(opts.players,count.get(),chat!=null))) {
+                    () -> status(opts.players,count.get(),chat!=null),perAddress,logIps)) {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 var observer = new PreparedCohortService.AfterTick() {
                     private final calcite.runtime.StockFunctionCommands functionCommands =

@@ -136,10 +136,11 @@ final class TreeDecoration {
         var trunkOrigin=new Pos(p.x(),(int)trunkY,p.z());
         int fit=free(world,trunkOrigin,wanted);
         if(fit<wanted&&fit<clipped) return false;
-        var rootBlocks=new HashSet<Pos>();
+        Set<Pos> rootBlocks=roots==null?Set.of():new HashSet<>();
         if(roots!=null&&!roots.place(world,random,p,trunkOrigin,replaces,rootBlocks))return false;
         p=trunkOrigin;
-        var trunks=new HashSet<Pos>(); var leaves=new HashSet<Pos>(); var decorations=new HashSet<Pos>();
+        var trunks=new HashSet<Pos>(); var leaves=new HashSet<Pos>();
+        Set<Pos> decorations=decorators.isEmpty()?Set.of():new HashSet<>();
         var ground=p.move(0,-1,0);
         if(!trunkType.equals("minecraft:bending_trunk_placer")&&!trunkType.equals("minecraft:upwards_branching_trunk_placer"))
             set(world,trunks,ground,soil.get(world,random,ground));
@@ -171,10 +172,25 @@ final class TreeDecoration {
         return true;
     }
 
-    private static List<Pos> byHeight(Set<Pos> positions) {
-        var sorted=new ArrayList<>(positions);
-        sorted.sort(Comparator.comparingInt(Pos::y));
-        return sorted;
+    static List<Pos> byHeight(Set<Pos> positions) {
+        if(positions.size()<2)return List.copyOf(positions);
+        int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
+        for(var p:positions){low=Math.min(low,p.y());high=Math.max(high,p.y());}
+        long span=(long)high-low+1;
+        if(span>4096) {
+            var sorted=new ArrayList<>(positions);
+            sorted.sort(Comparator.comparingInt(Pos::y));
+            return sorted;
+        }
+        int[] offsets=new int[(int)span];
+        for(var p:positions)offsets[p.y()-low]++;
+        int total=0;
+        for(int i=0;i<offsets.length;i++) {
+            int count=offsets[i];offsets[i]=total;total+=count;
+        }
+        var sorted=new Pos[positions.size()];
+        for(var p:positions)sorted[offsets[p.y()-low]++]=p;
+        return java.util.Arrays.asList(sorted);
     }
 
     private boolean leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves) {
@@ -614,22 +630,20 @@ final class TreeDecoration {
         int minX=extent.stream().mapToInt(Pos::x).min().orElseThrow(),maxX=extent.stream().mapToInt(Pos::x).max().orElseThrow(),
             minY=extent.stream().mapToInt(Pos::y).min().orElseThrow(),maxY=extent.stream().mapToInt(Pos::y).max().orElseThrow(),
             minZ=extent.stream().mapToInt(Pos::z).min().orElseThrow(),maxZ=extent.stream().mapToInt(Pos::z).max().orElseThrow();
-        List<Pos> current=new ArrayList<>(trunks);
+        var current=new ArrayList<>(trunks);var next=new ArrayList<Pos>();
         for(int distance=1;distance<7&&!current.isEmpty();distance++) {
-            var next=new ArrayList<Pos>();
             for(int i=current.size()-1;i>=0;i--) for(var d:NetherDecoration.SIDES) {
                 var at=NetherDecoration.moved(current.get(i),d);
                 if(at.x()<minX||at.x()>maxX||at.y()<minY||at.y()>maxY||at.z()<minZ||at.z()>maxZ||shape.contains(at)) continue;
-                int s=world.state(at),prior=world.facts().leafDistance(s);
-                if(prior==7&&!world.facts().shape(s).equals("LeavesBlock")) continue;
+                int s=world.state(at),prior=world.facts().optionalLeafDistance(s);
                 if(prior>=distance) {
-                    int translated=FeatureFacts.property(s,"distance",Integer.toString(distance));
+                    int translated=world.facts().withLeafDistance(s,distance);
                     if(translated>=0) world.set(at,translated,FLAGS);
                     shape.add(at);
                     if(distance+1<7) next.add(at);
                 }
             }
-            current=next;
+            current.clear();var swap=current;current=next;next=swap;
         }
         shape.addAll(leaves);
         var edges=StockTemplateJoins.treeEdges(world);

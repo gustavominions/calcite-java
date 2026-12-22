@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.AuthoritativeMovement;
 import calcite.game.AnimalGrowth;
 import calcite.game.DroppedItem;
 import calcite.game.EntityNumbers;
@@ -392,6 +393,9 @@ public final class LiveItemEntities {
         }
     }
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
+    boolean bedBlocked(calcite.game.BlockPos head,AuthoritativeMovement.Mode mode){
+        check();return mode!=AuthoritativeMovement.Mode.CREATIVE&&mobs.monsterNearBed(head);
+    }
     List<LiveResidentMobs.Death> mobDeaths(){check();return mobs.deaths();}
     Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
     List<LiveResidentMobs.Target> mobTargetsIn(calcite.game.Aabb area){check();return mobs.targetsIn(area);}

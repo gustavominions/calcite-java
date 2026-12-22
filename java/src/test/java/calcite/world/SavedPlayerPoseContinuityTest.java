@@ -267,7 +267,14 @@ public final class SavedPlayerPoseContinuityTest {
                     motion.snapshot(),Optional.empty(),Optional.of(anchor));
             refused(()->prepared.detachPose(auth,done),"requires the verified player's drain path");
             refused(()->lease.drained(result(B),done),"does not match this admission");
-            lease.drained(auth,done);
+            // Configuration preparation and its final acknowledgement need not be the same object.
+            var finalPlay=result(A);
+            lease.drained(finalPlay,done);
+            refused(()->lease.stageStatistics(finalPlay,"{}"),"drained save");
+            refused(()->lease.stageAdvancements(finalPlay,new byte[0]),"drained save");
+            lease.stageStatistics(auth,"{}");
+            lease.stageAdvancements(auth,new byte[0]);
+            refused(()->lease.stageStatistics(auth,"{}"),"drained save");
             // A fixture-only independent writer updates the already-read document before our scoped flush.
             var store=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
             var expected=PlayerSaveFiles.withPose(store.load(A.id()).orElseThrow().data(),DIMENSION,
@@ -276,7 +283,7 @@ public final class SavedPlayerPoseContinuityTest {
             getStorage(disk.submit(()->{refused(lease::flush,"changed after pose preparation");return null;}));
             lease.close();
             equal(store.load(A.id()).orElseThrow().data(),expected);
-            refused(()->world.reservePlayer(auth),"still in progress");
+            refused(()->world.reservePlayer(auth),"requires inspection");
             var independent=world.reservePlayer(result(B));
             independent.close();
         }
