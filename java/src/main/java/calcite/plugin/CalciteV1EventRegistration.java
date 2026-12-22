@@ -27,12 +27,21 @@ public final class CalciteV1EventRegistration {
         }
     }
 
-    public record Plan(String plugin, Map<Long, Integer> eventMasks, long nextSubscription,List<String> configChannels) {
-        public Plan(String plugin,Map<Long,Integer> events,long next){this(plugin,events,next,List.of());}
+    public record Plan(String plugin, Map<Long, Integer> eventMasks, long nextSubscription,Map<String,Integer> channels) {
+        public Plan(String plugin,Map<Long,Integer> events,long next){this(plugin,events,next,Map.of());}
+        public Plan(String plugin,Map<Long,Integer> events,long next,List<String> configChannels){
+            this(plugin,events,next,configurationOnly(configChannels));
+        }
+        private static Map<String,Integer> configurationOnly(List<String> names){
+            var map=new java.util.LinkedHashMap<String,Integer>();
+            for(var name:names)map.put(name,8);
+            return map;
+        }
+        public List<String> configChannels(){return channels.entrySet().stream().filter(e->(e.getValue()&8)!=0).map(Map.Entry::getKey).toList();}
         public Plan {
             Objects.requireNonNull(plugin);
             eventMasks = Map.copyOf(eventMasks);
-            configChannels=List.copyOf(configChannels);
+            channels=java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(channels));
             if (nextSubscription < 0 || nextSubscription > U32_MAX) throw new IllegalArgumentException("subscription counter");
             for (var item : eventMasks.entrySet())
                 if (!validEvent(item.getKey()) || item.getValue() == 0 || (item.getValue() & ~0xf) != 0)
@@ -163,8 +172,8 @@ public final class CalciteV1EventRegistration {
         private final String plugin;
         private final Map<Long, String> customOwners;
         private final CalciteV1ConfigurationChannels configChannels;
-        private final java.util.LinkedHashSet<String> channelNames=new java.util.LinkedHashSet<>();
-        private int channelBytes;
+        private final java.util.LinkedHashMap<String,Integer> channelStates=new java.util.LinkedHashMap<>();
+        private int configBytes,playBytes;
         private final Map<Long, Integer> eventMasks = new HashMap<>();
         private long next;
         private int budget = EFFECT_BYTES;
@@ -174,7 +183,7 @@ public final class CalciteV1EventRegistration {
             this.customOwners = binding.liveCustomEventOwners();
             this.next = binding.nextSubscription();
             this.configChannels=binding.configChannels();
-            if(configChannels!=null)channelBytes=configChannels.payloadBytes();
+            if(configChannels!=null){configBytes=configChannels.payloadBytes(3);playBytes=configChannels.payloadBytes(4);}
         }
 
         Subscription subscribe(long event, int priority, long features) {
@@ -204,15 +213,16 @@ public final class CalciteV1EventRegistration {
             catch(calcite.wire.ProtocolException invalid){return BAD_ARGUMENT;}
             if(states==0||(states&~28)!=0)return BAD_ARGUMENT;
             if(CalciteV1ConfigurationChannels.RESERVED.contains(name))return CONFLICT;
-            if(states!=8)return CalciteV1.UNSUPPORTED;
+            if((states&4)!=0)return CalciteV1.UNSUPPORTED;
             if(configChannels.find(name)!=null)return CONFLICT;
-            if(channelNames.contains(name))return CalciteV1.OK;
-            int cost=name.length()+(channelBytes==0?0:1);
-            if(cost>1048576-channelBytes)return BUDGET_EXCEEDED;
-            channelBytes+=cost;channelNames.add(name);
+            if(channelStates.containsKey(name))return channelStates.get(name)==states?CalciteV1.OK:CONFLICT;
+            int cfg=(states&8)==0?0:name.length()+(configBytes==0?0:1);
+            int play=(states&16)==0?0:name.length()+(playBytes==0?0:1);
+            if(cfg>1048576-configBytes||play>1048576-playBytes)return BUDGET_EXCEEDED;
+            configBytes+=cfg;playBytes+=play;channelStates.put(name,states);
             return CalciteV1.OK;
         }
-        Plan plan() { return new Plan(plugin,eventMasks,next,List.copyOf(channelNames)); }
+        Plan plan() { return new Plan(plugin,eventMasks,next,channelStates); }
         private static Subscription error(int status) { return new Subscription(status, 0); }
     }
 }

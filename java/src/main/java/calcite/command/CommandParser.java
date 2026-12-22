@@ -18,7 +18,7 @@ import java.util.function.Function;
 
 /** Detached parse contexts and data-only rendering, with explicit refusal of unported arguments. */
 public final class CommandParser {
-    private static final int MAX_INPUT=4096, MAX_DEPTH=128, STEPS=10000;
+    private static final int MAX_INPUT=32500, STEPS=10000;
     private static final Set<String> COLORS=Set.of("black","dark_blue","dark_green","dark_aqua","dark_red",
             "dark_purple","gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
     public record Result(Map<String,Object> output,List<byte[]> blobs) {}
@@ -73,13 +73,14 @@ public final class CommandParser {
     private final int level;
     private final Function<String,Set<String>> snapshotNames;
     private final boolean literalMessages;
-    private int budget=STEPS;
+    private int budget;
 
     private CommandParser(String text,int level,Function<String,Set<String>> snapshotNames) {
         this(text,level,snapshotNames,false);
     }
     private CommandParser(String text,int level,Function<String,Set<String>> snapshotNames,boolean literalMessages) {
         this.text=text;
+        budget=Math.max(STEPS,text.length()*16);
         this.level=level;
         this.snapshotNames=snapshotNames;
         this.literalMessages=literalMessages;
@@ -103,7 +104,7 @@ public final class CommandParser {
         return spans;
     }
     private List<SignableSpan> signable() {
-        var parsed=nodes(0,0,ROOT,0);
+        var parsed=nodes(0,0,ROOT);
         var result=new ArrayList<SignableSpan>();
         for(var context:parsed.contexts.list()) {
             for(var span:context.nodes()) if(grammar.nodes.get(span.node()).parser().equals("message"))
@@ -127,7 +128,7 @@ public final class CommandParser {
 
     /** Native help uses the first context's final node, even if parsing did not finish. */
     static OptionalInt firstContextLastNode(String text,int level) {
-        var parsed=checked(text,level,name->null).nodes(0,0,ROOT,0);
+        var parsed=checked(text,level,name->null).nodes(0,0,ROOT);
         var first=parsed.contexts.first.tail;
         return first==null?OptionalInt.empty():OptionalInt.of(first.span.node());
     }
@@ -139,7 +140,7 @@ public final class CommandParser {
     }
 
     private Result result() throws IOException {
-        var found=nodes(0,0,ROOT,0);
+        var found=nodes(0,0,ROOT);
         var output=new HashMap<String,Object>();
         output.put("contexts",found.contexts.list().stream().map(Context::encode).toList());
         output.put("cursor",found.cursor);
@@ -179,35 +180,69 @@ public final class CommandParser {
         return found.contexts.last.command ? null : reader.error("command.unknown.command");
     }
 
-    private Parse nodes(int parent,int start,Context prior,int depth) {
-        if (depth>MAX_DEPTH || --budget<0) throw new UnsupportedArgument("parse budget");
-        var errors=new ArrayList<CommandReader.Syntax>();
-        Parse best=null;
-        for (int child:relevant(parent,start)) {
-            var node=grammar.nodes.get(child);
-            if (node.level()>level) continue;
-            var reader=new CommandReader(text,start);
-            try {
-                if (node.kind()==1) reader.at+=node.name().length(); else argument(reader,node);
-                if (reader.more() && reader.peek()!=' ') throw reader.error("command.expected.separator");
-            } catch (CommandReader.Syntax error) {
-                errors.add(error);
+    private final class Walk {
+        final int start;
+        final Context prior;
+        final List<Integer> children;
+        final ArrayList<CommandReader.Syntax> errors=new ArrayList<>();
+        int next;
+        Parse best;
+        Context redirectPrefix;
+        Walk(int parent,int start,Context prior) {
+            if(--budget<0)throw new UnsupportedArgument("parse budget");
+            this.start=start;this.prior=prior;
+            children=relevant(parent,start);
+        }
+        void consider(Parse candidate) {
+            if(best==null||candidate.rank(text.length())<best.rank(text.length()))best=candidate;
+        }
+        Parse finish() {
+            return best==null?new Parse(ContextChain.single(prior),start,errors):best;
+        }
+    }
+
+    private Parse nodes(int parent,int start,Context prior) {
+        var stack=new java.util.ArrayDeque<Walk>();
+        stack.push(new Walk(parent,start,prior));
+        Parse result=null;
+        while(!stack.isEmpty()) {
+            var frame=stack.peek();
+            if(result!=null) {
+                if(frame.redirectPrefix!=null) {
+                    result=new Parse(result.contexts.prepend(frame.redirectPrefix),result.cursor,result.errors);
+                    stack.pop();
+                    continue;
+                }
+                frame.consider(result);
+                result=null;
+            }
+            if(frame.next>=frame.children.size()) {
+                result=frame.finish();
+                stack.pop();
                 continue;
             }
-            var ctx=prior.extend(new Span(child,node.name(),start,reader.at),node.kind()==2,node.executable());
-            Parse potential;
+            int child=frame.children.get(frame.next++);
+            var node=grammar.nodes.get(child);
+            if(node.level()>level)continue;
+            var reader=new CommandReader(text,frame.start);
+            try {
+                if(node.kind()==1)reader.at+=node.name().length();else argument(reader,node);
+                if(reader.more()&&reader.peek()!=' ')throw reader.error("command.expected.separator");
+            } catch(CommandReader.Syntax error) {
+                frame.errors.add(error);
+                continue;
+            }
+            var ctx=frame.prior.extend(new Span(child,node.name(),frame.start,reader.at),node.kind()==2,node.executable());
             int redirect=node.redirect();
-            if (reader.at+(redirect<0 ? 2 : 1)<=text.length()) {
+            if(reader.at+(redirect<0?2:1)<=text.length()) {
                 reader.at++;
-                if (redirect>=0) {
-                    var inner=nodes(redirect,reader.at,ROOT,depth+1);
-                    return new Parse(inner.contexts.prepend(ctx),inner.cursor,inner.errors);
-                }
-                potential=nodes(child,reader.at,ctx,depth+1);
-            } else potential=new Parse(ContextChain.single(ctx),reader.at,List.of());
-            if (best==null || potential.rank(text.length())<best.rank(text.length())) best=potential;
+                if(redirect>=0) {
+                    frame.redirectPrefix=ctx;
+                    stack.push(new Walk(redirect,reader.at,ROOT));
+                } else stack.push(new Walk(child,reader.at,ctx));
+            } else frame.consider(new Parse(ContextChain.single(ctx),reader.at,List.of()));
         }
-        return best==null ? new Parse(ContextChain.single(prior),start,errors) : best;
+        return result;
     }
 
     private List<Integer> relevant(int parent,int start) {

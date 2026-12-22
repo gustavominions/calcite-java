@@ -43,6 +43,8 @@ public final class CalciteV1AdmissionView {
         private final long handle;
         private Map<String,byte[]> values;
         private ArrayList<ConfigurationPackets.CustomPayload> outgoing;
+        private int outgoingState;
+        private java.util.HashSet<String> clientChannels;
         private boolean closed;
         private static final byte[] EMPTY = new byte[0];
 
@@ -58,18 +60,37 @@ public final class CalciteV1AdmissionView {
             if(owned.length==0){if(values!=null)values.remove(plugin);}
             else{if(values==null)values=new HashMap<>();values.put(plugin,owned);}
         }
-        synchronized void publishConfiguration(List<ConfigurationPackets.CustomPayload> sends){
+        synchronized void publishPayloads(int stage,List<ConfigurationPackets.CustomPayload> sends){
             if(closed)return;
-            if(outgoing==null)outgoing=new ArrayList<>(sends);
+            if(outgoing==null||outgoingState!=stage){outgoingState=stage;outgoing=new ArrayList<>(sends);}
             else outgoing.addAll(sends);
         }
         /** The connection worker takes its committed sends before advancing the configuration task. */
-        public synchronized List<ConfigurationPackets.CustomPayload> takeConfigurationSends(){
+        public List<ConfigurationPackets.CustomPayload> takeConfigurationSends(){return takePayloads(3);}
+        public synchronized List<ConfigurationPackets.CustomPayload> takePayloads(int stage){
             if(outgoing==null)return List.of();
             var batch=outgoing;outgoing=null;
-            return batch;
+            return outgoingState==stage?batch:List.of();
         }
-        @Override public synchronized void close(){closed=true;values=null;outgoing=null;}
+        /** Client-advertised channels survive configuration on this same socket, not reconnects. */
+        public synchronized void clientChannels(boolean add,byte[] payload){
+            if(closed || (!add&&clientChannels==null))return;
+            for(int start=0,i=0;i<=payload.length;i++){
+                if(i<payload.length&&payload[i]!=0)continue;
+                int size=i-start;int first=start;start=i+1;
+                if(size==0||size>128)continue;
+                String name;
+                try{name=ConfigurationPackets.id(new String(payload,first,size,java.nio.charset.StandardCharsets.UTF_8));}
+                catch(calcite.wire.ProtocolException invalid){continue;}
+                if(name.length()>128)continue;
+                if(!add){clientChannels.remove(name);continue;}
+                if(clientChannels==null)clientChannels=new java.util.HashSet<>();
+                if(clientChannels.size()==256)break;
+                clientChannels.add(name);
+            }
+        }
+        synchronized boolean announced(String name){return !closed&&clientChannels!=null&&clientChannels.contains(name);}
+        @Override public synchronized void close(){closed=true;values=null;outgoing=null;clientChannels=null;}
     }
 
     public record Net(long liveConnection, int protocolState, ConfigurationPeer peer,ConnectionState state,CalciteV1ConfigurationChannels channels) {
@@ -111,8 +132,8 @@ public final class CalciteV1AdmissionView {
         }
 
         public Net {
-            if(channels!=null&&protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal())
-                throw new IllegalArgumentException("custom channel table outside configuration");
+            if(channels!=null&&protocolState!=PLAY&&protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal())
+                throw new IllegalArgumentException("custom channel table outside configuration or play");
             if (state!=null&&(state.handle!=liveConnection||(protocolState!=PLAY&&protocolState!=MinecraftProtocol.State.CONFIGURATION.ordinal())))
                 throw new IllegalArgumentException("connection state does not belong to this configuration peer");
             if (peer != null && protocolState != PLAY && protocolState != MinecraftProtocol.State.CONFIGURATION.ordinal())
@@ -134,26 +155,31 @@ public final class CalciteV1AdmissionView {
         private final long region;
         private final long world;
         private final boolean singleOwner;
-        private Region(long region, long world, boolean singleOwner) {
-            this.region = region; this.world = world; this.singleOwner = singleOwner;
+        private final int dimension;
+        private final calcite.runtime.RegionLayout.Snapshot layout;
+        private Region(long region,long world,boolean singleOwner,int dimension,calcite.runtime.RegionLayout.Snapshot layout) {
+            this.region = region; this.world = world; this.singleOwner = singleOwner;this.dimension=dimension;this.layout=layout;
         }
 
         /** For a trusted single-owner server whose world and region ownership are already settled. */
         public static Region forOwner(long region, long world) {
             if (!new CalciteV1.Handle(world).isKind(CalciteV1WorldView.WORLD_KIND))
                 throw new IllegalArgumentException("not a world handle");
-            return new Region(region, world, true);
+            return new Region(region, world, true,0,null);
         }
 
         public static Region forTurn(RegionScheduler.Turn<?> turn, CalciteV1ChunkView.World world) {
             boolean ownsWorld = turn.layout().regions().stream().anyMatch(
                     r -> r.id() == turn.actor() && r.dim() == world.dimension());
             if (!ownsWorld) throw new IllegalArgumentException("not a region actor for this world");
-            return new Region(turn.actor(), world.handle(), false);
+            return new Region(turn.actor(), world.handle(), false,world.dimension(),turn.layout());
         }
 
         long world() { return world; }
         boolean singleOwner() { return singleOwner; }
+        boolean ownsPoint(long raw,double x,double z) {
+            return world==raw && (singleOwner || layout.owner(dimension,(int)Math.floor(x)>>4,(int)Math.floor(z)>>4)==region);
+        }
 
         boolean owns(CalciteV1PlayerView.Player player) {
             return region == player.region() && world == player.world();

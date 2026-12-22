@@ -54,6 +54,11 @@ import java.util.function.BiFunction;
 /** One explicit headless admission to a prepared saved Overworld. It never opens a listener. */
 public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.random.RandomGenerator replayRandom;
+    private BoundedPlayTranscript.PlayChannels playChannels;
+    void withCohortChannels(BoundedPlayTranscript.PlayChannels listener){
+        if(peerUsed.get()||playChannels!=null)throw new IllegalStateException("play channels already bound");
+        playChannels=Objects.requireNonNull(listener);
+    }
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
     private AuthoritativeMovement.MoveGate cohortMovement;
     private calcite.plugin.CalciteV1AdmissionView.Net cohortConnection;
@@ -635,6 +640,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     : editable.movement();
             session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
+            session.playChannels=playChannels;
             if (resourcePackStatus != null) session.withResourcePackStatus(resourcePackStatus);
             if (ticketLevel != null) {
                 session.withTicketedPlayer(ticketLevel, joined.entityId());
@@ -2140,6 +2146,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return entry!=null&&currentDimension(entry.join().dimension()).equals(dimension)
                 &&play.wantsPreparedWorldPackets()
                 &&(light?play.preparedLightBorder(pos):play.preparedViewContains(pos));
+    }
+    boolean receivesPluginParticles(String dimension,double x,double y,double z) {
+        bindOwner();
+        if(entry==null||!play.preparedEntityInLevel()||!currentDimension(entry.join().dimension()).equals(dimension))return false;
+        var p=entry.motion().snapshot().position();
+        return StockParticleCommand.inRange(x,y,z,p.x(),p.y(),p.z(),32*32);
     }
     boolean seesEffect(String dimension,calcite.world.BlockPos pos,double radius) {
         bindOwner();

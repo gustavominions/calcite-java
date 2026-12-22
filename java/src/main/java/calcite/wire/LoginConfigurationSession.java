@@ -58,8 +58,12 @@ public final class LoginConfigurationSession {
     public interface ConfigurationChannelObserver {
         List<String> channelNames() throws IOException;
         void received(String name,byte[] payload) throws IOException;
+        default void clientChannels(boolean add,byte[] bytes){}
         default List<ConfigurationPackets.CustomPayload> takeSends(){return List.of();}
     }
+    private final ClientDebugInfo debugInfo=new ClientDebugInfo();
+    /** Apply the same per-socket mod list quota after a cohort connection advances to play. */
+    public void acceptPlayDebugPayload(byte[] bytes)throws ProtocolException{debugInfo.append(bytes);}
     private ConfigurationChannelObserver channelObserver;
     public void observeConfigurationChannels(ConfigurationChannelObserver observer){channelObserver=Objects.requireNonNull(observer);}
     private ConfigurationStartObserver startObserver;
@@ -745,7 +749,6 @@ public final class LoginConfigurationSession {
         }
         channel.send(configuration.opening.get(offer));
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
-        var debugInfo = new ClientDebugInfo();
         String brand = null;
         boolean replied = false, accepted = false, sentFinish = false;
         boolean awaitingConduct = false, awaitingPack = false;
@@ -765,7 +768,9 @@ public final class LoginConfigurationSession {
                             throw invalid;
                         }
                     }
-                    if(channels.contains(message.channel())){
+                    if(channelObserver!=null && (message.channel().equals("minecraft:register")||message.channel().equals("minecraft:unregister"))){
+                        channelObserver.clientChannels(message.channel().equals("minecraft:register"),message.bytes());
+                    }else if(channels.contains(message.channel())){
                         channelObserver.received(message.channel(),message.bytes());
                         flushConfigurationSends(channel);
                     }

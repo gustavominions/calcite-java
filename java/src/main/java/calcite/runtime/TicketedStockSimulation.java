@@ -120,7 +120,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             randomTicks(tickingNow());
         }
     }
-    private Set<ChunkPos> tickingNow(){
+    Set<ChunkPos> tickingNow(){
         var ticking=new LinkedHashSet<ChunkPos>();
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         return ticking;

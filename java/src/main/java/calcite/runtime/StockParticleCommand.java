@@ -10,6 +10,10 @@ import java.util.Optional;
 import static calcite.runtime.StockCommandFeedback.*;
 
 public final class StockParticleCommand {
+    static boolean inRange(double x,double y,double z,double px,double py,double pz,double squaredRange) {
+        double dx=x-(Math.floor(px)+.5),dy=y-(Math.floor(py)+.5),dz=z-(Math.floor(pz)+.5);
+        return dx*dx+dy*dy+dz*dz<squaredRange;
+    }
     private StockParticleCommand(){}
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
@@ -33,9 +37,7 @@ public final class StockParticleCommand {
             var recipients=targets.stream().filter(p->p.dimension().equals(source.dimension()))
                 .filter(p->{
                     var pos=p.motion().position();
-                    double dx=at.x()-(Math.floor(pos.x())+.5),dy=at.y()-(Math.floor(pos.y())+.5),
-                            dz=at.z()-(Math.floor(pos.z())+.5);
-                    return dx*dx+dy*dy+dz*dz<limit;
+                    return inRange(at.x(),at.y(),at.z(),pos.x(),pos.y(),pos.z(),limit);
                 }).map(PreparedCohortService.Player::id).distinct().toList();
             if(recipients.isEmpty())return reply(true,true,"commands.particle.failed");
             byte[] packet;

@@ -8,6 +8,7 @@ import calcite.wire.PacketRegistry;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketWriter;
 import calcite.wire.ProtocolException;
+import calcite.wire.TcpFrameCodec;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -24,9 +25,10 @@ public final class StockChunkBlockView {
     private final int[] shown;
     private final Map<Integer,Integer> fallback;
     private final StockBlockEntityView entities;
+    private final SyncedBiomeView biomes;
 
-    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback,StockBlockEntityView entities) {
-        this.registry=registry;this.shown=shown;this.fallback=fallback;this.entities=entities;
+    private StockChunkBlockView(GeneratedBlockRegistry registry,int[] shown,Map<Integer,Integer> fallback,StockBlockEntityView entities,SyncedBiomeView biomes) {
+        this.registry=registry;this.shown=shown;this.fallback=fallback;this.entities=entities;this.biomes=biomes;
     }
 
     /** Only already-approved stock representations. This does not admit plugin definitions or verify physics. */
@@ -42,7 +44,7 @@ public final class StockChunkBlockView {
                 throw new IllegalArgumentException("not a canonical custom state");
             ids[state-STATES]=matchingState(name,row.getValue());
         }
-        return new StockChunkBlockView(registry,ids,Map.of(),StockBlockEntityView.EMPTY);
+        return new StockChunkBlockView(registry,ids,Map.of(),StockBlockEntityView.EMPTY,null);
     }
 
     /** Explicit state pairs apply to this connection only. Many server states may share one stock ID. */
@@ -51,15 +53,19 @@ public final class StockChunkBlockView {
         for(var pair:copy.entrySet())
             if(pair.getKey()<0||pair.getKey()>=registry.names().size()||pair.getValue()<0||pair.getValue()>=STATES)
                 throw new IllegalArgumentException("fallback outside source or stock registry");
-        return new StockChunkBlockView(registry,shown,copy,entities);
+        return new StockChunkBlockView(registry,shown,copy,entities,biomes);
     }
 
     public StockChunkBlockView withBlockEntities(List<StockBlockEntityView.Type> ordered) {
-        return new StockChunkBlockView(registry,shown,fallback,StockBlockEntityView.of(registry,shown,ordered));
+        return new StockChunkBlockView(registry,shown,fallback,StockBlockEntityView.of(registry,shown,ordered),biomes);
     }
     public StockChunkBlockView withStockEntityRemap(Map<Integer,Integer> pairs) {
-        return new StockChunkBlockView(registry,shown,fallback,entities.withStockRemap(pairs));
+        return new StockChunkBlockView(registry,shown,fallback,entities.withStockRemap(pairs),biomes);
     }
+    public StockChunkBlockView withSyncedBiomes(SyncedBiomeView view) {
+        return new StockChunkBlockView(registry,shown,fallback,entities,Objects.requireNonNull(view));
+    }
+    SyncedBiomeView syncedBiomes(){return biomes;}
     int serverEntity(String name) { return entities.serverId(name); }
 
     /** ClientFacts.shown: inherit valid common property values; explicit shown properties override those. */
@@ -108,7 +114,7 @@ public final class StockChunkBlockView {
     }
 
     private static final int BLOCK_UPDATE=packet("block_update"),TRANSIENT=packet("add_transient_block"),
-            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data");
+            SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes");
 
     private static int packet(String name) {
         int id=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,name);
@@ -120,6 +126,24 @@ public final class StockChunkBlockView {
     public byte[] projectDelta(byte[] body) throws ProtocolException {
         var in=new PacketReader(body);
         int id=in.varInt();
+        if(id==CHUNKS_BIOMES) {
+            var out=new PacketWriter(body.length).varInt(id);
+            int n=in.count(in.remaining());
+            out.varInt(n);
+            for(int i=0;i<n;i++) {
+                out.i64(in.i64());
+                byte[] data=in.byteArray(in.remaining());
+                var src=new PacketReader(data);var dst=new PacketWriter(data.length);int count=0;
+                while(src.remaining()!=0) {
+                    if(++count>254)throw new ProtocolException("too many biome sections");
+                    palette(src,dst,false);
+                }
+                out.byteArray(dst.toByteArray(),TcpFrameCodec.MAX_INFLATED_BYTES);
+                if(out.size()>TcpFrameCodec.MAX_INFLATED_BYTES)throw new ProtocolException("oversized biome updates");
+            }
+            if(in.remaining()>TcpFrameCodec.MAX_INFLATED_BYTES-out.size())throw new ProtocolException("oversized biome updates");
+            return out.raw(in.bytes(in.remaining())).toByteArray();
+        }
         if(id==ENTITY_DATA) {
             long pos=in.i64();int kind=in.varInt(),client=entities.clientType(kind);
             if(client==kind)return body;
@@ -163,6 +187,7 @@ public final class StockChunkBlockView {
             out.i32(in.i32());
             palette(in,out,true);
             palette(in,out,false);
+            if(out.size()>2_097_152)throw new ProtocolException("mapped chunk exceeds section limit");
         }
         var kept=new ArrayList<ChunkPacket.BlockEntity>();
         for(var entry:source.blockEntities()) {
@@ -176,7 +201,7 @@ public final class StockChunkBlockView {
     private void palette(PacketReader in,PacketWriter out,boolean blocks) throws ProtocolException {
         int bits=in.u8();
         if(bits==0) {
-            out.u8(0).varInt(blocks?clientState(in.varInt()):in.ordinal(STOCK.biomes().size()));
+            out.u8(0).varInt(paletteId(in,blocks));
             return;
         }
         if(bits>32)throw new ProtocolException("invalid section palette width: "+bits);
@@ -186,20 +211,34 @@ public final class StockChunkBlockView {
             int n=in.count(1<<bits);
             if(n==0)throw new ProtocolException("empty local palette");
             out.u8(bits).varInt(n);
-            for(int i=0;i<n;i++)out.varInt(blocks?clientState(in.varInt()):in.ordinal(STOCK.biomes().size()));
+            for(int i=0;i<n;i++)out.varInt(paletteId(in,blocks));
             out.raw(in.bytes(((size+per-1)/per)*8));
             return;
         }
-        // Stock biomes fit a local palette; this reader does not negotiate a larger biome registry.
-        if(!blocks)throw new ProtocolException("unsupported global biome registry");
-        out.u8(BITS);
+        if(!blocks&&biomes==null)throw new ProtocolException("unsupported global biome registry");
+        int width=blocks?BITS:biomes.width(bits);
+        out.u8(width);
         long mask=(1L<<bits)-1,word=0,packed=0;
-        int targetPer=64/BITS;
+        int targetPer=64/width;
+        if(!blocks&&width==bits&&!biomes.remapped()) {
+            // Native keeps the source padding in this case; validate every actual ID before publishing.
+            for(int i=0;i<size;i+=per) {
+                word=in.i64();
+                for(int j=0;j<Math.min(per,size-i);j++)biomes.client((int)((word>>>(j*bits))&mask));
+                out.i64(word);
+            }
+            return;
+        }
         for(int i=0;i<size;i++) {
             if(i%per==0)word=in.i64();
-            int mapped=clientState((int)((word>>>(i%per*bits))&mask));
-            packed|=(long)mapped<<(i%targetPer*BITS);
+            int id=(int)((word>>>(i%per*bits))&mask);
+            int mapped=blocks?clientState(id):biomes.client(id);
+            packed|=(long)mapped<<(i%targetPer*width);
             if((i+1)%targetPer==0||i+1==size) { out.i64(packed);packed=0; }
         }
+    }
+
+    private int paletteId(PacketReader in,boolean blocks)throws ProtocolException {
+        return blocks?clientState(in.varInt()):biomes==null?in.ordinal(STOCK.biomes().size()):biomes.client(in.varInt());
     }
 }

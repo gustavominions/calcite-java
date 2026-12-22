@@ -105,20 +105,6 @@ final class LivePlayerEnvironment {
             catch(IOException missing){throw new java.io.UncheckedIOException(missing);}
         }
     }
-    /** getOnPosLegacy uses the recorded support column, including fences above the y fallback. */
-    private static BlockPos landingBlock(TicketedStockLevel level,AuthoritativeMovement.Snapshot motion) {
-        var feet=motion.position();
-        int below=floor(feet.y()-(double).2F);
-        var support=motion.physics().supportingBlock();
-        if(support==null)return new BlockPos(floor(feet.x()),below,floor(feet.z()));
-        if(support.y()==below)return support;
-        var state=level.block(support);
-        if(state.isPresent()) {
-            String name=blockName(VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()));
-            if(name.endsWith("_fence")||name.endsWith("_wall")||name.endsWith("_fence_gate"))return support;
-        }
-        return new BlockPos(support.x(),below,support.z());
-    }
     private static String blockName(String state) {
         int end=state.indexOf('[');
         return end<0?state:state.substring(0,end);
@@ -132,27 +118,11 @@ final class LivePlayerEnvironment {
     private static int fallDamage(TicketedStockLevel level,AuthoritativeMovement.Snapshot motion,
                                   StockPlayInventoryOwner inventory,double distance) {
         if(motion.profile().abilities().mayFly()||distance<=0)return 0;
-        float modifier=1F;
-        var below=level.block(landingBlock(level,motion));
-        if(below.isPresent()) {
-            var registry=VanillaWorldRegistries.v26_4_1();
-            int state=below.getAsInt();
-            String text=registry.commandText(state),name=blockName(text);
-            switch(name) {
-                case "minecraft:hay_block","minecraft:honey_block" -> modifier=.2F;
-                case "minecraft:slime_block","minecraft:powder_snow" -> {return 0;}
-                case "minecraft:pointed_dripstone","minecraft:icicle" -> {
-                    if(hasProperty(text,"vertical_direction","up")&&hasProperty(text,"thickness","tip")) {
-                        distance+=2.5;modifier=2F;
-                    }
-                }
-                default -> distance*=1F-StockShapes.CATALOG.factors(registry.blockType(state)).fallDistanceReduction();
-            }
-        }
+        var on=StockLanding.onBlock(level,motion.position(),motion.physics().supportingBlock());
         var equipment=inventory.equipment();
         double safe=StockEquipmentSlots.attribute(equipment,"minecraft:safe_fall_distance",3);
         double multiplier=StockEquipmentSlots.attribute(equipment,"minecraft:fall_damage_multiplier",1);
-        return (int)Math.floor((distance+1e-6-safe)*modifier*multiplier);
+        return StockLanding.damage(level.block(on).orElse(0),StockShapes.CATALOG,distance,safe,multiplier);
     }
     private byte flags(AuthoritativeMovement.Snapshot motion) {
         var pose=motion.profile().body().pose();

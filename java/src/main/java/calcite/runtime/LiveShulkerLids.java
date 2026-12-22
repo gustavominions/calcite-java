@@ -1,0 +1,74 @@
+package calcite.runtime;
+
+import calcite.game.Aabb;
+import calcite.game.BlockPos;
+import calcite.world.VanillaWorldRegistries;
+import java.util.*;
+import java.util.function.Predicate;
+
+/** Dimension-local container openers and block events. A reopened menu must not close a new block entity. */
+final class LiveShulkerLids {
+    private static final byte CLOSED=0,OPENING=1,OPEN=2,CLOSING=3;
+    static final class Lid {
+        int viewers; byte phase; float previous,progress;
+        final LinkedHashSet<Integer> events=new LinkedHashSet<>();
+        void tick(){
+            for(int count:events){
+                viewers=count;
+                if(count==0)phase=CLOSING;else if(count==1)phase=OPENING;
+            }
+            events.clear();
+            previous=progress;
+            if(phase==OPENING){progress+=.1F;if(progress>=1){progress=1;phase=OPEN;}}
+            else if(phase==CLOSING){progress-=.1F;if(progress<=0){progress=0;phase=CLOSED;}}
+        }
+        float observed(){return previous+(progress-previous);}
+    }
+    private final Map<BlockPos,Lid> live=new HashMap<>();
+    private final TicketedStockLevel level;
+    private boolean registered;
+    LiveShulkerLids(TicketedStockLevel level){this.level=level;}
+    private Predicate<Aabb> clearance=box->false;
+    void clearance(Predicate<Aabb> probe){clearance=Objects.requireNonNull(probe);}
+    int phase(BlockPos pos){var lid=live.get(pos);return lid==null?CLOSED:lid.phase;}
+    boolean active(BlockPos pos){return phase(pos)!=CLOSED;}
+    float progress(BlockPos pos){var lid=live.get(pos);return lid==null?0:lid.observed();}
+    boolean canOpen(BlockPos p,int state){
+        if(!ResidentSpawnPosition.lidded(state))return false;
+        if(active(p))return true;
+        int[] v=direction(state);
+        var room=new Aabb(p.x()+(v[0]<0?-.5:v[0]>0?1:0),p.y()+(v[1]<0?-.5:v[1]>0?1:0),p.z()+(v[2]<0?-.5:v[2]>0?1:0),
+                p.x()+(v[0]<0?0:v[0]>0?1.5:1),p.y()+(v[1]<0?0:v[1]>0?1.5:1),p.z()+(v[2]<0?0:v[2]>0?1.5:1));
+        return clearance.test(room.deflate(1e-6));
+    }
+    Runnable opened(BlockPos p){
+        if(!registered){level.onFullExit(this::unload);registered=true;}
+        var lid=live.computeIfAbsent(p,k->new Lid());lid.events.add(++lid.viewers);
+        return ()->{if(live.get(p)==lid&&lid.viewers>0)lid.events.add(--lid.viewers);};
+    }
+    void tick(Set<BlockPos.ChunkPos> ticking){
+        for(var it=live.entrySet().iterator();it.hasNext();){
+            var entry=it.next();if(!ticking.contains(entry.getKey().chunk()))continue;
+            var lid=entry.getValue();lid.tick();if(lid.phase==CLOSED&&lid.viewers==0)it.remove();
+        }
+    }
+    boolean present(){return !live.isEmpty();}
+    void changed(long pos,int before,int after){
+        if(!ResidentSpawnPosition.lidded(before))return;
+        var registry=VanillaWorldRegistries.v26_4_1();
+        if(!ResidentSpawnPosition.lidded(after)||registry.blockType(before)!=registry.blockType(after))live.remove(BlockPos.unpack(pos));
+    }
+    void unload(calcite.world.ChunkPos chunk){live.keySet().removeIf(p->(p.x()>>4)==chunk.x()&&(p.z()>>4)==chunk.z());}
+    private static final int[][] STEPS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+    private static int[] direction(int state){
+        String name=VanillaWorldRegistries.v26_4_1().commandText(state);
+        return STEPS[switch(name.substring(name.indexOf('=')+1,name.length()-1)){
+            case "down"->0;case "north"->2;case "south"->3;case "west"->4;case "east"->5;default->1;
+        }];
+    }
+    static Aabb box(int state,float progress){
+        var v=direction(state);double d=.5F*progress;
+        return new Aabb(Math.min(0,d*v[0]),Math.min(0,d*v[1]),Math.min(0,d*v[2]),
+                1+Math.max(0,d*v[0]),1+Math.max(0,d*v[1]),1+Math.max(0,d*v[2]));
+    }
+}

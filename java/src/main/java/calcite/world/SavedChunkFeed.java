@@ -69,9 +69,18 @@ public final class SavedChunkFeed {
 
     /** A connection-specific FULL-chunk reader; never publishes the owner's unprojected custom IDs. */
     public static ClientReader forStockClient(Path regionFolder,Dimension dimension,StockChunkBlockView view) {
-        var registry=view.registry();
-        var feed=new SavedChunkFeed(regionFolder,dimension,registry.properties(),registry.names(),
-                VanillaWorldRegistries.v26_4_1().biomes(),(chunk,entity)-> {
+        if(view.syncedBiomes()!=null)throw new IllegalArgumentException("use the configured biome reader");
+        return forConfiguredClient(regionFolder,dimension,view);
+    }
+
+    public static ClientReader forConfiguredClient(Path regionFolder,Dimension dimension,StockChunkBlockView view) {
+        var registry=view.registry();var props=registry.properties();
+        ChunkSectionNbt.Registry biomes=VanillaWorldRegistries.v26_4_1().biomes();
+        if(view.syncedBiomes()!=null) {
+            biomes=view.syncedBiomes();
+            props=props.withBiomeRegistry(biomes.size(),biomes.decode(new calcite.wire.NbtCodec.StringTag("minecraft:plains")));
+        }
+        var feed=new SavedChunkFeed(regionFolder,dimension,props,registry.names(),biomes,(chunk,entity)-> {
                     var fields=entity.children();
                     if(!(fields.get("id") instanceof calcite.wire.NbtCodec.StringTag key))
                         throw new IOException("missing block entity type");

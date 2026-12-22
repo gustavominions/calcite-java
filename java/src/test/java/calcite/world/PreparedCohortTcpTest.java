@@ -124,7 +124,16 @@ public final class PreparedCohortTcpTest {
             var address=listener.boundAddress();
             var group=List.of(new PlayChatPresentation.SystemMessage(new StringTag("short"),false).encode(),
                     new PlayChatPresentation.SystemMessage(new StringTag("shared ".repeat(300)),false).encode());
+            var particle=new PlayParticlePackets.Particle(PlayParticlePackets.Type.FLAME,PlayParticlePackets.Simple.INSTANCE);
+            var visibleFx=new PlayParticlePackets.Update(particle,false,false,40.4999,64.5,8.5,0,0,0,0,0,0,1,
+                    PlayParticlePackets.Randomization.DEFAULT).encode();
+            var filteredFx=new PlayParticlePackets.Update(particle,false,false,40.5,64.5,8.5,0,0,0,0,0,0,2,
+                    PlayParticlePackets.Randomization.DEFAULT).encode();
             var observer=new PreparedCohortService.AfterTick(){
+                private PreparedCohortService.PluginWorldMessages fx;
+                public void bindPluginMessages(PreparedCohortService.PluginMessages sink){
+                    fx=(PreparedCohortService.PluginWorldMessages)sink;
+                }
                 @Override public PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
                         PlayCommandSuggestions.Request request) {
                     if(request.command().startsWith("/recipe "))return calcite.command.StockRecipeArguments.suggestions(
@@ -136,6 +145,9 @@ public final class PreparedCohortTcpTest {
                 public Optional<List<byte[]>> command(PreparedCohortService.Player sender,String command,
                         List<PreparedCohortService.Player> current,PreparedCohortService.CommandAccess access)throws java.io.IOException {
                     if(!command.equals("group"))return Optional.empty();
+                    fx.particles("minecraft:the_nether",8.5,64.5,8.5,filteredFx);
+                    fx.particles(sender.dimension(),40.5,64.5,8.5,filteredFx); // exactly 32 from both block centers
+                    fx.particles(sender.dimension(),40.4999,64.5,8.5,visibleFx);
                     access.broadcast(group);
                     return Optional.of(List.of());
                 }
@@ -154,7 +166,7 @@ public final class PreparedCohortTcpTest {
             };
             var lifecycle=new ConnectionLifecycleFixture();
             var records=new PlayerEntityRecordFixture(cold);
-            var runtime=new calcite.plugin.CalciteV1CohortRuntime(List.of(lifecycle.module(),records.module()),root.resolve("plugins"),observer);
+            var runtime=new calcite.plugin.CalciteV1CohortRuntime(List.of(lifecycle.module(),records.module(),PlayChannelFixture.module("echo"),PlayChannelFixture.module("next")),root.resolve("plugins"),observer);
             var drive=service.submit(()->PreparedCohortService.run(listener,root,registries,verifier,policy,
                     (ack,placed)->view,runtime));
             try(var a=new Socket();var b=new Socket();var witness=new Socket();var duplicate=new Socket();var reconnect=new Socket()) {
@@ -168,6 +180,20 @@ public final class PreparedCohortTcpTest {
                     var second=join(b,BETA,address.getPort());
                     SavedWorldTcpAdmissionTest.require(first.entity()!=second.entity(),"entity IDs overlap");
                     SavedWorldTcpAdmissionTest.until(()->contains(players.get(),A)&&contains(players.get(),B));
+                    for(var peer:List.of(first,second)){
+                        var raw=new byte[peer==first?32767:1];new java.util.Random(peer.entity()).nextBytes(raw);
+                        peer.client().send(PlayChannelFixture.packet("lanes:absent",new byte[0]));
+                        // A native NET response does not require a prior client channel announcement.
+                        peer.client().send(PlayChannelFixture.packet("lanes:echo",raw));
+                        for(int i=0;;i++){
+                            if(i==128)throw new AssertionError("missing play custom payload");
+                            var body=peer.readAndObserve();
+                            if(!name(body).equals("custom_payload"))continue;
+                            var reply=ConfigurationPackets.readCustomPayload(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,body);
+                            SavedWorldTcpAdmissionTest.require(reply.channel().equals("lanes:echo")&&java.util.Arrays.equals(raw,reply.bytes()),"play payload crossed sockets or changed");
+                            break;
+                        }
+                    }
                     observePeer(first,B,second.entity());
                     observePeer(second,A,first.entity());
                     checkJoin(first,cold?A_MOVED:A_START,cold?16:0,cold?7:0);
@@ -206,15 +232,20 @@ public final class PreparedCohortTcpTest {
                     }
                     first.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("group")));
                     for(var peer:List.of(first,second)) {
-                        int seen=0;
+                        int seen=0,particles=0;
                         for(int i=0;i<128&&seen<group.size();i++) {
                             byte[] body=peer.readAndObserve();
+                            if(name(body).equals("level_particles")){
+                                SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(body,visibleFx),"particle from wrong world/range");
+                                particles++;continue;
+                            }
                             if(!name(body).equals("system_chat"))continue;
                             SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(body,group.get(seen++)), "broadcast bytes or order");
                         }
                         SavedWorldTcpAdmissionTest.require(seen==group.size(),"missing shared play frame");
+                        SavedWorldTcpAdmissionTest.require(particles==1,"expected one nearby plugin particle packet");
                     }
-                    System.out.println("Shared Play: ordered short and 2 KiB broadcast read by two encrypted peers");
+                    System.out.println("Shared Play: two encrypted peers observed one in-range particle and the ordered broadcast");
                     if(cold){
                         a.shutdownOutput();b.shutdownOutput();
                         SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),A)&&!contains(players.get(),B));
@@ -361,7 +392,7 @@ public final class PreparedCohortTcpTest {
         client.configure(profile,port,profile.id(),SERVER,true);
         SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(client.read(),ConfigurationPackets.finish()),"configuration finish");
         client.send(ConfigurationPackets.acceptedFinish());
-        int entity=-1;PlayJoinBootstrap.PlayerPosition initial=null;
+        int entity=-1;boolean announced=false;PlayJoinBootstrap.PlayerPosition initial=null;
         var tabs=new HashSet<UUID>();var spawned=new HashSet<Integer>();
         for(int i=0;i<128;i++) {
             byte[] packet=client.read();
@@ -375,7 +406,14 @@ public final class PreparedCohortTcpTest {
                     client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                     initial=position;
                 }
+                case "custom_payload" -> {
+                    var p=ConfigurationPackets.readCustomPayload(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,packet);
+                    SavedWorldTcpAdmissionTest.require(initial!=null&&!announced&&p.channel().equals("minecraft:register")&&
+                            new String(p.bytes(),java.nio.charset.StandardCharsets.UTF_8).equals("lanes:echo\0lanes:next"),"play announcement or order");
+                    announced=true;
+                }
                 case "chunk_batch_finished" -> {
+                    SavedWorldTcpAdmissionTest.require(announced,"missing play channel announcement");
                     PlayWorldPackets.readBatchFinish(packet);
                     client.send(PlayWorldPackets.writeBatchAcknowledged(30));
                     SavedWorldTcpAdmissionTest.require(entity>0&&initial!=null,"chunk sent before join");

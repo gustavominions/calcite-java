@@ -26,11 +26,14 @@ final class ChicoryConfigurationChannelFixture {
                 var state=new CalciteV1AdmissionView.ConnectionState(rawHandle);
                 var connection=new CalciteV1AdmissionView.Net(rawHandle,3).withState(state)
                         .withChannels(binding.configChannels().with(endpoint.registrations().orElseThrow()));
-                var raw=new byte[]{0,-1,2,0};var reply=endpoint.configurationPayload(connection,0,raw,1);
-                if(reply.status()<0||!Arrays.equals(reply.output(),raw))throw new AssertionError("guest payload round trip failed");
-                var sends=state.takeConfigurationSends();
-                if(sends.size()!=1||!sends.getFirst().channel().equals("mod:ping")||!Arrays.equals(sends.getFirst().bytes(),raw))
-                    throw new AssertionError("guest did not send the opaque response to its connection");
+                for(int stage:List.of(3,4)){
+                    var peer=stage==3?connection:connection.inPlay().withChannels(connection.channels());
+                    var raw=new byte[]{0,-1,2,(byte)stage};var reply=endpoint.customPayload(peer,0,raw,stage);
+                    if(reply.status()<0||!Arrays.equals(reply.output(),raw))throw new AssertionError("guest payload round trip failed");
+                    var sends=state.takePayloads(stage);
+                    if(sends.size()!=1||!sends.getFirst().channel().equals("mod:ping")||!Arrays.equals(sends.getFirst().bytes(),raw))
+                        throw new AssertionError("guest did not send the opaque response to its connection");
+                }
             }
         }finally{
             try(var walk=Files.walk(dir)){

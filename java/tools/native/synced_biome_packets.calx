@@ -1,0 +1,78 @@
+// Capture from 1644c95e by placing this file in src/test/ and running it in an empty output directory.
+// The test TSV stores each resulting file as gzip + base64, keyed by filename.
+module test.synced_biome_packets
+import plugin.abi_v1.{REGISTRY_BIOME}
+import plugin.net_hooks.{ConnHooks,NetHooks}
+import protocol.configuration.{ClientboundRegistryData}
+import protocol.play.{ClientboundLevelChunkWithLight,ClientboundChunksBiomes}
+import protocol.state.{State}
+import protocol.wire.{Writer}
+import server.client_ids.{client_packet}
+import std.fs.{write as write_file}
+import world.biome_palette.{BIOME_ENTRIES,BiomeContainer}
+fn mixed(full: bool, state: i32, first: u32, count: u32 = 512) -> List<u8> {
+    var data = Writer.new()
+    for n in [2usize, 16, 256, 300] {
+        if full {
+            data.i32(12)
+            data.u8(0)
+            data.varint(state)
+        }
+        var values = List<u32>()
+        for i in 0..BIOME_ENTRIES {
+            values.push(if i % n == 0 { first } else { u32.wrap(i % n) })
+        }
+        let container = BiomeContainer.from_values(first, count, values)
+        var encoded = List<u8>()
+        container.write(mut encoded)
+        data.raw(encoded)
+    }
+    var w = Writer.new()
+    if full {
+        w.varint(ClientboundLevelChunkWithLight.id(State.Play))
+        w.i64(42)
+        w.count(0)
+    } else {
+        w.varint(ClientboundChunksBiomes.id(State.Play))
+        w.count(1)
+        w.i64(42)
+    }
+    w.byte_array(data.into_bytes())
+    if full {
+        w.raw([0, 0, 0, 0, 0, 0, 0])
+    }
+    return w.into_bytes()
+}
+
+
+pub fn main() {
+    var h=NetHooks()
+    h.server_remap.biome_bits=10u8
+    assert(h.server_remap.set(REGISTRY_BIOME,[0u8,0,0,0,0,2,0,0,0,2,0,0,0,0,0,0])==0)
+    var swap=ConnHooks()
+    assert(swap.remap.set_for_client(h.server_remap, REGISTRY_BIOME,[0u8,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0])==0)
+    var fallback=ConnHooks()
+    assert(fallback.remap.set_fallback_for_client(REGISTRY_BIOME,[0u8,0,0,0,21,0,0,0,1,0,0,0,21,0,0,0])==0)
+    var cfg=Writer.new()
+    cfg.varint(ClientboundRegistryData.id(State.Configuration))
+    cfg.string(String("minecraft:worldgen/biome"), 32767)
+    cfg.count(513)
+    for i in 0..513 {
+        if i==0 { cfg.string(String("minecraft:plains"),32767) } else { cfg.string("test:b{i}",32767) }
+        cfg.bool(i==1 or i==512)
+        if i==1 or i==512 { cfg.raw([10,1,0,1,122,5,1,0,1,97,5,0]) }
+    }
+    let config=cfg.into_bytes()
+    write_file("config-in",config.copy())!
+    write_file("config-server",client_packet(ConnHooks(),h,State.Configuration,config.copy(),none,none)!)!
+    write_file("config-swap",client_packet(swap,h,State.Configuration,config.copy(),none,none)!)!
+    write_file("config-fallback",client_packet(fallback,h,State.Configuration,config,none,none)!)!
+    for full in [true,false] {
+        let name=if full { String("full") } else { String("biomes") }
+        let orig=mixed(full,9,0)
+        write_file("{name}-in",orig.copy())!
+        write_file("{name}-server",client_packet(ConnHooks(),h,State.Play,orig.copy(),none,none)!)!
+        write_file("{name}-swap",client_packet(swap,h,State.Play,orig.copy(),none,none)!)!
+        write_file("{name}-fallback",client_packet(fallback,h,State.Play,orig.copy(),none,none)!)!
+    }
+}

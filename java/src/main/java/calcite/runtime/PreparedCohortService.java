@@ -116,6 +116,10 @@ public final class PreparedCohortService {
     @FunctionalInterface public interface PluginMessages {
         boolean send(UUID player, byte[] packet);
     }
+    public interface PluginWorldMessages extends PluginMessages {
+        /** Resolve playing recipients on the owner when the accepted effect is published. */
+        void particles(String dimension,double x,double y,double z,byte[] packet);
+    }
     /** Owner-thread access to the live player controls during plugin callbacks. */
     public interface PluginPlayers {
         Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
@@ -156,6 +160,9 @@ public final class PreparedCohortService {
         }
         default void resourcePackStatus(Player player, calcite.wire.ConfigurationPackets.ResourcePackReply reply)
                 throws IOException {}
+        default boolean hasPlayChannels(){return false;}
+        default List<String> playChannelNames(){return List.of();}
+        default void playPayload(calcite.plugin.CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException {}
         default boolean hasConfigurationChannels(){return false;}
         default List<String> configurationChannelNames(){return List.of();}
         default void configurationPayload(calcite.plugin.CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException {}
@@ -517,10 +524,11 @@ public final class PreparedCohortService {
                         try{
                             var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
                                     policy.compressionThreshold(),policy.verifyAddress());
-                            if(afterTick.hasConfigurationChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
+                            if(afterTick.hasConfigurationChannels()||afterTick.hasPlayChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
                                 public List<String> channelNames()throws IOException{
                                     return configurationResult(configurationEvents,afterTick::configurationChannelNames);
                                 }
+                                public void clientChannels(boolean add,byte[] bytes){slot.pluginState.clientChannels(add,bytes);}
                                 public List<calcite.wire.ConfigurationPackets.CustomPayload> takeSends(){
                                     return slot.pluginState.takeConfigurationSends();
                                 }
@@ -541,7 +549,20 @@ public final class PreparedCohortService {
                                 if(worldFactory!=null)storageResult(ticketed);
                                 var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
                                         ()->ids.updateAndGet(Math::incrementExact),packets);
-                                owner.withCohortConnection(slot.directPeer(policy.compressionThreshold()).inPlay());
+                                var playPeer=slot.directPeer(policy.compressionThreshold()).inPlay();
+                                owner.withCohortConnection(playPeer);
+                                if(afterTick.hasPlayChannels())owner.withCohortChannels(new BoundedPlayTranscript.PlayChannels(){
+                                    public List<String> names(){return afterTick.playChannelNames();}
+                                    public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{
+                                        if(name.equals("minecraft:mod_list"))session.acceptPlayDebugPayload(bytes);
+                                        if(name.equals("minecraft:register")||name.equals("minecraft:unregister")){
+                                            slot.pluginState.clientChannels(name.equals("minecraft:register"),bytes);
+                                            return List.of();
+                                        }
+                                        afterTick.playPayload(playPeer,name,bytes);
+                                        return slot.pluginState.takePayloads(playPeer.protocolState());
+                                    }
+                                });
                                 if(tape!=null)owner.withCohortReplay(tape,slot.sequence);
                                 if(worldFactory!=null){
                                     try{owner.withTicketedWorld(storageResult(ticketed),registries);}
@@ -811,6 +832,7 @@ public final class PreparedCohortService {
             // phases on the tick thread while publishing the ticket layout at each barrier.
             class CohortTurn implements WholeRegions.Work<calcite.world.SavedWorldStart> {
                 private TickLoop current;
+                private boolean messagesBound;
                 private long number,now;
                 public boolean packets(calcite.world.SavedWorldStart unused,long timestamp)throws IOException {
                     now=timestamp;
@@ -818,6 +840,26 @@ public final class PreparedCohortService {
                     if(tape!=null)tape.tick(TimeUnit.NANOSECONDS.toMillis(now));
                     if(acceptFailure.get()!=null)throw acceptFailure.get();
                     number=current.completedTicks()+1;
+                    if(!messagesBound){
+                        Thread pluginOwner=Thread.currentThread();
+                        afterTick.bindPluginMessages(new PluginWorldMessages(){
+                            @Override public boolean send(UUID id,byte[] packet){
+                                if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
+                                for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                        &&slot.owner.peerId().equals(id)){
+                                    slot.owner.sendPeer(List.of(packet.clone()));
+                                    return true;
+                                }
+                                return false;
+                            }
+                            @Override public void particles(String dimension,double x,double y,double z,byte[] packet){
+                                if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
+                                for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                        &&slot.owner.receivesPluginParticles(dimension,x,y,z))slot.owner.sendPeer(List.of(packet));
+                            }
+                        });
+                        messagesBound=true;
+                    }
                     if(worldFactory!=null){
                         if(!ticketed.isDone()){
                             try{
@@ -834,15 +876,6 @@ public final class PreparedCohortService {
                             }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
                             Thread pluginOwner=Thread.currentThread();
-                            afterTick.bindPluginMessages((id,packet)->{
-                                if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign packet owner");
-                                for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
-                                        &&slot.owner.peerId().equals(id)){
-                                    slot.owner.sendPeer(List.of(packet.clone()));
-                                    return true;
-                                }
-                                return false;
-                            });
                             afterTick.bindPluginPlayers(new PluginPlayers() {
                                 private PreparedWorldPlay find(UUID id) {
                                     if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign player owner");

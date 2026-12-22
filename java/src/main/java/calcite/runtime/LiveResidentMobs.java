@@ -99,7 +99,7 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing) {}
+    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,boolean fall) {}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
@@ -130,7 +130,7 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
-        double fallDistance;
+        double fallDistance;final StockLanding.Attributes landing;
         float lastHurt;
         long hearts,grazes,growthSequence,eggSequence,hurtSequence;UUID mate;
         List<AnimalGrowth.Particle> growthParticles=List.of();
@@ -161,6 +161,7 @@ final class LiveResidentMobs {
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
+            landing=StockLanding.residentAttributes(original);
             fallDistance=switch(fields.get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null, default->EntityNumbers.intOr(fields.get("fall_distance"),0);
@@ -626,10 +627,15 @@ final class LiveResidentMobs {
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
-            m.fallDistance=world.residentFall(m.box(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
+            var fall=world.residentFall(m.box(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
+            m.fallDistance=fall.pendingDistance();
             m.pos=next;m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
+            if(fall.landedDistance().isPresent()&&!StockLanding.immuneResident(m.name)&&m.landing!=null&&!m.protectsFromOrdinaryDamage()){
+                int damage=world.landingDamage(m.box(),m.pos,delta,fall.landedDistance().getAsDouble(),m.landing.safe(),m.landing.multiplier());
+                if(damage>0)owner.mobLanded(targetRow(m),damage);
+            }
             tickAnimal(m,owner);
             m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
@@ -971,19 +977,19 @@ final class LiveResidentMobs {
             float incoming=3;
             var timing=CombatRules.cooldown(incoming,m.lastHurt,m.damageCooldown,false);
             if(timing.hit()==CombatRules.Hit.IGNORE)return;
-            recordDamage(m,incoming,timing.hit()==CombatRules.Hit.EXCESS?incoming-m.lastHurt:incoming,timing);
+            recordDamage(m,incoming,timing.hit()==CombatRules.Hit.EXCESS?incoming-m.lastHurt:incoming,timing,true);
             dirty.add(m.column());
         }
     }
-    Strike planStrike(Target target,float amount){
+    Strike planStrike(Target target,float amount,boolean fall){
         var m=mobs.get(target.uuid());
         if(m==null||m.id!=target.entity()||m.health<=0||m.health!=target.health()||m.protectsFromOrdinaryDamage()
                 ||!Float.isFinite(amount)||amount<=0)return null;
         var timing=CombatRules.cooldown(amount,m.lastHurt,m.damageCooldown,false);
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
         float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
-        if(m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
-        return new Strike(target,amount,dealt,timing);
+        if(!fall&&m.name.equals("minecraft:zombie"))dealt=CombatRules.afterArmor(dealt,2,0);
+        return new Strike(target,amount,dealt,timing,fall);
     }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
         for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
@@ -1018,11 +1024,11 @@ final class LiveResidentMobs {
                 .map(LiveResidentMobs::targetRow).toList();
     }
     float damage(Strike strike,Vec3 source){
-        if(!strike.equals(planStrike(strike.target(),strike.incoming())))
+        if(!strike.equals(planStrike(strike.target(),strike.incoming(),strike.fall())))
             throw new IllegalStateException("resident strike changed");
         var m=mobs.get(strike.target().uuid());
-        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing());
-        if(strike.timing().hit()==CombatRules.Hit.FULL){
+        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),!strike.fall());
+        if(!strike.fall()&&strike.timing().hit()==CombatRules.Hit.FULL){
             double dx=source.x()-m.pos.x(),dz=source.z()-m.pos.z();
             if(Math.hypot(dx,dz)>1e-5)m.velocity=CombatRules.knockMotion(
                     new CombatRules.Knock(CombatRules.Kind.HURT,.4F,0,new Vec3(dx,0,dz)),
@@ -1030,10 +1036,10 @@ final class LiveResidentMobs {
         }
         dirty.add(m.column());return m.health;
     }
-    private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing){
+    private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
         mob.health=Math.max(0,mob.health-dealt);
         mob.lastHurt=incoming;
-        if(mob.growth!=null&&dealt>0){
+        if(panics&&mob.growth!=null&&dealt>0){
             mob.panicTicks=100;mob.panicTarget=null;mob.repath=0;mob.path.clear();
         }
         if(timing.hit()==CombatRules.Hit.FULL){

@@ -43,6 +43,10 @@ import java.util.function.BooleanSupplier;
  * never as the default listener. Socket I/O and authoritatively owned world state are separate.
  */
 public final class BoundedPlayTranscript {
+    interface PlayChannels {
+        List<String> names();
+        List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] data)throws IOException;
+    }
     private record Output(List<byte[]> bodies,long bytes) {}
     private record Terminal(byte[] body,CloseReason reason) {}
     private record ChatSetup(AuthenticatedPlayChat adapter,PlaySignedChatAudience audience) {}
@@ -138,6 +142,7 @@ public final class BoundedPlayTranscript {
         private PlayOptionsAudience.Member optionsMember;
         private boolean tickTimeRequested;
         private PeerInput peerInput;
+        PlayChannels playChannels;
         private java.util.function.Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
         private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
@@ -899,8 +904,13 @@ public final class BoundedPlayTranscript {
                 while(!e.eof){
                     byte[] p=channel.receive();
                     if(p==null||e.eof||e.finished||e.terminal!=null)break;
-                    if(p.length==0||p.length>PACKET_LIMIT)
-                        throw new ProtocolException("Play transcript ingress limit exceeded");
+                    if(p.length==0)throw new ProtocolException("empty Play transcript packet");
+                    if(p.length>PACKET_LIMIT){
+                        if(e.reload!=null||p.length>65545||new PacketReader(p).varInt()!=CUSTOM_PAYLOAD)
+                            throw new ProtocolException("Play transcript ingress limit exceeded");
+                        // Only a valid common payload can exceed the ordinary packet budget.
+                        calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,p);
+                    }
                     if(e.reload==null){
                         // Only a stable Play reader can interpret these IDs without the owner.
                         int id=new PacketReader(p).varInt();
@@ -991,6 +1001,7 @@ public final class BoundedPlayTranscript {
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
                 installClientOptions(e);
                 installSignedChat(e);
+                announcePlayChannels(e);
             }
             if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return;}
             var s=e.session;
@@ -1110,8 +1121,13 @@ public final class BoundedPlayTranscript {
                         outputs.add(body);
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
-                    }else if(id==CUSTOM_PAYLOAD){
-                    calcite.wire.PlayClientInformationPacket.readPayload(packet);
+                }else if(id==CUSTOM_PAYLOAD){
+                    if(s.playChannels==null)calcite.wire.PlayClientInformationPacket.readPayload(packet);
+                    else{
+                        var message=calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
+                        for(var send:s.playChannels.received(message.channel(),message.bytes()))
+                            outputs.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
+                    }
                 }else if(id==RESOURCE_PACK){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
                     if(s.resourcePackStatus!=null)s.resourcePackStatus.accept(reply);
@@ -1327,6 +1343,13 @@ public final class BoundedPlayTranscript {
         }
     }
 
+    private static void announcePlayChannels(Exchange e)throws IOException{
+        if(e.session.playChannels==null)return;
+        var names=e.session.playChannels.names();
+        if(!names.isEmpty())e.emit(List.of(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,
+                "minecraft:register",String.join("\0",names).getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+    }
+
     private void registryTick(Exchange e,long now)throws IOException{
         var plan=e.reload;var machine=plan.machine();
         if(e.reloadRequested){
@@ -1369,6 +1392,7 @@ public final class BoundedPlayTranscript {
             var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
             e.emit(output.withPairings(pairs));
             e.authenticated=resumed;e.liveness.openListener(now);e.reconfiguring=false;
+            announcePlayChannels(e);
             return; // Preserve any pipelined new-Play body for the next ordinary owner tick.
         }
         if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}

@@ -91,7 +91,7 @@ public final class CalciteV1Core implements AutoCloseable {
     private byte[] output = new byte[0];
     private byte[] kept;
     private byte[] connectionWrite;
-    private ArrayList<calcite.wire.ConfigurationPackets.CustomPayload> configurationSends;
+    private ArrayList<calcite.wire.ConfigurationPackets.CustomPayload> payloadSends;
     private int connectionWriteCost;
     private CalciteV1ConnectionPosts connectionPosts;
     private ArrayList<CalciteV1ConnectionPosts.Write> regionWrites;
@@ -546,7 +546,7 @@ public final class CalciteV1Core implements AutoCloseable {
             }
             case 109 -> densityPoint(memory, args[0], (int) args[1], (int) args[2], (int) args[3], args[4]);
             case 129 -> registerConfigChannel(memory,args[0],args[1],(int)args[2]);
-            case 130 -> sendConfigPayload(memory,args[0],args[1],args[2],args[3],args[4]);
+            case 130 -> sendChannelPayload(memory,args[0],args[1],args[2],args[3],args[4]);
             case 135 -> take(memory, args[0], args[1]);
             case 144 -> playerEntity(memory, args[0], args[1]);
             case 170 -> worldOpenState(memory, args[0], args[1]);
@@ -864,7 +864,7 @@ public final class CalciteV1Core implements AutoCloseable {
         return result.status();
     }
 
-    private int sendConfigPayload(byte[] memory,long connection,long ptr,long len,long data,long size){
+    private int sendChannelPayload(byte[] memory,long connection,long ptr,long len,long data,long size){
         if(!new CalciteV1.Handle(connection).isKind(CalciteV1AdmissionView.CONNECTION_KIND))return BAD_HANDLE;
         if(!fits(memory,ptr,len))return BAD_ARGUMENT;
         String name;
@@ -874,7 +874,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if(invocation.token().scope()!=CalciteV1.Scope.NET.code()||admission==null||admission.net()==null)
             return CalciteV1.UNSUPPORTED;
         var peer=admission.net();
-        if(peer.protocolState()!=MinecraftProtocol.State.CONFIGURATION.ordinal())return CalciteV1.WRONG_PHASE;
+        if(peer.protocolState()!=MinecraftProtocol.State.CONFIGURATION.ordinal()&&peer.protocolState()!=CalciteV1AdmissionView.PLAY)return CalciteV1.WRONG_PHASE;
         if(peer.channels()==null||peer.state()==null)return CalciteV1.UNSUPPORTED;
         long cost=256+len+size;
         if(cost>8*1048576-connectionWriteCost)return BUDGET_EXCEEDED;
@@ -886,8 +886,9 @@ public final class CalciteV1Core implements AutoCloseable {
         if(!route.plugin().equals(new String(pluginId,StandardCharsets.UTF_8)))return DENIED;
         if((connection!=peer.liveConnection()&&connection!=CalciteV1AdmissionView.CURRENT_CONNECTION)
                 ||!peer.state().live())return STALE_HANDLE;
-        if(configurationSends==null)configurationSends=new ArrayList<>();
-        configurationSends.add(new calcite.wire.ConfigurationPackets.CustomPayload(name,
+        if(!route.open(peer.protocolState()))return CalciteV1.WRONG_PHASE;
+        if(payloadSends==null)payloadSends=new ArrayList<>();
+        payloadSends.add(new calcite.wire.ConfigurationPackets.CustomPayload(name,
                 Arrays.copyOfRange(memory,(int)data,(int)(data+size))));
         return CalciteV1.OK;
     }
@@ -1451,8 +1452,8 @@ public final class CalciteV1Core implements AutoCloseable {
         return CalciteV1.OK;
     }
     void finishConnectionState(boolean accept){
-        if(accept&&configurationSends!=null)admission.net().state().publishConfiguration(configurationSends);
-        configurationSends=null;
+        if(accept&&payloadSends!=null)admission.net().state().publishPayloads(admission.net().protocolState(),payloadSends);
+        payloadSends=null;
         if(accept&&connectionWrite!=null)admission.net().state().commit(new String(pluginId,StandardCharsets.UTF_8),connectionWrite);
         if(accept&&regionWrites!=null)connectionPosts.add(new String(pluginId,StandardCharsets.UTF_8),regionWrites);
         connectionWrite=null;
@@ -1624,7 +1625,7 @@ public final class CalciteV1Core implements AutoCloseable {
         active = false;
         storageHandle = 0;
         connectionWrite = null;
-        configurationSends = null;
+        payloadSends = null;
         regionWrites = null;
         connectionPosts = null;
         kept = null;

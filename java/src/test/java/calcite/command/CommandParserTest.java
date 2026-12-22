@@ -31,6 +31,13 @@ public final class CommandParserTest {
         }
         assert ((Map<?,?>)longContexts.getLast()).get("nodes").equals(
                 List.of(List.of("say",720,723),List.of("message",724,728)));
+        String longInput="execute run ".repeat(2000)+"say last";
+        var deep=CommandParser.parse(longInput,4);
+        assert deep.blobs().isEmpty()&&deep.output().get("cursor").equals(longInput.length());
+        assert ((List<?>)deep.output().get("contexts")).size()==2001;
+        var denied=CommandParser.parse("execute run ".repeat(2000)+"unknown",4);
+        assert denied.blobs().size()==1;
+
 
 
         // Permission, syntax and semantic errors must precede a parser type not yet ported.

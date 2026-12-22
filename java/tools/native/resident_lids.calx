@@ -1,0 +1,128 @@
+// Real Calx block events and animation on a ticketed flat level.
+module test.resident_lids
+import world.containers.{shulker_tick}
+import server.level.{Level, SPAWN_RADIUS}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.flat.{FlatBlocks, FlatChunk, FlatWorld}
+import worldgen.facts.{Facts}
+
+import registry.builtin.{builtin_entries, builtin_names}
+import registry.registries.{Registries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.chunk_jobs.{ChunkContext, Loaded}
+import storage.chunk.{ChunkFormat}
+import world.level_writer.{UPDATE_ALL}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+fn check(got: bool, what: str) {
+    if not got {
+        panic(what)
+    }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+// The built-in registries, and plains as the one biome, in a world from y -64 to 320.
+fn context() -> ChunkContext {
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        builtin.push(r)
+    }
+    var biomes = Registry.new(Identifier { namespace: "minecraft", path: "worldgen/biome" }, true)
+    biomes.add(Identifier { namespace: "minecraft", path: "plains" }, some(0))
+    let made = ChunkFormat.new(Registries { synced: [biomes], builtin: builtin })!
+    return ChunkContext { format: made, table: BlockStates.new([1], [1], 1), min_section: -4, sections: 24, sky_light: true }
+}
+
+// The flat world: bedrock, two dirt and grass, by vanilla's IDs, air from y -60.
+fn flat_chunk() -> FlatChunk {
+    var world = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, BlockStates.new([1], [1], 1))
+    let made = world.take_chunk() else panic("the flat world has no chunk")
+    return made
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+// The block facts, from the built-in block and fluid registries (4 and 2).
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+// A flat level, its spawn's chunks full and given the facts, with a player at its middle, so
+// its chunks tick.
+fn flat_level(f: Facts) -> Level {
+    var level = Level.new(10, 10)
+    level.ground(flat_chunk())
+    level.open(none, context(), none)
+    let spawn = ChunkPos { x: 0, z: 0 }
+    level.load_spawn(spawn)
+    let reach = SPAWN_RADIUS + 1
+    for x in -reach..reach + 1 {
+        for z in -reach..reach + 1 {
+            check(level.read_chunk(ChunkPos { x: x, z: z }, [], Loaded.Generate, []), "a spawn chunk wasn't asked for")
+        }
+    }
+    check(level.full_around(spawn, SPAWN_RADIUS), "the spawn isn't full")
+    level.add_player(spawn, 1)
+    level.pump()
+    level.set_env(Env { facts: f.copy(), ctx: GenContext { min_y: -64, depth: 384, sea: -63 }, sky_light: true, gen_depth: 384 })
+    return level
+}
+
+fn named(f: Facts, name: str) -> u32 {
+    return match f.named_block(String(name)) {
+        ok(b) => f.default_state(b),
+        err(_) => panic("no block {name}"),
+    }
+}
+
+fn with(f: Facts, name: str, prop: str, value: str) -> u32 {
+    return match f.with_name(named(f, name), String(prop), String(value)) {
+        ok(s) => s,
+        err(_) => panic("{name} has no {prop} {value}"),
+    }
+}
+
+fn set(level: mut Level, x: i32, y: i32, z: i32, state: u32, what: str) {
+    check(level.set_block(x, y, z, state, UPDATE_ALL), what)
+}
+
+pub fn main() {
+    let f = facts()
+    var lvl = flat_level(f)
+    let box = with(f, "shulker_box", "facing", "east")
+    set(mut lvl, 8, -60, 8, box, "box not placed")
+    for t in 0..35 {
+        if t == 0 or t == 18 { lvl.block_event(8, -60, 8, f.block(box), 1, 1) }
+        if t == 2 { lvl.block_event(8, -60, 8, f.block(box), 1, 2) }
+        if t == 4 { lvl.block_event(8, -60, 8, f.block(box), 1, 1) }
+        if t == 13 or t == 21 { lvl.block_event(8, -60, 8, f.block(box), 1, 0) }
+        lvl.run_block_events()
+        shulker_tick(f, mut lvl, box, 8, -60, 8)!
+        let o = lvl.openers(8, -60, 8)
+        let n = lvl.spawn_lid_progress(8, -60, 8).to_bits()
+        println("{o.status} {n}")
+    }
+}

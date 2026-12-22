@@ -35,13 +35,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         this.level=Objects.requireNonNull(level);this.shapes=Objects.requireNonNull(shapes);
         if(minY>=maxY)throw new IllegalArgumentException("invalid dimension bounds");
         this.minY=minY;this.maxY=maxY;
+        if(grazingEdits!=null)grazingEdits.lids.clearance(this::clearSpawnBox);
         this.grazingEdits=grazingEdits;this.mobGriefing=Objects.requireNonNull(mobGriefing);
         this.mobDrops=Objects.requireNonNull(mobDrops);
+    }
+    @Override public int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){
+        var support=calcite.game.BodyKinematics.support(this::blocks,body,feet,moved.x(),moved.z(),false).orElse(null);
+        var on=StockLanding.onBlock(level,feet,support);
+        return StockLanding.damage(level.block(on).orElse(0),shapes,distance,safe,multiplier);
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
     void residentFluids(calcite.game.FluidCurrents.Blocks cells){residentFluids=Objects.requireNonNull(cells);}
-    @Override public double residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
+    @Override public calcite.game.BodyKinematics.Fall residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
         return residentFluids==null?LiveItemEntities.World.super.residentFall(box,ask,moved,prior,land)
                 :ResidentFallContact.after(residentFluids,box,ask,moved,prior,land);
     }
@@ -105,14 +111,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             if(column.isEmpty())return false;
             var blocks=column.orElseThrow().world();int x=at.x()&15,y=at.y(),z=at.z()&15;
             if(y<=blocks.minY()||y>=blocks.maxYExclusive()-1)return false;
-            return ResidentSpawnPosition.allows(type,blocks.block(x,y-1,z),spawnEmptyState(at,blocks.block(x,y,z)),
-                    spawnEmptyState(at.offset(0,1,0),blocks.block(x,y+1,z)));
+            int floor=blocks.block(x,y-1,z);
+            Boolean floorLid=grazingEdits!=null&&ResidentSpawnPosition.lidded(floor)?grazingEdits.lids.active(at.offset(0,-1,0)):null;
+            return ResidentSpawnPosition.allows(type,floor,spawnEmptyState(at,blocks.block(x,y,z)),
+                    spawnEmptyState(at.offset(0,1,0),blocks.block(x,y+1,z)),floorLid);
         }catch(IOException invalid){throw new IllegalStateException("could not read resident spawn column",invalid);}
     }
     private ResidentPistonShape piston(BlockPos at){
         return grazingEdits==null?null:grazingEdits.blockEntity(at).map(ResidentPistonShape::read).orElse(null);
     }
     private int spawnEmptyState(BlockPos at,int state){
+        if(grazingEdits!=null&&ResidentSpawnPosition.lidded(state))
+            return grazingEdits.lids.progress(at)>0?0:state;
         if(!ResidentPistonShape.moving(state))return state;
         var motion=piston(at);
         // Only the moving shape's full-cube test can block these types at their feet/head.
@@ -121,6 +131,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean canSpawnBody(BlockPos at,double width,double height){
         double r=width/2;
         var body=new Aabb(at.x()+.5-r,at.y(),at.z()+.5-r,at.x()+.5+r,at.y()+height,at.z()+.5+r);
+        return clearSpawnBox(body);
+    }
+    private boolean clearSpawnBox(Aabb body){
         // The floor predicate has already checked support. Check the body plus the native
         // one-cell collision shell, since a piston's pieces can cross its cell boundary.
         int lx=floor(body.minX()-1e-7)-1,hx=floor(body.maxX()+1e-7)+1,
@@ -140,7 +153,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 boxes=motion.boxes(shapes);
             }else{
                 if(edges==2)continue;
-                boxes=shapes.byState(id).boxes();
+                float progress=grazingEdits!=null&&ResidentSpawnPosition.lidded(id)?grazingEdits.lids.progress(p):0;
+                boxes=progress>0?java.util.List.of(LiveShulkerLids.box(id,progress)):shapes.byState(id).boxes();
             }
             for(var box:boxes)if(ShapeCollision.meets(body,box.move(x,y,z)))return false;
         }

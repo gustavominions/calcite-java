@@ -94,6 +94,10 @@ public final class ItemEntityAnvil {
      */
     public synchronized Map<ChunkPos,Snapshot> write(Map<ChunkPos,Snapshot> before,
             Map<ChunkPos,List<CompoundTag>> entities, int timestamp, Runnable beginWrite) throws IOException {
+        return write(before,entities,timestamp,beginWrite,journal);
+    }
+    synchronized Map<ChunkPos,Snapshot> write(Map<ChunkPos,Snapshot> before,Map<ChunkPos,List<CompoundTag>> entities,
+            int timestamp,Runnable beginWrite,Journal journal)throws IOException {
         if (!before.keySet().equals(entities.keySet())) throw new IllegalArgumentException("entity write keys differ");
         Objects.requireNonNull(beginWrite);
         var ordered = before.keySet().stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList();

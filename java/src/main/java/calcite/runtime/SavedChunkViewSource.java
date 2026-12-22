@@ -23,6 +23,11 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         return new StockReader(SavedChunkFeed.forStockClient(folder,dimension,view),view);
     }
 
+    /** Caller owns the configuration exchange to which the biome view was bound. */
+    public static Reader forConfiguredClient(Path folder,SavedChunkFeed.Dimension dimension,StockChunkBlockView view) {
+        return new StockReader(SavedChunkFeed.forConfiguredClient(folder,dimension,view),view);
+    }
+
     List<byte[]> blockDeltas(List<byte[]> bodies)throws IOException {
         if(!(reader instanceof StockReader source))return bodies;
         ArrayList<byte[]> mapped=null;

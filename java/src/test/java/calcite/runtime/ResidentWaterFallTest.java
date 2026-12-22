@@ -52,14 +52,14 @@ public final class ResidentWaterFallTest {
         if(!failures.isEmpty())throw new AssertionError("native contact differences "+failures);
         var feet=new Aabb(.1,.25,.1,.9,1.65,.9);var down=new Vec3(0,-.125,0);
         cells.wet=new calcite.game.BlockPos(0,0,0);
-        same(ResidentFallContact.after(cells,feet,down,down,4,false),0);
+        same(ResidentFallContact.after(cells,feet,down,down,4,false).pendingDistance(),0);
         cells.family=2;
-        same(ResidentFallContact.after(cells,feet,down,down,4,false),2.0625);
+        same(ResidentFallContact.after(cells,feet,down,down,4,false).pendingDistance(),2.0625);
         cells.family=0;
-        same(ResidentFallContact.after(cells,feet,down,down,4,false),4.125);
-        same(ResidentFallContact.after(cells,feet,down,down,4,true),0);
+        same(ResidentFallContact.after(cells,feet,down,down,4,false).pendingDistance(),4.125);
+        same(ResidentFallContact.after(cells,feet,down,down,4,true).pendingDistance(),0);
     }
-    private static TicketedStockLevel level(int state){
+    static TicketedStockLevel level(int state){
         return TicketedStockReadinessTest.level(new TicketedStockChunks.Storage(){
             final Map<ChunkPos,ChunkNbtDocument> docs=new HashMap<>();
             public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permit){
@@ -83,7 +83,7 @@ public final class ResidentWaterFallTest {
             }
         });
     }
-    private static LiveItemEntities residents(TicketedStockLevel level,ItemEntityAnvil store)throws Exception{
+    static LiveItemEntities residents(TicketedStockLevel level,ItemEntityAnvil store,boolean drops)throws Exception{
         var shapes=MovementShapeCatalog.builtin();var play=new LivePlayWorld(level,true,e->{});
         var fluids=new LiveFluidWorld(play,shapes,new LiveFluidWorld.Effects(){
             public void destroyWithDrops(calcite.game.BlockPos p,int limit){throw new AssertionError();}
@@ -91,7 +91,7 @@ public final class ResidentWaterFallTest {
             public void sound(calcite.game.BlockPos p,String id){throw new AssertionError();}
             public void blockChanged(calcite.game.BlockPos p){throw new AssertionError();}
         },new Random(1),1,2,false,true,true);
-        var physics=new LiveItemPhysics(level,shapes,-64,320);physics.residentFluids(new LiveFluidCurrents(play,fluids));
+        var physics=new LiveItemPhysics(level,shapes,-64,320,play,true,drops);physics.residentFluids(new LiveFluidCurrents(play,fluids));
         var owner=new LiveItemEntities(physics,store,new AtomicInteger()::incrementAndGet,UUID::randomUUID);
         owner.activate(COLUMN);return owner;
     }
@@ -115,7 +115,7 @@ public final class ResidentWaterFallTest {
             double entered;
             try(var level=level(REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:water"),"properties",new CompoundTag(Map.of("level",new StringTag("4")))))));var hold=level.holdSpawn(COLUMN)){
                 level.settleBetweenTicks();level.startWork(COLUMN,true);level.startWork(COLUMN,false);
-                var owner=residents(level,store);
+                var owner=residents(level,store,true);
                 owner.tick(List.of(COLUMN),1,2);owner.flush(1,()->{});
                 double y=owner.mobViews().getFirst().position().y();
                 if(y<=64+(double)(4F/9F))throw new AssertionError("must start above the flowing surface");
@@ -127,7 +127,7 @@ public final class ResidentWaterFallTest {
             }
             try(var level=level(0);var hold=level.holdSpawn(COLUMN)){
                 level.settleBetweenTicks();level.startWork(COLUMN,true);level.startWork(COLUMN,false);
-                store=new ItemEntityAnvil(root);var owner=residents(level,store);
+                store=new ItemEntityAnvil(root);var owner=residents(level,store,true);
                 same(owner.mobViews().getFirst().position().y(),entered);
                 owner.tick(List.of(COLUMN),3,2);owner.flush(3,()->{});
                 double dy=entered-owner.mobViews().getFirst().position().y();

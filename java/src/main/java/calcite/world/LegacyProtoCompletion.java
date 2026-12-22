@@ -71,9 +71,12 @@ final class LegacyProtoCompletion {
     }
 
     static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep) {
+        return readyToPromote(doc,emptySpawnStep,false);
+    }
+    static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
-                ||fields.containsKey("retrogen")||!emptyList(fields.get("entities")))return false;
+                ||fields.containsKey("retrogen")||!namedEntities&&!emptyList(fields.get("entities")))return false;
         String stage=path(fields.get("status"));
         if(stage.equals("features")&&(!emptyStructures(fields.get("structures"))||!emptyList(fields.get("block_entities"))))return false;
         if(!stage.equals("spawn")){
@@ -99,7 +102,10 @@ final class LegacyProtoCompletion {
 
     /** Unlit input is still provisional. Its holder must complete and save the real light update. */
     static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep) {
-        if(!readyToPromote(doc,emptySpawnStep))return Optional.empty();
+        return promote(doc,emptySpawnStep,false);
+    }
+    static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities) {
+        if(!readyToPromote(doc,emptySpawnStep,namedEntities))return Optional.empty();
         var fields=doc.tag().children();
         var updated=new LinkedHashMap<>(fields);
         updated.put("status",new StringTag("minecraft:full"));

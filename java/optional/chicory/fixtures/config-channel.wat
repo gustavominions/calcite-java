@@ -8,7 +8,7 @@
   (func (export "calcite_v1_on_load") (param $ctx i64) (result i32)
     i32.const 0 i32.const 0x3a646f6d i32.store
     i32.const 4 i32.const 0x676e6970 i32.store
-    local.get $ctx i32.const 0 i32.const 8 i32.const 8 call $register)
+    local.get $ctx i32.const 0 i32.const 8 i32.const 24 call $register)
   (func (export "calcite_v1_on_call") (param $ctx i64) (param $kind i32) (param $target i64) (param $len i32) (result i32)
     local.get $kind i32.const 3 i32.ne
     local.get $target i64.eqz i32.eqz i32.or

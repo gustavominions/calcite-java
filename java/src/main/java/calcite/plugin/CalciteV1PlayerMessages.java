@@ -27,14 +27,23 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
 
     @Override public CalciteV1HostServices.Loan begin(String plugin, CalciteV1.Invocation invocation,
             CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission) {
-        return new Loan(invocation, players, admission,
+        return new Loan(invocation, worlds, players, admission,
                 controls == null ? null : controls.begin(plugin, invocation, worlds, players, admission));
     }
 
-    private record Message(UUID player, byte[] packet) {}
+    private interface Message { void publish(PreparedCohortService.PluginMessages target); }
+    private record Direct(UUID player,byte[] packet) implements Message {
+        public void publish(PreparedCohortService.PluginMessages target){target.send(player,packet);}
+    }
+    private record Nearby(String dimension,double x,double y,double z,byte[] packet) implements Message {
+        public void publish(PreparedCohortService.PluginMessages target){
+            if(target instanceof PreparedCohortService.PluginWorldMessages sink)sink.particles(dimension,x,y,z,packet);
+        }
+    }
     private final class Loan implements CalciteV1HostServices.Loan {
         private final Thread owner = Thread.currentThread();
         private final CalciteV1.Invocation invocation;
+        private final CalciteV1WorldView worlds;
         private final CalciteV1PlayerView players;
         private final CalciteV1AdmissionView admission;
         private final CalciteV1HostServices.Loan controls;
@@ -42,9 +51,10 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
         private int messages, particleBytes;
         private boolean closed, finished;
 
-        Loan(CalciteV1.Invocation invocation, CalciteV1PlayerView players, CalciteV1AdmissionView admission,
+        Loan(CalciteV1.Invocation invocation, CalciteV1WorldView worlds, CalciteV1PlayerView players, CalciteV1AdmissionView admission,
              CalciteV1HostServices.Loan controls) {
             this.invocation = invocation;
+            this.worlds = worlds;
             this.players = players;
             this.admission = admission;
             this.controls = controls;
@@ -57,7 +67,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
-            if (id == 167) return particles(args);
+            if (id == 167 || id == 57) return particles(id,args);
             if (id != 30) return controls == null ? Reply.status(CalciteV1.UNSUPPORTED) : controls.invoke(id, args);
             if (invocation.token().scope() != CalciteV1.Scope.REGION.code() || players == null || admission == null)
                 return Reply.status(CalciteV1.WRONG_PHASE);
@@ -70,7 +80,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
                 var text = NbtCodec.readNetwork(args.get(1).bytes());
                 boolean overlay = args.get(2).bits() != 0;
                 byte[] packet = new PlayChatPresentation.SystemMessage(text, overlay).encode();
-                pending.add(new Message(player.identity().uuid(), packet));
+                pending.add(new Direct(player.identity().uuid(), packet));
                 messages++;
                 return Reply.status(0);
             } catch (IOException | IllegalArgumentException invalid) {
@@ -78,7 +88,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             }
         }
 
-        private Reply particles(List<Argument> args) {
+        private Reply particles(int id,List<Argument> args) {
             var at=args.get(2).layout();var spread=args.get(3).layout();
             double x=at.getDouble(),y=at.getDouble(),z=at.getDouble();
             float dx=(float)spread.getDouble(),dy=(float)spread.getDouble(),dz=(float)spread.getDouble();
@@ -92,19 +102,31 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             if(type.layout()!=PlayParticlePackets.Layout.SIMPLE)return Reply.status(CalciteV1.UNSUPPORTED);
             if(!(x>=-30_000_000 && x<30_000_000 && z>=-30_000_000 && z<30_000_000 && y>=-20_000_000 && y<20_000_000))
                 return Reply.status(-1);
-            if(players==null)return Reply.status(-3);
-            var player=players.session(invocation.token().scope(),args.getFirst().bits());
-            if(player==null)return Reply.status(-3);
-            if(admission==null || !admission.owns(player))return Reply.status(-11);
-            if(player.departing())return Reply.status(-3);
-            if(delivery.get()==null)return Reply.status(CalciteV1.UNSUPPORTED);
+            UUID recipient=null;String dimension=null;
+            long subject=args.getFirst().bits();
+            if(id==167){
+                if(players==null)return Reply.status(-3);
+                var player=players.session(invocation.token().scope(),subject);
+                if(player==null)return Reply.status(-3);
+                if(admission==null || !admission.owns(player))return Reply.status(-11);
+                if(player.departing())return Reply.status(-3);
+                recipient=player.identity().uuid();
+                if(delivery.get()==null)return Reply.status(CalciteV1.UNSUPPORTED);
+            }else{
+                if(worlds==null||!worlds.directoryAvailable())return Reply.status(CalciteV1.WRONG_PHASE);
+                dimension=worlds.publishedName(new CalciteV1.Handle(subject));
+                if(dimension==null)return Reply.status(-3);
+                if(admission==null||admission.region()==null||!admission.region().ownsPoint(subject,x,z))return Reply.status(-11);
+                if(players==null||!players.available(invocation.token().scope()))return Reply.status(CalciteV1.WRONG_PHASE);
+                if(!(delivery.get() instanceof PreparedCohortService.PluginWorldMessages))return Reply.status(CalciteV1.UNSUPPORTED);
+            }
             int charge=256+type.key().length();
             if(particleBytes>8*1_048_576-charge)return Reply.status(-15);
             try {
                 var particle=new PlayParticlePackets.Particle(type,PlayParticlePackets.Simple.INSTANCE);
                 var packet=new PlayParticlePackets.Update(particle,false,false,x,y,z,dx,dy,dz,speed,speed,speed,
                         count,PlayParticlePackets.Randomization.DEFAULT).encode();
-                pending.add(new Message(player.identity().uuid(),packet));
+                pending.add(recipient==null?new Nearby(dimension,x,y,z,packet):new Direct(recipient,packet));
                 particleBytes+=charge;
                 return Reply.status(0);
             }catch(IOException invalid){return Reply.status(-1);}
@@ -116,7 +138,7 @@ public final class CalciteV1PlayerMessages implements CalciteV1HostServices.Fact
             if (controls != null) controls.finish(success);
             if (!success) return;
             var sink = delivery.get();
-            if (sink != null) for (var message : pending) sink.send(message.player(), message.packet());
+            if (sink != null) for (var message : pending) message.publish(sink);
         }
 
         @Override public void close() {

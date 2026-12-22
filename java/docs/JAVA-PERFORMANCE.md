@@ -104,3 +104,16 @@ Linux it also records scheduler run/queue-wait counter deltas from the tick
 thread when available; the counters are read only while the event is
 enabled. An unavailable counter is reported as such, not as a measured zero.
 Cgroup quota and host steal counters are not included in this Java event.
+
+## Reference-bound hot-path A/B
+
+Run `tools/bench_hot_paths.py --reference 1478e4db --upstream <checkout>
+--native <adapter> --receipt <receipt.json> --java <jdk>/bin/java
+--classes <candidate> --baseline-classes <baseline> --probe strictmath
+--cpu <allowed-linux-cpu> --report <report.json>` to compare the same sealed
+inputs and exact output hashes before and after timing. The report records
+the reference manifest, adapter receipt, Java class tree hashes, JVM,
+affinity, input hash, startup and every measured round. It refuses an
+adapter built from a different source/compiler profile. The normal timing
+path does not enable the profiler. Adapter round-trip rates are not
+live-server TPS.

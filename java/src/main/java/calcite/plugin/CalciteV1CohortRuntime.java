@@ -31,7 +31,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     private final Map<Long, UUID> identities = new HashMap<>();
     private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
     private long nextPlayer = 1;
-    private volatile boolean configurationStart,configurationChannels;
+    private volatile boolean configurationStart,configurationChannels,playChannels;
     private CalciteV1CohortHost host;
     private CalciteV1DataService data;
     private CalciteV1StockChunkRecords chunkRecords;
@@ -57,7 +57,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             Map<String,String> language) {
         this.language = Map.copyOf(language);
         this.modules = List.copyOf(modules);
-        configurationStart=configurationChannels=!modules.isEmpty();
+        configurationStart=configurationChannels=playChannels=!modules.isEmpty();
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
         this.worldLevels = worldLevels;
@@ -175,6 +175,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         });
         configurationStart=host.listensForConfigurationStart();
         configurationChannels=!host.configurationChannelNames().isEmpty();
+        playChannels=!host.playChannelNames().isEmpty();
     }
 
     @Override public void beforeTick(long tick) throws IOException {
@@ -442,17 +443,24 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return next.allowConsumption(player,item);
     }
 
+    @Override public boolean hasPlayChannels(){return playChannels||next.hasPlayChannels();}
+    @Override public List<String> playChannelNames(){return mergedChannelNames(host.playChannelNames(),next.playChannelNames());}
+    @Override public void playPayload(CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException{
+        if(host==null||!host.customPayload(connection,channel,bytes,tick))next.playPayload(connection,channel,bytes);
+    }
     @Override public boolean hasConfigurationChannels(){return configurationChannels||next.hasConfigurationChannels();}
     @Override public List<String> configurationChannelNames(){
-        var own=host.configurationChannelNames();var rest=next.configurationChannelNames();
+        return mergedChannelNames(host.configurationChannelNames(),next.configurationChannelNames());
+    }
+    private static List<String> mergedChannelNames(List<String> own,List<String> rest){
         if(rest.isEmpty())return own;
         if(own.isEmpty())return rest;
         var names=new LinkedHashSet<>(own);
-        for(var name:rest)if(!names.add(name))throw new IllegalStateException("duplicate configuration channel: "+name);
+        for(var name:rest)if(!names.add(name))throw new IllegalStateException("duplicate custom channel: "+name);
         return List.copyOf(names);
     }
     @Override public void configurationPayload(CalciteV1AdmissionView.Net connection,String channel,byte[] bytes)throws IOException{
-        if(host==null||!host.configurationPayload(connection,channel,bytes,tick))next.configurationPayload(connection,channel,bytes);
+        if(host==null||!host.customPayload(connection,channel,bytes,tick))next.configurationPayload(connection,channel,bytes);
     }
     @Override public boolean listensForConfigurationStart(){return configurationStart||next.listensForConfigurationStart();}
     @Override public void configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile)throws IOException{

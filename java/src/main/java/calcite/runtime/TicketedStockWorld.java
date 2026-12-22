@@ -281,10 +281,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(normal)border.tick();
         level.ageTickets(normal);
         simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
-        if(items==null)return;
+        if(items==null){if(normal)advanceLids();return;}
         var full=level.fullDemand();
         var ticking=level.entityTickingColumns();
         if(normal)items.tick(ticking,level.entityListing(),timeline.gameTime,timeline.difficulty.difficulty().ordinal());
+        if(normal)advanceLids();
         // Release only after persisting moved, merged or collected items.
         var held=new java.util.HashSet<>(full);
         if(items.hasColumnsOutside(held) || ++itemTicks>=600){
@@ -294,6 +295,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
     }
 
+    private void advanceLids(){
+        if(hooks instanceof LiveSimulationHooks live&&live.world().lids.present())
+            live.world().lids.tick(simulation.tickingNow());
+    }
     private void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
         check();
         if(items!=null)throw new IllegalStateException("item owner already bound");

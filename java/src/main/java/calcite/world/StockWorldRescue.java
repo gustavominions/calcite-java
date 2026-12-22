@@ -114,6 +114,14 @@ final class StockWorldRescue implements AutoCloseable {
         append(records);
     }
 
+    /** Commit the exact two preflighted replacement images in one checksummed journal frame. */
+    synchronized void finishProto(String folder,ChunkPos pos,NbtCodec.CompoundTag terrain,byte[] terrainDeflate,
+                                  byte[] entityDeflate)throws IOException {
+        long savedTick=terrain.children().get("LastUpdate") instanceof NbtCodec.LongTag t?t.value():tick;
+        append(List.of(new RescueJournalFrames.Record(1,savedTick,spatial(folder+"/region",pos),compressed(terrainDeflate)),
+                new RescueJournalFrames.Record(1,tick,spatial(folder+"/entities",pos),compressed(entityDeflate))));
+    }
+
     synchronized void entities(String folder, java.util.Map<ChunkPos, byte[]> compressed) throws IOException {
         var records = new ArrayList<RescueJournalFrames.Record>();
         for (var row : compressed.entrySet()) {

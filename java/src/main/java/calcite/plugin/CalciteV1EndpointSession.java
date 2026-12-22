@@ -320,9 +320,9 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 frame, hooks.call(), null, tick, new RegionBinding(directory, new CalciteV1AdmissionView(region, null), state));
     }
 
-    public Result configurationPayload(CalciteV1AdmissionView.Net connection,int channel,byte[] bytes,long tick){
+    public Result customPayload(CalciteV1AdmissionView.Net connection,int channel,byte[] bytes,long tick){
         require(State.LOADED);
-        if(connection.protocolState()!=3||channel<0||bytes.length>32767)throw new IllegalArgumentException("invalid configuration payload");
+        if((connection.protocolState()!=3&&connection.protocolState()!=4)||channel<0||bytes.length>32767)throw new IllegalArgumentException("invalid custom payload");
         return run(Phase.CALL,3,channel,bytes,hooks.call(),null,tick,new RegionBinding(null,new CalciteV1AdmissionView(null,connection),null));
     }
 

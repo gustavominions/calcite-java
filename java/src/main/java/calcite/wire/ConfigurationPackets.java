@@ -180,12 +180,20 @@ public final class ConfigurationPackets {
     }
 
     public static byte[] writeCustomPayload(PacketRegistry.Direction direction,String name,byte[] bytes)throws ProtocolException{
+        return writeCustomPayload(CONFIGURATION,direction,name,bytes);
+    }
+    public static byte[] writeCustomPayload(State state,PacketRegistry.Direction direction,String name,byte[] bytes)throws ProtocolException{
+        if(state!=CONFIGURATION&&state!=State.PLAY)throw new IllegalArgumentException("not a custom payload state");
         if(bytes.length>(direction==SERVERBOUND?32767:1048576))throw new ProtocolException("custom payload too large");
-        return header(direction,"custom_payload").string(id(name),MAX_STR).raw(bytes).toByteArray();
+        return header(state,direction,"custom_payload").string(id(name),MAX_STR).raw(bytes).toByteArray();
     }
 
     public static CustomPayload readCustomPayload(PacketRegistry.Direction direction, byte[] packet) throws ProtocolException {
-        var r = expect(packet, direction, "custom_payload");
+        return readCustomPayload(CONFIGURATION,direction,packet);
+    }
+    public static CustomPayload readCustomPayload(State state,PacketRegistry.Direction direction,byte[] packet)throws ProtocolException{
+        if(state!=CONFIGURATION&&state!=State.PLAY)throw new IllegalArgumentException("not a custom payload state");
+        var r=expect(state,packet,direction,"custom_payload");
         String channel = id(r.string(MAX_STR));
         if (channel.equals("minecraft:brand")) {
             String value = r.string(MAX_STR);

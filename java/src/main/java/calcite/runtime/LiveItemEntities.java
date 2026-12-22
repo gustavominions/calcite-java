@@ -76,7 +76,10 @@ public final class LiveItemEntities {
         default void ignite(calcite.game.BlockPos hit,calcite.game.FlowingFluid.Direction face)throws IOException {}
         default void graze(SheepGrazing.Change change,calcite.game.BlockPos at)throws IOException {}
         // A detached world without fluid geometry keeps the saved distance.
-        default double residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){return prior;}
+        default calcite.game.BodyKinematics.Fall residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
+            return new calcite.game.BodyKinematics.Fall(prior,java.util.OptionalDouble.empty());
+        }
+        default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){return 0;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();
@@ -545,27 +548,34 @@ public final class LiveItemEntities {
     }
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker)throws IOException{
         check();
-        var strike=mobs.planStrike(target,damage);
+        return prepareStrike(mobs.planStrike(target,damage,false),source,attacker);
+    }
+    void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,damage,true),target.position(),null);
+        if(effect!=null)effect.run();
+    }
+    private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker)throws IOException{
         if(strike==null)return null;
+        var target=strike.target();
         var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
         boolean lethal=strike.dealt()>=target.health();
         BlockDrops drops=null;Runnable xp=()->{};
-        if(lethal&&!target.baby()){
+        if(lethal&&!target.baby()&&(!strike.fall()||world.mobDrops())){
             var loot=new ArrayList<Stack>();
             java.util.function.BiConsumer<String,Integer> add=(name,count)->{
                 if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
             };
             int experience;
             switch(target.type()){
-                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));experience=1+random.nextInt(3);}
-                case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));experience=1+random.nextInt(3);}
+                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept("beef",1+random.nextInt(3));experience=strike.fall()?0:1+random.nextInt(3);}
+                case "minecraft:pig" -> {add.accept("porkchop",1+random.nextInt(3));experience=strike.fall()?0:1+random.nextInt(3);}
                 case "minecraft:sheep" -> {
                     var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
                             "light_gray","cyan","purple","blue","brown","green","red","black");
                     if(!target.sheared())add.accept(colors.get(target.color())+"_wool",1);
-                    add.accept("mutton",1+random.nextInt(2));experience=1+random.nextInt(3);
+                    add.accept("mutton",1+random.nextInt(2));experience=strike.fall()?0:1+random.nextInt(3);
                 }
-                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept("chicken",1);experience=1+random.nextInt(3);}
+                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept("chicken",1);experience=strike.fall()?0:1+random.nextInt(3);}
                 case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));experience=5;}
                 case "minecraft:blaze" -> {add.accept("blaze_rod",random.nextInt(2));experience=10;}
                 default -> throw new IllegalArgumentException("unsupported resident");
@@ -573,7 +583,7 @@ public final class LiveItemEntities {
             var block=new calcite.game.BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
             drops=prepareBlockDrops(block,loot,random).orElse(null);
             if(drops==null)return null;
-            xp=prepareExperience(at,experience);
+            if(!strike.fall())xp=prepareExperience(at,experience);
         }
         var reserved=drops;var award=xp;
         return ()->{

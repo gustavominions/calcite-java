@@ -107,8 +107,24 @@ public final class ConnectionStateTest {
         }
     }
 
+    private static void clientChannels(){
+        var state=new CalciteV1AdmissionView.ConnectionState(A);
+        var charset=java.nio.charset.StandardCharsets.UTF_8;
+        state.clientChannels(true,("ping\0"+":foo\0"+"h".repeat(128)+"\0bad?x").getBytes(charset));
+        if(!state.announced("minecraft:ping")||!state.announced("minecraft:foo")||state.announced("minecraft:bad?x")||
+                state.announced("minecraft:"+"h".repeat(128)))throw new AssertionError("client channel normalization");
+        var names=new StringBuilder();
+        for(int i=0;i<256;i++)names.append("a:").append(i).append('\0');
+        state.clientChannels(true,names.toString().getBytes(charset));
+        if(!state.announced("a:253")||state.announced("a:254"))throw new AssertionError("client channel capacity");
+        state.clientChannels(false,"foo\0a:0".getBytes(charset));state.clientChannels(true,"late".getBytes(charset));
+        if(!state.announced("minecraft:late")||state.announced("a:0"))throw new AssertionError("unregister");
+        state.close();state.clientChannels(true,"late".getBytes(charset));
+        if(state.announced("minecraft:late"))throw new AssertionError("closed connection retained channels");
+    }
+
     public static void main(String[] args){
-        regionPosts();configurationSends();
+        regionPosts();configurationSends();clientChannels();
         var state=new CalciteV1AdmissionView.ConnectionState(A);
         var a=new CalciteV1AdmissionView.Net(A,3).withState(state);
         byte[] input={1,2,3};

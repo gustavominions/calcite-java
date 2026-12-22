@@ -7,10 +7,10 @@ import java.util.HashSet;
 final class ResidentFallContact {
     private static final double INNER=(double)1.0e-5F, FACE=1.0e-7;
     private ResidentFallContact(){}
-    static double after(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
+    static BodyKinematics.Fall after(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
         var before=FluidCurrents.at(cells,body,true,null);
         boolean wet=before.waterDepth()>0 || touchesWater(cells,body,ask,moved);
-        return BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand).pendingDistance();
+        return BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand);
     }
     static boolean touchesWater(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved){
         var sweep=body.sweep(moved.x(),moved.y(),moved.z());

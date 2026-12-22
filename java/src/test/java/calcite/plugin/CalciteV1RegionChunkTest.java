@@ -48,6 +48,12 @@ public final class CalciteV1RegionChunkTest {
                         boolean ownsA = turn.layout().owner(0, A.x(), A.z()) == turn.actor();
                         if (ownsA != (turn.layout().regionOfPlayer(tick == 1 ? 7 : 8) == turn.actor()))
                             throw new AssertionError("fixture did not migrate the player anchors");
+                        var owner=CalciteV1AdmissionView.Region.forTurn(turn,WORLDS.getFirst());
+                        if(owner.ownsPoint(OVERWORLD,A.x()*16+.125,A.z()*16+.25)!=ownsA
+                                ||owner.ownsPoint(OVERWORLD,B.x()*16+.125,B.z()*16+.25)==ownsA
+                                ||owner.ownsPoint(OVERWORLD,20*16+.5,4*16+.5)
+                                ||owner.ownsPoint(NETHER,A.x()*16+.125,A.z()*16+.25))
+                            throw new AssertionError("world particle point escaped the published region");
                         var own = ownsA ? A : B;
                         var foreign = ownsA ? B : A;
                         byte[] bytes = expected.get(own);

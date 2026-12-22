@@ -688,7 +688,11 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings differ");
         var emptySpawn=emptySpawnStep(expectedSettings,dimension);
         var stem=compound(compound(expectedSettings.children().get("dimensions")).children().get(dimension));
-        boolean savedNoise=identifier(text(compound(stem.children().get("generator")).children().get("type"))).equals("minecraft:noise")
+        var generatorSettings=compound(stem.children().get("generator")).children();
+        boolean noiseGenerator=identifier(text(generatorSettings.get("type"))).equals("minecraft:noise");
+        boolean namedEnd=rescue!=null&&END.equals(dimension)&&END.equals(realm.type())&&noiseGenerator
+                &&new StringTag("minecraft:end").equals(generatorSettings.get("settings"));
+        boolean savedNoise=noiseGenerator
                 &&!flag(expectedSettings.children().getOrDefault("generate_structures",expectedSettings.children().get("generate_features")),true);
         var folder=dimensionPath(dimension);
         var region=ensureStockDirectory(folder+"/region");
@@ -789,6 +793,12 @@ public final class SavedWorldStart implements AutoCloseable {
             private final Map<ChunkNbtDocument,List<ChunkSectionNbt>> readForPoi=new WeakHashMap<>();
             private final Map<ChunkNbtDocument,ChunkNbtDocument> normalizedForPoi=new WeakHashMap<>();
             private final Map<ChunkNbtDocument,ChunkNbtDocument> sourceForPromotion=new WeakHashMap<>();
+            record NamedTransfer(ItemEntityAnvil.Snapshot prior,List<CompoundTag> rows){}
+            private final Map<ChunkNbtDocument,NamedTransfer> pendingEntities=new WeakHashMap<>();
+            private List<CompoundTag> named(ChunkNbtDocument doc){
+                return namedEnd&&new IntTag(MinecraftProtocol.DATA_VERSION).equals(doc.tag().children().get("DataVersion"))
+                        &&emptySpawn.test(doc.position())?SavedProtoCrystals.named(doc,realm.bounds().minY(),realm.bounds().maxY()):List.of();
+            }
             private void check()throws IOException {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
@@ -807,7 +817,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                             if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                             if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
-                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at)))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at),!named(doc).isEmpty()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                             return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
                                     ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
                                     :new TicketedStockChunks.SavedDecoration(doc);
@@ -890,9 +900,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return new SavedRead.Loaded(load(at,permitted));
                     normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
-                    var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at));
+                    var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
+                    var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty());
                     if(promotion.isPresent()) {
                         var promoted=promotion.orElseThrow();
+                        NamedTransfer transfer=null;
+                        if(!named.isEmpty()){
+                            var prior=stockEntityStorage(dimension).read(at);
+                            transfer=new NamedTransfer(prior,SavedProtoCrystals.append(prior,named));
+                        }
                         if(!(promoted.tag().children().get("isLightOn") instanceof ByteTag light)||light.value()==0) {
                             var packet=feed.fromDocumentForLighting(promoted);
                             var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,
@@ -901,10 +917,12 @@ public final class SavedWorldStart implements AutoCloseable {
                             readForPoi.put(promoted,normalized.sections());
                             normalizedForPoi.put(promoted,normalized);
                             sourceForPromotion.put(promoted,original);
+                            if(transfer!=null)pendingEntities.put(promoted,transfer);
                             return new SavedRead.Loaded(Optional.of(new FreshStockLighting.Full(packet,ticks.read(at,promoted.tag()),promoted)));
                         }
                         readForPoi.put(original,normalized.sections());
                         normalizedForPoi.put(original,normalized);
+                        if(transfer!=null)pendingEntities.put(original,transfer);
                         save(at,original,promoted,permitted);
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
@@ -1017,6 +1035,8 @@ public final class SavedWorldStart implements AutoCloseable {
                             realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),pendingPois.get(at));
                     boolean writing=false;
                     boolean writingPoi=false;
+                    var pair=new SavePublication();
+                    var transfer=pendingEntities.get(expected);
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
                         file.checkReplacePreflight(at);
@@ -1026,7 +1046,16 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Arrays.equals(current,before))throw new IOException("stock save chunk changed after loading: "+at);
                         file.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
                         if(!permitted.get())return;
-                        if(rescue!=null)rescue.terrain(folder+"/region",at,updated.tag(),bytes);
+                        if(transfer!=null){
+                            if(!(updated.tag().children().get("LastUpdate") instanceof LongTag))
+                                throw new IOException("saved proto transfer requires a journalable LastUpdate");
+                            stockEntityStorage(dimension).write(Map.of(at,transfer.prior()),Map.of(at,transfer.rows()),
+                                    (int)timestamp,()->{},records->{
+                                        if(!permitted.get())throw new IOException("saved entity transfer was withdrawn");
+                                        pair.part=SaveWriteUncertain.Part.ENTITIES;
+                                        rescue.finishProto(folder,at,updated.tag(),compressed,records.get(at));
+                                    });
+                        }else if(rescue!=null)rescue.terrain(folder+"/region",at,updated.tag(),bytes);
                         writing=true;
                         file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
                         if(poiUpdate.isPresent()){
@@ -1037,6 +1066,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         var listed=readForPoi.remove(expected);
                         normalizedForPoi.remove(expected);
                         sourceForPromotion.remove(expected);
+                        pendingEntities.remove(expected);
                         if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
                     }catch(IOException|RuntimeException failure){
                         if(writingPoi){
@@ -1045,6 +1075,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             throw fenced;
                         }
                         if(writing)throw fenceVoidFrontier(failure);
+                        if(pair.part!=null)throw fenceStockEntityWrite(failure);
                         throw failure;
                     }
                 }

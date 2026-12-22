@@ -239,10 +239,10 @@ public final class ChicoryEndpoint implements AutoCloseable {
         return session.cancelMovement(region, players, subject, event, move, priority, subscriptions, cancelled, tick);
     }
 
-    public Result configurationPayload(CalciteV1AdmissionView.Net connection,int channel,byte[] bytes,long tick){
+    public Result customPayload(CalciteV1AdmissionView.Net connection,int channel,byte[] bytes,long tick){
         check(State.LOADED);
         if(session==null)throw new IllegalStateException("no managed session");
-        return result(session.configurationPayload(connection,channel,bytes,tick));
+        return result(session.customPayload(connection,channel,bytes,tick));
     }
 
     public Result configurationStarted(CalciteV1AdmissionView.Net connection,calcite.wire.LoginPackets.Profile profile,

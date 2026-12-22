@@ -45,8 +45,11 @@ public final class StockBlockDeltaViewTest {
         private volatile Throwable error;
 
         Peer(Path folder,StockChunkBlockView view)throws IOException,InterruptedException {
+            this(SavedChunkViewSource.forStockClient(folder,new SavedChunkFeed.Dimension(0,1,false),view));
+        }
+        Peer(SavedChunkViewSource.Reader reader)throws IOException,InterruptedException {
             service=new BoundedPlayTranscript(verified->{
-                var source=new SavedChunkViewSource(SavedChunkViewSource.forStockClient(folder,new SavedChunkFeed.Dimension(0,1,false),view),1);
+                var source=new SavedChunkViewSource(reader,1);
                 var chunks=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
                 var world=new MovementCollisionWorld(new MovementCollisionWorld.Geometry(){
                     public List<BodyKinematics.Contact> blocks(AuthoritativeMovement.Snapshot state,Aabb area,MovementCollisionWorld.Query query){return List.of();}
@@ -96,6 +99,13 @@ public final class StockBlockDeltaViewTest {
 
     public static void checkPublication(Path folder,StockChunkBlockView view,List<byte[]> input,List<byte[]> expected)throws Exception {
         try(var peer=new Peer(folder,view)) {
+            check(peer.service.emitPreparedPeer(input),"publication refused");
+            peer.expect(expected);
+        }
+    }
+
+    public static void checkPublication(SavedChunkViewSource.Reader reader,List<byte[]> input,List<byte[]> expected)throws Exception {
+        try(var peer=new Peer(reader)) {
             check(peer.service.emitPreparedPeer(input),"publication refused");
             peer.expect(expected);
         }

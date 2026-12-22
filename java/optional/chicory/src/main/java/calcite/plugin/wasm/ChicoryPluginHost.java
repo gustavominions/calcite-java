@@ -261,17 +261,18 @@ public final class ChicoryPluginHost implements AutoCloseable {
         }finally{busy=false;}
     }
 
+    public List<String> playChannelNames(){return channels.playNames();}
     public List<String> configurationChannelNames(){return channels.names();}
-    public boolean configurationPayload(CalciteV1AdmissionView.Net connection,String name,byte[] payload,long tick){
+    public boolean customPayload(CalciteV1AdmissionView.Net connection,String name,byte[] payload,long tick){
         idle();
-        if(!started||tick<now)throw new IllegalStateException("invalid configuration payload phase");
+        if(!started||tick<now)throw new IllegalStateException("invalid custom payload phase");
         var route=channels.find(name);
-        if(route==null)return false;
+        if(route==null||!route.open(connection.protocolState()))return false;
         var loaded=plugins.get(route.plugin());
         if(loaded==null)return true;
         busy=true;
         try{
-            now=tick;loaded.endpoint().configurationPayload(connection.withChannels(channels),route.index(),payload,tick);
+            now=tick;loaded.endpoint().customPayload(connection.withChannels(channels),route.index(),payload,tick);
         }catch(RuntimeException failure){
             if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
             plugins.remove(route.plugin());

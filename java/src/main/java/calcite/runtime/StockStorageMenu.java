@@ -28,6 +28,7 @@ final class StockStorageMenu {
     private final Stack[] slots;
     private final Tag[] readItems;
     private boolean readCurrent;
+    private Runnable closeLid;
 
     StockStorageMenu(LivePlayWorld world,List<BlockPos> parts,Kind kind,Stack key) throws ProtocolException {
         this(world,parts,kind,key,false);
@@ -48,6 +49,14 @@ final class StockStorageMenu {
         }
         refresh();
     }
+    boolean canOpen(boolean spectator){
+        if(kind!=Kind.SHULKER||spectator)return true;
+        var p=parts.getFirst();
+        return world.blockEntity(p).filter(e->new StringTag("minecraft:shulker_box").equals(e.children().get("id"))).isPresent()
+                &&world.lids.canOpen(p,world.state(p).orElse(-1));
+    }
+    void opened(boolean spectator){if(kind==Kind.SHULKER&&!spectator)closeLid=world.lids.opened(parts.getFirst());}
+    void closed(){if(closeLid!=null){closeLid.run();closeLid=null;}}
     int size() { return slots.length; }
     Stack slot(int n) { return slots[n]; }
     void set(int n,Stack stack) { slots[n]=stack; readCurrent=false; }

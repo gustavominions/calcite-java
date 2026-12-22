@@ -90,6 +90,11 @@ public final class CalciteV1WorldView {
         return directoryAvailable() && handle.isKind(WORLD_KIND) && publishedEntry(handle) != null;
     }
 
+    String publishedName(CalciteV1.Handle handle) {
+        var entry=directoryAvailable()&&handle.isKind(WORLD_KIND)?publishedEntry(handle):null;
+        return entry==null?null:entry.key();
+    }
+
     private Entry publishedEntry(CalciteV1.Handle handle) {
         var entry = handle.generation() == 2 ? dynamicByHandle.get(handle.raw())
                 : handle.index() <= Integer.MAX_VALUE ? bySlot.get((int) handle.index()) : null;

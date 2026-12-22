@@ -60,7 +60,7 @@ public final class RegionEntityReadTest {
                     if(west){
                         var mobs=a.contents().levels.get(0);
                         mobs.pushUp(new BlockPos(0,64,0));
-                        mobs.damage(mobs.planStrike(mobs.target(10).orElseThrow(),4),new Vec3(0,64,0));
+                        mobs.damage(mobs.planStrike(mobs.target(10).orElseThrow(),4,false),new Vec3(0,64,0));
                         a.contents().add(0,11,.5);
                         escaped=a;
                     }
@@ -68,7 +68,7 @@ public final class RegionEntityReadTest {
                         a.contents().levels.get(0).unload(new ChunkPos(50,0));
                         a.contents().add(0,21,new UUID(0,20),801.5);
                         var other=a.contents().levels.get(1);
-                        other.damage(other.planStrike(other.target(10).orElseThrow(),12),new Vec3(800,64,0));
+                        other.damage(other.planStrike(other.target(10).orElseThrow(),12,false),new Vec3(800,64,0));
                     }
                 }
                 boolean after=tick==2;

@@ -19,14 +19,18 @@ final class ResidentSpawnPosition {
             return bytes;
         }catch(IOException error){throw new ExceptionInInitializerError(error);}
     }
+    static boolean lidded(int state){return state>=0&&state<COUNT&&(STATES[state]&128)!=0;}
+    static boolean lidSupport(int state,boolean notClosed){return (STATES[state]&(notClosed?64:32))!=0;}
     static boolean fullCollision(int state){return (STATES[state]&16)!=0;}
-    static boolean allows(String type,int floor,int feet,int head){
+    static boolean allows(String type,int floor,int feet,int head){return allows(type,floor,feet,head,null);}
+    static boolean allows(String type,int floor,int feet,int head,Boolean floorLidOpen){
         int shift=switch(type){
             case "minecraft:cow","minecraft:pig","minecraft:chicken","minecraft:sheep","minecraft:mooshroom","minecraft:zombie" -> 0;
             case "minecraft:blaze" -> 2;
             default -> -1;
         };
         if(shift<0||floor<0||floor>=COUNT||feet<0||feet>=COUNT||head<0||head>=COUNT)return false;
-        return (STATES[floor]&(1<<shift))!=0&&(STATES[feet]&(2<<shift))!=0&&(STATES[head]&(2<<shift))!=0;
+        boolean support=floorLidOpen==null?(STATES[floor]&(1<<shift))!=0:lidSupport(floor,floorLidOpen);
+        return support&&(STATES[feet]&(2<<shift))!=0&&(STATES[head]&(2<<shift))!=0;
     }
 }

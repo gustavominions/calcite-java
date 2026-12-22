@@ -103,6 +103,7 @@ pub fn main() {
     var mismatches = 0
     for ix in 0..f.table.len() {
         var combined: i32 = 0
+        var lid: i32 = 0
         var ordinary: i32 = 0
         for name in ["cow","pig","chicken","sheep","mooshroom","zombie","blaze"] {
             let kind = reg.builtin[ei].id(Identifier { namespace: "minecraft", path: String(name) })!
@@ -112,6 +113,14 @@ pub fn main() {
                 let ground = spawn_position_ok(nat, place, lvl, kind, 0, 1, 0)
                 let empty = nat.empty_spawn_block(lvl, 0, 0, 0, kind)
                 let bits = (if ground { 1 } else { 0 }) + (if empty { 2 } else { 0 })
+                if f.lidded(ix) {
+                    if empty != moving { panic("unexpected shulker empty rule at {ix}") }
+                    if name != "cow" and ground != ((lid & (if moving { 64 } else { 32 })) != 0) {
+                        panic("unexpected shulker floor for {name} at {ix}")
+                    }
+                    lid |= 128
+                    if ground { lid |= if moving { 64 } else { 32 } }
+                }
                 if not moving { both = bits }
                 else if both != bits { mismatches += 1 }
                 both &= bits
@@ -121,7 +130,7 @@ pub fn main() {
             else if both != ordinary { panic("unexpected spawn group for {name} at {ix}") }
         }
         if f.collision_full_block(ix) { combined |= 16 }
-        mask.push(u8.wrap(combined))
+        mask.push(u8.wrap(combined | lid))
     }
     write_bytes(String("resident-spawn-states.bin"), mask)!
     println("{f.table.len()} states, {mismatches} type/state pairs differ with a moving shape")

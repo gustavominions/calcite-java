@@ -38,11 +38,11 @@ final class ConfigurationChannelFixture {
                     eq(api.dispatch(129,t,new byte[]{(byte)255},0,1,8),-13);
                     eq(reg(api,t,"lanes:alpha",0),-1);
                     eq(reg(api,t,"lanes:alpha",1),-1);
-                    for(int unsupported:new int[]{4,16,24})eq(reg(api,t,"lanes:alpha",unsupported),CalciteV1.UNSUPPORTED);
-                    eq(reg(api,t,"lanes:alpha",8),0);eq(reg(api,t,"lanes:alpha",8),0);
+                    for(int unsupported:new int[]{4,12,20,28})eq(reg(api,t,"lanes:alpha",unsupported),CalciteV1.UNSUPPORTED);
+                    eq(reg(api,t,"lanes:alpha",24),0);eq(reg(api,t,"lanes:alpha",24),0);eq(reg(api,t,"lanes:alpha",8),-12);
                     eq(api.dispatch(74,t,new byte[8],2,1,0),0);
                 }else{
-                    eq(reg(api,t,"lanes:alpha",8),-12);eq(reg(api,t,"lanes:beta",8),0);
+                    eq(reg(api,t,"lanes:alpha",8),-12);eq(reg(api,t,"lanes:beta",8),0);eq(reg(api,t,"lanes:play",16),0);
                 }
                 return 0;
             }
@@ -55,6 +55,7 @@ final class ConfigurationChannelFixture {
                 }
                 eq(kind,3);eq(t.scope(),CalciteV1.Scope.NET.code());eq(reg(api,t,"more",8),CalciteV1.WRONG_SCOPE);
                 var bytes=new byte[length];eq(api.dispatch(6,t,bytes,0,length),length);
+                if(owner.equals("beta"))eq(send(api,t,"lanes:play",bytes),CalciteV1.WRONG_PHASE);
                 eq(send(api,t,"lanes:"+owner,bytes),0);
                 if(Arrays.equals(bytes,new byte[]{99}))return -10;
                 messages.add(new Message(owner,(int)target,bytes));return 0;
