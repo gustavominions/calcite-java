@@ -270,6 +270,7 @@ public final class NbtCodec {
 
     /** Writable, thread-confined backing array for named NBT numeric payloads. */
     private static final class NamedBytes extends ByteArrayOutputStream {
+        NamedBytes(int capacity) { super(capacity); }
         boolean writePacked(int[] values) {
             if (values.length < 32 || !reserve((long)values.length * Integer.BYTES)) return false;
             ByteBuffer.wrap(buf, count, values.length * Integer.BYTES).asIntBuffer().put(values);
@@ -351,8 +352,21 @@ public final class NbtCodec {
         }
     }
 
+    /** A bounded capacity hint from an already encoded, closely related disk root. */
+    public static byte[] writeNamed(Named named, int estimatedBytes) throws IOException {
+        // Never reserve large memory merely from an estimate. Leave room for
+        // small ordinary edits before normal ByteArrayOutputStream growth.
+        int capacity = estimatedBytes <= 0 ? 32 : (int)Math.min(64L << 10,
+                (long)estimatedBytes + Math.max(128, Math.min(4096, estimatedBytes >>> 5)));
+        return write(named,true,capacity);
+    }
+
     private static byte[] write(Named named, boolean name) throws IOException {
-        var namedBytes = name ? new NamedBytes() : null;
+        return write(named,name,32);
+    }
+
+    private static byte[] write(Named named, boolean name, int capacity) throws IOException {
+        var namedBytes = name ? new NamedBytes(capacity) : null;
         var bytes = name ? namedBytes : new ByteArrayOutputStream();
         try (var w = new DataOutputStream(bytes)) {
             w.writeByte(named.tag().type());

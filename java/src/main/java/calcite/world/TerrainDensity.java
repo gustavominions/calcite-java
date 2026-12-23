@@ -82,6 +82,8 @@ public final class TerrainDensity {
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v) {
         // Native generation accepts some whole packed-int coordinates beyond the public sampling border.
         // The caller has already checked the bounded aquifer grid, and Volume caps the sample count.
+        var column=stockOverworld?graph.stockOverworldColumnDensity(context,v):null;
+        if(column!=null)return column;
         var end=graph.stockEndChunkDensity(context,v);
         return end!=null?end:volumeUnchecked(context,v,FINAL);
     }

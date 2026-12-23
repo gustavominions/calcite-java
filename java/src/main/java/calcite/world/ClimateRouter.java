@@ -738,6 +738,21 @@ public final class ClimateRouter {
         }
     }
 
+    float[] stockOverworldColumnDensity(Context context,TerrainNoise.Volume v) {
+        if(data!=TerrainTables.DATA||context.blendAccess!=null||context.mode!=0||!OverworldDenseGrid.columnEligible(v))
+            return null;
+        var plan=TerrainTables.OVERWORLD_GRID;
+        if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
+        if(plan==null||fields[6]!=plan.root())return null;
+        context.columnValues=new ColumnValues(new TerrainNoise.Volume(1,1,1,v.x()&~3,0,v.z()&~3,1,1,1));
+        try {
+            return OverworldDenseGrid.sampleColumn(plan,v,(node,x,y,z)->{
+                begin(context);
+                return context.asVolume(node,x,y,z);
+            });
+        } finally { context.columnValues=null; }
+    }
+
     float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
         begin(context);
         context.bulk(v);

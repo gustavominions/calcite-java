@@ -25,16 +25,24 @@ public final class ChunkNbtDocument {
     public static final int DATA_VERSION_26_4_1 = 5141;
     private final String name;
     private final CompoundTag root;
+    // Only an allocation hint, never retained encoded chunk bytes. An edited
+    // document normally changes little from the loaded or last saved root.
+    private volatile int encodedBytesHint;
 
     private ChunkNbtDocument(String name, CompoundTag root) {
+        this(name,root,0);
+    }
+
+    private ChunkNbtDocument(String name, CompoundTag root, int encodedBytesHint) {
         this.name = name;
         this.root = root;
+        this.encodedBytesHint = encodedBytesHint;
     }
 
     public static ChunkNbtDocument read(byte[] bytes) throws IOException {
         Named named = NbtCodec.readNamed(bytes, NbtCodec.DEFAULT_LIMITS);
         if (!(named.tag() instanceof CompoundTag root)) throw new IOException("Anvil chunk root is not a compound");
-        return new ChunkNbtDocument(named.name(), root);
+        return new ChunkNbtDocument(named.name(), root, bytes.length);
     }
 
     public static ChunkNbtDocument createFull(ChunkPos pos, int minSection) {
@@ -102,7 +110,11 @@ public final class ChunkNbtDocument {
         return new HistoricalChunkFields(withTag(stage.data()),stage.sourceVersion(),stage.throughVersion());
     }
 
-    public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
+    public byte[] bytes() throws IOException {
+        byte[] encoded = NbtCodec.writeNamed(new Named(name, root),encodedBytesHint);
+        encodedBytesHint = encoded.length;
+        return encoded;
+    }
     byte[] bytesChecked() throws IOException { return NbtCodec.writeNamedChecked(new Named(name, root)); }
 
     public Optional<String> status() {
@@ -124,7 +136,7 @@ public final class ChunkNbtDocument {
     }
 
     /** Keeps the original root name when patching known fields. */
-    public ChunkNbtDocument withTag(CompoundTag fields) { return new ChunkNbtDocument(name, fields); }
+    public ChunkNbtDocument withTag(CompoundTag fields) { return new ChunkNbtDocument(name,fields,encodedBytesHint); }
 
     /** Replaces a unique matching section at its original position, or appends a new section. */
     public ChunkNbtDocument withSection(ChunkSectionNbt updated) {
@@ -142,7 +154,7 @@ public final class ChunkNbtDocument {
         if (!found) values.add(updated.tag());
         var copy = new LinkedHashMap<>(root.children());
         copy.put("sections", new ListTag(10, values));
-        return new ChunkNbtDocument(name, new CompoundTag(copy));
+        return new ChunkNbtDocument(name,new CompoundTag(copy),encodedBytesHint);
     }
 
     /** Batch edits with the same ordering and duplicate checks as successive section replacements. */

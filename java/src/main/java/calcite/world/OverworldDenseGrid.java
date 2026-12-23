@@ -101,6 +101,75 @@ final class OverworldDenseGrid {
         return out;
     }
 
+    static boolean columnEligible(TerrainNoise.Volume v) {
+        return v.width()==1&&v.depth()==1&&v.stepX()==1&&v.stepY()==1&&v.stepZ()==1
+                && v.height()>=16&&v.height()<=384&&(v.height()&7)==0&&(v.y()&7)==0
+                && v.y()>=-64&&v.y()+v.height()<=320
+                && v.x()>=-30_000_000&&v.z()>=-30_000_000&&v.x()<=29_999_984&&v.z()<=29_999_984;
+    }
+
+    /** Exact bulkGrid column path: aligned X/Z select one corner, not a weighted zero. */
+    static float[] sampleColumn(Plan plan,TerrainNoise.Volume v,Corner sample) {
+        var main=new ColumnLattice(v,plan.main(),sample);
+        var trigger=new ColumnLattice(v,plan.trigger(),sample);
+        var gap=new ColumnLattice(v,plan.gap(),sample);
+        var a=new ColumnLattice(v,plan.a(),sample);
+        var b=new ColumnLattice(v,plan.b(),sample);
+        float[] out=new float[v.height()];
+        int at=0;
+        for(int p=0;p<v.height()/8;p++) {
+            float m0=main.plane(p),ms=(main.plane(p+1)-m0)*0.125f;
+            float t0=trigger.plane(p),ts=(trigger.plane(p+1)-t0)*0.125f;
+            boolean branch=false;
+            float g0=0f,gs=0f,a0=0f,as=0f,b0=0f,bs=0f;
+            for(int dy=0;dy<8;dy++) {
+                float solid=DensityUnary.SQUEEZE.sample(m0+ms*dy);
+                float decision=t0+ts*dy;
+                float noodle=plan.inside();
+                if(!DensitySelector.inRange(decision,plan.min(),plan.max())) {
+                    if(!branch) {
+                        g0=gap.plane(p);gs=(gap.plane(p+1)-g0)*0.125f;
+                        a0=a.plane(p);as=(a.plane(p+1)-a0)*0.125f;
+                        b0=b.plane(p);bs=(b.plane(p+1)-b0)*0.125f;
+                        branch=true;
+                    }
+                    float peak=Math.max(Math.abs(a0+as*dy),Math.abs(b0+bs*dy));
+                    noodle=(g0+gs*dy)+(peak==0f?0f:peak*plan.gain());
+                }
+                out[at++]=Math.min(solid,noodle)+0f;
+            }
+        }
+        return out;
+    }
+
+    private static final class ColumnLattice {
+        final int x0,y0,z0,node;
+        final float u,w;
+        final float[] values;
+        final boolean[] present;
+        final Corner sample;
+        ColumnLattice(TerrainNoise.Volume v,int node,Corner sample) {
+            int dx=Math.floorMod(v.x(),4),dz=Math.floorMod(v.z(),4);
+            x0=v.x()-dx;z0=v.z()-dz;y0=v.y();u=dx*0.25f;w=dz*0.25f;
+            this.node=node;this.sample=sample;
+            values=new float[(v.height()>>3)+1];present=new boolean[values.length];
+        }
+        float plane(int p) {
+            if(!present[p]) {
+                int y=y0+8*p;
+                float a=sample.sample(node,x0,y,z0);
+                if(u!=0f)a=(1f-u)*a+u*sample.sample(node,x0+4,y,z0);
+                if(w!=0f) {
+                    float b=sample.sample(node,x0,y,z0+4);
+                    if(u!=0f)b=(1f-u)*b+u*sample.sample(node,x0+4,y,z0+4);
+                    a=(1f-w)*a+w*b;
+                }
+                values[p]=a;present[p]=true;
+            }
+            return values[p];
+        }
+    }
+
     /** At most 25 X/Z corner columns; Y-contiguous and lazily marked. */
     private static final class Lattice {
         final int planes,bx,by,bz,node;
