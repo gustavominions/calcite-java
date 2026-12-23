@@ -73,6 +73,11 @@ public final class TerrainDensity {
         return graph.stockEndChunkCorners(graph.context(),v);
     }
 
+    OverworldDenseGrid.MaterialVolume materialForBaseTerrain(ClimateRouter.Context context,
+                                                            TerrainNoise.Volume v,int skyFloor) {
+        return stockOverworld?graph.stockOverworldChunkMaterials(context,v,skyFloor):null;
+    }
+
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v,boolean rawStock) {
         // Do not hoist or reorder a mixed/callback material preparation request.
         var raw=rawStock&&stockOverworld?graph.stockOverworldChunkDensity(context,v):null;

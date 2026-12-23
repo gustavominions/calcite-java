@@ -211,24 +211,39 @@ public final class NoiseTerrain {
             var context=density.context();
             context.blendAccess(blend);
             float[][] samples=new float[parts][];
+            var materials=adjustment==null&&blend==null&&aquatic!=null&&defaultSolid==STONE
+                    ?new OverworldDenseGrid.MaterialVolume[parts]:null;
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
-                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1),
-                        adjustment==null&&blend==null);
+                var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
+                if(materials!=null) {
+                    materials[part]=density.materialForBaseTerrain(context,volume,aquatic.signOnlySkyFloor());
+                    if(materials[part]!=null)continue;
+                }
+                samples[part]=density.densityForBaseTerrain(context,volume,adjustment==null&&blend==null);
             }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);
                 for(int y=high-1;y>=low;y--) {
                     int part=(y-low)/segmentHeight, local=(y-low)%segmentHeight;
-                    float d=samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local];
-                    // In each pinned graph the beardifier is added at the final density root, before the aquifer.
-                    if(adjustment!=null) d+=adjustment.sample(bx+x,y,bz+z);
-                    int id=aquatic==null?material(y,d,defaultSolid):aquatic.substance(bx+x,y,bz+z,d);
+                    var proved=materials==null?null:materials[part];
+                    var kind=proved==null?OverworldDenseGrid.Kind.UNKNOWN:proved.kind(x,local,z);
+                    int id;
+                    boolean mark=false;
+                    if(kind==OverworldDenseGrid.Kind.SOLID)id=defaultSolid;
+                    else if(kind==OverworldDenseGrid.Kind.SKY)id=AIR;
+                    else {
+                        float d=proved==null?samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local]
+                                :proved.density(x,local,z);
+                        // In each pinned graph the beardifier is added at the final density root, before the aquifer.
+                        if(adjustment!=null)d+=adjustment.sample(bx+x,y,bz+z);
+                        id=aquatic==null?material(y,d,defaultSolid):aquatic.substance(bx+x,y,bz+z,d);
+                        mark=aquatic!=null&&aquatic.marksFluid();
+                    }
                     blocks[((y-level.minY)<<8)|c]=id;
                     if(id!=AIR) surface[c]=Math.max(surface[c],y+1);
                     if(id==defaultSolid) floor[c]=Math.max(floor[c],y+1);
-                    if(aquatic!=null&&aquatic.marksFluid())
-                        marks.get((y-level.minY)>>4).add(x|((y&15)<<4)|(z<<8));
+                    if(mark)marks.get((y-level.minY)>>4).add(x|((y&15)<<4)|(z<<8));
                 }
             }
         }

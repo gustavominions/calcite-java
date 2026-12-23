@@ -80,6 +80,9 @@ final class TerrainAquifer {
         skipAbove=(Math.floorDiv(maxSurface+20,12)+1)*12+10;
     }
 
+    /** From here on, the nonpositive branch is exactly the unmarked global air. */
+    int signOnlySkyFloor() { return Math.max(sea, skipAbove == Integer.MAX_VALUE ? skipAbove : skipAbove + 1); }
+
     boolean marksFluid() { return marked; }
 
     /** Return the block at a signed density, setting the last block's post-process flag. */

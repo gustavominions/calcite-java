@@ -755,6 +755,25 @@ public final class ClimateRouter {
         } finally { context.columnValues=null; }
     }
 
+    /** Material-only proof. The decoded table's existing SHA-256 gate is shared with the
+     * exact stock End ceiling proof; unlike the raw dense route, no other graph qualifies. */
+    OverworldDenseGrid.MaterialVolume stockOverworldChunkMaterials(Context context,TerrainNoise.Volume v,int skyFloor) {
+        if(data!=TerrainTables.DATA||!data.provenEndCeiling||legacy||context.blendAccess!=null
+                ||context.mode!=0||!OverworldDenseGrid.eligible(v))return null;
+        var plan=TerrainTables.OVERWORLD_GRID;
+        if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
+        if(plan==null||fields[6]!=plan.root())return null;
+        context.columnValues=new ColumnValues(v);
+        try {
+            return OverworldDenseGrid.materials(plan,v,skyFloor,(node,x,y,z)->{
+                begin(context);
+                return context.asVolume(node,x,y,z);
+            });
+        } finally {
+            context.columnValues=null;
+        }
+    }
+
     float terrainBulkValue(Context context,int field,int x,int y,int z,TerrainNoise.Volume v) {
         begin(context);
         context.bulk(v);

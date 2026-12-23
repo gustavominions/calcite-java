@@ -170,6 +170,111 @@ final class OverworldDenseGrid {
         }
     }
 
+    enum Kind { UNKNOWN, SOLID, SKY }
+    private static final double PROOF_MARGIN = 0.0001;
+
+    /** Native-style 4x8x4 cell classifications. Exact densities exist only for UNKNOWN
+     * cells; the material route does not synthesize scalar values for known tiles. */
+    static final class MaterialVolume {
+        private final int layers;
+        private final Kind[] kinds;
+        private final int[] offsets;
+        private final float[] exact;
+        MaterialVolume(int layers,Kind[] kinds,int[] offsets,int unknown) {
+            this.layers=layers;this.kinds=kinds;this.offsets=offsets;exact=new float[unknown*128];
+        }
+        private int tile(int x,int y,int z) { return ((x>>2)*4+(z>>2))*layers+(y>>3); }
+        Kind kind(int x,int y,int z) { return kinds[tile(x,y,z)]; }
+        float density(int x,int y,int z) {
+            int i=tile(x,y,z);
+            if(kinds[i]!=Kind.UNKNOWN)throw new IllegalStateException("proved material tile has no scalar density");
+            return exact[offsets[i]+((x&3)*4+(z&3))*8+(y&7)];
+        }
+    }
+
+    /** Widen the exact retained 8-corner hull by the native interval margin, using
+     * the larger absolute endpoint for both sides to also cover the F32 lerp
+     * operations even when opposite corners have very different magnitudes. */
+    private record Hull(double lo,double hi) {}
+    private static double widen(double x) { return Math.abs(x)*1.0e-5+1.0e-6; }
+    private static double squeeze(double x) {
+        double c=Math.clamp(x,-1.0,1.0);
+        return c/2.0-c*c*c/24.0;
+    }
+    private static Kind prove(Plan plan,Lattice main,Lattice trigger,int p,int bottom,int skyFloor) {
+        Hull m=main.hull(p);
+        if(m==null)return Kind.UNKNOWN;
+        double hi=squeeze(m.hi),lo=squeeze(m.lo);
+        // Above the actual aquifer skip plane and sea, MIN of a nonpositive
+        // main and any noodle branch cannot enter the positive-solid branch.
+        // No magnitude or scheduling rule consumes the density there.
+        if(bottom>=skyFloor&&hi+widen(hi)<-PROOF_MARGIN)return Kind.SKY;
+        if(lo-widen(lo)<=PROOF_MARGIN||plan.inside()!=64f)return Kind.UNKNOWN;
+        Hull t=trigger.hull(p);
+        // Range's lower bound is inclusive and upper bound exclusive.
+        if(t!=null&&t.lo>=plan.min()&&t.hi<plan.max())return Kind.SOLID;
+        return Kind.UNKNOWN;
+    }
+
+    static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,Corner sample) {
+        // Both exact pinned graphs share the same range branch; a different
+        // graph is never a material proof even if it happens to be a similar shape.
+        if(plan.inside()!=64f||plan.min()!=-1_000_000f||plan.max()!=0f)return null;
+        var main=new Lattice(v,plan.main(),sample);
+        var trigger=new Lattice(v,plan.trigger(),sample);
+        var gap=new Lattice(v,plan.gap(),sample);
+        var a=new Lattice(v,plan.a(),sample);
+        var b=new Lattice(v,plan.b(),sample);
+        int layers=main.planes-1,unknown=0;
+        Kind[] kinds=new Kind[16*layers];
+        int[] offsets=new int[kinds.length];
+        for(int tx=0;tx<4;tx++)for(int tz=0;tz<4;tz++)for(int ly=0;ly<layers;ly++){
+            int i=(tx*4+tz)*layers+ly,p=(tx*5+tz)*main.planes+ly;
+            Kind kind=prove(plan,main,trigger,p,v.y()+ly*8,skyFloor);
+            kinds[i]=kind;
+            if(kind==Kind.UNKNOWN)offsets[i]=unknown++*128;
+        }
+        var result=new MaterialVolume(layers,kinds,offsets,unknown);
+        // Only uncertain tiles retain the original per-block math, in the
+        // same X/Z/Y sample order. Lattice corners are shared with the proof.
+        for(int x=0;x<16;x++)for(int z=0;z<16;z++){
+            int base=((x>>2)*5+(z>>2))*main.planes;
+            int cell=((x>>2)*4+(z>>2))*layers;
+            float fx=(x&3)*0.25f,fz=(z&3)*0.25f;
+            float m0=0f,t0=0f;
+            boolean previous=false;
+            for(int ly=0;ly<layers;ly++){
+                int i=cell+ly;
+                if(kinds[i]!=Kind.UNKNOWN){previous=false;continue;}
+                int p=base+ly,q=p+1;
+                if(!previous){m0=main.plane(p,fx,fz);t0=trigger.plane(p,fx,fz);}
+                float m1=main.plane(q,fx,fz),t1=trigger.plane(q,fx,fz);
+                float ms=(m1-m0)*0.125f,ts=(t1-t0)*0.125f;
+                boolean branch=false;
+                float g0=0f,gs=0f,a0=0f,as=0f,b0=0f,bs=0f;
+                int at=offsets[i]+((x&3)*4+(z&3))*8;
+                for(int dy=0;dy<8;dy++){
+                    float solid=DensityUnary.SQUEEZE.sample(m0+ms*dy);
+                    float decision=t0+ts*dy;
+                    float noodle=plan.inside();
+                    if(!DensitySelector.inRange(decision,plan.min(),plan.max())){
+                        if(!branch){
+                            g0=gap.plane(p,fx,fz);gs=(gap.plane(q,fx,fz)-g0)*0.125f;
+                            a0=a.plane(p,fx,fz);as=(a.plane(q,fx,fz)-a0)*0.125f;
+                            b0=b.plane(p,fx,fz);bs=(b.plane(q,fx,fz)-b0)*0.125f;
+                            branch=true;
+                        }
+                        float peak=Math.max(Math.abs(a0+as*dy),Math.abs(b0+bs*dy));
+                        noodle=(g0+gs*dy)+(peak==0f?0f:peak*plan.gain());
+                    }
+                    result.exact[at+dy]=Math.min(solid,noodle)+0f;
+                }
+                m0=m1;t0=t1;previous=true;
+            }
+        }
+        return result;
+    }
+
     /** At most 25 X/Z corner columns; Y-contiguous and lazily marked. */
     private static final class Lattice {
         final int planes,bx,by,bz,node;
@@ -187,6 +292,17 @@ final class OverworldDenseGrid {
             float a=(1f-fx)*corner(p)+fx*corner(p+5*planes);
             float b=(1f-fx)*corner(p+planes)+fx*corner(p+6*planes);
             return (1f-fz)*a+fz*b;
+        }
+
+        Hull hull(int p) {
+            float lo=Float.POSITIVE_INFINITY,hi=Float.NEGATIVE_INFINITY;
+            for(int dx=0;dx<=1;dx++)for(int dz=0;dz<=1;dz++)for(int dy=0;dy<=1;dy++){
+                float value=corner(p+(dx*5+dz)*planes+dy);
+                if(!Float.isFinite(value)||Math.abs((double)value)>1.0e30)return null;
+                lo=Math.min(lo,value);hi=Math.max(hi,value);
+            }
+            double pad=widen(Math.max(Math.abs((double)lo),Math.abs((double)hi)));
+            return new Hull((double)lo-pad,(double)hi+pad);
         }
 
         private float corner(int p) {
