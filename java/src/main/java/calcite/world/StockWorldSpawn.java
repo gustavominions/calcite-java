@@ -51,8 +51,22 @@ public final class StockWorldSpawn {
         return least * (2048L * 2048L) + (long)x * x + (long)z * z;
     }
 
+    /** The source examines one vertical column of the uniform adjusted flat world. */
+    static BlockPos uniformFlat(FlatWorldSettings flat, NoiseTerrain.Level level) {
+        var chunk = new WorldChunk(level.minY(), level.height() / 16, ChunkProperties.vanilla26_4_1());
+        var layers = flat.adjustedLayers();
+        for (int i = 0; i < Math.min(layers.length, level.height()); i++)
+            if (layers[i] != 0) chunk.setBlock(0, level.minY() + i, 0, layers[i]);
+        var terrain = new SpawnTerrain((x, z) -> x == 0 && z == 0 ? chunk : null);
+        return terrain.respawnPosition(0, 0).orElse(new BlockPos(8, flat.spawnHeight(level), 8));
+    }
+
     /** Search the 11 by 11 chunk spiral, requesting each full column only as needed. */
     public static BlockPos select(ChunkPos origin, Columns columns) throws IOException {
+        return select(origin, columns, 64);
+    }
+
+    static BlockPos select(ChunkPos origin, Columns columns, int fallbackY) throws IOException {
         int x = 0, z = 0, dx = 0, dz = -1;
         for (int i = 0; i < 121; i++) {
             if (x >= -5 && x <= 5 && z >= -5 && z <= 5) {
@@ -70,6 +84,6 @@ public final class StockWorldSpawn {
             }
             x += dx; z += dz;
         }
-        return new BlockPos((origin.x() << 4) + 8, 64, (origin.z() << 4) + 8);
+        return new BlockPos((origin.x() << 4) + 8, fallbackY, (origin.z() << 4) + 8);
     }
 }

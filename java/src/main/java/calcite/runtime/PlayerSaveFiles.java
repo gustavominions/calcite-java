@@ -16,7 +16,6 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -377,12 +376,7 @@ public final class PlayerSaveFiles {
         return (CompoundTag)decodeNamed(stored).tag();
     }
     private static Named decodeNamed(byte[] stored)throws IOException {
-        byte[] raw;
-        try(var in=new GZIPInputStream(new ByteArrayInputStream(stored))){
-            raw=in.readNBytes(RAW_LIMIT+1);
-        }
-        if(raw.length>RAW_LIMIT)throw new IOException("player NBT exceeds decompression limits");
-        var named=NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS);
+        var named=NbtCodec.readCompressedNamed(new ByteArrayInputStream(stored),NbtCodec.DEFAULT_LIMITS);
         if(!(named.tag() instanceof CompoundTag))
             throw new IOException("player save must be a named-root compound");
         return named;

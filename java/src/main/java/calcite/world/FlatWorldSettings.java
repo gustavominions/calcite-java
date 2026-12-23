@@ -63,6 +63,13 @@ public final class FlatWorldSettings {
     public boolean lakes() { return lakes; }
     public boolean voidGen() { return Arrays.stream(layers).allMatch(s->s==0); }
     public boolean decorates() { return features&&(!voidGen()||biome.equals("minecraft:the_void")); }
+    /** Native flat_gen.varies: explicit empty overrides differ from missing overrides. */
+    public boolean varies(boolean structures) {
+        if (structures && !(overrides instanceof List<?> list && list.isEmpty())) return true;
+        if (lakes || decorates()) return true;
+        for (Fill fill : fillLayers()) if (fill.state() != 0) return true;
+        return false;
+    }
     public int spawnHeight(NoiseTerrain.Level level) { return level.minY()+Math.min(level.height(),layers.length); }
 
     public int[] originalLayers() { return layers.clone(); }

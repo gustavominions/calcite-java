@@ -26,6 +26,8 @@ final class LiveRandomBlockTicks {
     @FunctionalInterface interface LeafDecay { void remove(BlockPos pos,int before,int next,RandomGenerator random); }
     private LeafDecay leafDecay=(pos,before,next,random)->{};
     private LiveThermalMelt thermalMelt;
+    private LiveEyeblossoms eyeblossoms;
+    void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     void thermalMelt(LiveThermalMelt melt){thermalMelt=Objects.requireNonNull(melt);}
     private Predicate<BlockPos> rainingAt = pos -> false;
     private IntSupplier skyDarken = () -> 0;
@@ -79,8 +81,10 @@ final class LiveRandomBlockTicks {
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
             if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
             if(LiveVineGrowth.vine(before)){LiveVineGrowth.tick(before,pos,level,world,fluids,vineSpread.getAsBoolean(),random);return;}
+            if(LiveCopperWeathering.tick(before,pos,level,world,random))return;
             if(LiveMushroomSpread.tick(before,pos,level,world,fluids,sky,random))return;
             if(LiveTerrainSpread.tick(before,pos,level,world,fluids,sky,skyDarken,random))return;
+            if(eyeblossoms!=null&&eyeblossoms.randomTick(before,pos,random))return;
         } catch(IOException failure){throw new UncheckedIOException(failure);}
         var at = new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
         java.util.function.ToIntFunction<calcite.world.BlockPos> blocks =

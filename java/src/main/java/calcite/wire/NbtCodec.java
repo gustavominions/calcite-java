@@ -1,16 +1,19 @@
 package calcite.wire;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.zip.GZIPInputStream;
 
 /** Network (unnamed root) and named-root binary NBT. Not an SNBT parser. */
 public final class NbtCodec {
@@ -97,8 +100,54 @@ public final class NbtCodec {
         public Named { Objects.requireNonNull(name); Objects.requireNonNull(tag); }
     }
 
+    // One parser for packet and storage roots. The packet reader keeps its
+    // existing bounded ByteBuffer implementation; stored roots get a forward-only
+    // stream reader whose byte budget is checked before consuming or allocating.
+    interface ReadInput {
+        int position();
+        int remaining();
+        int u8() throws IOException;
+        int u16() throws IOException;
+        short i16() throws IOException;
+        int i32() throws IOException;
+        long i64() throws IOException;
+        float f32() throws IOException;
+        double f64() throws IOException;
+        byte[] bytes(int n) throws IOException;
+    }
+
+    // A storage byte ceiling is an I/O refusal, not necessarily corrupt metadata.
+    // In particular level.dat recovery must not archive a merely oversized root.
+    private static final class StoredByteLimit extends IOException {
+        private static final long serialVersionUID=1L;
+        StoredByteLimit(){super("stored NBT root exceeds configured byte budget");}
+    }
+
+    private static final class StoredInput implements ReadInput {
+        private final DataInputStream in;
+        private final int limit;
+        private int read;
+        StoredInput(InputStream in,int limit){this.in=new DataInputStream(in);this.limit=limit;}
+        public int position(){return read;}
+        public int remaining(){return limit-read;}
+        private void consume(int count)throws IOException{
+            if(count<0||count>remaining())throw new StoredByteLimit();
+            read+=count;
+        }
+        public int u8()throws IOException{consume(1);return in.readUnsignedByte();}
+        public int u16()throws IOException{consume(2);return in.readUnsignedShort();}
+        public short i16()throws IOException{consume(2);return in.readShort();}
+        public int i32()throws IOException{consume(4);return in.readInt();}
+        public long i64()throws IOException{consume(8);return in.readLong();}
+        public float f32()throws IOException{consume(4);return in.readFloat();}
+        public double f64()throws IOException{consume(8);return in.readDouble();}
+        public byte[] bytes(int n)throws IOException{
+            consume(n);var bytes=new byte[n];in.readFully(bytes);return bytes;
+        }
+    }
+
     private static final class ReadBudget {
-        private final PacketReader reader;
+        private final ReadInput reader;
         private final Limits limits;
         private final int start;
         private int tags;
@@ -107,20 +156,21 @@ public final class NbtCodec {
             if(bytes>heap)throw new ProtocolException("NBT heap quota exceeded");
             heap-=bytes;
         }
-        private ReadBudget(PacketReader reader, Limits limits) {
+        private ReadBudget(ReadInput reader, Limits limits) {
             this.reader = reader;
             this.limits = limits;
             start = reader.position();
         }
-        private void checkBytes(int allowance) throws ProtocolException {
+        private void checkBytes(int allowance) throws IOException {
             if (allowance > reader.remaining() || (long) reader.position() - start + allowance > limits.bytes()) {
+                if(reader instanceof StoredInput)throw new StoredByteLimit();
                 throw new ProtocolException("NBT exceeds available bytes or configured byte budget");
             }
         }
         private void tag(int depth) throws ProtocolException {
             if (depth > limits.depth() || ++tags > limits.tags()) throw new ProtocolException("NBT tag or depth budget exceeded");
         }
-        private int count(int elementBytes) throws ProtocolException {
+        private int count(int elementBytes) throws IOException {
             int n = reader.i32();
             if (n < 0 || n > limits.collectionLength())
                 throw new ProtocolException("NBT collection exceeds configured limit: "+n+" x "+elementBytes);
@@ -180,6 +230,23 @@ public final class NbtCodec {
 
     /** A detached named root with an additional allocation quota, without requiring stream EOF. */
     public static Named readNamedPrefix(PacketReader reader,Limits limits,long heapQuota)throws IOException {
+        return readNamedRoot(reader,limits,heapQuota);
+    }
+
+    /**
+     * Native storage/world.calx read_gzipped (#596), like NbtIo.readCompressed:
+     * read exactly the named root and stop. The unread gzip tail or trailer is
+     * not part of NBT. The root is still strictly bounded and decoded once.
+     * Owns and closes the supplied source.
+     */
+    public static Named readCompressedNamed(InputStream source,Limits limits)throws IOException{
+        try(source;var gzip=new GZIPInputStream(source);
+            var buffered=new BufferedInputStream(gzip,Math.min(limits.bytes(),8192))){
+            return readNamedRoot(new StoredInput(buffered,limits.bytes()),limits,Long.MAX_VALUE);
+        }
+    }
+
+    private static Named readNamedRoot(ReadInput reader,Limits limits,long heapQuota)throws IOException{
         if(heapQuota<0)throw new IllegalArgumentException("negative NBT heap quota");
         var budget=new ReadBudget(reader,limits);budget.heap=heapQuota;
         int type = reader.u8();
@@ -195,7 +262,7 @@ public final class NbtCodec {
             case 0->0;case 1->9;case 2->10;case 3,5->12;case 4,6->16;
             case 7,11,12->24;case 8,9->36;case 10->48;default->0;
         });
-        PacketReader r = b.reader;
+        ReadInput r = b.reader;
         return switch (type) {
             case 0 -> End.INSTANCE;
             case 1 -> new ByteTag((byte) r.u8());

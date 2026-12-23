@@ -30,6 +30,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final BlockIds ids;
     private final LiveFluidWorld fluids;
     private final LiveWaterBlocks waterBlocks;
+    private LiveEyeblossoms eyeblossoms;
+    void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final Map<Integer, State> descriptions = new HashMap<>();
     private final NeighborUpdates neighbors;
@@ -688,6 +690,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        try{if(eyeblossoms!=null&&eyeblossoms.scheduled(s,pos,fluids.random()))return;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
         if(LiveBambooGrowth.stalk(s)){
             var below=state(pos.offset(0,-1,0));
             if(below.isPresent()&&!LiveBambooGrowth.supported(below.getAsInt()))fluids.displace(pos,0,512);

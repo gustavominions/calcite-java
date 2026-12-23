@@ -664,3 +664,29 @@ remain separate. Loaded ordinary chests and barrels now support the
 stock item-command range and source/target operations through actual
 owners, with exact saves and open menu updates. Stock scoreboard data
 is published through the same durable saved-world journal owner.
+
+Stock uniform flat spawn selects one adjusted-layer column and uses the
+original, height-capped layer count as native fallback. Variable flat
+worlds retain the 121-chunk spiral and use the same fallback rather than
+noise height 64. An actual uninitialized saved superflat water-only world
+now persists (8,-61,8), with existing Anvil files unchanged. Ordinary
+copper oxidation covers 12 non-block-entity single-block families,
+counting all 15 stock families in neighborhood ages; exact float RNG and
+properties preserved. Eyeblossom random and scheduled transitions use
+the live dimension clock, native ordered propagation, particles and
+sounds; game-event dispatch remains separate. Sheep color breeding uses
+stock two-dye recipes and the actual level RNG for all fallback draws.
+Stock disk NBT reads preserve the native bounded named-root behavior,
+stopping at the complete root; strict network/chunk readers remain on
+their original EOF validation paths.
+
+The native LZ4 char-offset table candidate preserved eight exact native
+streams and the complete synthetic NBT benchmark digest. Per-corpus
+allocation fell 8.6%, but CPU median increased 3.397→5.467 ms; keep
+the original int table. [Reproduction](../tools/benchmarks/lz4_table).
+
+The fork's main is now synchronized to upstream `1ff64c52` (#1737),
+one additional native commit after tooling-only `9f1f04c6`. Its ordinary
+gameplay rule changes and remaining source correspondence are under review.
+The hosted 3184491e reference receipt must not be presented as verification
+against this newer revision.

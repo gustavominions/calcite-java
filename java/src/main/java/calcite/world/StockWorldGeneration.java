@@ -119,6 +119,17 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
 
+    public Optional<BlockPos> uniformInitialSpawn() {
+        return kind == Kind.FLAT && !flat.varies(structures)
+                ? Optional.of(StockWorldSpawn.uniformFlat(flat, level)) : Optional.empty();
+    }
+
+    public BlockPos initialSpawn(ChunkPos origin, StockWorldSpawn.Columns columns) throws IOException {
+        var uniform = uniformInitialSpawn();
+        return uniform.isPresent() ? uniform.orElseThrow()
+                : StockWorldSpawn.select(origin, columns, kind == Kind.FLAT ? flat.spawnHeight(level) : 64);
+    }
+
     /**
      * Regenerate the below-zero terrain in a saved noise chunk. The caller supplies old
      * neighboring areas from storage; the chunk's own blending_data is included automatically.

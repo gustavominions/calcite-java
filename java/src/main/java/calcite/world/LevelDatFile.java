@@ -17,7 +17,6 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Map;
 import java.util.Objects;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipException;
 
@@ -104,14 +103,10 @@ public final class LevelDatFile {
     }
 
     private static CompoundTag readData(Path file) throws IOException {
-        int max = NbtCodec.DEFAULT_LIMITS.bytes();
-        byte[] bytes;
-        try (var source = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
-             var gzip = new GZIPInputStream(source)) {
-            bytes = gzip.readNBytes(max + 1);
+        NbtCodec.Tag root;
+        try(var source=Files.newInputStream(file,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
+            root=NbtCodec.readCompressedNamed(source,NbtCodec.DEFAULT_LIMITS).tag();
         }
-        if (bytes.length > max) throw new IOException("decompressed level.dat exceeds the NBT byte budget");
-        var root = NbtCodec.readNamed(bytes, NbtCodec.DEFAULT_LIMITS).tag();
         if (!(root instanceof CompoundTag top) || !(top.children().get("Data") instanceof CompoundTag data)) {
             throw new MalformedLevelData("level.dat root must hold a Data compound");
         }

@@ -369,6 +369,17 @@ final class LiveResidentMobs {
     private IntSupplier magicDarkening=()->0;
     private float ambientLight;
     private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
+    private StockSheepColors sheepColors=StockSheepColors.stock();
+    private java.util.function.BooleanSupplier sheepLevelRandom;
+    void sheepColors(StockSheepColors colors,java.util.function.BooleanSupplier levelRandom){
+        sheepColors=Objects.requireNonNull(colors);sheepLevelRandom=Objects.requireNonNull(levelRandom);
+    }
+    private boolean nextSheepColor(){
+        // Detached levels, like the simulation's unbound level, own their own stream.
+        // It is never the parent's body stream.
+        if(sheepLevelRandom==null)sheepLevelRandom=new Random()::nextBoolean;
+        return sheepLevelRandom.getAsBoolean();
+    }
     private java.util.function.BooleanSupplier universalAnger=()->false;
     void universalAnger(java.util.function.BooleanSupplier rule){universalAnger=Objects.requireNonNull(rule);}
     private long serial;
@@ -1170,7 +1181,10 @@ final class LiveResidentMobs {
             }else variant=mob.appearance==null?null:
                     (mob.growthRandom.nextBoolean()?mob.appearance:other.appearance).variant();
             int amount=world.mobDrops()?1+mob.growthRandom.nextInt(7):0;
-            int color=mob.name.equals("minecraft:sheep")?offspringColor(mob.color,other.color,mob.growthRandom):mob.color;
+            int color=mob.color;
+            if(mob.name.equals("minecraft:sheep")){
+                color=sheepColors.mix(mob.color,other.color,this::nextSheepColor);
+            }
             var child=reserve(mob.name,mob.pos,0,color,true,variant,false);
             boolean accepted=child!=null&&breedingGate.test(new LiveItemEntities.NaturalSpawn(
                     child.entity(),child.uuid(),child.type(),child.position(),child.yaw(),mob.type.health(),true));
@@ -1185,20 +1199,6 @@ final class LiveResidentMobs {
             clearMate(mob);return false;
         }
         return true;
-    }
-    private static int offspringColor(int a,int b,java.util.random.RandomGenerator random){
-        if(a==b)return a;
-        int lo=Math.min(a,b),hi=Math.max(a,b);
-        // Vanilla two-dye recipes for common sheep colors.
-        if(lo==0){
-            int mixed=switch(hi){case 7->8;case 11->3;case 13->5;case 14->6;case 15->7;default->-1;};
-            if(mixed>=0)return mixed;
-        }
-        if(lo==4&&hi==14)return 1;
-        if(lo==11&&hi==14)return 10;
-        if(lo==6&&hi==10)return 2;
-        if(lo==11&&hi==13)return 9;
-        return random.nextBoolean()?a:b;
     }
     private boolean despawn(Mob mob,int difficulty){
         // These source cases cannot change idle time or consume a draw at any distance.

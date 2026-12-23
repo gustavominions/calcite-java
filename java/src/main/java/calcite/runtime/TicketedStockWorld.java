@@ -367,6 +367,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             physics.honeySound(live::itemHoneySound);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.bindOrbRoster(timeline.orbRoster,spec.dimension());
         items.universalAnger(()->timeline.rules!=null&&timeline.rules.flag("universal_anger"));
         items.spawnRules(()->border.spawning(timeline.rules==null||timeline.rules.flag("spawn_mobs")),
@@ -521,6 +522,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
             check();for(var world:dimensions.values())world.bindItems(save,ids);
         }
+        public void bindSheepColors(StockCraftingRecipes crafting){
+            check();var colors=StockSheepColors.compile(Objects.requireNonNull(crafting));
+            for(var world:dimensions.values())world.items.sheepColors(colors,world.simulation::nextSheepColor);
+        }
         public void spawnSettings(StockSpawnSettings settings){
             check();for(var world:dimensions.values())world.items.spawnSettings(settings);
         }
@@ -566,6 +571,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                             levels==null?0:levels.thunderLevel());
                 });
                 if(world.hooks instanceof LiveSimulationHooks live) {
+                    boolean stockClock=!save.dataPacks().hasWorldChanges();
+                    live.bindEyeblossomClock(()->{
+                        var clocks=timeline.clocks.effective(realm.name()).clocks();
+                        var clock=clocks.stream().filter(c->c.name().equals("minecraft:overworld")).findFirst();
+                        return clock.isEmpty()?0:LiveEyeblossoms.stockIntent(realm.type(),clock.get().totalTicks(),stockClock);
+                    });
                     live.randomEnvironment(pos->{
                         var levels=weather.levels(realm.name()).orElse(null);
                         if(levels==null||!levels.raining()||!world.level.skyExposed(pos))return false;

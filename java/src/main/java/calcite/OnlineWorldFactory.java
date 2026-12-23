@@ -142,6 +142,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 live.bindStations(crafting.stations());
                 live.bindNaturalLeafDecay(owner,liveLoot);
                 live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));
+                live.bindEyeblossomFeedback(publications,dimension);
                 return live;
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
                     runsNormally, time -> schedule.runDue(time,runFunction)));
@@ -227,6 +228,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
             public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {
                 world.bindItems(save,ids);
+                world.bindSheepColors(crafting);
                 world.spawnSettings(spawnSettings);
                 world.spawnSky(save,spawnEnvironment,weather,spawnSettings);
             }

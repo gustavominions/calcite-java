@@ -65,6 +65,8 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     public long gameTime(){return sharedTime==null?clock.gameTime():sharedTime.getAsLong();}
     /** Bind the level random stream and the current game rule before the first tick. */
+    /** Sheep color fallback draws from the existing owner stream, not the parent's body RNG. */
+    boolean nextSheepColor(){check();return levelRandom.nextBoolean();}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
         blockRandom=levelRandom.nextInt();

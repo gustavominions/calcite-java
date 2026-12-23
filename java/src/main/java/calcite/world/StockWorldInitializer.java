@@ -72,7 +72,7 @@ public final class StockWorldInitializer {
             }
             Path region = Files.createDirectories(stage.resolve("dimensions/minecraft/overworld/region"));
             var origin = flatWorld ? new ChunkPos(0, 0) : StockWorldSpawn.origin(OVERWORLD, seed);
-            BlockPos spawn = StockWorldSpawn.select(origin, at -> generate(generator, at).get(at).terrain().column());
+            BlockPos spawn = generator.initialSpawn(origin, at -> generate(generator, at).get(at).terrain().column());
             int radius = 10;
             int area = calcite.runtime.PlayerPlacement.SPAWN_RADIUS;
             int minX = ((spawn.x() - radius) >> 4) - area, maxX = ((spawn.x() + radius) >> 4) + area;

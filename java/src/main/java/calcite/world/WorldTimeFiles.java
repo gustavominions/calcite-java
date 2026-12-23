@@ -21,7 +21,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
@@ -119,13 +118,13 @@ final class WorldTimeFiles {
     static NbtCodec.Named document(Image image) throws IOException {
         if(image.bytes==null) throw new NoSuchFileException(image.path.toString());
         byte[] bytes=image.bytes;
-        if(bytes.length>=2&&(bytes[0]&255)==31&&(bytes[1]&255)==139) {
-            try(var gzip=new GZIPInputStream(new ByteArrayInputStream(bytes))) {
-                bytes=gzip.readNBytes(NbtCodec.DEFAULT_LIMITS.bytes()+1);
-            }
+        NbtCodec.Named named;
+        if(bytes.length>=2&&(bytes[0]&255)==31&&(bytes[1]&255)==139){
+            named=NbtCodec.readCompressedNamed(new ByteArrayInputStream(bytes),NbtCodec.DEFAULT_LIMITS);
+        }else{
+            if(bytes.length>NbtCodec.DEFAULT_LIMITS.bytes())throw new IOException("time save exceeds NBT byte budget");
+            named=NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS);
         }
-        if(bytes.length>NbtCodec.DEFAULT_LIMITS.bytes())throw new IOException("time save exceeds NBT byte budget");
-        var named=NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS);
         if(!(named.tag() instanceof CompoundTag))throw new IOException("time save root must be a compound");
         return named;
     }

@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** Packet fields, over a single bounded packet body. */
-public final class PacketReader {
+public final class PacketReader implements NbtCodec.ReadInput {
     private final ByteBuffer in;
 
     public PacketReader(byte[] bytes) { this(ByteBuffer.wrap(Objects.requireNonNull(bytes))); }

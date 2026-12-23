@@ -45,7 +45,6 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.zip.GZIPInputStream;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /**
@@ -631,6 +630,11 @@ public final class SavedWorldStart implements AutoCloseable {
             var bonusFacts=bonusChest?FeatureFacts.open(facts):null;
             var realm=realm(OVERWORLD).orElseThrow(()->new IOException("initial spawn requires the Overworld"));
             var generator=stockGeneration(OVERWORLD,surfaces,carvers,facts,structures);
+            var uniformSpawn=generator.uniformInitialSpawn();
+            if (uniformSpawn.isPresent() && !bonusChest) {
+                publishInitialSpawn(new LevelData.Spawn(OVERWORLD,uniformSpawn.orElseThrow(),0,0),false);
+                return;
+            }
             var storage=openStockChunkStorage(OVERWORLD,generator.settings(),ticks,FreshStockLighting::project);
             var permit=new java.util.concurrent.atomic.AtomicBoolean(true);
             var origin=realm.flat()?new ChunkPos(0,0):StockWorldSpawn.origin(OVERWORLD,commandSeed());
@@ -646,7 +650,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 var document=full.orElseThrow(()->new IOException("initial spawn column unavailable")).document();
                 return SavedChunkFeed.decodeStock(document,realm.bounds());
             };
-            var spawn=StockWorldSpawn.select(origin,at->load.at(at).world());
+            var spawn=uniformSpawn.isPresent()?uniformSpawn.orElseThrow():generator.initialSpawn(origin,at->load.at(at).world());
             boolean[] chestWriting={false};
             if(bonusChest) {
                 try {
@@ -3391,11 +3395,15 @@ public final class SavedWorldStart implements AutoCloseable {
         int max=NbtCodec.DEFAULT_LIMITS.bytes();
         try(var raw=Files.newInputStream(path,NOFOLLOW_LINKS);var probe=new PushbackInputStream(raw,2)){
             byte[] magic=probe.readNBytes(2);probe.unread(magic);
-            var body=magic.length==2&&(magic[0]&255)==31&&(magic[1]&255)==139?new GZIPInputStream(probe):probe;
-            byte[] bytes;
-            try(body){bytes=body.readNBytes(max+1);}
-            if(bytes.length>max)throw new IOException("saved data exceeds NBT limit: "+path.getFileName());
-            var top=compound(NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS).tag());
+            NbtCodec.Named named;
+            if(magic.length==2&&(magic[0]&255)==31&&(magic[1]&255)==139){
+                named=NbtCodec.readCompressedNamed(probe,NbtCodec.DEFAULT_LIMITS);
+            }else{
+                byte[] bytes=probe.readNBytes(max+1);
+                if(bytes.length>max)throw new IOException("saved data exceeds NBT limit: "+path.getFileName());
+                named=NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS);
+            }
+            var top=compound(named.tag());
             int version=SavedDataMigration.version(top);
             if(version!=MinecraftProtocol.DATA_VERSION) {
                 if(migration==null||version<1343||version>MinecraftProtocol.DATA_VERSION)

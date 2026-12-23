@@ -22,6 +22,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final LiveBlockUpdates blocks;
     private final LiveFluidCurrents currents;
     private final LiveRandomBlockTicks randomBlocks;
+    private final LiveEyeblossoms eyeblossoms;
     private final SavedChunkTicks codec;
     private final LiveBlockUpdates.BlockIds ids;
     private final IntUnaryOperator fluidFamily;
@@ -46,6 +47,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
         world.lids.neighbors(blocks::lidChanged);
         randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
+        eyeblossoms=new LiveEyeblossoms(level,world,fluids,blocks::blockKind);
+        randomBlocks.eyeblossoms(eyeblossoms);blocks.eyeblossoms(eyeblossoms);
     }
     private void publish(Consumer<LiveChunkEditor.Edit> published, LiveChunkEditor.Edit edit) {
         int flags = world.updateFlags();
@@ -59,6 +62,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
     }
     public LivePlayWorld world() { return world; }
+    public void bindEyeblossomFeedback(LiveBlockPublications out,String dimension){
+        eyeblossoms.feedback(update->out.particles(dimension,update));
+    }
+    void bindEyeblossomClock(IntSupplier intent){eyeblossoms.clock(intent);}
     /** Bind the shared stock recipe catalog before the dimension starts ticking. */
     public void bindStations(StockStationRecipes recipes) {
         if(stations!=null)throw new IllegalStateException("stations already bound");
