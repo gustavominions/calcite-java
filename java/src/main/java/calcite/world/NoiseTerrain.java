@@ -58,6 +58,24 @@ public final class NoiseTerrain {
 
         int[] copyStates() { return states.clone(); }
 
+        /** Immutable Y/Z/X-order run pairs for the terrain frame. No per-block
+         * coordinate checks, temporary pair objects, or exposure of states. */
+        int[] runPairs() {
+            if(states.length==0)return new int[0];
+            int[] runs=new int[Math.min(256,states.length*2)];
+            int size=0,start=0,state=states[0];
+            for(int i=1;i<states.length;i++) {
+                int next=states[i];
+                if(next==state)continue;
+                if(size==runs.length)runs=Arrays.copyOf(runs,Math.min(states.length*2,runs.length*2));
+                runs[size++]=state;runs[size++]=i-start;
+                state=next;start=i;
+            }
+            if(size==runs.length)runs=Arrays.copyOf(runs,size+2);
+            runs[size++]=state;runs[size++]=states.length-start;
+            return size==runs.length?runs:Arrays.copyOf(runs,size);
+        }
+
         void copyGenerationHeights(int[] floor, int[] surface) {
             System.arraycopy(oceanFloor, 0, floor, 0, 256);
             System.arraycopy(worldSurface, 0, surface, 0, 256);

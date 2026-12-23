@@ -54,15 +54,10 @@ public final class TerrainOracle {
     }
 
     static void writeChunk(NoiseTerrain.Chunk chunk,DataOutputStream out) throws IOException {
-        var runs=new ArrayList<int[]>();
+        int[] runs=chunk.runPairs();
         var level=chunk.level();
-        for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
-            int id=chunk.state(x,y,z);
-            if (!runs.isEmpty() && runs.getLast()[0]==id) ++runs.getLast()[1];
-            else runs.add(new int[] {id,1});
-        }
-        out.writeInt(runs.size());
-        for(var r:runs) { out.writeInt(r[0]); out.writeInt(r[1]); }
+        out.writeInt(runs.length/2);
+        for(int value:runs)out.writeInt(value);
         for(int z=0;z<16;z++) for(int x=0;x<16;x++) out.writeInt(chunk.oceanFloor(x,z));
         for(int z=0;z<16;z++) for(int x=0;x<16;x++) out.writeInt(chunk.worldSurface(x,z));
         for(int i=0;i<level.height()/16;i++) {
