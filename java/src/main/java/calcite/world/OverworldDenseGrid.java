@@ -283,6 +283,32 @@ final class OverworldDenseGrid {
         return v.y()+lo*8;
     }
 
+    /** Standalone base column samples only its incident corners (aligned axes do not blend). */
+    static int columnSkyPrefix(TerrainNoise.Volume v,int skyFloor,Corner corner) {
+        int x0=v.x()&~3,z0=v.z()&~3;
+        int nx=(v.x()&3)==0?1:2,nz=(v.z()&3)==0?1:2;
+        int end=v.y()+v.height(),start=(Math.max(v.y(),Math.max(skyFloor,-40))+7)&~7;
+        if(skyFloor>end-8||start>end-8)return v.height();
+        for(int ix=0;ix<nx;ix++)for(int iz=0;iz<nz;iz++) {
+            int x=x0+4*ix,z=z0+4*iz;
+            float factor=corner.sample(539,x,end,z);
+            float prefix=corner.sample(542,x,end,z);
+            if(!Float.isFinite(factor)||factor<0f||!Float.isFinite(prefix)
+                    ||prefix<=-999997f||prefix>=-2.01f)return v.height();
+        }
+        int lo=(start-v.y())>>3,hi=v.height()>>3;
+        while(lo<hi) {
+            int mid=(lo+hi)>>>1,y=v.y()+(mid<<3);
+            boolean sky=true;
+            outer:for(int ix=0;ix<nx;ix++)for(int iz=0;iz<nz;iz++){
+                float prefix=corner.sample(542,x0+4*ix,y,z0+4*iz);
+                if(!Float.isFinite(prefix)||prefix>=-2.01f){sky=false;break outer;}
+            }
+            if(sky)hi=mid;else lo=mid+1;
+        }
+        return lo<<3;
+    }
+
     static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,Corner sample) {
         return materials(plan,v,skyFloor,null,sample);
     }

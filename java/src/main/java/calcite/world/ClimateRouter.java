@@ -775,6 +775,22 @@ public final class ClimateRouter {
         } finally { context.columnValues=null; }
     }
 
+    /** Material-only prefix; the caller emits ordinary air above the exact aquifer floor.
+     * An exported raw density column always stays on stockOverworldColumnDensity. */
+    float[] stockColumnMaterialPrefix(Context c,TerrainNoise.Volume v,int skyFloor) {
+        if(!data.provenEndCeiling||legacy||c.blendAccess!=null||c.mode!=0||!OverworldDenseGrid.columnEligible(v)
+                ||TerrainTables.OVERWORLD_GRID==null||fields[6]!=TerrainTables.OVERWORLD_GRID.root())return null;
+        c.clearCaveScratch();
+        c.columnValues=new ColumnValues(new TerrainNoise.Volume(1,1,1,v.x()&~3,0,v.z()&~3,1,1,1));
+        try {
+            OverworldDenseGrid.Corner corner=(node,x,y,z)->{begin(c);return c.asVolume(node,x,y,z);};
+            int height=OverworldDenseGrid.columnSkyPrefix(v,skyFloor,corner);
+            if(height==0)return new float[0];
+            var prefix=height==v.height()?v:new TerrainNoise.Volume(1,height,1,v.x(),v.y(),v.z(),1,1,1);
+            return OverworldDenseGrid.sampleColumn(TerrainTables.OVERWORLD_GRID,prefix,corner);
+        } finally {c.columnValues=null;}
+    }
+
     /** Exact decoded-table and root admission for early pure stock aquifer learning. */
     boolean pureStockAquifer() {
         if(data!=TerrainTables.DATA||!data.provenEndCeiling||legacy)return false;
@@ -838,6 +854,16 @@ public final class ClimateRouter {
         double scale=kind>=2?2.6666666666666665:1.0;
         float value=noise.volumePoint(x,y,z,scale,scale,1f);
         return kind==1?(value==0f?0f:value*-.025f)+-.075f:value;
+    }
+
+    /** In the pinned old blend, the native smeared octave bound and normalized
+     * lower/upper FBM weights give |old156| < 2.01 (also used by monotone sky).
+     * A finite prefix >4.36 therefore places the original terrain above 2.35:
+     * the deep cave branch is selected and its sole terrain-dependent term,
+     * clamp(terrain * -.64f + 1.5f, 0f, .5f), is exactly positive zero.
+     */
+    static boolean stockDeepSaturated(float prefix) {
+        return Float.isFinite(prefix)&&prefix>4.36f;
     }
 
     private Sampler compile(List<?> n) {
@@ -936,12 +962,16 @@ public final class ClimateRouter {
                 // the exact stock corner owner the original interpreter remains.
                 if(data==TerrainTables.DATA&&data.provenEndCeiling&&!legacy
                         &&(src==157||src==474||src==543)&&low==-1_000_000f&&high==1.5625f) {
-                    if(stockCaves==null)stockCaves=new StockCaveDensity(this::noise);
+                    if(stockCaves==null)stockCaves=new StockCaveDensity(this::noise,true);
                     var caves=stockCaves;
+                    int prefix=src==157?155:src==474?473:542;
                     yield (c,x,y,z)->{
+                        if(c.columnValues!=null&&c.mode==Context.VOLUME) {
+                            float base=c.call(prefix,x,y,z);
+                            float terrain=stockDeepSaturated(base)?2.5f:base+c.call(156,x,y,z);
+                            return caves.sample(terrain,x,y,z,c.caveScratch(caves));
+                        }
                         float v=c.call(src,x,y,z);
-                        if(c.columnValues!=null&&c.mode==Context.VOLUME)
-                            return caves.sample(v,x,y,z,c.caveScratch(caves));
                         return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);
                     };
                 }

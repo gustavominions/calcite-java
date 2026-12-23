@@ -431,8 +431,15 @@ public final class NoiseTerrain {
             if(samples==null) {
                 var volume=new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1);
                 var context=density.context();
-                samples=materialHigh==high?density.densityForBaseTerrain(context,volume)
-                        :density.endMaterialColumnPrefix(context,volume,materialHigh-low);
+                if(aquatic!=null && settings==Setting.OVERWORLD)
+                    samples=density.stockColumnMaterialPrefix(context,volume,aquatic.signOnlySkyFloor());
+                if(samples!=null) {
+                    materialHigh=low+samples.length;
+                    if(AIR!=0)Arrays.fill(blocks,samples.length,blocks.length,AIR);
+                } else {
+                    samples=materialHigh==high?density.densityForBaseTerrain(context,volume)
+                            :density.endMaterialColumnPrefix(context,volume,materialHigh-low);
+                }
             }
             for(int y=low;y<materialHigh;y++) {
                 int id=aquatic==null?material(y,samples[y-low],defaultSolid):aquatic.substance(blockX,y,blockZ,samples[y-low]);

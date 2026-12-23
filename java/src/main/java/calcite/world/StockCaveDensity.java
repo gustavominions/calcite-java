@@ -11,7 +11,12 @@ final class StockCaveDensity {
     private final TerrainNoise entrance,roughMod,rough,rarity,spaghetti1,spaghetti2,thickness3,
             layer,cheese,modulator,spaghetti,thickness2,elevation,pillar,pillarRarity,pillarThickness;
 
-    StockCaveDensity(IntFunction<TerrainNoise> noise) {
+    private final boolean stockBounds;
+
+    StockCaveDensity(IntFunction<TerrainNoise> noise){this(noise,false);}
+
+    StockCaveDensity(IntFunction<TerrainNoise> noise,boolean stockBounds) {
+        this.stockBounds=stockBounds;
         entrance=noise.apply(7);roughMod=noise.apply(8);rough=noise.apply(9);
         rarity=noise.apply(10);spaghetti1=noise.apply(11);spaghetti2=noise.apply(12);thickness3=noise.apply(13);
         layer=noise.apply(14);cheese=noise.apply(15);modulator=noise.apply(16);spaghetti=noise.apply(17);
@@ -44,7 +49,23 @@ final class StockCaveDensity {
         float cheeseLayer=shallow?0f:cheeseLayer(terrain,x,y,z,scratch);
         float entranceValue=(noiseAt(entrance,0,scratch,x,y,z,.75,.5)+.37f)+ENTRANCE_Y.sample(x,y,z);
         float roughness=roughness(x,y,z,scratch);
-        float caveEntrance=Math.min(entranceValue,roughness+spaghetti3d(x,y,z,scratch));
+        float spaghetti3d;
+        if(shallow&&stockBounds) {
+            // Native min/max static range: max(abs(a),abs(b)) >= 0. The
+            // pinned ordinary two-lattice rarity/3D noises have finite
+            // weights and frequencies -11/-7, so neither omitted arm can
+            // hide a NaN at integer world coordinates. Float addition,
+            // clamp and positive multiplication are monotone. Strictness
+            // retains the original path on ties (including signed zero).
+            float thickness=thickness3d(x,y,z,scratch);
+            float known=Math.min(terrain,mul(entranceValue,5f));
+            float lower=mul(roughness+Math.clamp(thickness,-1f,1f),5f);
+            if(known<lower)return known;
+            spaghetti3d=Math.clamp(spaghettiMaximum(x,y,z,scratch)+thickness,-1f,1f);
+        } else {
+            spaghetti3d=Math.clamp(spaghettiMaximum(x,y,z,scratch)+thickness3d(x,y,z,scratch),-1f,1f);
+        }
+        float caveEntrance=Math.min(entranceValue,roughness+spaghetti3d);
         if(shallow)return Math.min(terrain,mul(caveEntrance,5f));
         float cave=Math.min(cheeseLayer,caveEntrance);
         cave=Math.min(cave,spaghetti2d(x,y,z,scratch)+roughness);
@@ -56,7 +77,7 @@ final class StockCaveDensity {
         return amplitude==0f?0f:amplitude*(Math.abs(noiseAt(rough,2,scratch,x,y,z,1,1))+-.4f);
     }
 
-    private float spaghetti3d(int x,int y,int z,Scratch scratch) {
+    private float spaghettiMaximum(int x,int y,int z,Scratch scratch) {
         float selector=noiseAt(rarity,3,scratch,x,y,z,2,1);
         double scale;float amplitude;
         if(selector<-.5f){scale=1.3333333333333333;amplitude=.75f;}
@@ -65,8 +86,11 @@ final class StockCaveDensity {
         else {scale=.5;amplitude=2f;}
         float a=Math.abs(mul(noiseAt(spaghetti1,4,scratch,x,y,z,scale,scale),amplitude));
         float b=Math.abs(mul(noiseAt(spaghetti2,5,scratch,x,y,z,scale,scale),amplitude));
-        float thickness=mul(noiseAt(thickness3,6,scratch,x,y,z,1,1),-.011500001f)+-.0765f;
-        return Math.clamp(Math.max(a,b)+thickness,-1f,1f);
+        return Math.max(a,b);
+    }
+
+    private float thickness3d(int x,int y,int z,Scratch scratch) {
+        return mul(noiseAt(thickness3,6,scratch,x,y,z,1,1),-.011500001f)+-.0765f;
     }
 
     private float cheeseLayer(float terrain,int x,int y,int z,Scratch scratch) {
