@@ -231,15 +231,19 @@ public final class NoiseTerrain {
             float[][] samples=new float[parts][];
             var materials=adjustment==null&&blend==null&&aquatic!=null&&defaultSolid==STONE
                     ?new OverworldDenseGrid.MaterialVolume[parts]:null;
-            for(int part=0;part<parts;part++) {
-                int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
-                var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
-                if(materials!=null) {
-                    materials[part]=density.materialForBaseTerrain(context,volume,aquatic.signOnlySkyFloor(),aquatic);
-                    if(materials[part]!=null)continue;
+            boolean retainColumns=materials!=null&&parts>1&&density.pureStockAquifer();
+            if(retainColumns)context.beginMaterialColumns(bx,bz);
+            try {
+                for(int part=0;part<parts;part++) {
+                    int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
+                    var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
+                    if(materials!=null) {
+                        materials[part]=density.materialForBaseTerrain(context,volume,aquatic.signOnlySkyFloor(),aquatic);
+                        if(materials[part]!=null)continue;
+                    }
+                    samples[part]=density.densityForBaseTerrain(context,volume,adjustment==null&&blend==null);
                 }
-                samples[part]=density.densityForBaseTerrain(context,volume,adjustment==null&&blend==null);
-            }
+            } finally {if(retainColumns)context.endMaterialColumns();}
             if(materials!=null&&Arrays.stream(materials).allMatch(Objects::nonNull)) {
                 fillProvedTiles(level,low,segmentHeight,materials,aquatic,defaultSolid,blocks,floor,surface,marks,bx,bz);
                 return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());

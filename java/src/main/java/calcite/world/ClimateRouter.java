@@ -55,6 +55,16 @@ public final class ClimateRouter {
         private StockCorners stockCorners;
         private DensePlanes stockPlanes;
         private ColumnValues columnValues;
+        private ColumnValues materialColumns;
+
+        // One chunk's two vertical halves share purely horizontal corner
+        // values. The caller opens/closes this scope, never a world cache.
+        void beginMaterialColumns(int x,int z) {
+            if(materialColumns!=null)throw new IllegalStateException("nested material column scope");
+            materialColumns=new ColumnValues(new TerrainNoise.Volume(1,1,1,x,0,z,1,1,1));
+        }
+        void endMaterialColumns(){materialColumns=null;}
+
         private StockCaveDensity.Scratch caveScratch;
 
         private StockCaveDensity.Scratch caveScratch(StockCaveDensity owner) {
@@ -785,7 +795,9 @@ public final class ClimateRouter {
         if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
         if(plan==null||fields[6]!=plan.root())return null;
         context.clearCaveScratch();
-        context.columnValues=new ColumnValues(v);
+        var retained=context.materialColumns;
+        context.columnValues=retained!=null&&retained.x0==v.x()&&retained.z0==v.z()
+                ?retained:new ColumnValues(v);
         try {
             OverworldDenseGrid.Corner corners=(node,x,y,z)->{
                 begin(context);
