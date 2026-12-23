@@ -76,6 +76,7 @@ public final class StockItemTest {
             space(reader);Tag value=reader.snbt(false);
             if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
             else{
+                if(name.equals("minecraft:custom_data"))value=customData(value);
                 validatePartial(name,value,0);
                 test=lock(Map.of("predicates",new CompoundTag(Map.of(name,value))));
             }
@@ -113,8 +114,13 @@ public final class StockItemTest {
     }
     private static void validatePartial(String name,Tag value,int depth){
         if(depth>12)throw bad();
+        if(name.equals("minecraft:custom_data")){customData(value);return;}
         var fields=compound(value);
         switch(name){
+            case "minecraft:damage" -> {
+                if(!Set.of("damage","durability").containsAll(fields.keySet()))throw bad();
+                for(var bound:fields.values())validateRange(bound);
+            }
             case "minecraft:written_book_content" -> {
                 if(!Set.of("pages").containsAll(fields.keySet()))throw bad();
                 if(fields.containsKey("pages"))validateCollection(fields.get("pages"),StockItemTest::validateText);
@@ -125,6 +131,15 @@ public final class StockItemTest {
             }
             default -> throw bad();
         }
+    }
+    private static CompoundTag customData(Tag raw){
+        if(raw instanceof StringTag text){
+            var value=calcite.world.CommandSnbtPrefix.read(text.value(),0).orElseThrow(StockItemTest::bad);
+            if(value.end()!=text.value().length()||value.value()==null)throw bad();
+            raw=value.value();
+        }
+        if(raw instanceof CompoundTag fields)return fields;
+        throw bad();
     }
     private static void validateNested(Tag raw,int depth){
         var fields=compound(raw);

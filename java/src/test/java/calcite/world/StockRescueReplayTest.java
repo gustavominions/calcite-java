@@ -111,6 +111,24 @@ public final class StockRescueReplayTest {
             verifyColdRestart(sandbox.resolve("killed-after-player"), fixture, PLAYER, 1, 4);
             verifyColdRestart(sandbox.resolve("killed-after-level"), fixture, "level.dat", 0, 4);
             verifyColdRestart(sandbox.resolve("killed-after-terrain"), fixture, ROOT + "region/r.1.0.mca", 0, 1);
+            // An independent update of a later local region must invalidate its old witness.
+            Path changedWorld = seed(sandbox.resolve("later-region-changed"), fixture);
+            Path changedRegion = changedWorld.resolve(ROOT + "region");
+            byte[] replacement = NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                    "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                    "xPos",new IntTag(A.x()),"zPos",new IntTag(A.z()),"LastUpdate",new LongTag(2000)))));
+            byte[][] observed = {null};
+            try (var locked = StockRescueReplay.lockPrivateCopy(changedWorld)) {
+                refuses("stock rescue slot changed after preflight", () -> locked.apply("world", journals, 57, path -> {
+                    if (path.equals(ROOT + "region/r.1.0.mca")) {
+                        write(changedRegion,A,replacement);
+                        observed[0] = readRecord(changedRegion,A);
+                    }
+                }));
+            }
+            require(observed[0] != null,"earlier region's publication not observed");
+            same(observed[0],readRecord(changedRegion,A),"changed later region preserved");
+            same(fixture.get("terrain-c"),readRecord(changedRegion,C),"earlier region retained");
             verifyMissingFileParents(sandbox, fixture);
             verifyMissingRegionParents(sandbox, fixture);
             System.out.println("StockRescueReplayTest: locked offline replay, native framed bytes, "

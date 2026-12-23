@@ -17,8 +17,13 @@ import java.util.*;
 final class StockLocator {
     private static final double DEFAULT_RANGE=60_000_000;
     record Beacon(int entity,UUID uuid,String realm,Vec3 pos,ChunkPos center,int view,
-                  boolean spectator,boolean based,double transmit,double receive,Icon icon) {}
-    private record Link(String realm,Location location,Icon icon) {}
+                  boolean spectator,boolean based,double transmit,double receive,Icon icon,long iconRevision) {
+        Beacon(int entity,UUID uuid,String realm,Vec3 pos,ChunkPos center,int view,
+               boolean spectator,boolean based,double transmit,double receive,Icon icon){
+            this(entity,uuid,realm,pos,center,view,spectator,based,transmit,receive,icon,0);
+        }
+    }
+    private record Link(String realm,Location location,Icon icon,long iconRevision) {}
     private static final class Receiver {
         Beacon before;
         final Map<UUID,Link> links=new LinkedHashMap<>();
@@ -114,7 +119,9 @@ final class StockLocator {
     private static void updateLink(Beacon receiver,Beacon source,Map<UUID,Link> previous,Map<UUID,Link> pending,
                                    List<byte[]> packets,List<byte[]> removals)throws IOException{
         var old=previous.get(source.uuid());
-        if(old!=null&&!old.realm().equals(receiver.realm())){
+        // Native explicit modify calls untrack followed by track, even for an unchanged icon.
+        // Team fallback changes retain the same revision, and therefore only remake the link.
+        if(old!=null&&(!old.realm().equals(receiver.realm())||old.iconRevision()!=source.iconRevision())){
             remove(source.uuid(),pending,removals);old=null;
         }
         boolean remake=old==null||!old.icon().equals(source.icon())||broken(old.location(),source,receiver);
@@ -122,7 +129,7 @@ final class StockLocator {
         if(remake||!loc.equals(old.location())){
             packets.add(PlayWaypointPackets.write(remake?Waypoint.track(source.uuid(),source.icon(),loc)
                     :Waypoint.update(source.uuid(),source.icon(),loc)));
-            pending.put(source.uuid(),new Link(receiver.realm(),loc,source.icon()));
+            pending.put(source.uuid(),new Link(receiver.realm(),loc,source.icon(),source.iconRevision()));
         }
     }
     static boolean ignores(Beacon src,Beacon receiver){
@@ -182,11 +189,13 @@ final class StockLocator {
                     if(RX.contains(n.value()))rx=Range.read(c);
                 }
             }
-            if(saved.children().get("locator_bar_icon") instanceof CompoundTag c&&c.children().get("style") instanceof StringTag st)try{
-                var style=ConfigurationPackets.id(st.value());
-                icon=new Icon(style,color(c.children().get("color")));
+            return new Settings(tx,rx,readIcon(saved.children().get("locator_bar_icon")));
+        }
+        static Icon readIcon(Tag tag){
+            if(tag instanceof CompoundTag c&&c.children().get("style") instanceof StringTag st)try{
+                return new Icon(ConfigurationPackets.id(st.value()),color(c.children().get("color")));
             }catch(ProtocolException|IllegalArgumentException ignored){}
-            return new Settings(tx,rx,icon);
+            return Icon.DEFAULT;
         }
     }
     record Modifier(String name,int operation,double amount){}

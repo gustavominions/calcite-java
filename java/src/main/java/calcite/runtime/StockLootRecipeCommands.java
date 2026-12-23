@@ -45,6 +45,7 @@ public final class StockLootRecipeCommands {
             return reply(feedback,false,"commands.recipe."+action+".success."+(targets.size()==1?"single":"multiple"),
                     number(count),targets.size()==1?text(targets.getFirst().name()):number(targets.size()));
         }
+        if(command.equals("clear")||command.startsWith("clear "))return clear(command,feedback,source,players,world,access);
         if(command.startsWith("item "))return item(command,feedback,source,players,world,access);
         if(!command.startsWith("loot "))return Optional.empty();
         var in=new StockCommandInput(command);
@@ -124,6 +125,49 @@ public final class StockLootRecipeCommands {
         } catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid) {
             return reply(true,true,"commands.generic.failed");
         }
+    }
+
+    private static Optional<List<byte[]>> clear(String command,boolean feedback,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players,PreparedCohortService.TicketedWorld world,
+            PreparedCohortService.CommandAccess access)throws IOException {
+        try{
+            var in=new StockCommandInput(command);in.take();
+            var targets=in.more()?select(in.take(),source,players):List.of(source);
+            if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.player");
+            java.util.function.Predicate<Stack> predicate=stack->true;
+            if(in.more()){
+                String operand=in.take();
+                predicate=calcite.command.StockItemTest.compile(operand,name->{
+                    try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).itemTagIds(name);}
+                    catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
+                });
+            }
+            int most=-1;
+            if(in.more()){
+                String count=in.take();
+                if(!count.matches("-?[0-9]+"))throw new IllegalArgumentException();
+                most=Integer.parseInt(count);
+                if(most<0)return reply(true,true,"argument.integer.low",number(most),number(0));
+            }
+            if(in.more())return reply(true,true,"command.unknown.argument");
+            int total=0,changed=0,available=0;
+            String only=null,last=null;
+            for(var player:targets){
+                int count=access.clearCommandItems(player.id(),predicate,most);
+                if(count<0)continue;
+                available++;
+                last=player.name();
+                if(count>0){changed++;only=player.name();total+=count;}
+            }
+            if(total==0){
+                if(available==1)return reply(true,true,"clear.failed.single",text(last));
+                return reply(true,true,"clear.failed.multiple",number(available));
+            }
+            String kind=most==0?"test":"success";
+            if(changed==1)return reply(feedback,false,"commands.clear."+kind+".single",number(total),text(only));
+            return reply(feedback,false,"commands.clear."+kind+".multiple",number(total),number(changed));
+        }catch(StockPlayerSelectors.UnsupportedOption unsupported){return unsupported(unsupported.getMessage());}
+        catch(IllegalArgumentException invalid){return reply(true,true,"command.unknown.argument");}
     }
 
     private static Optional<List<byte[]>> item(String command,boolean feedback,PreparedCohortService.Player source,

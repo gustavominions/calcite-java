@@ -99,6 +99,9 @@ public final class PreparedCohortService {
         default Optional<List<calcite.wire.ScalarItemStacks.Stack>> commandItems(UUID player,int[] slots)throws IOException {
             return Optional.empty();
         }
+        /** Native count-only (0), unlimited (-1), or bounded removal on one player owner. */
+        default int clearCommandItems(UUID player,java.util.function.Predicate<calcite.wire.ScalarItemStacks.Stack> predicate,int most)
+                throws IOException {return -1;}
         /** Apply a compiled direct modifier to one actual physical inventory slot on its owner. */
         default boolean modifyItem(UUID player,int slot,java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)
                 throws IOException {return false;}
@@ -112,6 +115,7 @@ public final class PreparedCohortService {
             throw new IllegalStateException("no player mode owner");
         }
         default PinnedVanillaRegistrySnapshot registries(){throw new IllegalStateException("no registry owner");}
+        default boolean modifyWaypointIcon(UUID player,String style,boolean recolor,Integer color)throws IOException {return false;}
         default void notifyAdmins(UUID source,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
         default void publishClockChanges()throws IOException {throw new IllegalStateException("no clock owner");}
         default void publishBorderChanges()throws IOException {throw new IllegalStateException("no border owner");}
@@ -870,6 +874,17 @@ public final class PreparedCohortService {
                                             return List.copyOf(changed);
                                         }
                                         @Override public PinnedVanillaRegistrySnapshot registries(){check();return registries;}
+                                        @Override public boolean modifyWaypointIcon(UUID id,String style,boolean recolor,Integer color)throws IOException {
+                                            check();
+                                            var target=owners.get(id);
+                                            if(worldFactory==null||target==null||!target.modifyWaypointIcon(style,recolor,color))return false;
+                                            boolean enabled;
+                                            try{enabled=ticketed.getNow(null).gameRule("locator_bar")!=0;}
+                                            catch(UnsupportedOperationException unavailable){enabled=false;}
+                                            // Publish each modification before its feedback, not just the final icon at the tick barrier.
+                                            locator.update(new ArrayList<>(owners.values()),enabled);
+                                            return true;
+                                        }
                                         @Override public void notifyAdmins(UUID source,byte[] packet) {
                                             check();
                                             var group=SharedPlayPackets.forRecipients(List.of(packet),present.size()-1);
@@ -913,6 +928,12 @@ public final class PreparedCohortService {
                                             check();
                                             var target=owners.get(id);
                                             return target==null?Optional.empty():target.commandItems(slots);
+                                        }
+                                        @Override public int clearCommandItems(UUID id,java.util.function.Predicate<calcite.wire.ScalarItemStacks.Stack> predicate,
+                                                int most)throws IOException {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target==null?-1:target.clearCommandItems(predicate,most);
                                         }
                                         @Override public boolean modifyItem(UUID id,int slot,
                                                 java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)throws IOException {

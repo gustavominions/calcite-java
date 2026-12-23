@@ -124,9 +124,29 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         Tag x=text(a),y=text(b);
         return x!=null&&y!=null&&StockComponentEquality.texts(x,y);
     }
+    private static final CompoundTag EMPTY_DATA=new CompoundTag(Map.of());
     private static boolean partial(String name,Tag value,ScalarItemStacks.Stack held,int depth){
+        if(name.equals("minecraft:custom_data")){
+            if(value instanceof StringTag text){
+                var parsed=calcite.world.CommandSnbtPrefix.read(text.value(),0);
+                if(parsed.isEmpty()||parsed.orElseThrow().end()!=text.value().length())return false;
+                value=parsed.orElseThrow().value();
+            }
+            if(!(value instanceof CompoundTag expected))return false;
+            var data=ScalarItemStacks.builtin().effective(held,ScalarItemStacks.Component.CUSTOM_DATA);
+            var actual=data instanceof StockItemMetadata metadata?metadata.saved():EMPTY_DATA;
+            return compareNbt(expected,actual,0);
+        }
         if(!(value instanceof CompoundTag fields))return false;
         var f=fields.children();
+        if(name.equals("minecraft:damage")){
+            if(!Set.of("damage","durability").containsAll(f.keySet()))return false;
+            var items=ScalarItemStacks.builtin();
+            if(!(items.effective(held,ScalarItemStacks.Component.DAMAGE) instanceof ScalarItemStacks.NumberValue damage))return false;
+            int max=items.effective(held,ScalarItemStacks.Component.MAX_DAMAGE) instanceof ScalarItemStacks.NumberValue n?n.value():0;
+            return (!f.containsKey("damage")||inRange(damage.value(),f.get("damage")))&&
+                    (!f.containsKey("durability")||inRange(max-damage.value(),f.get("durability")));
+        }
         if(name.equals("minecraft:written_book_content")){
             if(!Set.of("pages").containsAll(f.keySet()))return false;
             var book=ScalarItemStacks.builtin().effective(held,ScalarItemStacks.Component.WRITTEN_BOOK);
@@ -148,6 +168,32 @@ public final class StockItemLock implements ScalarItemStacks.Value {
             });
         }
         return false;
+    }
+    /** Native NbtUtils.compareNbt subset semantics: raw types, compounds by wanted keys,
+     * lists unordered but with the same empty-list and minimum-length rules.
+     */
+    private static boolean compareNbt(Tag expected,Tag actual,int depth){
+        if(depth>16||actual==null||expected.type()!=actual.type())return false;
+        if(expected instanceof CompoundTag want){
+            var have=((CompoundTag)actual).children();
+            if(have.size()<want.children().size())return false;
+            for(var entry:want.children().entrySet())
+                if(!compareNbt(entry.getValue(),have.get(entry.getKey()),depth+1))return false;
+            return true;
+        }
+        if(expected instanceof ListTag want){
+            var have=((ListTag)actual).elements();
+            if(want.elements().isEmpty())return have.isEmpty();
+            if(have.size()<want.elements().size())return false;
+            for(var raw:want.elements()){
+                var wanted=calcite.command.BlockSavedText.unwrap(raw);
+                boolean found=false;
+                for(var other:have)if(compareNbt(wanted,calcite.command.BlockSavedText.unwrap(other),depth+1)){found=true;break;}
+                if(!found)return false;
+            }
+            return true;
+        }
+        return expected.equals(actual);
     }
     private static <T> boolean collection(Tag raw,List<T> actual,java.util.function.BiPredicate<Tag,T> matches){
         // Count with a nested predicate needs a fully validated typed test before a zero

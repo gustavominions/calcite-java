@@ -1954,6 +1954,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return stockInventory==null?Optional.empty():stockInventory.queryCommandSlots(slots);
     }
 
+    int clearCommandItems(java.util.function.Predicate<Stack> predicate,int most)throws IOException {
+        bindOwner();
+        if(stockInventory==null)return -1;
+        var packets=new ArrayList<byte[]>();
+        int count=stockInventory.clearCommandItems(predicate,most,packets::add);
+        if(!packets.isEmpty())sendPeer(packets);
+        return count;
+    }
+
     boolean modifyCommandItem(int slot,java.util.function.UnaryOperator<Stack> modifier)throws IOException {
         bindOwner();
         if(stockInventory==null)return false;
@@ -2389,6 +2398,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.function.ToIntFunction<String> locatorTeamColors=profile->-1;
     private calcite.wire.PlayWaypointPackets.Icon locatorResolvedIcon;
     private int locatorTeamColor=Integer.MIN_VALUE;
+    private long locatorIconRevision;
+
+    boolean modifyWaypointIcon(String style,boolean recolor,Integer color)throws IOException {
+        bindOwner();
+        if(entry==null||ticketWorld==null||stockInventory==null||vitals==null||!play.preparedEntityInLevel())return false;
+        if(locatorSettings==null)locatorSettings=StockLocator.Settings.read(entry.join().savedData());
+        var saved=lease.modifyWaypointIcon(style,recolor,color);
+        locatorSettings=new StockLocator.Settings(locatorSettings.transmit(),locatorSettings.receive(),
+                StockLocator.Settings.readIcon(saved.orElse(null)));
+        locatorResolvedIcon=null;
+        locatorIconRevision++;
+        return true;
+    }
 
     void withLocatorTeamColors(java.util.function.ToIntFunction<String> colors){
         if(peerUsed.get()||locatorSettings!=null)throw new IllegalStateException("locator owner already started");
@@ -2426,7 +2448,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean spectator=motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR;
         return new StockLocator.Beacon(entry.join().entityId(),entry.join().player(),currentDimension(entry.join().dimension()),
                 motion.position(),layout.center(),layout.radius(),spectator,motion.tick()>0,
-                hide?0:locatorTransmit,locatorReceive,locatorIcon());
+                hide?0:locatorTransmit,locatorReceive,locatorIcon(),locatorIconRevision);
     }
 
     Optional<PeerState> peerState(){

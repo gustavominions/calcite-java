@@ -59,7 +59,7 @@ c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name 
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
 81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	resident/player heal callbacks, normal melee both directions, owned projectile resident and resident-owned fireball player damage; other player sources, shield/PvP and custom pending
 2780d563261e5c4b9e5004a66f979ab50931ab55	native	2	1	3	review	Give a replay the answer a recorded flush had (CAL-3007) (#1637)	-
-0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator, hidden handling and native team color fallback; rider and explicit icon mutation pending
+0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator, hidden handling, team fallback and same-level player icon mutation; rider and custom mob scope pending
 b7d133086bcd045628c74e8809ab02fa7879714a	native	1	1	2	review	Leave a removed player where they are when sent to another dimension (CAL-2740) (#1641)	-
 cf16d37323ead38d795ea6e1377b14b6042c2ec1	native	5	3	17	review	Speed up external storage writes by caching region presence and revisions (#1557)	-
 37eb12971980e37bb1fdb34423308f84e82efc48	native	1	1	2	partial	Fix water and air in the wrong place in some data packs' caves (#1642)	legacy aquifer factory and seven stock regression coordinates; arbitrary custom graphs not admitted
@@ -121,7 +121,7 @@ d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	review	Show what the work
 85a1a53e360042a28b7d4314e26284f9c0cd0605	native	3	4	16	review	Let plugin items take the enchantments of their base (#1673)	-
 c3f84f5eab5329dd3d79b2a7550225ccd5b8b086	native	1	1	2	review	Match Java rules in legacy access conversion (#1692)	-
 e7fb3f1cbb203791fe3810aee27efdd69c3850f0	other	0	0	2	review	Build the plugin store with a newer Calx (#1695)	-
-0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	resume and initiate native format-2 stock Anvil attempts before mutation, exact stream and before-image validation; provider journals pending
+0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	resume and initiate native format-2 stock Anvil attempts before mutation, exact stream and fixed-size old-slot witnesses; provider journals and Windows rename retries pending
 b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	review	Stop the server for a tick that takes too long, not for being behind (CAL-2875) (#1698)	-
 4498355d075d0027584fbf07d63465de89dd86d7	native	4	1	12	review	Raise the limit on open files as the server starts, as Java does (CAL-2887) (#1699)	-
 2980a082d2db6dbb38c7ddfcf51194065bc5ef8d	native	4	2	21	review	Close a translated player's connection cleanly when the server crashes (CAL-2754) (#1702)	-
@@ -129,7 +129,7 @@ e097264df7abe39c2d806812561a1618e8af49a8	test-only	0	2	6	review	Stop the deep te
 9533ec30f9007b7e5da3178b891b7bc8ecefe08a	native	5	4	11	review	Keep a storage plugin's saves until the disk has them (CAL-2951) (#1697)	-
 39aae6ee17a922f56ea06bd66bbe118abaf1cff0	native	3	1	4	covered	Fix worldgen state, fluid predicate and fixed placement parity (#1696)	randomized_int range and RNG; matching_fluids boolean range; nonempty fixed placement
 2d1eeb612f27ccf8a01ee121999dd7c2e5653b1e	native	7	1	8	partial	Load a saved world's structures without making its world generator (#1708)	stock template/jigsaw canonical fields plus 23 typed handbuilt pieces and 24 deterministic monuments persisted via CAS; unsupported custom/keyed cases preserved
-b1f3e8eb4ce89993d40f9b3b64914bb26c4cac46	native	11	2	14	review	Draw maps of a saved world with calcite --render (#1705)	-
+b1f3e8eb4ce89993d40f9b3b64914bb26c4cac46	native	11	2	14	partial	Draw maps of a saved world with calcite --render (#1705)	read-only Anvil blocks/biomes/heights PNG, historical trim/migration and advisory journal detection; cut-region salvage and exhaustive historical parity pending
 917a38beca4dc00899dfaa07834ebb5b567de036	native	2	2	13	partial	Read a player's inventory and NBT for a plugin only when it asks for them (CAL-2911) (#1706)	lazy owner-scoped live player NBT capture on ABI 48; further native borrowed item fields and same-call semantics pending
 93b7cad18289a399875381ea7c062e373a567fd1	native	4	3	10	partial	Fix experience orb follower reset and leash knot int streams (#1694)	orb live-body identity, removal and cross-dimension follow; leash knot streams not covered
 1bd5b000163abab49a0a9f3e0037336d56bdffe5	native	3	2	5	partial	Stop leaving finished chunk light for later when the server was busy (CAL-3068) (#1701)	bounded ready-light continuation for synchronous stock owner, 150 FULL input burst; native async coalescing and sharded pregen remain

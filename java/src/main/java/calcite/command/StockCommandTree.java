@@ -130,12 +130,16 @@ public final class StockCommandTree {
         addSelected(nodes,children,1405,id->true);
         addSelected(nodes,children,1899,id->true);
         addOperatorRandom(nodes,children);
+        // Stock player icon modifications only: no unsupported list executor.
+        addSelected(nodes,children,2388,id->id>=2390&&id<=2400);
         var recipe=java.util.Set.of(2026,2027,2028,2029,2030,2031,2032,2033);
         addSelected(nodes,children,2025,recipe::contains);
         var loot=java.util.Set.of(1852,1853,1860,1861,1864,1865,1866,1867,1868);
         addSelected(nodes,children,1765,loot::contains);
         var item=java.util.Set.of(1649,1650,1651,1652,1662,1663,1664,1742,1743,1744,1745,1746);
         addSelected(nodes,children,1648,item::contains);
+        var clear=java.util.Set.of(379,380,381);
+        addSelected(nodes,children,378,clear::contains);        addSelected(nodes,children,1648,item::contains);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
@@ -196,6 +200,7 @@ public final class StockCommandTree {
             case "entity" -> 12;
             case "entity_anchor" -> 13;
             case "float" -> 15;
+            case "hex_color" -> 22;
             case "int_range" -> 23;
             case "integer" -> 24;
             case "item_predicate" -> 25;
@@ -208,6 +213,7 @@ public final class StockCommandTree {
             case "resource_location" -> 44;
             case "rotation" -> 47;
             case "swizzle" -> 53;
+            case "team_color" -> 55;
             case "vec3" -> 61;
             default -> throw new IllegalStateException("unsupported projected argument");
         };

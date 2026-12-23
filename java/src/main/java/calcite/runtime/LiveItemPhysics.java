@@ -77,7 +77,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 var pos=new BlockPos(x,y,z);var state=level.block(pos);
                 var shape=state.isPresent()?shapes.byState(state.getAsInt()).move(x,y,z):
                         ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1));
-                if(shape.boxes().stream().anyMatch(b->ShapeCollision.meets(b,area)))
+                if(ShapeCollision.meetsBlock(shape,pos,area))
                     out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
             }
         return java.util.List.copyOf(out);
@@ -95,23 +95,28 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
         var body=new Aabb(position.x()-width/2,position.y(),position.z()-width/2,
                 position.x()+width/2,position.y()+height,position.z()+width/2);
-        var area=body.sweep(velocity.x(),velocity.y(),velocity.z()).inflate(1,1,1);
+        var area=body.sweep(velocity.x(),velocity.y(),velocity.z());
+        var search=area.inflate(1,1,1);
         var shapesHere=new ArrayList<ShapeCollision.Shape>();
-        for(int y=floor(area.minY());y<=floor(area.maxY());y++)for(int z=floor(area.minZ());z<=floor(area.maxZ());z++)
-            for(int x=floor(area.minX());x<=floor(area.maxX());x++){
+        for(int y=floor(search.minY());y<=floor(search.maxY());y++)for(int z=floor(search.minZ());z<=floor(search.maxZ());z++)
+            for(int x=floor(search.minX());x<=floor(search.maxX());x++){
                 if(y<minY||y>=maxY)continue;
-                var state=level.block(new BlockPos(x,y,z));
+                var at=new BlockPos(x,y,z);
+                var state=level.block(at);
                 var shape=state.isPresent()?shapes.byState(state.getAsInt()).move(x,y,z):
                         ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1));
-                if(shape.boxes().stream().anyMatch(b->ShapeCollision.meets(b,area)))shapesHere.add(shape);
+                if(ShapeCollision.meetsBlock(shape,at,area))shapesHere.add(shape);
             }
         Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
-        boolean ground=velocity.y()<0&&Math.abs(moved.y()-velocity.y())>1.0e-7;
-        double vx=Math.abs(moved.x()-velocity.x())>1.0e-7?0:velocity.x();
-        double vy=ground?velocity.y():Math.abs(moved.y()-velocity.y())>1.0e-7?0:velocity.y();
-        double vz=Math.abs(moved.z()-velocity.z())>1.0e-7?0:velocity.z();
-        return new LiveItemEntities.Move(new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()),
-                new Vec3(vx,vy,vz),ground);
+        boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
+        double vx=Math.abs(moved.x()-velocity.x())>=1.0e-5F?0:velocity.x();
+        double vy=ground?velocity.y():vertical?0:velocity.y();
+        double vz=Math.abs(moved.z()-velocity.z())>=1.0e-5F?0:velocity.z();
+        double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
+        double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
+        boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
+        var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
+        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground);
     }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){

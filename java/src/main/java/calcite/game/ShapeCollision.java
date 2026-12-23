@@ -72,6 +72,19 @@ public final class ShapeCollision {
         return overlap(a, b, 0) && overlap(a, b, 1) && overlap(a, b, 2);
     }
 
+    /** Full blocks use exact swept-box intersection; partial voxel shapes use voxel epsilon. */
+    public static boolean meetsBlock(Shape shape, BlockPos at, Aabb area) {
+        var boxes = shape.boxes();
+        if (boxes.size() == 1) {
+            Aabb box = boxes.getFirst();
+            if (box.minX() == at.x() && box.minY() == at.y() && box.minZ() == at.z()
+                    && box.maxX() == at.x()+1.0 && box.maxY() == at.y()+1.0 && box.maxZ() == at.z()+1.0)
+                return area.intersects(box);
+        }
+        for (Aabb box : boxes) if (meets(box,area)) return true;
+        return false;
+    }
+
     private static boolean overlap(Aabb a, Aabb b, int axis) {
         return Math.min(a.hi(axis), b.hi(axis)) - Math.max(a.lo(axis), b.lo(axis)) > EPSILON;
     }

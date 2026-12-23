@@ -226,3 +226,48 @@ records, and furnace migration visits the canonical present keys in numeric
 order rather than scanning empty indices. Exact migration diagnostics and
 the whole native recovery path remain unaudited. Main subsequently advanced
 to `297bdf2d` (#1733); Java motion/block-update changes are under review.
+
+#1705 current-version saved maps are rendered via the public CLI using
+native map colors, biome colors, slope/height shading, cropping and scale.
+Three PNG views over seven real chunks, 4,608 pixels per view, are checked
+against independent expected colors. Historical trim/conversion now covers
+1.12 and 1.18 saved terrain, old bed and biome colors, and retrogen, with
+advisory journal detection and no source mutation. Cut-region salvage and
+exhaustive historical parity remain separate work.
+
+Same-level player waypoint changes now persist exact named/hex/default icon
+state, including explicit UNTRACK then TRACK and on-disk autosave. Stock
+`clear` uses actual owner slots, equipment, personal crafting and active
+cursor, with per-player caps and count-only mode. Custom/foreign/virtual
+inventory behavior not admitted by the owner remains outside this scope.
+
+Native item construction (opt-in seed source) uses independent body draws
+for UUID, spin and motion, including explicit toss overrides and fresh
+body sources on Anvil reload. 4,096 constructor vectors and 194 reloads
+were checked. Default seed binding remains pending.
+
+For #1703 the recovery preflight keeps the SHA-256 digest of old framed
+slots rather than retaining each compressed old chunk until publication.
+Changed decisions use exact byte comparison at preparation, and the
+staged region must match its old witness before any replacement. A changed
+later local region was refused while the previously completed region was
+preserved. Retained old-payload state is fixed-size per planned slot;
+no timed recovery acceleration is claimed.
+
+#1733 CAL-3027: actual ticketed body/player full-block collision admission
+uses exact swept-box intersection instead of the inflated enumeration
+shell. Tiny motion tests cover real ground, free air, upward motion and a
+blocked short displacement. Native flat/slime fast path and wider motion
+corpus are still separate. CAL-3029's Java publication queue is already
+drained regardless of audience; skipping serialization for empty realms
+remains a further candidate.
+
+Complete same-build Linux inventory against native `c469ddf9` on Java
+`41b077e1414753bfcffe636229ce8ac099e54e2e`: **85,591/85,591**, 385
+platform excluded, Vanilla 85,585/85,591. All eight disjoint 80-case feature
+shards, 89 structures and ordinary cases passed, with a merged receipt-bound
+report. [Report](evidence/linux-c469ddf9-41b077e1.json), SHA256
+21232008615c3cefaf707941feb82989a95808a584b1d6b4213e19866981aae3,
+[adapter receipt](evidence/native-c469ddf9-receipt.json). The runtime is
+JDK 21 strict-math, original default perfdata setting. The report does not
+attest later Java or native revisions, Windows, or playable-server parity.

@@ -57,7 +57,7 @@ public final class LiveMovementGeometry implements MovementCollisionWorld.Geomet
             // Unloaded columns are impassable until their authoritative shapes arrive.
             var shape = id.isPresent() ? shapes.byState(id.getAsInt()).move(x, y, z)
                     : ShapeCollision.Shape.of(new Aabb(x, y, z, x + 1, y + 1, z + 1));
-            if (shape.boxes().stream().anyMatch(box -> ShapeCollision.meets(box, area)))
+            if (ShapeCollision.meetsBlock(shape,at,area))
                 result.add(new Contact(at, shape));
         }
         return List.copyOf(result);

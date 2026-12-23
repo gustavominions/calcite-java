@@ -312,6 +312,59 @@ public final class StockPlayInventoryOwner {
         return Optional.of(java.util.Collections.unmodifiableList(values));
     }
 
+    private static final int[] CLEAR_ORDER={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
+            18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,100,101,102,103,99,105,106};
+
+    /** Native ClearInventoryCommands: physical inventory/equipment order, four personal grid
+     * slots, then the active cursor. Never count the derived result or another container's stock.
+     */
+    int clearCommandItems(java.util.function.Predicate<Stack> predicate,int most,Consumer<byte[]> output)
+            throws ProtocolException {
+        check();
+        if(most< -1)throw new IllegalArgumentException("clear limit");
+        boolean counting=most==0;
+        int limit=most<=0?Integer.MAX_VALUE:most,count=0;
+        // Finish the bounded owner cut before editing. Predicate evaluation cannot leave a
+        // partly cleared inventory if a component is unexpectedly outside its codec domain.
+        int[] remove=counting?null:new int[CLEAR_ORDER.length+5];
+        for(int i=0;i<CLEAR_ORDER.length+5&&count<limit;i++){
+            Stack stack=clearStack(i);
+            if(stack==null||stack.item()==0||!predicate.test(stack))continue;
+            int taken=Math.min(stack.count(),limit-count);
+            if(!counting)remove[i]=taken;
+            count+=taken;
+        }
+        if(counting)return count;
+        if(count==0){
+            // Native mutation-mode clear runs the menu pass even on a miss.
+            syncPluginInventory(0,output);
+            return 0;
+        }
+        long hidden=0;
+        for(int i=0;i<remove.length;i++){
+            int taken=remove[i];
+            if(taken==0)continue;
+            var stack=clearStack(i);
+            Stack left=taken==stack.count()?null:new Stack(stack.item(),stack.count()-taken,stack.patch());
+            if(i<CLEAR_ORDER.length){
+                int slot=CLEAR_ORDER[i];
+                inventory.setSlot(slot,selected,left);
+                if(slot>=100&&slot<=103)hidden|=1L<<(36+slot-100);
+                else if(slot==99)hidden|=1L<<40;
+            }else if(i<CLEAR_ORDER.length+4)inventory.setMenuSlot(1+i-CLEAR_ORDER.length,left);
+            else cursor=left;
+        }
+        // The ordinary broadcast derives grid result first, then changed slots/cursor.
+        // For an open menu, also repair physical armor/offhand not present in its projection.
+        syncPluginInventory(hidden,output);
+        return count;
+    }
+    private Stack clearStack(int i){
+        if(i<CLEAR_ORDER.length)return inventory.slot(CLEAR_ORDER[i],selected);
+        if(i<CLEAR_ORDER.length+4)return inventory.menuSlot(1+i-CLEAR_ORDER.length);
+        return cursor;
+    }
+
     /** Physical inventory slots, including an empty slot. Resolve and publish on the same owner. */
     boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
             throws ProtocolException {

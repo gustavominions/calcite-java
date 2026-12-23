@@ -177,13 +177,14 @@ public final class LiveItemEntities {
         final boolean noGravity;
         Vec3 position, velocity;
         final ResidentRotation rotation;
+        final WorldgenRandom.Legacy bodyRandom;
         boolean ground;
         int ticks,portalCooldown,unhurt;
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
-             ResidentRotation rotation, boolean noGravity, boolean ground) {
+             ResidentRotation rotation, boolean noGravity, boolean ground, WorldgenRandom.Legacy bodyRandom) {
             this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
             this.trackedStack=data.stack();
-            this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;
+            this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;this.bodyRandom=bodyRandom;
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -298,13 +299,19 @@ public final class LiveItemEntities {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
     }
     private RegionCounters.Seeds bodySeedCounter;
+    private java.util.function.IntToLongFunction itemBodySeeds;
     /** Opt-in native body draw source; saved UUIDs still override the constructor UUID. */
     void bindBodySeeds(RegionCounters.Seeds seeds,java.util.function.LongSupplier now){
         check();if(!columns.isEmpty())throw new IllegalStateException("bind body seeds before loading");
         Objects.requireNonNull(seeds);Objects.requireNonNull(now);
-        mobs.bindBodySeeds(id->seeds.take(id,now.getAsLong()));bodySeedCounter=seeds;
+        itemBodySeeds=id->seeds.take(id,now.getAsLong());
+        mobs.bindBodySeeds(itemBodySeeds);bodySeedCounter=seeds;
     }
-    Optional<calcite.world.WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){check();return mobs.bodyRandomState(uuid);}
+    Optional<calcite.world.WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
+        check();var item=items.get(uuid);
+        if(item!=null&&item.bodyRandom!=null)return Optional.of(item.bodyRandom.snapshot());
+        return mobs.bodyRandomState(uuid);
+    }
     RegionalSpawnDraws.Batch beginRegionalDraws(RegionalSpawnDraws draws,Collection<Long> active,RegionCounters.Seeds seeds,long now){
         check();if(!(ids instanceof StockEntityIds allocator))throw new IllegalStateException("no reserver for shared entity IDs");
         if(bodySeedCounter!=null&&bodySeedCounter!=seeds)throw new IllegalArgumentException("regional seeds must share the level entity source");
@@ -352,17 +359,26 @@ public final class LiveItemEntities {
         return createItem(thrower,null,saved,position,velocity,pickupDelay);
     }
     private Item createItem(UUID thrower,UUID owner,CompoundTag saved,Vec3 position,Vec3 velocity,int pickupDelay)throws IOException {
-        UUID uuid=Objects.requireNonNull(uuids.get());
-        if (items.containsKey(uuid)) throw new IOException("duplicate generated item UUID");
+        return createItem(thrower,owner,saved,position,velocity,pickupDelay,false);
+    }
+    private Item createItem(UUID thrower,UUID owner,CompoundTag saved,Vec3 position,Vec3 velocity,int pickupDelay,
+                            boolean keepConstructorMotion)throws IOException {
+        // Ordinary native drops use new, even when a player's toss subsequently overwrites motion.
+        // Preserve the pre-existing supplier order for the unseeded owner.
+        UUID uuid=itemBodySeeds==null?Objects.requireNonNull(uuids.get()):null;
+        if(uuid!=null&&items.containsKey(uuid))throw new IOException("duplicate generated item UUID");
         int id=ids.getAsInt();
         if (id<0) throw new IOException("invalid item entity ID");
+        var birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),true);
+        if(birth!=null){uuid=birth.uuid();if(items.containsKey(uuid))throw new IOException("duplicate generated item UUID");}
         var initial=new LinkedHashMap<String,Tag>();
         initial.put("Fire",new ShortTag((short)0)); initial.put("Air",new ShortTag((short)300));
         initial.put("Invulnerable",new ByteTag((byte)0)); initial.put("PortalCooldown",new IntTag(0));
         initial.put("fall_distance",new DoubleTag(0));
+        var motion=birth!=null&&keepConstructorMotion?birth.motion():velocity;
+        float yaw=birth!=null?birth.yaw():(float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits())*(360.0 / 4294967296.0));
         return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
-                position,velocity,new ResidentRotation((float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits())
-                        * (360.0 / 4294967296.0)),0),false,false);
+                position,motion,new ResidentRotation(yaw,0),false,false,birth==null?null:birth.random());
     }
     boolean layEgg(Vec3 at,String name)throws IOException{
         check();
@@ -370,9 +386,11 @@ public final class LiveItemEntities {
         var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id(name),1,List.of()));
         if(saved==null)return false;
         activate(column);
-        var egg=createItem(null,saved,at,new Vec3(0,0,0),10);
-        var random=new WorldgenRandom.Legacy(egg.uuid.getLeastSignificantBits());
-        egg.velocity=new Vec3(random.nextDouble()*.2-.1,.2,random.nextDouble()*.2-.1);
+        var egg=createItem(null,null,saved,at,new Vec3(0,0,0),10,true);
+        if(egg.bodyRandom==null){
+            var random=new WorldgenRandom.Legacy(egg.uuid.getLeastSignificantBits());
+            egg.velocity=new Vec3(random.nextDouble()*.2-.1,.2,random.nextDouble()*.2-.1);
+        }
         admit(egg);dirty.add(column);pendingTransfers=true;
         return true;
     }
@@ -401,16 +419,25 @@ public final class LiveItemEntities {
         for(var stack:stacks){
             var saved=StockItemData.toSavedPlay(stack);
             if(saved==null)return Optional.empty();
-            var position=new Vec3(block.x()+.25+random.nextDouble()*.5,block.y()+.25+random.nextDouble()*.5,
-                    block.z()+.25+random.nextDouble()*.5);
-            var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
-            var item=createItem(null,saved,position,velocity,10);
+            var position=blockDropPosition(block,random);
+            var item=ordinaryDrop(saved,position,random);
             if(!reserved.add(item.uuid))throw new IOException("duplicate reserved item UUID");
             staged.add(item);
         }
         return Optional.of(new BlockDrops(column,staged));
     }
 
+    private Vec3 blockDropPosition(calcite.game.BlockPos block,java.util.random.RandomGenerator random){
+        if(itemBodySeeds==null)return new Vec3(block.x()+.25+random.nextDouble()*.5,block.y()+.25+random.nextDouble()*.5,
+                block.z()+.25+random.nextDouble()*.5);
+        // Block.popResource uses the level stream only for position, with the item's half-height.
+        return new Vec3(block.x()+.5+(random.nextDouble()*.5-.25),block.y()+.5+(random.nextDouble()*.5-.25)-.125,
+                block.z()+.5+(random.nextDouble()*.5-.25));
+    }
+    private Item ordinaryDrop(CompoundTag saved,Vec3 position,java.util.random.RandomGenerator random)throws IOException{
+        var velocity=itemBodySeeds==null?new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2):new Vec3(0,0,0);
+        return createItem(null,null,saved,position,velocity,10,true);
+    }
     /** Stage ordinary physical drops at the exact supplied position. */
     Optional<BlockDrops> prepareCommandDrops(Vec3 position,List<Stack> stacks,java.util.random.RandomGenerator random)
             throws IOException {
@@ -427,8 +454,7 @@ public final class LiveItemEntities {
         for(var stack:stacks) {
             var saved=StockItemData.toSavedPlay(stack);
             if(saved==null)return Optional.empty();
-            var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
-            var item=createItem(null,saved,position,velocity,10);
+            var item=ordinaryDrop(saved,position,random);
             if(!reserved.add(item.uuid))throw new IOException("duplicate reserved command drop UUID");
             staged.add(item);
         }
@@ -497,6 +523,11 @@ public final class LiveItemEntities {
     public Optional<View> dropBlock(calcite.game.BlockPos block,Stack stack,java.util.random.RandomGenerator random)
             throws IOException {
         check();Objects.requireNonNull(block);Objects.requireNonNull(stack);Objects.requireNonNull(random);
+        if(itemBodySeeds!=null){
+            var drops=prepareBlockDrops(block,List.of(stack),random).orElse(null);
+            if(drops==null)return Optional.empty();
+            drops.commit();return Optional.of(view(drops.staged.getFirst()));
+        }
         var position=new Vec3(block.x()+.25+random.nextDouble()*.5,block.y()+.25+random.nextDouble()*.5,
                 block.z()+.25+random.nextDouble()*.5);
         var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
@@ -704,10 +735,13 @@ public final class LiveItemEntities {
             float vx=(random.nextFloat()-random.nextFloat())*.1f;
             float vy=random.nextFloat()*.05f;
             float vz=(random.nextFloat()-random.nextFloat())*.1f;
-            var drop=createItem(null,saved,woolAt,new Vec3(0,0,0),10);
+            var drop=createItem(null,null,saved,woolAt,new Vec3(0,0,0),10,true);
             if(!reserved.add(drop.uuid))throw new IOException("duplicate reserved wool item UUID");
-            var itemRandom=new WorldgenRandom.Legacy(drop.uuid.getLeastSignificantBits());
-            drop.velocity=new Vec3(itemRandom.nextDouble()*.2-.1+vx,.2+vy,itemRandom.nextDouble()*.2-.1+vz);
+            if(drop.bodyRandom==null){
+                var itemRandom=new WorldgenRandom.Legacy(drop.uuid.getLeastSignificantBits());
+                drop.velocity=new Vec3(itemRandom.nextDouble()*.2-.1,.2,itemRandom.nextDouble()*.2-.1);
+            }
+            drop.velocity=new Vec3(drop.velocity.x()+vx,drop.velocity.y()+vy,drop.velocity.z()+vz);
             staged.add(drop);
         }
         var sound=residentSound(target,"minecraft:entity.sheep.shear");
@@ -1185,12 +1219,13 @@ public final class LiveItemEntities {
         UUID uuid=uuid(f.get("UUID"));
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null || pos==null || vel==null
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
-        var rotation=ResidentRotation.load(f.get("Rotation"));
-        if(rotation==null)return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
+        // A native load calls made, not new; saved UUID and finite rotation then override the body.
+        var birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),false);
+        var rotation=ResidentRotation.load(f.get("Rotation"),birth==null?ResidentRotation.ZERO:new ResidentRotation(birth.yaw(),0));
         boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
-        return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground));
+        return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random()));
     }
     private static int maximum(CompoundTag tag) {
         var decoded=StockItemData.fromSavedPlay(tag);

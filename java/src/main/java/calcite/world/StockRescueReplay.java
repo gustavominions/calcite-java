@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -36,9 +38,15 @@ final class StockRescueReplay implements AutoCloseable {
         Path path() { return folder.resolve("r." + x + "." + z + ".mca"); }
     }
     private record BeforeSlot(byte[] record,boolean missingExternal) {}
-    private record ChunkTarget(ChunkPos position, byte[] before, byte[] record, AnvilCompression codec,
-                               boolean missingExternal,boolean repointExternal) {
-        boolean changed() { return missingExternal || !Arrays.equals(before, record); }
+    private record ChunkTarget(ChunkPos position, byte[] beforeDigest, byte[] record, AnvilCompression codec,
+                               boolean missingExternal, boolean repointExternal, boolean changed) {}
+    private static byte[] slotDigest(byte[] bytes) {
+        if (bytes == null) return null;
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(bytes);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new AssertionError("SHA-256 required by Java", unavailable);
+        }
     }
     private record RegionPlan(boolean missing, List<ChunkTarget> chunks) {
         boolean needsWrite() { return missing || chunks.stream().anyMatch(ChunkTarget::changed); }
@@ -269,7 +277,11 @@ final class StockRescueReplay implements AutoCloseable {
                         boolean repoint=verifiedAttempt&&record!=null&&before.record()!=null
                                 &&record.length>255L*AnvilRegionFile.SECTOR_BYTES
                                 &&before.record()[4]!=record[4]&&region.isExternal(edit.position());
-                        chunks.add(new ChunkTarget(edit.position(), before.record(), record, codec,before.missingExternal(),repoint));
+                        // Keep only the old slot witness, not every compressed old chunk.
+                        // The staged slot is read again before any replacement in its region.
+                        boolean changed = before.missingExternal() || !Arrays.equals(before.record(),record);
+                        chunks.add(new ChunkTarget(edit.position(), slotDigest(before.record()), record, codec,
+                                before.missingExternal(),repoint,changed));
                     }
                 }
                 regions.put(key, new RegionPlan(missing, chunks));
@@ -406,7 +418,7 @@ final class StockRescueReplay implements AutoCloseable {
                 if(!region.diagnostics().isEmpty())throw new IOException("damaged Anvil header: "+key.path());
                 for(var edit:plan.chunks){
                     var before=readBefore(region,stage,edit.position,edit.missingExternal);
-                    if(before.missingExternal()!=edit.missingExternal||!Arrays.equals(edit.before,before.record()))
+                    if(before.missingExternal()!=edit.missingExternal||!Arrays.equals(edit.beforeDigest,slotDigest(before.record())))
                         throw new IOException("stock rescue slot changed after preflight at "+edit.position);
                 }
                 for(var edit:plan.chunks) {

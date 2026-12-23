@@ -463,6 +463,9 @@ final class OnlineServer {
                         var loot=calcite.runtime.StockLootRecipeCommands.execute(command,permission,commandFeedback.get(),
                                 player,players,world,access);
                         if(loot.isPresent())return loot;
+                        var waypoint=calcite.runtime.StockWaypointCommand.execute(command,permission,commandFeedback.get(),
+                                player,players,access);
+                        if(waypoint.isPresent())return waypoint;
                         var particles=calcite.runtime.StockParticleCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access);
                         if(particles.isPresent())return particles;

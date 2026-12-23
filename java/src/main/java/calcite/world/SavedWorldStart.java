@@ -1859,6 +1859,13 @@ public final class SavedWorldStart implements AutoCloseable {
                     Objects.requireNonNull(vitals).snapshot()),book);
         }
 
+        /** Native set_icon for this exact live player; the owner snapshots it with the real carried state. */
+        public Optional<CompoundTag> modifyWaypointIcon(String style,boolean recolor,Integer color)throws IOException {
+            if(editing||phase.get()!=PlayerSessionPhase.LIVE)
+                throw new IOException("locator icon requires a live stock player");
+            return prepared.modifyWaypointIcon(style,recolor,color);
+        }
+
         /** Capture the live ticketed owner without ending its admission or changing its inventory. */
         public CompoundTag checkpointLiveStock(Result authenticated,BoundedPlayTranscript.CloseInfo close,
                 PlayerInventory<Stack> authoritative,int selected,calcite.runtime.StockPlayVitals vitals)throws IOException {
@@ -2484,6 +2491,29 @@ public final class SavedWorldStart implements AutoCloseable {
         private PlaySavedRealmTransfer.Anchor anchor;
         private final MovementShapeCatalog shapes;
         private boolean detached,collisionGranted;
+        private boolean waypointIconEdited;
+        private CompoundTag waypointIcon;
+
+        private Optional<CompoundTag> modifyWaypointIcon(String style,boolean recolor,Integer color)throws IOException {
+            check();
+            if(detached||continuity==null||editable!=null||orbOwner!=null)
+                throw new IOException("locator icon requires a resident player owner");
+            var fields=new LinkedHashMap<String,Tag>();
+            Tag prior=waypointIconEdited?waypointIcon:data.children().get("locator_bar_icon");
+            if(prior instanceof CompoundTag c)fields.putAll(c.children());
+            if(style!=null)fields.put("style",new StringTag(calcite.wire.ConfigurationPackets.id(style)));
+            if(recolor){
+                if(color==null)fields.remove("color");else fields.put("color",new IntTag(color));
+            }
+            boolean plain=!(fields.get("style") instanceof StringTag s)||s.value().equals("minecraft:default");
+            waypointIconEdited=true;
+            if(plain&&!fields.containsKey("color"))waypointIcon=null;
+            else {
+                fields.putIfAbsent("style",new StringTag("minecraft:default"));
+                waypointIcon=new CompoundTag(fields);
+            }
+            return Optional.ofNullable(waypointIcon);
+        }
         private int joinedSelected;
         private PlayJoinPackets.GameMode joinedMode;
         private Optional<PlayJoinPackets.GameMode> joinedPrevious=Optional.empty();
@@ -2802,6 +2832,12 @@ public final class SavedWorldStart implements AutoCloseable {
             if(book!=null){
                 var fields=new LinkedHashMap<>(retained.children());
                 fields.put("recipeBook",book.capture(this,verified).children().get("recipeBook"));
+                retained=new CompoundTag(fields);
+            }
+            if(waypointIconEdited){
+                var fields=new LinkedHashMap<>(retained.children());
+                if(waypointIcon==null)fields.remove("locator_bar_icon");
+                else fields.put("locator_bar_icon",waypointIcon);
                 retained=new CompoundTag(fields);
             }
             var pose=PlayerSaveFiles.withPose(retained,current.dimension(),new SavedPlayerPosition.Position(p.x(),p.y(),p.z()),
