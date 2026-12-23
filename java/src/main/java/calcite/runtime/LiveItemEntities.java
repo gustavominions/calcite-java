@@ -151,6 +151,7 @@ public final class LiveItemEntities {
             return landingDamage(body,feet,moved,effective.applyAsDouble(distance),safe,multiplier);
         }
         default boolean residentInLava(Aabb body){return false;}
+        default boolean residentInWater(Aabb body){return false;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
@@ -610,6 +611,7 @@ public final class LiveItemEntities {
     List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
     List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
     void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
+    void residentRain(java.util.function.Predicate<calcite.game.BlockPos> source){check();mobs.rain(source);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
     /** Lift loose items intersecting the top slab when farmland becomes dirt. */
@@ -786,6 +788,10 @@ public final class LiveItemEntities {
     }
     void mobBurned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
+    void mobDrowned(LiveResidentMobs.Target target)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.DROWN),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
     ResidentCombatAttributes.Absorption mobAbsorption(int entity){return mobs.absorption(entity);}

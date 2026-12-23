@@ -474,7 +474,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
 
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
-        public void bindRules(calcite.world.StockGameRules rules){check();timeline.rules=java.util.Objects.requireNonNull(rules);}
+        public void bindRules(calcite.world.StockGameRules rules){
+            check();timeline.rules=java.util.Objects.requireNonNull(rules);
+            for(var world:dimensions.values())if(world.hooks instanceof LiveSimulationHooks live)
+                live.vineSpread(()->timeline.rules.flag("spread_vines"));
+        }
         public void bindRandomTicks(Map<String,java.util.random.RandomGenerator> randoms) {
             check();
             for(var entry:dimensions.entrySet())entry.getValue().simulation.bindRandomTicks(
@@ -536,6 +540,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.items.skyDarkening(skyDarkening);
                 world.items.spawnLight(realm.type(),()->weather.levels(realm.name())
                         .map(levels->(double)levels.thunderLevel()>.9).orElse(false));
+                // Rain requires sky light 15, motion-blocking height and local precipitation.
+                java.util.function.Predicate<calcite.game.BlockPos> rains=pos->{
+                    var levels=weather.levels(realm.name()).orElse(null);
+                    if(levels==null||!levels.raining()||world.level.light(pos,true)<15||!world.level.skyExposed(pos))return false;
+                    var biome=world.level.biome(pos);
+                    return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
+                };
+                world.items.residentRain(rains);
                 world.items.sunlight(pos->{
                     int dark=skyDarkening.getAsInt();
                     if(dark>=4||!world.level.skyExposed(pos))return 0;

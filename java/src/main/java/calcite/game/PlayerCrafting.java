@@ -136,10 +136,14 @@ public final class PlayerCrafting<S> {
         return slots;
     }
     /** Recompute the result after any grid edit and before broadcasting menu contents. */
-    public void refresh() {
+    public void refresh() { refresh(false); }
+    // Native InventoryMenu.slotsChanged replaces the result even when its visible
+    // stack compares equal. In particular, an ephemeral result pick must not survive.
+    void refreshCommandResult() { refresh(true); }
+    private void refresh(boolean replace) {
         var found = match(snapshot());
         S result = found == null ? null : found.result();
-        if (!world.sameStack(world.slot(0), result)) {
+        if (replace || !world.sameStack(world.slot(0), result)) {
             world.setSlot(0, result);
             world.changed(0);
         }

@@ -217,7 +217,7 @@ final class WorldTimeFiles {
                     var doc=document(source.rules);name=doc.name();root=(CompoundTag)doc.tag();
                 } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
                 root=replace(replace(root,"data",rules.pack()),"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
-                staged.add(Stage.gzip(source.rules.path(),encode(name,root)));
+                stageSaved(staged,source.rules,encode(name,root));
             }
             // Every native clock step dirties a bank, even when the readings didn't change.
             // Only skip a snapshot we've actually published, not a fresh one with equal readings.
@@ -229,7 +229,7 @@ final class WorldTimeFiles {
                     envelope=(CompoundTag)doc.tag();name=doc.name();
                 }else envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of())));
                 var data=clockPayload(child(envelope,"data"),clocks.global());
-                staged.add(Stage.gzip(source.global.clocks.path,encode(name,replace(envelope,"data",data))));
+                stageSaved(staged,source.global.clocks,encode(name,replace(envelope,"data",data)));
             }
             // Border documents can contain both clock and weather overrides. Compose all
             // changes against the same captured document and publish each target once.
@@ -247,7 +247,7 @@ final class WorldTimeFiles {
                         java.util.Optional.ofNullable(publishedWeather));
                 if(update.global().isPresent()) {
                     var doc=update.global().orElseThrow();
-                    staged.add(Stage.gzip(source.weather.path,encode(doc.name(),(CompoundTag)doc.tag())));
+                    stageSaved(staged,source.weather,encode(doc.name(),(CompoundTag)doc.tag()));
                 }
                 borderUpdates.putAll(update.borders());
             }
@@ -307,12 +307,13 @@ final class WorldTimeFiles {
             for(var entry:borderUpdates.entrySet()) {
                 var image=source.borders.get(entry.getKey());
                 var doc=entry.getValue();
-                staged.add(Stage.gzip(image.path,encode(doc.name(),(CompoundTag)doc.tag())));
+                stageSaved(staged,image,encode(doc.name(),(CompoundTag)doc.tag()));
             }
             var expected=source.withStages(staged);
             source.verify();
             notifyStaged(observer,staged);
             begins.run();
+            verifySavedTargets(staged);
             for(var stage:staged)stage.publish(witness);
             return expected;
         }finally {
@@ -346,16 +347,17 @@ final class WorldTimeFiles {
         // Finish encoding, temporary files and force before any target is touched.
         try (var backup = Stage.copy(source.backup.path, source.level.bytes);
              var level = Stage.gzip(source.level.path, levelBytes);
-             var clock = clockBytes == null ? null : Stage.gzip(source.clocks.path, clockBytes)) {
+             var clock = clockBytes == null ? null : Stage.saved(source.clocks,clockBytes)) {
             source.verify();
             before.run();
             source.verify();
             var stages=new ArrayList<Stage>();
             stages.add(backup);
             stages.add(level);
-            if(clock!=null)stages.add(clock);
+            if(clock!=null){clock.image();stages.add(clock);}
             notifyStaged(observer,stages);
             begins.run();
+            verifySavedTargets(stages);
             backup.publish(witness);
             level.publish(witness);
             if (clock != null) clock.publish(witness);
@@ -434,7 +436,6 @@ final class WorldTimeFiles {
             begins.run();
             source.verifyWritable();
             stage.publish(ignored->{});
-            RescueFilesystem.syncDirectory(source.path().getParent());
             return expected;
         }
     }
@@ -450,14 +451,38 @@ final class WorldTimeFiles {
         return bytes;
     }
 
-    private record Stage(Path temporary, Path target) implements AutoCloseable {
-        static Stage copy(Path target, byte[] bytes) throws IOException { return stage(target, bytes, false); }
-        static Stage gzip(Path target, byte[] bytes) throws IOException { return stage(target, bytes, true); }
+    private static void stageSaved(List<Stage> stages,Image source,byte[] raw)throws IOException{
+        var stage=Stage.saved(source,raw);
+        if(stage!=null)stages.add(stage);
+    }
+
+    // All changed saved-data targets must be admitted before the first staged
+    // level/backup replacement. The staged journal may already exist.
+    private static void verifySavedTargets(List<Stage> stages)throws IOException{
+        for(var stage:stages)stage.verifySavedSource();
+    }
+
+    private record Stage(Path temporary,Path target,Image savedSource,byte[] planned) implements AutoCloseable {
+        static Stage copy(Path target,byte[] bytes)throws IOException{return stage(target,bytes,false,null,null);}
+        static Stage gzip(Path target,byte[] bytes)throws IOException{return stage(target,bytes,true,null,null);}
+
+        /** D188 SavedFiles, excluding level.dat and level.dat_old safe_replace. */
+        static Stage saved(Image source,byte[] raw)throws IOException{
+            byte[] bytes=AnvilCompression.GZIP.compress(raw);
+            source.verifyWritable();
+            if(Arrays.equals(source.bytes(),bytes))return null;
+            return stage(source.path(),bytes,false,source,bytes);
+        }
 
         Image image()throws IOException {
             var staged=Image.capture(temporary);
             if(staged.bytes()==null)throw new IOException("staged time save is missing");
+            if(planned!=null&&!Arrays.equals(planned,staged.bytes()))throw new IOException("staged saved data changed before publication");
             return new Image(target,staged.bytes(),staged.digest());
+        }
+
+        void verifySavedSource()throws IOException{
+            if(savedSource!=null)savedSource.verifyWritable();
         }
 
         private static void ensureParent(Path parent)throws IOException {
@@ -477,14 +502,14 @@ final class WorldTimeFiles {
             }
         }
 
-        private static Stage stage(Path target, byte[] bytes, boolean gzip) throws IOException {
+        private static Stage stage(Path target,byte[] bytes,boolean gzip,Image savedSource,byte[] planned)throws IOException {
             ensureParent(target.getParent());
             var tmp = Files.createTempFile(target.getParent(), ".calcite-time-", ".pending");
             try {
                 if (gzip) try (var output = new GZIPOutputStream(Files.newOutputStream(tmp))) { output.write(bytes); }
                 else Files.write(tmp, bytes);
                 try (var file = FileChannel.open(tmp, StandardOpenOption.WRITE, NOFOLLOW_LINKS)) { file.force(true); }
-                return new Stage(tmp, target);
+                return new Stage(tmp,target,savedSource,planned);
             } catch (IOException | RuntimeException failure) {
                 try { Files.deleteIfExists(tmp); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
@@ -492,7 +517,9 @@ final class WorldTimeFiles {
         }
 
         void publish(Witness witness) throws IOException {
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            verifySavedSource();
+            Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            RescueFilesystem.syncDirectory(target.getParent());
             witness.published(target);
         }
 

@@ -388,8 +388,8 @@ public final class StockPlayInventoryOwner {
     boolean replaceCommandCopy(int slot,PlayerInventory.PickedStack<Stack> copy,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499))return false;
-        if(slot==99&&!pluginSlotsReady())return false;
+        if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499||personalGrid(slot)))return false;
+        if(slot==99&&!pluginSlotsReady()||personalGrid(slot)&&!personalGridReady())return false;
         // Unlike the physical inventory, the active carried stack is not a menu slot.
         // The Java cursor has no live bundle selection sidecar yet.
         if(slot==499&&(!pluginSlotsReady()||copy.index()>=0))return false;
@@ -428,18 +428,26 @@ public final class StockPlayInventoryOwner {
     boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98||slot==99||slot==499))return false;
-        if((slot==499||slot==99)&&!pluginSlotsReady())return false;
-        var prior=slot==499?cursor:inventory.slot(slot,selected);
+        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98||slot==99||slot==499||personalGrid(slot)))return false;
+        if((slot==499||slot==99)&&!pluginSlotsReady()||personalGrid(slot)&&!personalGridReady())return false;
+        var prior=slot==499?cursor:personalGrid(slot)?inventory.menuSlot(commandMenuSlot(slot)):inventory.slot(slot,selected);
         var next=modifier.apply(prior);
         if(!commandStackFits(slot,next))return false;
         if(slot==499)cursor=next;
+        else if(personalGrid(slot))inventory.setMenuSlot(commandMenuSlot(slot),next);
         else inventory.setSlot(slot,selected,next);
         syncCommandSlot(slot,prior,next,output);
         return true;
     }
+    private static boolean personalGrid(int slot){return slot>=500&&slot<504;}
+    private boolean personalGridReady(){
+        // Keep the player's own crafting inputs/result separate from an open external
+        // crafting, storage or station screen, whose private-grid lifetime is different.
+        return !tableOpen()&&menu.commandGridReady();
+    }
     private void syncCommandSlot(int slot,Stack prior,Stack next,Consumer<byte[]> output)throws ProtocolException{
         if(slot==99)syncPluginInventory(!sameMenuStack(prior,next)?1L<<40:0L,output);
+        else if(personalGrid(slot))ingress.commandGridChanged(output);
         else broadcastCommandInventory(output);
     }
 

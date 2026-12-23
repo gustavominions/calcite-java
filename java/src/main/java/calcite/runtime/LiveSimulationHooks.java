@@ -80,6 +80,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
 
     public void randomTick(BlockPos pos, RandomGenerator random) { randomBlocks.tick(pos, random); }
+    void vineSpread(java.util.function.BooleanSupplier enabled){randomBlocks.vineSpread(enabled);}
 
     @Override public void beginTick() throws IOException { world.flush(); }
 

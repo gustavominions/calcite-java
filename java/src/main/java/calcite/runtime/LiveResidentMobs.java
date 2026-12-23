@@ -100,8 +100,8 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    enum HitKind { ORDINARY, FALL, ON_FIRE, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
-        boolean environmental(){return this==FALL||this==ON_FIRE||this==MAGIC||this==WITHER;}
+    enum HitKind { ORDINARY, FALL, ON_FIRE, DROWN, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+        boolean environmental(){return this==FALL||this==ON_FIRE||this==DROWN||this==MAGIC||this==WITHER;}
         boolean fireball(){return this==FIREBALL||this==CREATIVE_FIREBALL;}
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
@@ -362,6 +362,7 @@ final class LiveResidentMobs {
     private final LiveMobNavigation navigation;
     private final LiveBlazeFireballs fireballs;
     private java.util.function.ToDoubleFunction<BlockPos> sunlight=ignored->0;
+    private java.util.function.Predicate<BlockPos> rain=ignored->false;
     private IntSupplier magicDarkening=()->0;
     private float ambientLight;
     private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
@@ -476,6 +477,7 @@ final class LiveResidentMobs {
                 .map(m->new SpawnDensity(m.name,m.pos)).toList();
     }
     void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}
+    void rain(java.util.function.Predicate<BlockPos> source){rain=Objects.requireNonNull(source);}
     void magicDarkening(IntSupplier source){magicDarkening=Objects.requireNonNull(source);}
     void ambientLight(float ambient){
         if(!Float.isFinite(ambient)||ambient<0||ambient>1)throw new IllegalArgumentException("mob ambient light");
@@ -758,6 +760,8 @@ final class LiveResidentMobs {
             if(despawn(m,difficulty)){
                 remove(m);dirty.add(from);continue;
             }
+            // Body.update_fluids is a base-turn observation, not a test of the endpoint.
+            boolean blazeWet=m.blaze!=null&&world.residentInWater(m.box());
             // detectEquipmentUpdates runs after baseTick effects, before AI and movement.
             m.defense=m.equippedDefense;if(m.absorption!=null)m.absorption.equip();
             if(m.name.equals("minecraft:zombie")){
@@ -794,6 +798,7 @@ final class LiveResidentMobs {
                 var v=m.velocity;
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+                if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
                 tickAnimal(m,owner);
                 m.endTurn();m.age++;dirty.add(from);
                 if(m.pos.y()<world.minY()-64)remove(m);
@@ -811,7 +816,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);tickAnimal(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);tickAnimal(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -834,12 +839,24 @@ final class LiveResidentMobs {
                     }
                 }
             }
+            if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             tickAnimal(m,owner);
             finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,owner);
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();
+    }
+    // Blaze.isSensitiveToWater, after travel even when NoAI. Rain tests the block
+    // of the feet and then the top of the body, not the eyes.
+    private void blazeWaterHurt(Mob mob,boolean wet,LiveItemEntities owner)throws IOException{
+        if(mob.health<=0)return;
+        if(!wet){
+            var p=mob.pos;int x=(int)Math.floor(p.x()),z=(int)Math.floor(p.z());
+            wet=rain.test(new BlockPos(x,(int)Math.floor(p.y()),z))
+                    ||rain.test(new BlockPos(x,(int)Math.floor(p.y()+mob.height()),z));
+        }
+        if(wet)owner.mobDrowned(targetRow(mob));
     }
     private static double snapSmall(double v){return Math.abs(v)<.003?0:v;}
     private static boolean hasHeadCover(Mob mob){

@@ -71,10 +71,13 @@ public final class StockClockAliasSaveTest {
                     throw new AssertionError("checkpoint rewrote the already saved local clock bank");
 
                 Files.setLastModifiedTime(clocks, marker);
+                byte[] priorClock=Files.readAllBytes(clocks);
                 var redirtied = new WorldClockBanks(globalOnly.global().withTime(OVERWORLD, 6100, false), globalOnly.overrides());
                 save.checkpoint(12347, redirtied, 20003, null);
-                if (Files.getLastModifiedTime(clocks).equals(marker))
-                    throw new AssertionError("redirtied clock bank with equal readings was not published");
+                // D188 native replace_file skips the physical write when the
+                // dirty SavedFiles payload compresses to the exact existing bytes.
+                if (!Files.getLastModifiedTime(clocks).equals(marker)||!Arrays.equals(priorClock,Files.readAllBytes(clocks)))
+                    throw new AssertionError("redirtied equal clock bank was rewritten");
 
                 Files.setLastModifiedTime(clocks, marker);
                 var levelBeforeClose = Files.readAllBytes(world.resolve("level.dat"));

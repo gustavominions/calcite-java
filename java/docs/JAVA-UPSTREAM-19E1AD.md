@@ -529,3 +529,38 @@ Native bright-monster idle accounting is now bound to the stock owner:
 seeded blaze idle expiry with deletion on tick 302, independent movement
 and spawn-light regressions. Complete native AI goal random order is
 not claimed.
+
+Stock vines now follow native spread_vines, density, direction, exact
+random draws, roof and corner inheritance, physical Anvil and cross-chunk
+static stock support. Bamboos and chorus remain green. Moving/custom
+supports and newer plugin guards are not claimed.
+
+Personal 2x2 crafting slot commands now reach the actual closed stock
+owner: duplicate native result publications before ingredient updates,
+actual oak/birch recipe receipt and crafted statistic, and admitted bundle
+selection. External 3x3/crafting grids and custom pack restrictions remain
+separate.
+
+Grouped stock world saves now admit writable targets before primary and
+backup moves, preserve identical clock bytes/timestamps and reject stale
+witnesses, retaining level.dat backup rotation and cold journal recovery.
+Physical stock shutdown with existing ticket state passed. This is not a
+physical power-loss test or a claim of every provider.
+
+Native blaze water/rain environmental damage reaches the actual resident
+owner with pre-travel water and post-travel rain, ordinary damage cooldown,
+resistance/protection and death semantics. 209 physical Anvil state rows
+and 11 targeted suites matched; no full environmental effect/plugin claim.
+
+The native local palette pack remaps original slot indices with primitive
+arrays and merges duplicate registry IDs in first-cell order. Global
+fallback remains unchanged. 120 exact duplicate/stale/wide/local/global
+cases and unchanged wire bytes. Six alternating fixed-core JDK21 forks:
+17 local slots median 107.406 to 47.992 microseconds (allocation 159,200 to
+27,416 bytes); 128 slots 100.449 to 25.240 (174,800 to 39,392); 256 slots
+95.476 to 25.285 (187,776 to 46,240). Four-slot allocation fell from
+158,368 to 26,912 bytes, but timing did not improve. Global control
+unchanged. Exact packed SHA256
+5525651de088b7caca959a7f9e595b323fc6b9afea8f19bf393ae8f0a79c89bd.
+Actual handoff/wide storage golden cases also passed. No whole-server TPS
+claim.

@@ -106,6 +106,7 @@ public final class RuntimePalette {
 
     public DiskData pack() {
         if (values == null) return new DiskData(new int[]{palette.getFirst()}, null);
+        if(!global)return packLocal();
         Map<Integer, Integer> firstSeen = new LinkedHashMap<>();
         int[] remapped = new int[entries];
         for (int i = 0; i < entries; i++) {
@@ -113,6 +114,32 @@ public final class RuntimePalette {
             remapped[i] = firstSeen.computeIfAbsent(value, unused -> firstSeen.size());
         }
         int[] keys = firstSeen.keySet().stream().mapToInt(Integer::intValue).toArray();
+        return packedRemapped(keys,remapped);
+    }
+
+    private DiskData packLocal(){
+        int[] oldToNew=new int[palette.size()], keys=new int[palette.size()];
+        java.util.Arrays.fill(oldToNew,-1);
+        int[] remapped=new int[entries];
+        int count=0;
+        for(int i=0;i<entries;i++){
+            int old=values.get(i);
+            int mapped=oldToNew[old];
+            if(mapped<0){
+                int value=palette.get(old);
+                // An unpacked old palette may name the same registry value more
+                // than once. Merge duplicates in first *cell* order, not slot order.
+                int canonical=reverse.get(value);
+                mapped=oldToNew[canonical];
+                if(mapped<0){mapped=count;keys[count++]=value;oldToNew[canonical]=mapped;}
+                oldToNew[old]=mapped;
+            }
+            remapped[i]=mapped;
+        }
+        return packedRemapped(java.util.Arrays.copyOf(keys,count),remapped);
+    }
+
+    private DiskData packedRemapped(int[] keys,int[] remapped){
         int bits = diskBits(kind, keys.length);
         if (bits == 0) return new DiskData(keys, null);
         BitStorage data = new BitStorage(bits, entries);

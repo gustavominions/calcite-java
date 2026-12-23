@@ -63,6 +63,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean residentInLava(calcite.game.Aabb body){
         return residentFluids!=null&&calcite.game.FluidCurrents.at(residentFluids,body,true,null).lavaDepth()>0;
     }
+    @Override public boolean residentInWater(calcite.game.Aabb body){
+        return residentFluids!=null&&calcite.game.FluidCurrents.at(residentFluids,body,true,null).waterDepth()>0;
+    }
     void residentFluids(calcite.game.FluidCurrents.Blocks cells){residentFluids=Objects.requireNonNull(cells);}
     @Override public calcite.game.BodyKinematics.Fall residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
         return residentFluids==null?LiveItemEntities.World.super.residentFall(box,ask,moved,prior,land)

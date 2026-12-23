@@ -28,6 +28,8 @@ final class LiveRandomBlockTicks {
     private Predicate<BlockPos> rainingAt = pos -> false;
     private IntSupplier skyDarken = () -> 0;
     private Consumer<BlockPos> pushUp = pos -> {};
+    private java.util.function.BooleanSupplier vineSpread=()->true;
+    void vineSpread(java.util.function.BooleanSupplier enabled){vineSpread=Objects.requireNonNull(enabled);}
 
     LiveRandomBlockTicks(TicketedStockLevel level, LivePlayWorld world, LiveFluidWorld fluids, boolean sky) {
         this.level = Objects.requireNonNull(level);
@@ -73,6 +75,7 @@ final class LiveRandomBlockTicks {
         try {
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
             if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
+            if(LiveVineGrowth.vine(before)){LiveVineGrowth.tick(before,pos,level,world,fluids,vineSpread.getAsBoolean(),random);return;}
         } catch(IOException failure){throw new UncheckedIOException(failure);}
         var at = new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
         java.util.function.ToIntFunction<calcite.world.BlockPos> blocks =

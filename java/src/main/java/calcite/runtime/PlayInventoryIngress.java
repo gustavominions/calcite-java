@@ -26,7 +26,7 @@ public final class PlayInventoryIngress {
     private final PlayInventoryBinding<?> binding;
     private final boolean stockCloseOutputs;
     private Consumer<byte[]> output;
-    private boolean closeDispatch;
+    private boolean closeDispatch,gridDispatch;
     private int emitted;
     private boolean attached;
 
@@ -84,6 +84,13 @@ public final class PlayInventoryIngress {
         finally { output = null; }
     }
 
+    void commandGridChanged(Consumer<byte[]> out) {
+        begin(out);
+        gridDispatch=true;
+        try { menu.commandGridChanged(); }
+        finally { gridDispatch=false;output=null; }
+    }
+
     void cancelledClick(Consumer<byte[]> out){
         begin(out);
         try{menu.cancelledClick();}finally{output=null;}
@@ -133,7 +140,7 @@ public final class PlayInventoryIngress {
 
     private void emit(byte[] body) {
         if (Thread.currentThread() != owner || output == null) throw new IllegalStateException("inventory owner output scope");
-        if (body.length == 0 || body.length > TcpFrameCodec.MAX_INFLATED_BYTES || ++emitted > PlayerInventory.MENU_SLOTS + 1)
+        if (body.length == 0 || body.length > TcpFrameCodec.MAX_INFLATED_BYTES || ++emitted > PlayerInventory.MENU_SLOTS + (gridDispatch ? 2 : 1))
             throw new IllegalStateException("inventory owner output bounds exceeded");
         try {
             var packet = new PacketReader(body);

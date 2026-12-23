@@ -193,6 +193,15 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public boolean barrier(int state) { return named(state, "barrier"); }
     @Override public boolean doubleSlab(int state) { return "double".equals(describe(state).properties().get("type")); }
     @Override public boolean liquidBlock(int state) { return named(state, "water") || named(state, "lava"); }
+    /** For ordinary stock vine supports; a moving piston needs its own live collision owner. */
+    int vineFace(int state,FlowingFluid.Direction face){
+        if(state<0)return -1;
+        return switch(describe(state).name()){
+            case "moving_piston" -> -1;
+            case "bamboo","pointed_dripstone","sulfur_spike" -> 0;
+            default -> (facts!=null?facts.attachmentFace(state,face.ordinal()):fullFace(state,face))?1:0;
+        };
+    }
     @Override public boolean air(int state) { return named(state, "air") || named(state, "cave_air") || named(state, "void_air"); }
     @Override public boolean waterlogged(int state) { return "true".equals(describe(state).properties().get("waterlogged")); }
     @Override public boolean lit(int state) { return "true".equals(describe(state).properties().get("lit")); }

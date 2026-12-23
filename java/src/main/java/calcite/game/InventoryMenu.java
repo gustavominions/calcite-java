@@ -325,10 +325,27 @@ public final class InventoryMenu<S> {
         return true;
     }
 
+    /** Native personal crafting SlotAccess command: two result publications, then the normal diff. */
+    public boolean commandGridReady() {
+        return container==0&&crafting!=null&&synced&&!suppressed&&world.ready()&&world.open()==null;
+    }
+    public void commandGridChanged() {
+        if(!commandGridReady())throw new IllegalStateException("personal command grid is unavailable");
+        crafting.refreshCommandResult();
+        S result=world.slot(0);
+        // CAL-1201: setItem tells the grid once, and SlotAccess.set tells it again.
+        // Both carry the same result, with separate container-zero state increments.
+        remote.set(0,Remote.sent(result));world.sendSlot(nextState(),0,result);
+        remote.set(0,Remote.sent(result));world.sendSlot(nextState(),0,result);
+        broadcastCurrent();
+    }
     /** Inventory's broadcastChanges: listener, repair for every changed slot, then cursor repair. */
     public void broadcast() {
         if (!world.ready()) return;
         if (crafting != null) crafting.refresh();
+        broadcastCurrent();
+    }
+    private void broadcastCurrent() {
         for (int n = 0; n < size; n++) {
             S current = world.slot(n);
             listen(n, current);
