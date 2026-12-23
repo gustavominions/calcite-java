@@ -220,6 +220,47 @@ public final class LiveStockStations {
         active.put(pos,entry);
         return Optional.of(entry.menu);
     }
+    /** Use the same resolved cached furnace object as the open menus and ticking owner. */
+    Optional<StockStationMenu> commandMenu(BlockPos pos,StockStationMenu.Kind kind){
+        var saved=world.blockEntity(pos);
+        if(saved.isEmpty()||saved.get().children().containsKey("LootTable"))return Optional.empty();
+        return menu(pos).filter(m->m.kind()==kind&&kind.furnace());
+    }
+
+    /** Native save then furnace input_set / touch. Other slots never reset cooking or notify comparators. */
+    boolean commandSet(BlockPos pos,StockStationMenu expected,int slot,Stack stack)throws IOException{
+        var entry=active.get(pos);
+        if(entry==null||entry.menu!=expected||!expected.kind().furnace()||slot<0||slot>=expected.size()
+                ||!valid(pos,expected.kind()))return false;
+        var current=world.blockEntity(pos);
+        if(current.isEmpty()||!current.get().equals(entry.saved)||current.get().children().containsKey("LootTable"))return false;
+        var before=entry.saved;
+        var speed=before.children().get("speed_multiplier");
+        float savedSpeed=switch(speed){
+            case FloatTag f->f.value();case DoubleTag d->(float)d.value();case IntTag i->i.value();
+            case LongTag l->l.value();case ShortTag s->s.value();case ByteTag b->b.value();
+            case null,default->1;
+        };
+        boolean touch=expected.commandSetSlot(slot,stack,savedSpeed);
+        try {
+            var list=new ArrayList<Tag>();
+            for(int n=0;n<expected.size();n++)if(expected.slot(n)!=null)list.add(slotted(expected.slot(n),n));
+            var changes=new LinkedHashMap<String,Tag>();
+            changes.put("Items",new ListTag(list.isEmpty()?0:10,list));
+            if(touch){
+                var data=expected.data();
+                changes.put("cooking_time_spent",new IntTag(data[2]));
+                changes.put("cooking_total_time",new IntTag(data[3]));
+            }
+            world.blockEntityFields(pos,changes);
+        } catch(IOException failure){
+            restore(entry,before);throw failure;
+        }
+        entry.saved=world.blockEntity(pos).orElseThrow(()->new IOException("station lost its block entity"));
+        if(touch)blocks.analogChanged(pos);
+        return true;
+    }
+
     /** Commit menu edits to the block entity and notify nearby comparators. */
     public boolean save(BlockPos pos) throws IOException {
         var entry=active.get(pos);

@@ -346,6 +346,7 @@ public final class PreparedCohortService {
         default Optional<calcite.world.SavedScheduledFunctions> scheduledFunctions(){return Optional.empty();}
         default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
         default Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.empty();}
+        default Optional<SavedWorldStart.StockStopwatchSave> stopwatches(){return Optional.empty();}
         default java.util.OptionalInt commandRandom(String dimension,int bound){return java.util.OptionalInt.empty();}
         /** Borrow the current level's gameplay RNG on the world owner for one synchronous loot command. */
         default Optional<java.util.random.RandomGenerator> commandLootRandom(String dimension){return Optional.empty();}

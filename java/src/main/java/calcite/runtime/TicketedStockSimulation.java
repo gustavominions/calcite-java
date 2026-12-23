@@ -29,6 +29,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         default void beginTick() throws IOException {}
         void block(Owned tick);
         void fluid(Owned tick);
+        default void precipitate(int x,int z,RandomGenerator random) throws IOException {}
         /** Run the selected block and fluid random ticks at this position. */
         default void randomTick(calcite.game.BlockPos pos,RandomGenerator random) {}
         /** Tick block entities only in the currently block-ticking columns. */
@@ -67,6 +68,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     /** Bind the level random stream and the current game rule before the first tick. */
     /** Sheep color fallback draws from the existing owner stream, not the parent's body RNG. */
     boolean nextSheepColor(){check();return levelRandom.nextBoolean();}
+    float nextSunWearFloat(){check();return levelRandom.nextFloat();}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
         blockRandom=levelRandom.nextInt();
@@ -135,6 +137,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
             var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
             if(chunk.isEmpty())continue;
             var world=chunk.orElseThrow().world();
+            // Native precipitation rolls precede section selection, including empty columns.
+            for(int roll=0;roll<speed;roll++)if(levelRandom.nextInt(48)==0){
+                blockRandom=blockRandom*3+1013904223;
+                int bits=blockRandom>>2;
+                hooks.precipitate((column.x()<<4)+(bits&15),(column.z()<<4)+((bits>>8)&15),levelRandom);
+            }
             for(int section=0;section<world.sectionCount();section++){
                 var counts=world.counts(section);
                 if(counts.ticking()==0&&counts.tickingFluid()==0)continue;

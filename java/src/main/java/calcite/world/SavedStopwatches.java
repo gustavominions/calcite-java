@@ -4,13 +4,18 @@ import calcite.wire.NbtCodec.*;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.List;
 
 /** Running saved stopwatches, using the server's last monotonic handoff (CAL-170, CAL-1086). */
 final class SavedStopwatches {
     private final CompoundTag template;
-    private final Map<String,Long> saved=new LinkedHashMap<>();
+    private record Watch(long created,long counted){
+        long elapsed(long now){return counted+(now-created);}
+    }
+    private final Map<String,Watch> saved=new LinkedHashMap<>();
     private boolean started,dirty;
-    private long startedAt,handedAt;
+    private long handedAt;
 
     private SavedStopwatches(CompoundTag template,boolean dirty){this.template=template;this.dirty=dirty;}
 
@@ -30,13 +35,13 @@ final class SavedStopwatches {
                 case DoubleTag n->(long)n.value();
                 default->throw new IllegalArgumentException("unsupported saved stopwatch duration");
             };
-            if(result.saved.putIfAbsent(id,elapsed)!=null)
+            if(result.saved.putIfAbsent(id,new Watch(0,elapsed))!=null)
                 throw new IllegalArgumentException("duplicate saved stopwatch");
         }
         return result;
     }
 
-    private static String canonical(String raw){
+    static String canonical(String raw){
         int colon=raw.indexOf(':');
         String namespace=colon<=0?"minecraft":raw.substring(0,colon);
         String path=colon<0?raw:raw.substring(colon+1);
@@ -47,15 +52,35 @@ final class SavedStopwatches {
 
     /** Load and checkpoint do not sample a wall clock or count time between processes. */
     void handedMillis(long now){
-        if(!started){started=true;startedAt=now;}
+        if(!started){
+            started=true;
+            saved.replaceAll((id,watch)->new Watch(now,watch.counted()));
+        }
         handedAt=now;
+    }
+    boolean started(){return started;}
+    OptionalLong elapsedMillis(String id){
+        var watch=saved.get(canonical(id));
+        return watch==null?OptionalLong.empty():OptionalLong.of(watch.elapsed(handedAt));
+    }
+    List<String> ids(){return List.copyOf(saved.keySet());}
+    boolean create(String id){
+        if(saved.putIfAbsent(canonical(id),new Watch(handedAt,0))!=null)return false;
+        dirty=true;return true;
+    }
+    boolean restart(String id){
+        if(saved.replace(canonical(id),new Watch(handedAt,0))==null)return false;
+        dirty=true;return true;
+    }
+    boolean remove(String id){
+        if(saved.remove(canonical(id))==null)return false;
+        dirty=true;return true;
     }
     boolean needsSave(){return dirty||!saved.isEmpty();}
     void checkpointed(){dirty=false;}
     CompoundTag packed(){
-        long elapsed=started?handedAt-startedAt:0;
         var rows=new LinkedHashMap<String,Tag>();
-        saved.forEach((id,counted)->rows.put(id,new LongTag(counted+elapsed)));
+        saved.forEach((id,watch)->rows.put(id,new LongTag(started?watch.elapsed(handedAt):watch.counted())));
         var fields=new LinkedHashMap<>(template.children());
         fields.put("stopwatches",new CompoundTag(rows));
         return new CompoundTag(fields);

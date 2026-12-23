@@ -369,6 +369,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
+        items.sunWearRandom(simulation::nextSunWearFloat);
         items.bindOrbRoster(timeline.orbRoster,spec.dimension());
         items.universalAnger(()->timeline.rules!=null&&timeline.rules.flag("universal_anger"));
         items.spawnRules(()->border.spawning(timeline.rules==null||timeline.rules.flag("spawn_mobs")),
@@ -578,6 +579,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         var clock=clocks.stream().filter(c->c.name().equals("minecraft:overworld")).findFirst();
                         return clock.isEmpty()?0:LiveEyeblossoms.stockIntent(realm.type(),clock.get().totalTicks(),stockClock);
                     });
+                    live.bindPrecipitation(biomeWeather,realm.seaLevel(),()->weather.levels(realm.name())
+                            .map(calcite.world.PreparedOverworldEnvironment.Levels::raining).orElse(false));
                     live.randomEnvironment(pos->{
                         var levels=weather.levels(realm.name()).orElse(null);
                         if(levels==null||!levels.raining()||world.level.light(pos,true)<15||!world.level.skyExposed(pos))return false;

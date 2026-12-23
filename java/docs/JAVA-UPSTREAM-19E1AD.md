@@ -747,3 +747,26 @@ The same growth-room relocation is also used when sheep mature through
 ordinary grazing before travel; eight additional physical cases cover
 forced age signs, grief-enabled/disabled grass consumption and
 cross-column persistence.
+
+New hosted native-full gate [51442500758](https://github.com/gustavominions/calcite-java/actions/runs/51442500758)
+completed 22/22 jobs against `1ff64c52` and Java `bc4df183`. The
+sealed 85,976 unique inventory cases remain 100% native on Linux
+(85,591) and Windows (85,556). Six independent Vanilla reference
+differences persist per host. [CI evidence](evidence/hosted-cross-platform-1ff64c52-bc4df183.md).
+
+Native chunk level local intrusive FIFO now uses a lazy bounded grid
+with ordered spill to the original queue and re-entry only after full
+drain. Four native fixture hashes and four complete Java observer-trace
+digests match; warmed local graph replay measures 3.445→2.343 ms CPU,
+4,187,160→2,980,624 allocated bytes. Mixed timing is inconclusive,
+allocation reduced. [Benchmark](../tools/benchmarks/chunk_level_grid).
+
+Ordinary crop/stem survival and facing fruit reversion, stock furnace
+slot changes through the live menu and exact input-reset condition,
+stock zombie sun helmet wear/break for fully projected ordinary heads,
+and stock stopwatch commands and scoped predicates now use actual
+owners. Precipitation chance rolls and LCG position advancement occur
+before section random ticks; actual dry freezing and warm/cold
+cauldron handling use the shared level climate and RNG. Snow stacking
+and entity push-up geometry are still pending; unheld valid-range
+neighbor reads do not fabricate air.

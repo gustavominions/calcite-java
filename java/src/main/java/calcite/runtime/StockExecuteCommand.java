@@ -31,6 +31,7 @@ public final class StockExecuteCommand {
     private record Context(PreparedCohortService.Player actor,String dimension,Vec3 pos,
                            AuthoritativeMovement.Angles facing,boolean eyes) {
         PreparedCohortService.Player source() {
+            if(actor==null)return null;
             var m=actor.motion();
             var p=m.physics();
             var physics=new AuthoritativeMovement.Physics(pos,p.velocity(),p.onGround(),p.horizontalCollision(),
@@ -45,8 +46,10 @@ public final class StockExecuteCommand {
         Context at(PreparedCohortService.Player p){return new Context(actor,p.dimension(),p.motion().position(),p.motion().facing(),eyes);}
     }
     private record ItemQuery(int[] slots,Predicate<Stack> predicate) {}
-    private record Op(String kind,List<String> args,ItemQuery itemQuery) {
-        Op(String kind,List<String> args){this(kind,args,null);}
+    private record StopwatchQuery(String id,StockStopwatchCommand.Range range) {}
+    private record Op(String kind,List<String> args,ItemQuery itemQuery,StopwatchQuery stopwatch) {
+        Op(String kind,List<String> args){this(kind,args,null,null);}
+        Op(String kind,List<String> args,ItemQuery itemQuery){this(kind,args,itemQuery,null);}
     }
     private record Plan(List<Op> ops,String command,Plan nested) {}
     private static final class Budget {int branches;}
@@ -72,13 +75,21 @@ public final class StockExecuteCommand {
                 try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).enchantmentTagIds(name);}
                 catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
             });
-            var context=new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
+            // The game-loop function source has no player entity or relative position.
+            // It can run stopwatch-only conditions without constructing a fictitious player.
+            if(source==null&&!stopwatchOnly(plan))return Optional.empty();
+            var context=source==null?new Context(null,null,null,null,false):
+                    new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
             var packets=new ArrayList<byte[]>();
-            run(plan,List.of(context),players,world,access,dispatcher,new Budget(),feedback,packets);
+            run(plan,List.of(context),players,world,access,dispatcher,new Budget(),feedback,false,packets);
             return Optional.of(List.copyOf(packets));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
         catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
         catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
+    }
+    private static boolean stopwatchOnly(Plan plan){
+        return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null)
+                &&(plan.nested==null||stopwatchOnly(plan.nested));
     }
     private static final class UnsupportedSelector extends RuntimeException {}
     private static final class Limit extends RuntimeException {}
@@ -143,6 +154,12 @@ public final class StockExecuteCommand {
                         ops.add(new Op(kind,List.copyOf(args),new ItemQuery(slots,predicate)));
                         if(!input.more())return new Plan(List.copyOf(ops),null,null);
                         continue;
+                    } else if(type.equals("stopwatch")){
+                        String id=calcite.world.SavedWorldStart.StockStopwatchSave.canonicalId(input.take());
+                        var range=StockStopwatchCommand.range(input.take());
+                        ops.add(new Op(kind,List.copyOf(args),null,new StopwatchQuery(id,range)));
+                        if(!input.more())return new Plan(List.copyOf(ops),null,null);
+                        continue;
                     } else throw new IllegalArgumentException();
                 }
                 default -> throw new IllegalArgumentException();
@@ -203,11 +220,13 @@ public final class StockExecuteCommand {
     }
     private static void run(Plan plan,List<Context> initial,List<PreparedCohortService.Player> players,
             PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,Dispatcher dispatcher,Budget budget,
-            boolean feedback,ArrayList<byte[]> packets)throws IOException {
+            boolean feedback,boolean forked,ArrayList<byte[]> packets)throws IOException {
         List<Context> contexts=initial;
         for(int step=0;step<plan.ops.size();step++) {
             var op=plan.ops.get(step);
             boolean terminal=plan.command==null&&plan.nested==null&&step==plan.ops.size()-1;
+            if(!terminal&&(op.kind.equals("if")||op.kind.equals("unless")||op.kind.equals("as")||op.kind.equals("at")
+                    ||(op.kind.equals("positioned")||op.kind.equals("rotated"))&&op.args.getFirst().equals("as")))forked=true;
             var next=new ArrayList<Context>();
             for(var c:contexts) {
                 var a=op.args;
@@ -246,7 +265,27 @@ public final class StockExecuteCommand {
                     }
                     case "if","unless" -> {
                         boolean pass;
-                        if(op.itemQuery!=null){
+                        if(op.stopwatch!=null){
+                            if(world==null||world.stopwatches().isEmpty())throw new IllegalArgumentException();
+                            var elapsed=world.stopwatches().orElseThrow().elapsedMillis(op.stopwatch.id);
+                            if(elapsed.isEmpty()){
+                                // Native conditions fork. A redirected missing watch is a quiet
+                                // failed modifier, never a false value that can pass "unless".
+                                if(terminal){
+                                    if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                    if(!forked)packets.addAll(reply(true,true,"commands.stopwatch.does_not_exist",text(op.stopwatch.id)).orElseThrow());
+                                }
+                                continue;
+                            }
+                            pass=op.stopwatch.range.matches(StockStopwatchCommand.seconds(elapsed.getAsLong()));
+                            if(terminal){
+                                if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                boolean expected=op.kind.equals("if");
+                                if(pass==expected)packets.addAll(reply(feedback,false,"commands.execute.conditional.pass").orElseThrow());
+                                else if(!forked)packets.addAll(reply(true,true,"commands.execute.conditional.fail").orElseThrow());
+                                continue;
+                            }
+                        }else if(op.itemQuery!=null){
                             if(access==null)throw new IllegalArgumentException();
                             var targets=select(a.get(1),c,players);
                             if(targets.isEmpty())throw new UnsupportedSelector();
@@ -288,7 +327,7 @@ public final class StockExecuteCommand {
         for(var c:contexts) {
             if(++budget.branches>MAX_BRANCHES)throw new Limit();
             if(plan.nested!=null) {
-                run(plan.nested,List.of(c),players,world,access,dispatcher,budget,feedback,packets);
+                run(plan.nested,List.of(c),players,world,access,dispatcher,budget,feedback,forked,packets);
             } else {
                 var result=dispatcher.run(plan.command,c.source(),players);
                 if(result.isPresent())packets.addAll(result.orElseThrow());

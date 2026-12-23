@@ -175,6 +175,31 @@ public final class StockStationMenu {
         if(n!=resultSlot())refresh();
     }
     private static boolean sameItem(Stack a,Stack b) { return a==null?b==null:b!=null&&a.item()==b.item(); }
+    /** Native furnace setItem for an ordinary /item command, not a menu's mayPlace rule. */
+    boolean commandSetSlot(int n,Stack stack,float savedSpeed)throws ProtocolException {
+        if(!kind.furnace()||n<0||n>=size())throw new IllegalArgumentException("furnace command slot");
+        boolean touch=n==0&&(stack==null||!sameCommandInput(slots[n],stack));
+        slots[n]=stack;
+        if(touch){
+            var recipe=recipes.cooking(kind.heat,stack);
+            total=recipe==null?200:savedSpeed>0?(int)Math.ceil((float)recipe.time()/savedSpeed):recipe.time();
+            progress=0;
+        }
+        return touch;
+    }
+    private static boolean sameCommandInput(Stack a,Stack b)throws ProtocolException{
+        if(a==null||a.item()!=b.item())return false;
+        if(a.patch().isEmpty()&&b.patch().isEmpty())return true;
+        // Native same_components compares the saved component patch by key, not
+        // count or the transport's component order. Respect nested text and raw NBT.
+        var x=StockItemData.toSavedPlay(a).children().get("components");
+        var y=StockItemData.toSavedPlay(b).children().get("components");
+        var first=x instanceof NbtCodec.CompoundTag c?c.children():Map.<String,NbtCodec.Tag>of();
+        var second=y instanceof NbtCodec.CompoundTag c?c.children():Map.<String,NbtCodec.Tag>of();
+        if(first.size()!=second.size())return false;
+        for(var entry:first.entrySet())if(!calcite.wire.StockComponentEquality.component(entry.getKey(),entry.getValue(),second.get(entry.getKey())))return false;
+        return true;
+    }
     private void refresh() {
         if(kind==Kind.STONECUTTER) {
             var cuts=recipes.cutsFor(slots[0]);

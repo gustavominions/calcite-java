@@ -160,6 +160,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         return new PreparedCohortService.TicketedWorld() {
             private boolean postReload=true;
             @Override public Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.of(sequenceSave.values());}
+            @Override public Optional<SavedWorldStart.StockStopwatchSave> stopwatches(){return Optional.of(stopwatchSave);}
             @Override public Optional<java.util.function.LongSupplier> pluginSoundRandom(String dimension){
                 var random=levelRandoms.get(dimension);return random==null?Optional.empty():Optional.of(random::nextLong);
             }

@@ -505,7 +505,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsShape(int s) {
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s);
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s);
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
@@ -552,6 +552,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(LiveCropSupport.handles(s)){
+            int next=LiveCropSupport.updated(s,pos,direction,neighbor,world);
+            if(next==0){
+                if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
+            }else if(next!=s)try{world.replace(pos,next,flags&2);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
         if(LiveGrowingPlants.handles(s)){
             try{LiveGrowingPlants.shape(s,pos,direction,neighbor,flags,world,fluids,this::blockKind);}
             catch(IOException failure){throw new UncheckedIOException(failure);}

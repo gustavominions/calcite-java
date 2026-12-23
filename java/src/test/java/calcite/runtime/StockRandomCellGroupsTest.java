@@ -53,13 +53,17 @@ public final class StockRandomCellGroupsTest {
         };
         var trace=new ArrayList<String>();
         var held=new WorldChunk[1];
+        var blockCallbacks=new int[1];
         var hooks=new TicketedStockSimulation.Hooks(){
             public void block(ScheduledBlockTicks.Owned t){}
             public void fluid(ScheduledBlockTicks.Owned t){}
             public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues queues,long time){}
+            public void precipitate(int x,int z,RandomGenerator random){
+                trace.add("p:"+x+":"+z+":"+random.nextInt());
+            }
             public void randomTick(BlockPos at,RandomGenerator random){
                 trace.add(at.pack()+":"+random.nextInt());
-                if(trace.size()==1)alter(held[0]);
+                if(++blockCallbacks[0]==1)alter(held[0]);
             }
         };
         try(var level=TicketedStockReadinessTest.level(source);
@@ -93,20 +97,29 @@ public final class StockRandomCellGroupsTest {
             int blockRandom=random.nextInt();
             var expected=new ArrayList<String>();
             sim.bindRandomTicks(()->SPEED,new Random(SEED));
+            int expectedBlocks=0;
             for(int tick=0;tick<TICKS;tick++){
-                for(int roll=0;roll<SPEED;roll++){
-                    blockRandom=blockRandom*3+1013904223;
-                    int bits=blockRandom>>2,x=bits&15,y=-64+((bits>>16)&15),z=(bits>>8)&15;
-                    int state=ref.block(x,y,z);
-                    if(P.ticking(state)||P.tickingFluid(state)){
-                        expected.add(new BlockPos(x,y,z).pack()+":"+random.nextInt());
-                        if(expected.size()==1)alter(ref);
+                for(var col:sim.tickingNow()){
+                    for(int roll=0;roll<SPEED;roll++)if(random.nextInt(48)==0){
+                        blockRandom=blockRandom*3+1013904223;
+                        int bits=blockRandom>>2,x=bits&15,z=(bits>>8)&15;
+                        expected.add("p:"+((col.x()<<4)+x)+":"+((col.z()<<4)+z)+":"+random.nextInt());
+                    }
+                    if(col.x()!=CENTER.x()||col.z()!=CENTER.z())continue;
+                    for(int roll=0;roll<SPEED;roll++){
+                        blockRandom=blockRandom*3+1013904223;
+                        int bits=blockRandom>>2,x=bits&15,y=-64+((bits>>16)&15),z=(bits>>8)&15;
+                        int state=ref.block(x,y,z);
+                        if(P.ticking(state)||P.tickingFluid(state)){
+                            expected.add(new BlockPos(x,y,z).pack()+":"+random.nextInt());
+                            if(++expectedBlocks==1)alter(ref);
+                        }
                     }
                 }
                 sim.tickAt(true,2+tick,0);
             }
-            if(expected.size()<50||!trace.equals(expected))throw new AssertionError("random tick/RNG order changed: "+trace.size()+" / "+expected.size());
-            System.out.println("real ticketed random ticks: "+trace.size()+" callbacks, packed positions and level RNG exact after live edit; spawn-origin fallback exact");
+            if(expectedBlocks<50||!trace.equals(expected))throw new AssertionError("random tick/RNG order changed: "+trace.size()+" / "+expected.size());
+            System.out.println("real ticketed random ticks: "+trace.size()+" callbacks, precipitation and packed random positions, interleaved level RNG exact after live edit; spawn-origin fallback exact");
         }
     }
 

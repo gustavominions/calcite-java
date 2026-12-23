@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.function.LongToIntFunction;
@@ -24,17 +25,67 @@ public final class ChunkLevelTracker {
     private final ArrayList<LinkedHashSet<Long>> queues;
     private final HashMap<Long, Integer> computed = new HashMap<>();
     private int first;
+    private boolean spilled;
+    private Grid grid;
+
+    /** Native bounded intrusive FIFO; allocated only when a local chunk is queued. */
+    private static final class Grid {
+        static final char NIL=4096;
+        final byte[] values=new byte[4096], priorities=new byte[4096];
+        final char[] prev=new char[4096], next=new char[4096], head, tail;
+        long mask;
+        int size;
+        Grid(int levels) {
+            head=new char[levels];tail=new char[levels];
+            Arrays.fill(values,(byte)SETTLED);Arrays.fill(priorities,(byte)SETTLED);
+            Arrays.fill(prev,NIL);Arrays.fill(next,NIL);Arrays.fill(head,NIL);Arrays.fill(tail,NIL);
+        }
+        void push(int slot,int level) {
+            char last=tail[level];priorities[slot]=(byte)level;prev[slot]=last;next[slot]=NIL;
+            if(last==NIL){head[level]=(char)slot;mask|=1L<<level;}else next[last]=(char)slot;
+            tail[level]=(char)slot;
+        }
+        void unlink(int slot,int level) {
+            char p=prev[slot],n=next[slot];
+            if(p==NIL)head[level]=n;else next[p]=n;
+            if(n==NIL)tail[level]=p;else prev[n]=p;
+            priorities[slot]=(byte)SETTLED;prev[slot]=NIL;next[slot]=NIL;
+            if(head[level]==NIL)mask&=~(1L<<level);
+        }
+        int pop() {
+            int level=Long.numberOfTrailingZeros(mask),slot=head[level];
+            unlink(slot,level);return slot;
+        }
+    }
+    private static int gridSlot(long chunk) {
+        int x=(int)chunk,z=(int)(chunk>>32);
+        return x>=-32&&x<32&&z>=-32&&z<32?((z+32)<<6)|(x+32):-1;
+    }
+    private static long gridNode(int slot){return pack((slot&63)-32,(slot>>6)-32);}
+    private void spillGrid(){
+        if(spilled)return;
+        spilled=true;
+        if(grid==null||grid.size==0)return;
+        while(grid.mask!=0){
+            int level=Long.numberOfTrailingZeros(grid.mask),slot=grid.head[level];
+            long node=gridNode(slot);
+            int value=Byte.toUnsignedInt(grid.values[slot]);
+            grid.unlink(slot,level);grid.values[slot]=(byte)SETTLED;grid.size--;
+            add(node,level);computed.put(node,value);
+        }
+    }
 
     public ChunkLevelTracker(int levels) {
         if (levels < 2 || levels > 253) throw new IllegalArgumentException("level count must be 2 through 253");
         count = levels;
         first = levels;
+        spilled = levels > 64;
         queues = new ArrayList<>(levels);
         for (int i = 0; i < levels; i++) queues.add(new LinkedHashSet<>());
     }
 
-    public boolean hasWork() { return first < count; }
-    public int queueSize() { return computed.size(); }
+    public boolean hasWork() { return spilled ? first < count : grid != null && grid.mask != 0; }
+    public int queueSize() { return spilled ? computed.size() : grid == null ? 0 : grid.size; }
 
     /** Set the source edge; no levels settle, and sources are not queried until runUpdates. */
     public void update(long chunk, int level, boolean onlyDecreased, LevelStore levels) {
@@ -46,23 +97,52 @@ public final class ChunkLevelTracker {
 
     /** Process at most budget queued nodes and return the unused part of that budget. */
     public int runUpdates(int budget, LevelStore levels, LongToIntFunction sources) {
-        while (hasWork() && budget > 0) {
+        if(!spilled) {
+            budget=runGrid(budget,levels,sources);
+            if(!spilled)return budget;
+        }
+        budget=runFallback(budget,levels,sources);
+        if(first>=count&&computed.isEmpty()&&count<=64)spilled=false;
+        return budget;
+    }
+
+    private int runGrid(int budget,LevelStore levels,LongToIntFunction sources){
+        while(grid!=null&&grid.mask!=0&&budget>0){
             budget--;
-            long node = pop();
-            int oldLevel = clamp(levels.level(node));
-            Integer next = computed.remove(node);
-            int newLevel = next == null ? SETTLED : next;
-            if (newLevel < oldLevel) {
-                levels.setLevel(node, newLevel);
-                checkNeighbors(node, newLevel, true, levels, sources);
-            } else if (newLevel > oldLevel) {
-                int top = count - 1;
-                levels.setLevel(node, top);
-                if (newLevel != top) {
-                    add(node, priority(top, newLevel));
-                    computed.put(node, newLevel);
+            int slot=grid.pop();long node=gridNode(slot);
+            int oldLevel=clamp(levels.level(node)),newLevel=Byte.toUnsignedInt(grid.values[slot]);
+            grid.values[slot]=(byte)SETTLED;grid.size--;
+            if(newLevel<oldLevel){
+                levels.setLevel(node,newLevel);
+                checkNeighbors(node,newLevel,true,levels,sources);
+            }else if(newLevel>oldLevel){
+                int top=count-1;
+                levels.setLevel(node,top);
+                if(newLevel!=top){
+                    grid.push(slot,priority(top,newLevel));grid.values[slot]=(byte)newLevel;grid.size++;
                 }
-                checkNeighbors(node, oldLevel, false, levels, sources);
+                checkNeighbors(node,oldLevel,false,levels,sources);
+            }
+            if(spilled)break;
+        }
+        return budget;
+    }
+
+    private int runFallback(int budget,LevelStore levels,LongToIntFunction sources){
+        while(first<count&&budget>0){
+            budget--;
+            long node=pop();
+            int oldLevel=clamp(levels.level(node));
+            Integer next=computed.remove(node);
+            int newLevel=next==null?SETTLED:next;
+            if(newLevel<oldLevel){
+                levels.setLevel(node,newLevel);
+                checkNeighbors(node,newLevel,true,levels,sources);
+            }else if(newLevel>oldLevel){
+                int top=count-1;
+                levels.setLevel(node,top);
+                if(newLevel!=top){add(node,priority(top,newLevel));computed.put(node,newLevel);}
+                checkNeighbors(node,oldLevel,false,levels,sources);
             }
         }
         return budget;
@@ -73,7 +153,9 @@ public final class ChunkLevelTracker {
     }
 
     private int stored(long chunk) {
-        return computed.getOrDefault(chunk, SETTLED);
+        if(spilled)return computed.getOrDefault(chunk,SETTLED);
+        int slot=gridSlot(chunk);
+        return grid==null||grid.size==0||slot<0?SETTLED:Byte.toUnsignedInt(grid.values[slot]);
     }
 
     private int priority(int level, int intended) {
@@ -115,6 +197,7 @@ public final class ChunkLevelTracker {
         int old = settled ? at : stored;
         int next = onlyDecreased ? Math.min(old, clamp(fromLevel)) : found;
         int oldPriority = priority(at, old);
+        if(!spilled&&checkGrid(node,at,settled,next,oldPriority))return;
         if (at != next) {
             int nextPriority = priority(at, next);
             if (oldPriority != nextPriority && !settled) remove(node, oldPriority, nextPriority);
@@ -125,6 +208,31 @@ public final class ChunkLevelTracker {
             computed.remove(node);
         }
     }
+
+    private boolean checkGrid(long node,int at,boolean settled,int next,int oldPriority){
+        int slot=gridSlot(node);
+        if(at!=next){
+            if(slot>=0){
+                if(grid==null)grid=new Grid(count);
+                int nextPriority=priority(at,next);
+                if(settled){
+                    grid.push(slot,nextPriority);grid.size++;grid.values[slot]=(byte)next;return true;
+                }
+                if(Byte.toUnsignedInt(grid.priorities[slot])==oldPriority){
+                    if(oldPriority!=nextPriority){grid.unlink(slot,oldPriority);grid.push(slot,nextPriority);}
+                    grid.values[slot]=(byte)next;return true;
+                }
+            }
+            spillGrid();
+        }else if(!settled){
+            if(slot>=0&&Byte.toUnsignedInt(grid.priorities[slot])==oldPriority){
+                grid.unlink(slot,oldPriority);grid.values[slot]=(byte)SETTLED;grid.size--;return true;
+            }
+            spillGrid();
+        }else return true;
+        return false;
+    }
+
 
     private void checkNeighbors(long from, int level, boolean onlyDecreased, LevelStore levels, LongToIntFunction sources) {
         if (onlyDecreased && level >= count - 2) return;

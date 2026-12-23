@@ -14,7 +14,7 @@ import java.util.function.Predicate;
 
 /** Tracks supported living residents only in columns sent to this viewer. */
 final class LiveResidentMobTracker {
-    private record Seen(LiveResidentMobs.View view,Vec3 sentVelocity) {}
+    private record Seen(LiveResidentMobs.View view,Vec3 sentVelocity,List<calcite.wire.PlayEquipmentPackets.Slot> sentEquipment) {}
     private Map<UUID,Seen> known=new HashMap<>();
     private final PinnedVanillaRegistrySnapshot registry;
     LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
@@ -37,6 +37,7 @@ final class LiveResidentMobTracker {
             var previous=known.get(mob.uuid());
             var old=previous==null?null:previous.view();
             var sentVelocity=previous==null?mob.velocity():previous.sentVelocity();
+            var sentEquipment=mob.equipment();
             if(old==null){
                 int type=StatisticRegistry.VANILLA_26_4_1.entityTypeId(mob.type());
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(mob.entity(),mob.uuid(),type,
@@ -79,19 +80,27 @@ final class LiveResidentMobTracker {
                 else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence())
                     out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
-                if(!old.equipment().equals(mob.equipment())){
+                // Wear is settled after detectEquipmentUpdates. Existing viewers see the
+                // break event immediately and the equipment delta on the next body turn.
+                if(mob.beforeSunWear()!=null)sentEquipment=old.sunWearSequence()==mob.sunWearSequence()
+                        ?previous.sentEquipment():mob.beforeSunWear();
+                var beforeGear=previous.sentEquipment();
+                if(!beforeGear.equals(sentEquipment)){
                     var changed=new ArrayList<calcite.wire.PlayEquipmentPackets.Slot>();
-                    for(var before:old.equipment())if(mob.equipment().stream().noneMatch(now->now.kind()==before.kind()))
+                    var currentGear=sentEquipment;
+                    for(var before:beforeGear)if(currentGear.stream().noneMatch(now->now.kind()==before.kind()))
                         changed.add(new calcite.wire.PlayEquipmentPackets.Slot(before.kind(),null));
-                    for(var now:mob.equipment())if(!old.equipment().contains(now))changed.add(now);
+                    for(var now:currentGear)if(!beforeGear.contains(now))changed.add(now);
                     if(!changed.isEmpty())out.add(calcite.wire.PlayEquipmentPackets.write(mob.entity(),changed));
                 }
+                if(old.sunBreakSequence()!=mob.sunBreakSequence())out.add(PlayJoinBootstrap.writeEntityEvent(
+                        new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)49)));
                 if(old.hearts()!=mob.hearts())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)18)));
                 if(old.grazing()!=mob.grazing())out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)10)));
             }
-            visible.put(mob.uuid(),new Seen(mob,sentVelocity));
+            visible.put(mob.uuid(),new Seen(mob,sentVelocity,sentEquipment));
             if(old==null||old.growthSequence()!=mob.growthSequence())for(var effect:mob.growthParticles()){
                 var at=effect.at();double x=at.x()-viewer.x(),y=at.y()-viewer.y(),z=at.z()-viewer.z();
                 if(x*x+y*y+z*z>=32*32)continue;

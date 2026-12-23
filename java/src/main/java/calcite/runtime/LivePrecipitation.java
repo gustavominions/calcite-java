@@ -1,0 +1,79 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.world.VanillaWorldRegistries;
+import calcite.world.WorldChunk;
+import java.io.IOException;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.random.RandomGenerator;
+
+/** Stock water freezing and cauldron precipitation in a currently held column. */
+final class LivePrecipitation {
+    private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+    private static final int WATER=state("water"),ICE=state("ice"),EMPTY=state("cauldron");
+    private static final int[][] LAYERS={layers("water_cauldron"),layers("powder_snow_cauldron")};
+    private static final int[][] SIDES={{-1,0},{1,0},{0,-1},{0,1}};
+    private final TicketedStockLevel level;
+    private final LivePlayWorld world;
+    private final LiveFluidWorld fluids;
+    private final StockSpawnSettings climate;
+    private final int sea;
+    private final BooleanSupplier raining;
+
+    LivePrecipitation(TicketedStockLevel level,LivePlayWorld world,LiveFluidWorld fluids,
+                      StockSpawnSettings climate,int sea,BooleanSupplier raining){
+        this.level=level;this.world=world;this.fluids=fluids;this.climate=climate;this.sea=sea;this.raining=raining;
+    }
+
+    private static int state(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
+    private static int[] layers(String name){
+        var out=new int[3];
+        for(int i=0;i<3;i++)out[i]=REG.blockStates().decode(new CompoundTag(Map.of(
+                "id",new StringTag("minecraft:"+name),"properties",new CompoundTag(Map.of("level",new StringTag(Integer.toString(i+1)))))));
+        return out;
+    }
+
+    void tick(int x,int z,RandomGenerator random)throws IOException{
+        var held=level.editable(new calcite.world.ChunkPos(x>>4,z>>4));
+        if(held.isEmpty())return;
+        var column=held.orElseThrow().world();
+        int top=column.height(WorldChunk.Heightmap.MOTION_BLOCKING,x&15,z&15);
+        var below=new BlockPos(x,top-1,z);
+        if(below.y()<column.minY()||below.y()>=column.maxYExclusive())return;
+        var biome=level.biome(new BlockPos(x,Math.clamp(top,column.minY(),column.maxYExclusive()-1),z));
+        if(biome.isEmpty())return;
+        var temp=climate.precipitationTemperature(biome.orElseThrow(),x,below.y(),z,sea);
+        if(temp.isEmpty())return;
+        boolean cold=temp.orElseThrow()<.15f;
+        var before=world.state(below);
+        if(before.isEmpty())return;
+        if(cold&&before.getAsInt()==WATER&&level.light(below,false)<10&&exposedWater(below))
+            world.replace(below,ICE,3);
+        if(!raining.getAsBoolean()||!climate.hasPrecipitation(biome.orElseThrow()))return;
+        // Snow cover and dynamic entity displacement are a separate owner.
+        int state=world.state(below).orElse(0),kind=cold?1:0;
+        if(state==EMPTY){
+            if(random.nextFloat()<(cold?.1f:.05f))world.replace(below,LAYERS[kind][0],3);
+            return;
+        }
+        for(int k=0;k<2;k++)for(int i=0;i<3;i++)if(state==LAYERS[k][i]){
+            if(random.nextFloat()<(cold?.1f:.05f)&&kind==k&&i<2)
+                world.replace(below,LAYERS[k][i+1],3);
+            return;
+        }
+    }
+
+    private boolean exposedWater(BlockPos pos){
+        boolean surrounded=true;
+        for(var d:SIDES){
+            var neighbor=world.state(pos.offset(d[0],0,d[1]));
+            // Native obtains a FULL neighbor. Do not invent air for an unheld column.
+            if(neighbor.isEmpty())return false;
+            if(fluids.liquid(neighbor.getAsInt()).id()!=fluids.waterFluid())surrounded=false;
+        }
+        return !surrounded;
+    }
+}

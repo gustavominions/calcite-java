@@ -330,6 +330,12 @@ final class OnlineServer {
                         if(schedule.isPresent())return schedule;
                         var storage=dataCommands.execute(command,permission,false);
                         if(storage.isPresent())return storage;
+                        var stopwatch=calcite.runtime.StockStopwatchCommand.execute(command,permission,false,
+                                world.stopwatches(),null,null);
+                        if(stopwatch.isPresent())return stopwatch.map(calcite.runtime.StockStopwatchCommand.Outcome::packets);
+                        var watchCondition=calcite.runtime.StockExecuteCommand.execute(command,permission,false,null,List.of(),
+                                world,(nested,source,players)->consoleCommand(nested,permission));
+                        if(watchCondition.isPresent())return watchCondition;
                         String[] parts=command.split(" ",-1);
                         if(permission>=2&&parts.length>=2&&parts.length<=3&&parts[0].equals("gamerule")) {
                             String name=parts[1].startsWith("minecraft:")?parts[1].substring(10):parts[1];
@@ -434,9 +440,14 @@ final class OnlineServer {
                         }
                     }
                     @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
-                            calcite.wire.PlayCommandSuggestions.Request request) {
+                            calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
                         if(recipe.isPresent())return recipe.orElseThrow();
+                        var world=liveWorld.get();
+                        if(world!=null){
+                            var watch=calcite.runtime.StockStopwatchCommand.suggestions(request,operatorLevel(player.id()),world.stopwatches());
+                            if(watch.isPresent())return watch.orElseThrow();
+                        }
                         return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
@@ -457,6 +468,9 @@ final class OnlineServer {
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,world,access,(nested,source,online)->dispatch(source,nested,online,access,permission));
                         if(execute.isPresent())return execute;
+                        var stopwatch=calcite.runtime.StockStopwatchCommand.execute(command,permission,commandFeedback.get(),
+                                world.stopwatches(),player,access);
+                        if(stopwatch.isPresent())return stopwatch.map(calcite.runtime.StockStopwatchCommand.Outcome::packets);
                         var mode=StockPlayerCommands.gameMode(command,permission,commandFeedback.get(),
                                 player,players,access::changeModes);
                         if(mode.isPresent())return mode;

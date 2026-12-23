@@ -1757,6 +1757,20 @@ public final class SavedWorldStart implements AutoCloseable {
         public void handedMillis(long now)throws IOException{
             check();watches.handedMillis(now);
         }
+        public static String canonicalId(String raw){return SavedStopwatches.canonical(raw);}
+        private void commandClock()throws IOException{
+            check();
+            if(!watches.started())throw new IOException("stopwatch clock has no monotonic handoff");
+        }
+        public java.util.OptionalLong elapsedMillis(String id)throws IOException{
+            commandClock();return watches.elapsedMillis(id);
+        }
+        public List<String> ids()throws IOException{
+            commandClock();return watches.ids();
+        }
+        public boolean create(String id)throws IOException{commandClock();return watches.create(id);}
+        public boolean restart(String id)throws IOException{commandClock();return watches.restart(id);}
+        public boolean remove(String id)throws IOException{commandClock();return watches.remove(id);}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 check();

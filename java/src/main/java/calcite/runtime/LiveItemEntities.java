@@ -616,6 +616,7 @@ public final class LiveItemEntities {
     void sunBurning(java.util.function.BooleanSupplier source){check();mobs.sunBurning(source);}
     void residentRain(java.util.function.Predicate<calcite.game.BlockPos> source){check();mobs.rain(source);}
     void sheepColors(StockSheepColors colors,java.util.function.BooleanSupplier random){check();mobs.sheepColors(colors,random);}
+    void sunWearRandom(java.util.function.DoubleSupplier random){check();mobs.sunWearRandom(random);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}

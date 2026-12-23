@@ -28,6 +28,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final IntUnaryOperator fluidFamily;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private LiveStockStations stations;
+    private LivePrecipitation precipitation;
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
 
@@ -91,6 +92,13 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindNaturalMelting(TicketedStockWorld owner,StockBlockLoot loot,boolean evaporates){
         randomBlocks.thermalMelt(new LiveThermalMelt(level,world,evaporates,
                 (pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random),blocks::fluidPlaced));
+    }
+
+    void bindPrecipitation(StockSpawnSettings climate,int sea,java.util.function.BooleanSupplier raining){
+        precipitation=new LivePrecipitation(level,world,fluids,climate,sea,raining);
+    }
+    @Override public void precipitate(int x,int z,RandomGenerator random)throws IOException {
+        if(precipitation!=null)precipitation.tick(x,z,random);
     }
 
     public void randomTick(BlockPos pos, RandomGenerator random) { randomBlocks.tick(pos, random); }

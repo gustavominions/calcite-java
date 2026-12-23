@@ -7,6 +7,12 @@ import calcite.game.CombatRules;
 import calcite.game.MobEffects.Kind;
 import calcite.game.EntityNumbers;
 import calcite.game.SheepGrazing;
+import calcite.game.PlayerInventory.Equipment;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.*;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.PlayEquipmentPackets;
+import calcite.world.StockItemData;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.StockItemLabel;
@@ -44,7 +50,8 @@ final class LiveResidentMobs {
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
                 Appearance appearance,Presentation presentation,boolean charged,int mushroomType,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
-                ResidentDamageEffects.EffectView effects) {}
+                ResidentDamageEffects.EffectView effects,long sunWearSequence,long sunBreakSequence,
+                List<PlayEquipmentPackets.Slot> beforeSunWear) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -135,6 +142,13 @@ final class LiveResidentMobs {
         final boolean zombieBaby;
         List<calcite.wire.PlayEquipmentPackets.Slot> equipment;
         Set<String> droppedSlots=Set.of();
+        // Fully projected ordinary saved head armor only. Unknown/legacy head content
+        // remains protected and untouched, rather than writing a partial item projection.
+        Stack sunHead;
+        boolean headCovered,sunHeadChanged;
+        CompoundTag sunHeadSaved;
+        long sunWearSequence,sunBreakSequence;
+        List<PlayEquipmentPackets.Slot> beforeSunWear;
         final java.util.random.RandomGenerator growthRandom;
         ResidentLookControl look;
         final java.util.random.RandomGenerator despawnRandom;
@@ -151,9 +165,9 @@ final class LiveResidentMobs {
         int damageCooldown,fireTicks;
         final ResidentDamageEffects wards;
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
-        final ResidentProtection protection;
+        ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
-        final ResidentCombatAttributes.Defense equippedDefense; ResidentCombatAttributes.Defense defense;
+        ResidentCombatAttributes.Defense equippedDefense,defense;
         final double followRange;
         final float attackDamage;
         final ResidentMeleeReach meleeReach;
@@ -184,6 +198,10 @@ final class LiveResidentMobs {
             growth=AnimalGrowth.readFields(original).orElse(null);
             zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
             equipment=readEquipment(original);
+            if(name.equals("minecraft:zombie")){
+                headCovered=savedHeadCover(original);
+                for(var slot:equipment)if(slot.kind()==Equipment.HEAD&&stockSunHelmet(slot.stack()))sunHead=slot.stack();
+            }
             protection=ResidentProtection.read(original);
             meleeReach=name.equals("minecraft:zombie")?ResidentMeleeReach.from(original):ResidentMeleeReach.DEFAULT;
             nativeBodyRandom=birth!=null;
@@ -295,9 +313,10 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,equipment,effects);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
+            if(sunHeadChanged)writeHead(f,sunHeadSaved);
             if(!droppedSlots.isEmpty()&&f.get("equipment") instanceof CompoundTag gear){
                 var remaining=new LinkedHashMap<>(gear.children());droppedSlots.forEach(remaining::remove);
                 if(remaining.isEmpty())f.remove("equipment");else f.put("equipment",new CompoundTag(remaining));
@@ -374,6 +393,12 @@ final class LiveResidentMobs {
     private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
     private StockSheepColors sheepColors=StockSheepColors.stock();
     private java.util.function.BooleanSupplier sheepLevelRandom;
+    private java.util.function.DoubleSupplier sunWearRandom;
+    void sunWearRandom(java.util.function.DoubleSupplier levelRandom){sunWearRandom=Objects.requireNonNull(levelRandom);}
+    private float nextSunWearFloat(){
+        if(sunWearRandom==null)sunWearRandom=new Random()::nextFloat;
+        return (float)sunWearRandom.getAsDouble();
+    }
     void sheepColors(StockSheepColors colors,java.util.function.BooleanSupplier levelRandom){
         sheepColors=Objects.requireNonNull(colors);sheepLevelRandom=Objects.requireNonNull(levelRandom);
     }
@@ -744,6 +769,7 @@ final class LiveResidentMobs {
                 if(listed.contains(from)&&despawn(m,difficulty)){remove(m);dirty.add(from);}
                 continue;
             }
+            m.beforeSunWear=null;
             m.visualFireShown=m.presentation.visualFire();
             if(m.invulnerableTime>0)m.invulnerableTime--;
             if(m.fireTicks>0){
@@ -796,7 +822,7 @@ final class LiveResidentMobs {
                 var eyes=eyesAt(m);
                 if(sunBurning==null){
                     float light=(float)sunlight.applyAsDouble(eyes);
-                    if(sunRoll(m,light)&&world.fluid(m.pos)!=LiveItemEntities.Fluid.WATER&&!hasHeadCover(m))
+                    if(sunRoll(m,light)&&world.fluid(m.pos)!=LiveItemEntities.Fluid.WATER&&!sunProtected(m))
                         m.fireTicks=Math.max(m.fireTicks,m.defense.burning(160));
                 }else{
                     if(burns==null)burns=sunBurning.getAsBoolean();
@@ -900,13 +926,13 @@ final class LiveResidentMobs {
     }
     // Mob.burnUndead, after travel: draw before shelter checks; the level's
     // environment attribute owns the gate, not a hard-coded day/night cutoff.
-    private void burnUndead(Mob mob,int darkening,boolean wet,Aabb entry,double fallAtEntry){
+    private void burnUndead(Mob mob,int darkening,boolean wet,Aabb entry,double fallAtEntry)throws IOException{
         if(mob.health<=0)return;
         var eyes=eyesAt(mob);
         if(!sunRoll(mob,magicLight(eyes,darkening)))return;
         if(wet||inRain(mob)||world.residentPowderEndpoint(entry,fallAtEntry)
                 ||world.residentPowderEndpoint(mob.box(),mob.fallDistance))return;
-        if(world.light(eyes,true)<15||hasHeadCover(mob))return;
+        if(world.light(eyes,true)<15||sunProtected(mob))return;
         mob.fireTicks=Math.max(mob.fireTicks,mob.defense.burning(160));
     }
     // Blaze.isSensitiveToWater, after travel even when NoAI. Rain tests the block
@@ -915,13 +941,75 @@ final class LiveResidentMobs {
         if(mob.health>0&&(wet||inRain(mob)))owner.mobDrowned(targetRow(mob));
     }
     private static double snapSmall(double v){return Math.abs(v)<.003?0:v;}
-    private static boolean hasHeadCover(Mob mob){
-        var equipment=mob.original.children().get("equipment");
+    private static boolean savedHeadCover(CompoundTag saved){
+        var equipment=saved.children().get("equipment");
         if(equipment instanceof CompoundTag worn&&worn.children().get("head") instanceof CompoundTag head
                 &&head.children().get("id") instanceof StringTag)return EntityNumbers.intOr(head.children().get("count"),1)>0;
-        var armor=mob.original.children().get("ArmorItems");
+        var armor=saved.children().get("ArmorItems");
         return armor instanceof ListTag slots&&slots.elements().size()>3
                 &&slots.elements().get(3) instanceof CompoundTag head&&head.children().get("id") instanceof StringTag;
+    }
+
+    // The pinned enchantable/armor -> head_armor tag. A custom modifier or
+    // a non-ordinary item in HEAD keeps the existing conservative protection.
+    private static boolean stockSunHelmet(Stack item){
+        if(item==null||item.count()!=1)return false;
+        boolean ordinary=switch(StockItemData.name(item.item())){
+            case "minecraft:leather_helmet","minecraft:copper_helmet","minecraft:chainmail_helmet",
+                 "minecraft:golden_helmet","minecraft:iron_helmet","minecraft:diamond_helmet",
+                 "minecraft:netherite_helmet","minecraft:turtle_helmet" -> true;
+            default -> false;
+        };
+        return ordinary&&item.patch().stream().noneMatch(c->c.component()==Component.ATTRIBUTE_MODIFIERS);
+    }
+    private static void writeHead(Map<String,Tag> f,CompoundTag head){
+        var worn=f.get("equipment") instanceof CompoundTag gear?new LinkedHashMap<>(gear.children()):new LinkedHashMap<String,Tag>();
+        if(head==null)worn.remove("head");else worn.put("head",head);
+        if(worn.isEmpty())f.remove("equipment");else f.put("equipment",new CompoundTag(worn));
+    }
+    // Mob.burnUndead -> Shown.Wore -> wear_mob. A breaking helmet protects this
+    // turn; the next sunburn roll can ignite. Unbreaking removes one point
+    // with the exact stock armor remove_binomial chance and the owning level RNG.
+    private boolean sunProtected(Mob mob)throws IOException{
+        if(!mob.headCovered)return false;
+        Stack head=mob.sunHead;
+        if(head==null)return true;
+        var codec=ScalarItemStacks.builtin();
+        if(!(codec.effective(head,Component.MAX_DAMAGE) instanceof NumberValue max)
+                ||!(codec.effective(head,Component.DAMAGE) instanceof NumberValue wear)
+                ||codec.effective(head,Component.UNBREAKABLE)!=null)return true;
+        if(mob.aiRandom.nextInt(2)==0)return true;
+        int unbreaking=StockEnchantments.level(head,"minecraft:unbreaking");
+        if(unbreaking>0&&nextSunWearFloat()<(2F+2F*(unbreaking-1))/(10F+5F*(unbreaking-1)))return true;
+
+        boolean broken=wear.value()>=max.value()-1;
+        Stack next=null;CompoundTag saved=null;
+        if(!broken){
+            var patch=new LinkedHashMap<Component,Change>();
+            for(var c:head.patch())patch.put(c.component(),c);
+            patch.put(Component.DAMAGE,new Change(Component.DAMAGE,new NumberValue(wear.value()+1)));
+            next=new Stack(head.item(),head.count(),List.copyOf(patch.values()));
+            saved=StockItemData.toSavedPlay(next);
+        }
+        var equipment=new ArrayList<PlayEquipmentPackets.Slot>(mob.equipment.size());
+        for(var slot:mob.equipment){
+            if(slot.kind()!=Equipment.HEAD)equipment.add(slot);
+            else if(next!=null)equipment.add(new PlayEquipmentPackets.Slot(Equipment.HEAD,next));
+        }
+        mob.beforeSunWear=mob.equipment;
+        mob.sunHead=next;mob.sunHeadSaved=saved;mob.sunHeadChanged=true;
+        mob.equipment=List.copyOf(equipment);mob.sunWearSequence++;
+        if(broken){
+            mob.headCovered=false;mob.sunBreakSequence++;
+            // The ordinary stock head has only armor/toughness/knockback modifiers
+            // (and stock enchantments). Remove them from the live defense immediately.
+            var f=new LinkedHashMap<String,Tag>(mob.original.children());writeHead(f,null);
+            var withoutHead=new CompoundTag(f);
+            mob.equippedDefense=ResidentCombatAttributes.read(withoutHead,mob.name,mob.type.health()).equipped();
+            mob.defense=mob.equippedDefense;mob.protection=ResidentProtection.read(withoutHead);
+        }
+        dirty.add(mob.column());
+        return true;
     }
 
     private void tickAnimal(Mob mob,LiveItemEntities owner,LiveExperienceOrbs.Activate activate)throws IOException{
@@ -1517,7 +1605,7 @@ final class LiveResidentMobs {
         if(m.nativeBodyRandom)m.aiRandom.restore(gear.random().snapshot());else m.aiRandom=gear.random();
         if(!gear.dropped().isEmpty()){
             var cleared=new HashSet<String>();for(var slot:gear.dropped())cleared.add(slot.kind().saveKey());
-            m.droppedSlots=Set.copyOf(cleared);m.equipment=gear.kept();
+            m.droppedSlots=Set.copyOf(cleared);m.equipment=gear.kept();m.beforeSunWear=null;
         }
     }
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){

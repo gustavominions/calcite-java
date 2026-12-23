@@ -158,6 +158,15 @@ public final class StockSpawnSettings {
     SpawnCost cost(String biome,String type){return costs.getOrDefault(biome,Map.of()).get(type);}
     private static double decimal(Object n){if(n instanceof JsonReader.NumberToken t)return Double.parseDouble(t.text());throw new IllegalArgumentException("number");}
     String category(String type){return categories.get(type);}
+    boolean hasPrecipitation(String biome){
+        var climate=climates.get(biome);
+        return climate!=null&&climate.precipitation();
+    }
+    java.util.Optional<Float> precipitationTemperature(String biome,int x,int y,int z,int seaLevel){
+        var climate=climates.get(biome);
+        return climate==null?java.util.Optional.empty():java.util.Optional.of(StockClimateNoise.temperatureAt(
+                climate.temperature(),climate.frozen(),x,y,z,seaLevel));
+    }
     /** Whether precipitation falls as rain at the supplied position. */
     boolean rains(String biome,int x,int y,int z,int seaLevel){
         var climate=climates.get(biome);
