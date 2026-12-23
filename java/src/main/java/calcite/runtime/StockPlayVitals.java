@@ -188,6 +188,18 @@ public final class StockPlayVitals {
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->reduce(amount,inventory,source,true,true));
     }
+    PlayerHurt.Offer mobMeleeOffer(float amount){
+        check();return invulnerable()?null:hurt.offer(amount);
+    }
+
+    PlayerHurt.Result editedMobMelee(PlayerHurt.Offer offer,float amount,StockPlayInventoryOwner inventory,boolean allowDeath){
+        check();
+        if(invulnerable()||!allowDeath)return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
+        // An amount edited to zero still follows the original cooldown, but does not consume armor.
+        return hurt.applyEdited(offer,amount,Float.MAX_VALUE,.1F,value->value==0?0:
+                reduce(value,inventory,LiveCombatEnchantments.Source.MOB_MELEE,true,true));
+    }
+
     private boolean invulnerable(){
         var current=mode.get();
         return current==calcite.game.AuthoritativeMovement.Mode.CREATIVE||current==calcite.game.AuthoritativeMovement.Mode.SPECTATOR;

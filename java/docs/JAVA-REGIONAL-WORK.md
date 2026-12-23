@@ -1,0 +1,53 @@
+# regional chunk work (D2575, D2616)
+
+Reference: Calx `19e1adf0a`, commits `038272f4b` (#1593) and `4c1e35322` (#1661).
+
+The split policy is separate from entity ownership. `RegionLayout.Snapshot.playersApart(dim)`
+now matches native `Layout.players_apart`: at least two regions in **the same dimension**
+contain players. Ticket-only regions never make a world eligible, but all of that world's
+regions (including ticket-only ones) participate once it is eligible. The separate global
+owner covers unclaimed chunks. A region can merge indirectly through a ticket footprint.
+`splitWorkRegions` projects the ordered region IDs; it is not a worker dispatch API.
+
+The current whole-owner Java server still executes one owner turn per dimension. Its
+`calcite.TickPhase` JFR **world** event includes `splitEligibleDimensions` from the layout
+published at the previous barrier. Other phases use `-1`. This is eligibility telemetry,
+not Calx's `apart-ticks` counter (which counts ticks that actually went by region).
+`RegionSplitPolicyTest` exercises the eight native layout cases, independent component
+search, real `TicketedStockLevel` tickets/player moves and transfers, and the JFR boundary.
+
+## work still needed before enabling the native setting
+
+1. **Owner loan, not whole actor migration.** Native D2575 keeps entities on a single level
+   stream. `PreparedCohortService` currently runs `WholeRegions`; `TicketedStockLevel`,
+   `TicketedStockSimulation` and resident owners check the construction thread. Calling
+   `tick()` from multiple workers would violate those checks and share mutable queues,
+   world state, player sends and persistence. `RegionActors` is not a replacement for
+   those live owners: it models explicitly split entity actors, which D2575 leaves to tests.
+2. **Native spawn stream lifecycle.** `server/entity_regions.calx` `split_streams` forks
+   from the level seed or retained parent stream with `mix_stafford13(seed ^ (id * GOLDEN))`,
+   resolving forks before retirement and without advancing the level stream. Keep the RNG
+   and spawn seeds only for retained region IDs; release regional terrain and streams when
+   no longer eligible. Java `LiveNaturalSpawning.tick` presently uses `ThreadLocalRandom`.
+   An unrelated RNG seeded per Java worker would not preserve native recordings.
+3. **Immutable worker terrain and local spawn ledgers.** Native `lay_out_spawning` and
+   `terrain_loan.calx` build a stable ownership/terrain view at the barrier. Java must loan
+   held block/biome/light/structure facts and count populations at the cut, admit no worker
+   into `LiveResidentMobs`, and commit candidate spawns and allocated IDs in the native
+   order. Native `tally_by_region` also counts plugin caps under a whole entity owner,
+   independent of the setting. The native cap-provider contract is not yet bound to Java's
+   `LiveNaturalSpawning` admission gate.
+4. **Weather/random ticks.** `TicketedStockSimulation.randomTicks` advances shared LCG
+   coordinates and uses `levelRandom` on callbacks that can mutate the world immediately.
+   Native `tick_regional_weather` dispatches work with local state and explicit border
+   handling; eligibility alone does not permit concurrent calls to Java hooks. Port the
+   loan, border work and deterministic return protocol first. Preserve scheduled/block
+   entity phases, player/tick order and the native fallback guards for plugin callbacks,
+   thunder, recording, terrain availability, and minimum dispatch size.
+5. **Integration and proof.** Enable `parallel-regions` only after the execution path is
+   real; default off, retain setting in recordings and replay it rather than the host
+   config. Add actual apart-ticks based on dispatched world work before relayout, not this
+   eligibility metric. Replay D2616's forceload, one player, two separated players, merge,
+   transfer, stop/restart and mixed-dimension cases on 1 and 4 workers with the setting off
+   and on, comparing complete output/terrain/entity saves. Verify same-build Linux and
+   Windows and profile real tick CPU rather than detached orchestration alone.

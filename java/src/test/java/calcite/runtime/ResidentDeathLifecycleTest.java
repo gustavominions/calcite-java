@@ -251,7 +251,12 @@ public final class ResidentDeathLifecycleTest {
         equal(residents.mobViews().getFirst().yaw(),-90F); // the nearer cow does not replace a held mate
         world.partnerY=82;
         for(int tick=8;tick<=70;tick++)residents.tick(List.of(COLUMN),tick,2);
-        equal(residents.mobViews().getFirst().yaw(),90F);
+        // BreedGoal looks at the replacement; this air-only fixture has no navigation path,
+        // so the body's last movement yaw stays unchanged while its head turns west.
+        var redirected=residents.mobViews().getFirst();
+        equal(redirected.yaw(),-90F);
+        if(Math.abs(redirected.headYaw()-90F)>0.0001F)
+            throw new AssertionError("replacement partner head target: "+redirected.headYaw());
         equal(residents.mobViews().size(),3); // exactly 3 blocks away is not close enough
         world.approach=true;
         int born=70;
@@ -399,7 +404,7 @@ public final class ResidentDeathLifecycleTest {
         residents.activate(COLUMN);
         var views=residents.mobViews();
         equal(views.size(),5);
-        var dimensions=new double[][]{{.45f,.7f},{.45f,.45f},{.45f,.65f},{.3f,.4f},{.6,1.8}};
+        var dimensions=new double[][]{{.45f,.7f},{.45f,.45f},{.45f,.65f},{.3f,.4f},{.6f,1.8f}};
         for(int i=0;i<dimensions.length;i++){
             var body=views.get(i);
             equal(body.baby(),i<4);

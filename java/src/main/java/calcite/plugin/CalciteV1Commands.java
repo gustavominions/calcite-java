@@ -48,7 +48,7 @@ public final class CalciteV1Commands {
     }
     record Registration(int status, long handle) {}
     private record Argument(String name, String parser, double min, double max, long minLong, long maxLong, byte[] wire) {}
-    private record Spec(List<String> path, List<Argument> args, int optional, String permission, boolean global) {}
+    private record Spec(List<String> path,ListTag pathTag,List<Argument> args,int optional,String permission,boolean global) {}
     private record Registered(String plugin, long handle, Spec spec) {}
     private static final Map<String, Integer> PARSERS = Map.of(
             "bool", 4, "double", 11, "float", 15, "greedy_string", 20, "integer", 24,
@@ -145,8 +145,13 @@ public final class CalciteV1Commands {
             throw new IllegalArgumentException();
         var words = new ArrayList<String>();
         for (Tag t : path.elements()) {
-            if (!(t instanceof StringTag s) || !word(s.value())) throw new IllegalArgumentException();
-            words.add(s.value());
+            if (!(t instanceof StringTag s)) throw new IllegalArgumentException();
+            String w=s.value();
+            // CAL-1635: the first literal may include one slash of its own; it is part of
+            // the registered name, not a player's leading chat slash. Later words and
+            // argument names retain the original grammar.
+            if (!word(words.isEmpty()&&w.startsWith("/")?w.substring(1):w)) throw new IllegalArgumentException();
+            words.add(w);
         }
         var args = new ArrayList<Argument>();
         var names = new HashSet<String>();
@@ -175,7 +180,8 @@ public final class CalciteV1Commands {
         String permission = fields.get("permission") instanceof StringTag s ? s.value() : "";
         if (fields.containsKey("permission") && !(fields.get("permission") instanceof StringTag)
                 || !permission.isEmpty() && !PluginPermissions.validNode(permission)) throw new IllegalArgumentException();
-        return new Spec(List.copyOf(words), List.copyOf(args), optional, permission, scope.equals("global"));
+        return new Spec(List.copyOf(words),new ListTag(8,words.stream().map(w->(Tag)new StringTag(w)).toList()),
+                List.copyOf(args),optional,permission,scope.equals("global"));
     }
 
     private static Argument argument(String name, String parser, Map<String, Tag> props) throws IOException {
@@ -323,11 +329,34 @@ public final class CalciteV1Commands {
         nodes.set(index, new CommandTreePacket.Node(n.kind(), true, n.restricted(), n.children(), n.redirect()));
     }
 
-    /** Resolve a complete command without the leading slash. Empty means unhandled or invalid. */
+    private static String writtenRoot(String line) {
+        int space=line.indexOf(' ');
+        return space<0?line:line.substring(0,space);
+    }
+
+    /**
+     * Membership in the unprojected merged root, as native Merged.names. This is only a
+     * name check (e.g. to validate a future preprocess edit), never a permission decision.
+     */
+    public boolean names(String line,Set<String> vanillaRoots) {
+        idle();Objects.requireNonNull(vanillaRoots);
+        if(line==null||line.isEmpty())return false;
+        String root=writtenRoot(line);
+        if(vanillaRoots.contains(root))return true;
+        for(var command:commands){
+            String first=command.spec().path().getFirst();
+            if(root.equals(first)||root.equals(command.plugin()+":"+first))return true;
+        }
+        return false;
+    }
+
+    /** Resolve a complete command without the slash a player types. A slash actually
+     * registered as part of the first literal is retained. Empty means unhandled or invalid. */
     public Optional<Resolved> resolve(String line, Source source, Set<String> vanillaRoots) {
         idle();
         Objects.requireNonNull(source);
-        if (line == null || line.isEmpty() || line.length() > 4096 || line.charAt(0) == '/') return Optional.empty();
+        if (line == null || line.isEmpty() || line.length() > 4096) return Optional.empty();
+        String writtenRoot=writtenRoot(line);
         var owners = bareOwners(Set.copyOf(vanillaRoots));
         Registered best = null;
         CompoundTag payload = null;
@@ -336,8 +365,6 @@ public final class CalciteV1Commands {
             String root = spec.path().getFirst();
             String first = c.plugin().equals(owners.get(root)) ? root : c.plugin() + ":" + root;
             // A plugin's namespaced root is always available, including when it owns the bare root.
-            int space = line.indexOf(' ');
-            String writtenRoot = space < 0 ? line : line.substring(0, space);
             if (!writtenRoot.equals(first) && !writtenRoot.equals(c.plugin() + ":" + root)) continue;
             if (!allowed(c, source)) continue;
             CompoundTag candidate = parse(line, writtenRoot.length(), spec, source);
@@ -400,6 +427,7 @@ public final class CalciteV1Commands {
         if (at != line.length()) return null;
         var fields = new LinkedHashMap<String, Tag>();
         fields.put("command", new StringTag(spec.path().getFirst()));
+        fields.put("path",spec.pathTag());
         fields.put("sender", new StringTag(source.sender().name().toLowerCase(Locale.ROOT)));
         if (source.sender() == Sender.PLAYER) fields.put("player", new LongTag(source.player()));
         fields.put("args", new CompoundTag(values));

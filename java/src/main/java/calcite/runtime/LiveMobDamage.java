@@ -32,8 +32,27 @@ final class LiveMobDamage {
                     ||mode==AuthoritativeMovement.Mode.CREATIVE||mode==AuthoritativeMovement.Mode.SPECTATOR)continue;
             float amount=difficulty==1?Math.min(e.damage()/2+1,e.damage()):difficulty==3?e.damage()*1.5f:e.damage();
             boolean burns=e.fireTicks()>0;
+            calcite.game.PlayerHurt.Offer offer=null;
+            LiveItemEntities.DamageDecision change=null;
+            Double editedPush=null;
+            // The supported event path is a living, unblocked ordinary resident's melee strike.
+            // Fire, sleeping/riding owners, and shield-specific mitigation have separate rules.
+            if(!burns&&e.directEntity()==e.attacker()&&canDie&&!p.profile().posture().sleeping()
+                    &&!p.profile().posture().riding()&&items.listensForPlayerDamage()&&!blockingItem(inventory)){
+                offer=vitals.mobMeleeOffer(amount);
+                if(offer!=null){
+                    double initialPush=offer.timing().hit()==CombatRules.Hit.FULL?.4F:0.0;
+                    change=items.playerDamage(playerId,entity,e.attacker(),p,vitals,inventory,offer.portion(),initialPush);
+                    if(change.cancelled())continue;
+                    if(change.knockback()!=initialPush)editedPush=change.knockback();
+                    // Inventory and motion changes published by a successful handler are current.
+                    p=motion.snapshot();
+                }
+            }
             int previousFire=burns?vitals.ignite(e.fireTicks()):0;
-            var hit=vitals.hit(amount,inventory,canDie,burns?LiveCombatEnchantments.Source.FIREBALL:
+            var hit=change!=null&&change.amount()!=offer.portion()
+                    ?vitals.editedMobMelee(offer,change.amount(),inventory,canDie)
+                    :vitals.hit(amount,inventory,canDie,burns?LiveCombatEnchantments.Source.FIREBALL:
                     LiveCombatEnchantments.Source.MOB_MELEE);
             if(!hit.accepted()){
                 if(burns)vitals.restoreFire(previousFire);
@@ -49,9 +68,13 @@ final class LiveMobDamage {
                 var at=p.position();double dx=e.position().x()-at.x(),dz=e.position().z()-at.z();
                 float yaw=(float)(Math.toDegrees(Math.atan2(dz,dx))-p.facing().yaw());
                 out.add(new PlayCombatPackets.HurtAnimation(entity,yaw).encode());
+            }
+            double power=editedPush!=null?editedPush:hit.full()?.4:0.0;
+            if(hit.full()||power>0){
+                var at=p.position();double dx=e.position().x()-at.x(),dz=e.position().z()-at.z();
                 double resistance=Math.clamp(StockEquipmentSlots.attribute(inventory.equipment(),
                         "minecraft:knockback_resistance",0),0,1);
-                var velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,.4,resistance,
+                var velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,power,resistance,
                         new Vec3(dx,0,dz)),p.physics().velocity(),p.physics().onGround()).orElse(p.physics().velocity());
                 var old=p.physics();
                 motion.updatePhysics(new AuthoritativeMovement.Physics(old.position(),velocity,old.onGround(),
@@ -63,6 +86,13 @@ final class LiveMobDamage {
             out.add(vitals.healthPacket());
         }
         return List.copyOf(out);
+    }
+    private static boolean blockingItem(StockPlayInventoryOwner inventory){
+        return blocking(inventory.held())||blocking(inventory.inventory().slot(99,inventory.selected()));
+    }
+    private static boolean blocking(calcite.wire.ScalarItemStacks.Stack stack){
+        return stack!=null&&calcite.wire.ScalarItemStacks.builtin().effective(stack,
+                calcite.wire.ScalarItemStacks.Component.BLOCKS_ATTACKS)!=null;
     }
     private UUID playerId;
     void bindPlayer(UUID id){playerId=Objects.requireNonNull(id);}

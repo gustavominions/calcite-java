@@ -21,11 +21,15 @@ final class TickPhaseEvent extends Event {
 
     @Label("Phase") String phase;
     @Label("Accepted") boolean accepted;
+    @Label("Split eligible dimensions")
+    @Description("World phase only: dimensions with players in separate regions in the previous barrier layout. This is topology, not dispatched parallel work. -1 for other phases.")
+    int splitEligibleDimensions;
 
-    static TickPhaseEvent start(String phase) {
+    static TickPhaseEvent start(String phase,int splitEligibleDimensions) {
         if(TYPE==null||!TYPE.isEnabled())return null;
         var event=new TickPhaseEvent();
         event.phase=phase;
+        event.splitEligibleDimensions=splitEligibleDimensions;
         event.begin();
         return event;
     }

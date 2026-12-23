@@ -14,6 +14,15 @@ public final class PlayerHurt {
         public boolean full() { return hit == CombatRules.Hit.FULL; }
     }
 
+    /** The pre-armor hit allowed by the current cooldown; original incoming owns future cooldown. */
+    public record Offer(float incoming,float portion,CombatRules.HitResult timing) {}
+    public Offer offer(float incoming){
+        if(!Float.isFinite(incoming)||incoming<=0||!(status.health()>0))return null;
+        var decision=CombatRules.cooldown(incoming,lastHurt,cooldown,false);
+        if(decision.hit()==CombatRules.Hit.IGNORE)return null;
+        return new Offer(incoming,decision.hit()==CombatRules.Hit.EXCESS?incoming-lastHurt:incoming,decision);
+    }
+
     private final PlayerStatus status;
     private int cooldown, hurtTime;
     private float lastHurt;
@@ -50,6 +59,21 @@ public final class PlayerHurt {
         var decision = CombatRules.cooldown(amount, lastHurt, cooldown, bypassCooldown);
         if (decision.hit() == CombatRules.Hit.IGNORE) return ignore;
         float portion = decision.hit() == CombatRules.Hit.EXCESS ? amount - lastHurt : amount;
+        return settle(amount,portion,decision,maxAbsorption,exhaustion,reduction);
+    }
+
+    /** A successful event can change the amount applied, not the original cooldown comparison. */
+    public Result applyEdited(Offer offered,float portion,float maxAbsorption,float exhaustion,Reduction reduction){
+        Objects.requireNonNull(reduction);
+        if(!Float.isFinite(portion)||portion<0||!Float.isFinite(maxAbsorption)||maxAbsorption<0
+                ||!Float.isFinite(exhaustion)||exhaustion<0)throw new IllegalArgumentException("invalid edited damage");
+        if(offered==null||!offered.equals(offer(offered.incoming())))
+            return new Result(CombatRules.Hit.IGNORE,0,0,false);
+        return settle(offered.incoming(),portion,offered.timing(),maxAbsorption,exhaustion,reduction);
+    }
+
+    private Result settle(float amount,float portion,CombatRules.HitResult decision,float maxAbsorption,float exhaustion,
+                          Reduction reduction){
         float reduced = reduction.apply(portion);
         if (!Float.isFinite(reduced) || reduced < 0) throw new IllegalArgumentException("invalid reduced damage");
         lastHurt = amount;

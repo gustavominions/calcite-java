@@ -77,6 +77,14 @@ class ReferenceProfilesTest(unittest.TestCase):
         self.assertNotEqual(previous_id, latest_id)
         self.assertEqual(latest["recorded_cases"], 85_976)
 
+    def test_crash_protocol_upstream_retains_sealed_corpus(self):
+        previous, previous_id = load_manifest("19e1adf0")
+        latest, latest_id = load_manifest("c469ddf9")
+        self.assertEqual(latest, {**previous,
+            "source_commit": "c469ddf9f1ec0f855f971fd04e095799028a96a3"})
+        self.assertNotEqual(previous_id, latest_id)
+        self.assertEqual(latest["recorded_cases"], 85_976)
+
     def test_profile_refuses_changed_corpus_and_wrong_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             altered = Path(tmp) / "manifest.json"

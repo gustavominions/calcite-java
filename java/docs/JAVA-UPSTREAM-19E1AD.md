@@ -137,3 +137,20 @@ pinned stock facts, but arbitrary modifier command/provider dispatch is
 still separate. #1729 early test-end gate now checks Java standalone
 main returns with the JDK AST, and requires explicit final stdout receipts
 for six real E2E fixtures; exit-77 remains a skip rather than a pass.
+
+The current source tree at `c469ddf9` has 690 non-test Calx modules.
+The Java production tree in this checkpoint has 1,032 Java files; class
+granularity differs, so subtraction or division is not a port metric.
+[Source traceability inventory](native-source-paths-c469ddf9.tsv) lists every
+native path and explicit source-path references in 67 Java-mapped native
+modules. Absence of a citation is not proof of missing implementation,
+and presence is not full parity. Regenerate with `audit_native_paths.py`
+against the intended native checkout after a major sync.
+The [regional work map](JAVA-REGIONAL-WORK.md) distinguishes barrier policy,
+worker terrain loans, independent RNG, local caps, and actual worker dispatch.
+
+The `c469ddf9` strict reference profile uses the same exact compiler and corpus.
+A fresh release adapter compiled from that exact source has SHA256
+3644805ecbea2446ce115f2cd32d71339ed80abe03d7c60a54fdc5d506346d54.
+Its binary is different from the 19e1adf0 adapter, hence previous results
+do not establish parity for c469ddf9; replay is separate.

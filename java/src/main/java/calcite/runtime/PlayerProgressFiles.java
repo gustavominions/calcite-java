@@ -12,8 +12,10 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -23,6 +25,7 @@ import java.util.UUID;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static java.nio.file.StandardOpenOption.READ;
 import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
 import static java.nio.file.StandardOpenOption.WRITE;
 
@@ -101,6 +104,7 @@ public final class PlayerProgressFiles {
         var folder=players.resolve(Kind.ADVANCEMENTS.folder);
         var file=folder.resolve(Objects.requireNonNull(player)+".json");
         if(bytes.length>BYTES_LIMIT)throw new IOException("advancement snapshot exceeds limit");
+        bytes=bytes.clone();
         Object parsed;
         try{
             parsed=JsonReader.parseDocument(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
@@ -108,9 +112,7 @@ public final class PlayerProgressFiles {
                 throw new IllegalArgumentException("invalid advancement version");
             SavedAdvancementProgress.read(parsed);
         }catch(IllegalArgumentException bad){throw new IOException("invalid advancement snapshot",bad);}
-        if (!directory(world)) throw new IOException("world folder does not exist");
-        if (!directory(players)) Files.createDirectory(players);
-        if (!directory(folder)) Files.createDirectory(folder);
+        prepareFolder(world,players,folder);
         var before=readJson(file);
         if(before.isPresent()){
             var loaded=HistoricalPlayerProgress.load(false,before.get().value());
@@ -121,17 +123,74 @@ public final class PlayerProgressFiles {
             catch(IllegalArgumentException bad){throw new IOException("existing advancements invalid; original retained",bad);}
         }
 
-        var staged=Files.createTempFile(folder,"advancements-",".pending");
-        try {
-            try(var out=FileChannel.open(staged,WRITE,TRUNCATE_EXISTING,NOFOLLOW_LINKS)) {
-                var body=ByteBuffer.wrap(bytes);
-                while(body.hasRemaining())out.write(body);
+        publishSnapshot(folder,file,before,bytes,witness);
+    }
+
+    static void prepareFolder(Path world,Path players,Path folder)throws IOException{
+        if(!directory(world))throw new IOException("world folder does not exist");
+        if(!directory(players)){
+            Files.createDirectory(players);
+            syncDirectory(world);
+        }
+        if(!directory(folder)){
+            Files.createDirectory(folder);
+            syncDirectory(players);
+        }
+    }
+
+    /** storage/world.calx replace_file: check write access, skip exact no-op, sync renamed data. */
+    static void publishSnapshot(Path folder,Path target,Optional<Document> before,byte[] bytes,
+                                BeforePublish witness)throws IOException {
+        Objects.requireNonNull(witness);
+        verifyWritable(target,before);
+        if(before.isPresent()&&Arrays.equals(before.orElseThrow().bytes(),bytes))return;
+        var staged=Files.createTempFile(folder,"progress-",".pending");
+        try{
+            try(var out=FileChannel.open(staged,WRITE,TRUNCATE_EXISTING,NOFOLLOW_LINKS)){
+                var data=ByteBuffer.wrap(bytes);
+                while(data.hasRemaining())if(out.write(data)<=0)throw new IOException("progress write made no progress");
                 out.force(true);
             }
-            Objects.requireNonNull(witness).accept(bytes);
-            Files.move(staged,file,ATOMIC_MOVE,REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(staged);
+            // The complete temp body is durable and the journal gets its exact bytes before publication.
+            witness.accept(bytes.clone());
+            verifyWritable(target,before);
+            Files.move(staged,target,ATOMIC_MOVE,REPLACE_EXISTING);
+            syncDirectory(folder);
+        }finally{Files.deleteIfExists(staged);}
+    }
+
+    private static void verifyWritable(Path target,Optional<Document> before)throws IOException{
+        if(before.isEmpty()){
+            if(attributes(target).isPresent())throw new IOException("progress file appeared before publication");
+            return;
+        }
+        var expected=before.orElseThrow().bytes();
+        if(!attributes(target).map(BasicFileAttributes::isRegularFile).orElse(false))
+            throw new IOException("progress file changed before publication");
+        // POSIX rename can replace even a read-only file. Native replace_file opens it
+        // to write first; check this even for byte-identical saves and recheck after witness.
+        try(var file=FileChannel.open(target,READ,WRITE,NOFOLLOW_LINKS)){
+            if(file.size()!=expected.length)throw new IOException("progress file changed before publication");
+            var block=ByteBuffer.allocate(Math.min(8192,expected.length));
+            int offset=0;
+            while(offset<expected.length){
+                block.clear();block.limit(Math.min(block.capacity(),expected.length-offset));
+                int read=file.read(block);
+                if(read<=0||!Arrays.equals(block.array(),0,read,expected,offset,offset+read))
+                    throw new IOException("progress file changed before publication");
+                offset+=read;
+            }
+            if(file.size()!=expected.length)throw new IOException("progress file changed before publication");
+        }
+    }
+
+    private static void syncDirectory(Path folder)throws IOException{
+        try(var channel=FileChannel.open(folder,READ,NOFOLLOW_LINKS)){
+            channel.force(true);
+        }catch(AccessDeniedException denied){
+            // Same limitation as the rescue journal: Windows NIO cannot open a directory for fsync.
+            if(!System.getProperty("os.name","").toLowerCase(java.util.Locale.ROOT).startsWith("windows")
+                    ||!directory(folder))throw denied;
         }
     }
 
@@ -179,7 +238,7 @@ public final class PlayerProgressFiles {
     }
 
     // A present document may contain JSON null, which isn't an absent file.
-    record Document(Object value) {}
+    record Document(Object value,byte[] bytes) {}
 
     static Optional<Document> readJson(Path file) throws IOException {
         byte[] bytes;
@@ -196,7 +255,7 @@ public final class PlayerProgressFiles {
         if (bytes.length > BYTES_LIMIT) throw new IOException("progress document exceeds read limit");
         try {
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            return Optional.of(new Document(JsonReader.parseDocument(text)));
+            return Optional.of(new Document(JsonReader.parseDocument(text),bytes));
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid progress JSON; original retained", malformed);
         }

@@ -7,7 +7,7 @@ if [[ ${1:-} == --reference && $# -ge 2 ]]; then
   shift 2
 fi
 if [[ $# -ne 3 ]]; then
-  echo "Usage: $0 [--reference baseline|faf2c24c|1644c95e|1478e4db|c431579e|6bfff64a|19e1adf0] /path/to/pinned/checkout /path/to/calx /path/to/output" >&2
+  echo "Usage: $0 [--reference baseline|faf2c24c|1644c95e|1478e4db|c431579e|6bfff64a|19e1adf0|c469ddf9] /path/to/pinned/checkout /path/to/calx /path/to/output" >&2
   exit 2
 fi
 upstream=$(realpath "$1")

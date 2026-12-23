@@ -122,6 +122,7 @@ public final class RegionLayout {
         private final boolean whole;
         private final List<Region> regions;
         private final Map<Integer,List<Long>> byDim;
+        private final Set<Integer> apartDimensions;
         private final Map<Integer,List<Claim>> claims;
         private final Map<Integer,ClaimGrid> grids;
         private final Map<Long,ActorRects> actors;
@@ -132,7 +133,10 @@ public final class RegionLayout {
             this.regions=List.copyOf(regions);
             byDim=new HashMap<>(); claims=new HashMap<>(); byPlayer=new HashMap<>(); byTicket=new HashMap<>();
             grids=new HashMap<>();actors=new HashMap<>();
+            var playerDimensions=new HashSet<Integer>();
+            var apart=new HashSet<Integer>();
             for (Region r:regions) {
+                if(!r.players.isEmpty()&&!playerDimensions.add(r.dim))apart.add(r.dim);
                 byDim.computeIfAbsent(r.dim,k->new ArrayList<>()).add(r.id);
                 var cs=claims.computeIfAbsent(r.dim,k->new ArrayList<>());
                 var owned=new ArrayList<Rect>();
@@ -148,6 +152,7 @@ public final class RegionLayout {
                 }
                 actors.put(r.id,new ActorRects(r.dim,List.copyOf(owned)));
             }
+            apartDimensions=Set.copyOf(apart);
             byDim.replaceAll((k,v)->List.copyOf(v));
             for(var dimension:claims.entrySet()){
                 if(byDim.get(dimension.getKey()).size()<2)continue;
@@ -156,6 +161,13 @@ public final class RegionLayout {
             }
         }
         public List<Region> regions() {return regions;}
+        /** D2616: ticket-only regions do not qualify a dimension for regional chunk work. */
+        public boolean playersApart(int dim){return apartDimensions.contains(dim);}
+        /** Number of dimensions with players in at least two of their regions in this layout. */
+        public int splitEligibleDimensions(){return apartDimensions.size();}
+        /** Once eligible, all its regions participate, including ticket-only regions (D2616).
+         * This is a topology decision, not a statement that work was dispatched. */
+        public List<Long> splitWorkRegions(int dim){return playersApart(dim)?regionsIn(dim):List.of();}
         public List<Long> regionsIn(int dim) {return whole?List.of(WHOLE):byDim.getOrDefault(dim,List.of());}
         public long regionOfPlayer(int player) {return byPlayer.getOrDefault(player,GLOBAL);}
         public long regionOfTicket(int dim,int x,int z) {return byTicket.getOrDefault(new Site(dim,x,z),GLOBAL);}

@@ -65,7 +65,9 @@ public final class WholeRegions<C> implements TickLoop.Phases {
             phase=Phase.BUSY;
         }
         boolean completed=false,accepted=false;
-        var profile=TickPhaseEvent.start(name);
+        // D2616's decision belongs to the layout from the previous barrier, not
+        // the new layout produced later this tick. This host still runs one owner.
+        var profile=TickPhaseEvent.start(name,expected==Phase.WORLD?view.layout().splitEligibleDimensions():-1);
         long started=stalls==null?0:nanoTime.getAsLong();
         try{
             T result=action.run();

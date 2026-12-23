@@ -25,7 +25,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     private PreparedCohortService.TicketedWorld openedWorld;
     private PreparedCohortService.PluginMessages messages;
     private PreparedCohortService.PluginPlayers playerControls;
-    private int playerAttackKind=-1,thrownKind=-1,fireballKind=-1;
+    private int playerAttackKind=-1,thrownKind=-1,fireballKind=-1,mobAttackKind=-1;
     private final Map<UUID, Long> handles = new HashMap<>();
     private final Map<String, Long> worlds = new LinkedHashMap<>();
     private final Map<String, CalciteV1WorldBlocks.World> levels = new HashMap<>();
@@ -76,6 +76,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public void bindPluginDamageTypes(java.util.function.ToIntFunction<String> ids){
         playerAttackKind=Objects.requireNonNull(ids).applyAsInt("minecraft:player_attack");
         thrownKind=ids.applyAsInt("minecraft:thrown");fireballKind=ids.applyAsInt("minecraft:fireball");
+        mobAttackKind=ids.applyAsInt("minecraft:mob_attack");
         next.bindPluginDamageTypes(ids);
     }
     private calcite.plugin.CalciteV1ConnectionPosts.Sink payloadSink;
@@ -109,7 +110,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         }
         // Start the bound host when the owner becomes ready, before the first tick is advanced.
         init(0);
-        if(host.listensForEntityHeal()||host.listensForEntityDamage()&&hasDamageType())for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")){
+        if(host.listensForEntityHeal()||host.listensForEntityDamage()&&(hasDamageType()||mobAttackKind>=0))for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")){
             calcite.runtime.LiveItemEntities items;
             try{items=world.liveItems(dimension).orElse(null);}
             catch(IllegalArgumentException absent){continue;}
@@ -117,6 +118,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 if(host.listensForEntityHeal())chunkListeners.add(items.onResidentHeal(heal->residentHeal(dimension,heal)));
                 if(hasDamageType()&&host.listensForEntityDamage())
                     chunkListeners.add(items.onResidentDamage(hit->residentDamage(dimension,hit)));
+                if(mobAttackKind>=0&&host.listensForEntityDamage())
+                    chunkListeners.add(items.onPlayerDamage(hit->playerDamage(dimension,hit)));
             }
         }
     }
@@ -274,6 +277,25 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             if(host.projectileHit(region,view(Set.of()),projectile,entity,block,false,tick))return false;
         }
         return next.allowProjectileHit(dimension,impact);
+    }
+
+    private calcite.runtime.LiveItemEntities.DamageDecision playerDamage(String dimension,calcite.runtime.LiveItemEntities.PlayerDamage hit){
+        var baseline=new calcite.runtime.LiveItemEntities.DamageDecision(false,hit.amount(),hit.knockback());
+        if(mobAttackKind<0)return baseline;
+        var p=online.get(hit.victim());
+        if(p==null||p.entity()!=hit.entity()||!p.dimension().equals(dimension))return baseline;
+        long by=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(hit.residentAttacker()),1).raw();
+        var attacker=residentLoan(dimension,hit.residentAttacker(),by);
+        if(attacker==null||!attacker.snapshot().uuid().equals(hit.attacker()))return baseline;
+        var current=new PreparedCohortService.Player(p.id(),p.name(),p.entity(),p.dimension(),hit.motion(),
+                hit.level(),hit.food(),hit.saturation(),hit.selected(),hit.health(),p.connection());
+        online.put(current.id(),current);
+        long victim=CalciteV1AdmissionView.kindOf(handle(current.id()),2);
+        var loan=entityLoan(victim);
+        if(loan==null)return baseline;
+        var region=CalciteV1AdmissionView.Region.forOwner(0,world(dimension));
+        long source=CalciteV1.Handle.make(6,Integer.toUnsignedLong(mobAttackKind),17).raw();
+        return host.entityDamage(region,view(Set.of(),loan),loan.snapshot(),source,by,baseline,tick);
     }
 
     private boolean hasDamageType(){return playerAttackKind>=0||thrownKind>=0||fireballKind>=0;}
@@ -756,7 +778,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             openedWorld=null;
             messages=null;
             playerControls=null;
-            playerAttackKind=thrownKind=fireballKind=-1;
+            playerAttackKind=thrownKind=fireballKind=mobAttackKind=-1;
             online.clear();
             identities.clear();
             handles.clear();

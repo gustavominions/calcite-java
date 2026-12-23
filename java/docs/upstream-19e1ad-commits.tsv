@@ -33,7 +33,7 @@ bfba4d5217c996ff249fce2fe9eb8399064e7f0c	native	1	2	4	review	Keep animals alread
 c965acc04b1ef904138fdefe03defc446f0f8a9f	native	7	4	13	review	Go on saving when a storage plugin refuses a save (CAL-2828) (#1600)	-
 86229a3eba2ab806d7be48d3e5f305f4c126cdde	native	4	3	7	review	Fix entity fluid tag checks and saved arrow state (#1597)	-
 d35275ada8cb3fdca62e1ca79e6121ef39a70f12	native	9	1	18	partial	Support asking for part of a resource pack (#1598)	opt-in registered resource-pack partial HTTP GET HEAD, exact ranges and safe same-port classification; automatic plugin pack publication and translated relay pending
-038272f4b7745decc56ed280ab3ae3d507861d0f	native	13	8	47	review	Add a setting that shares a world's work between cores (#1593)	-
+038272f4b7745decc56ed280ab3ae3d507861d0f	native	13	8	47	partial	Add a setting that shares a world's work between cores (#1593)	region layout and barrier eligibility mapped; LOOM/worker state and live split dispatch/RNG/caps/weather still pending
 4860795bf00f15ad09dc3aee64406211db4e3516	native	5	6	17	review	Let older servers use the plugin store when a plugin asks for a newer permission (CAL-2952) (#1604)	-
 91c0cd688fbd800274e4da00be3e444858a59da0	native	6	3	48	review	Let operators set how far from the first block a plugin may keep mining (#1601)	-
 1675d8b2cbc35f199daf252d9dddad62f703ab2e	native	2	4	25	review	Show profiles in every language, on the site and on the server (CAL-2517) (#1602)	-
@@ -57,7 +57,7 @@ c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name 
 991bef8240b0b411e9cb364ba312d6b558e1ca85	native	1	1	2	review	Fail a test when two log records share a number (CAL-2992) (#1628)	-
 5bb79e6f4e5a6f53f4041f9bc60520ddb44ac092	other	0	0	5	review	Keep a rig batch running when vanilla can't make one session's world (CAL-2999) (#1638)	-
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
-81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	resident regen/magic heal and ordinary player melee + owned thrown/fireball damage callbacks with live owner/source; broader player/environment/custom sources pending
+81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	resident regen/magic heal and normal player melee, owned projectile damage, ordinary resident melee against player: exact scoped callbacks; other sources, shields/PvP/player projectile effects pending
 2780d563261e5c4b9e5004a66f979ab50931ab55	native	2	1	3	review	Give a replay the answer a recorded flush had (CAL-3007) (#1637)	-
 0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator and hidden handling; rider/team and custom icons pending
 b7d133086bcd045628c74e8809ab02fa7879714a	native	1	1	2	review	Leave a removed player where they are when sent to another dimension (CAL-2740) (#1641)	-
@@ -78,7 +78,7 @@ c19eeca47c317317b6e4d49e4b6c4082bee77a5e	native	1	1	9	review	Keep a plugin able 
 94318189c18563ec3ae57be4305533e806e98b92	native	2	0	2	review	Speed up native plugin calls by starting the watchdog from the clock reading at hand (#1627)	-
 63de5d40c27eb2fe9282203f83a5caade17f75d1	native	1	1	2	review	Let whole_world plugins read a player's NBT in block_physics and redstone_change again (CAL-3033) (#1662)	-
 ea4924377950833f5008cb31aca0368fd0a90d8b	test-only	0	2	2	review	Wait for a full save's answers in the rescue journal's tests, not for a number of ticks (CAL-3032) (#1663)	-
-4c1e353222232deb86222dee0400d3b4a97694b9	native	4	3	14	review	Split the world between cores only while players are far apart (#1661)	-
+4c1e353222232deb86222dee0400d3b4a97694b9	native	4	3	14	partial	Split the world between cores only while players are far apart (#1661)	source-derived barrier-published same-dimension player-separation and ticket-only eligibility, whole execution still; actual apart-ticks pending
 e1a1115b6c482c52c581344e92a31cc84f9190f7	native	8	5	53	review	Keep players a plugin translates for connected through a hot restart (#1603)	-
 54eaa2b05f5308acbef7b49267986a17ed81cf44	native	1	1	10	review	Put paintings back where they hung when a plugin copies, pastes or undoes an area (#1653)	-
 6d4861265032824f152b6bf8d7527413abfed5c5	native	9	11	58	review	Let a WebAssembly plugin go on after a call that's stopped or crashes (#1626)	-
@@ -100,7 +100,7 @@ facf9e72cc937420d1214b1af0b790f4caa7a5a9	native	1	1	2	review	Open worlds that ha
 8faeac3f084d9a481292bbfbff639911430e5304	native	3	4	15	review	Let a plugin's database keep a write-ahead log (#1636)	-
 e78879153a82da56c248a724bfd79ba8361f8bd9	native	14	3	17	review	Stop reading blocks at the first one met, and follow partners and targets wherever they are (#1671)	-
 eb4b62e41c6d979dc80bdabd67360e5ed8bd92e3	native	10	3	24	review	Add a setting that keeps ticks short while lots of TNT goes off (#1622)	-
-74f2b631002d36b916bb714f53eecbc8127064f9	native	2	3	42	review	Let plugins have commands like //wand, and tell them a command's whole path (#1635)	-
+74f2b631002d36b916bb714f53eecbc8127064f9	native	2	3	42	partial	Let plugins have commands like //wand, and tell them a command's whole path (#1635)	slash-root command registration/execution and full path with exact TCP/Wasm; suggestions and live preprocess pending
 8509d9e996afdbc550390eb2905d4b64f9d6b9c8	native	2	1	3	review	Show and hide ores right with raycast on as blocks beside them or the daylight change (CAL-2831, CAL-2830, CAL-2832) (#1676)	-
 c8f6c2a5e3527bec2e36e6065bfd5583f1ca91cb	native	2	2	8	partial	Load the block entities of the first chunks a server reads as vanilla does (CAL-2794) (#1680)	stock chest invalid saved slot removed and multi-row pending packed barrel promotion before FULL; dynamic custom registries pending
 6bb88e00bdf67446134fedb716c69e318688e3dd	native	4	1	23	review	Keep shots and mounts from pressing plates and buttons in a protected area (#1623)	-

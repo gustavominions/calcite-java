@@ -4,10 +4,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.world.HistoricalPlayerProgress;
 import calcite.data.JsonReader;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
@@ -15,11 +12,6 @@ import java.util.UUID;
 
 import static calcite.runtime.PlayerProgressFiles.BYTES_LIMIT;
 import static calcite.runtime.PlayerProgressFiles.directory;
-import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
-import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
-import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
-import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
-import static java.nio.file.StandardOpenOption.WRITE;
 
 /**
  * Current-version world players/stats/&lt;verified UUID&gt;.json boundary. Pass an owner-controlled
@@ -64,22 +56,11 @@ public final class PlayerStatisticsFiles {
                 || !PlayerStatistics.fromTree(parsed,file.getFileName().toString(),false).diagnostics().isEmpty())
             throw new IOException("invalid statistics snapshot");
         if (data.length > BYTES_LIMIT) throw new IOException("statistics document exceeds write limit");
-        if (!directory(world)) throw new IOException("world folder does not exist");
-        if (!directory(players)) Files.createDirectory(players);
-        if (!directory(stats)) Files.createDirectory(stats);
-        read(file, false);
-        var temporary = Files.createTempFile(stats, "stats-", ".pending");
-        try {
-            try (var out = FileChannel.open(temporary, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS)) {
-                var bytes = ByteBuffer.wrap(data);
-                while (bytes.hasRemaining()) out.write(bytes);
-                out.force(true);
-            }
-            Objects.requireNonNull(witness).accept(data);
-            Files.move(temporary, file, ATOMIC_MOVE, REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        PlayerProgressFiles.prepareFolder(world,players,stats);
+        var before=PlayerProgressFiles.readJson(file);
+        if(before.isPresent())validate(file,before.orElseThrow(),false);
+        Objects.requireNonNull(witness);
+        PlayerProgressFiles.publishSnapshot(stats,file,before,data,witness::accept);
     }
 
     private Path file(UUID verifiedPlayer) { return stats.resolve(Objects.requireNonNull(verifiedPlayer) + ".json"); }
@@ -87,7 +68,11 @@ public final class PlayerStatisticsFiles {
     private static Optional<PlayerStatistics> read(Path file, boolean scoring) throws IOException {
         var document = PlayerProgressFiles.readJson(file);
         if (document.isEmpty()) return Optional.empty();
-        Object parsed = document.get().value();
+        return Optional.of(validate(file,document.orElseThrow(),scoring));
+    }
+
+    private static PlayerStatistics validate(Path file,PlayerProgressFiles.Document document,boolean scoring)throws IOException {
+        Object parsed = document.value();
         var fixed=HistoricalPlayerProgress.load(true,parsed);
         if(fixed.version()!=null && fixed.version()>MinecraftProtocol.DATA_VERSION)
             throw new IOException("statistics file is newer than this server; original retained");
@@ -96,6 +81,6 @@ public final class PlayerStatisticsFiles {
         var loaded = PlayerStatistics.fromTree(fixed.data(), file.getFileName().toString(), scoring);
         if (!loaded.diagnostics().isEmpty())
             throw new IOException("invalid statistics data; original retained: " + loaded.diagnostics().getFirst());
-        return Optional.of(loaded.stats());
+        return loaded.stats();
     }
 }
