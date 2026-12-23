@@ -222,6 +222,10 @@ public final class NoiseTerrain {
                 }
                 samples[part]=density.densityForBaseTerrain(context,volume,adjustment==null&&blend==null);
             }
+            if(materials!=null&&Arrays.stream(materials).allMatch(Objects::nonNull)) {
+                fillProvedTiles(level,low,segmentHeight,materials,aquatic,defaultSolid,blocks,floor,surface,marks,bx,bz);
+                return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
+            }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);
                 for(int y=high-1;y>=low;y--) {
@@ -248,6 +252,48 @@ public final class NoiseTerrain {
             }
         }
         return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
+    }
+
+    // Proved tiles have no fluid marks and no callback dependencies. Write
+    // solid rows in contiguous order, then keep ambiguous aquifer calls in
+    // the original x/z/descending-Y order so mark ordering stays exact.
+    private static void fillProvedTiles(Level level,int low,int segmentHeight,
+                                        OverworldDenseGrid.MaterialVolume[] materials,
+                                        TerrainAquifer aquatic,int solid,int[] blocks,
+                                        int[] floor,int[] surface,List<List<Integer>> marks,int bx,int bz) {
+        for(int part=0;part<materials.length;part++) {
+            var v=materials[part]; int begin=low+part*segmentHeight-level.minY;
+            for(int x=0;x<16;x+=4)for(int z=0;z<16;z+=4)for(int j=0;j<v.layers();j++) {
+                if(v.kind(x,j*8,z)!=OverworldDenseGrid.Kind.SOLID)continue;
+                int offset=begin+j*8, top=level.minY+offset+8;
+                for(int y=offset;y<offset+8;y++)for(int dz=0;dz<4;dz++) {
+                    int at=(y<<8)|((z+dz)<<4)|x;
+                    blocks[at]=solid;blocks[at+1]=solid;blocks[at+2]=solid;blocks[at+3]=solid;
+                }
+                for(int dx=0;dx<4;dx++)for(int dz=0;dz<4;dz++) {
+                    int c=horizontal(x+dx,z+dz);
+                    floor[c]=Math.max(floor[c],top);surface[c]=Math.max(surface[c],top);
+                }
+            }
+        }
+        for(int x=0;x<16;x++)for(int z=0;z<16;z++) {
+            int c=horizontal(x,z);
+            for(int part=materials.length-1;part>=0;part--) {
+                var v=materials[part];int base=low+part*segmentHeight;
+                for(int j=v.layers()-1;j>=0;j--) {
+                    if(v.kind(x,j*8,z)!=OverworldDenseGrid.Kind.UNKNOWN)continue;
+                    int first=v.columnOffset(x,j*8,z);
+                    for(int dy=7;dy>=0;dy--) {
+                        int y=base+j*8+dy;
+                        int id=aquatic.substance(bx+x,y,bz+z,v.exactAt(first+dy));
+                        blocks[((y-level.minY)<<8)|c]=id;
+                        if(id!=AIR)surface[c]=Math.max(surface[c],y+1);
+                        if(id==solid)floor[c]=Math.max(floor[c],y+1);
+                        if(aquatic.marksFluid())marks.get((y-level.minY)>>4).add(x|((y&15)<<4)|(z<<8));
+                    }
+                }
+            }
+        }
     }
 
     // End's output is air or the supplied solid from y=0 onwards. Do not allocate

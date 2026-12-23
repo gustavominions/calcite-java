@@ -185,6 +185,13 @@ final class OverworldDenseGrid {
         }
         private int tile(int x,int y,int z) { return ((x>>2)*4+(z>>2))*layers+(y>>3); }
         Kind kind(int x,int y,int z) { return kinds[tile(x,y,z)]; }
+        int layers() { return layers; }
+        int columnOffset(int x,int y,int z) {
+            int i=tile(x,y,z);
+            if(kinds[i]!=Kind.UNKNOWN)throw new IllegalStateException("proved material tile has no scalar density");
+            return offsets[i]+((x&3)*4+(z&3))*8;
+        }
+        float exactAt(int at) { return exact[at]; }
         float density(int x,int y,int z) {
             int i=tile(x,y,z);
             if(kinds[i]!=Kind.UNKNOWN)throw new IllegalStateException("proved material tile has no scalar density");
