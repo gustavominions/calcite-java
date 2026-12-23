@@ -1179,7 +1179,11 @@ final class LiveResidentMobs {
 
     CompoundTag pluginSave(int id,UUID expected){
         var mob=byId.get(id);
-        return mob==null||!mob.uuid.equals(expected)?null:mob.save();
+        return mob==null?fireballs.pluginSave(id,expected):!mob.uuid.equals(expected)?null:mob.save();
+    }
+    LiveItemEntities.EntityState pluginFireballState(int id){return fireballs.pluginState(id);}
+    void pluginFireballStates(java.util.function.Predicate<Vec3> inside,List<LiveItemEntities.EntityState> out){
+        fireballs.pluginStates(inside,out);
     }
 
     Optional<Target> target(int id){

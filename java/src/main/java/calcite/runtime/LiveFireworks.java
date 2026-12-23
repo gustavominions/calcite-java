@@ -160,6 +160,20 @@ final class LiveFireworks {
         events.addLast(new Event(++serial,r.id,r.position,burst,explosions(r)));
         while(events.size()>4096)events.removeFirst();
     }
+    private static LiveItemEntities.EntityState pluginState(Rocket r){
+        return new LiveItemEntities.EntityState(r.id,r.uuid,"minecraft:firework_rocket",r.position,r.velocity,r.yaw,r.pitch,0,0);
+    }
+    LiveItemEntities.EntityState pluginState(int id){
+        for(var r:rockets.values())if(r.id==id)return pluginState(r);
+        return null;
+    }
+    void pluginStates(java.util.function.Predicate<Vec3> inside,List<LiveItemEntities.EntityState> out){
+        for(var r:rockets.values())if(inside.test(r.position))out.add(pluginState(r));
+    }
+    CompoundTag pluginSave(int id,UUID expected)throws IOException{
+        var r=rockets.get(expected);
+        return r==null||r.id!=id?null:r.save();
+    }
     List<View> views(){return rockets.values().stream().map(Rocket::view).toList();}
     List<Event> events(){return List.copyOf(events);}
     List<CompoundTag> save(ChunkPos column)throws IOException {

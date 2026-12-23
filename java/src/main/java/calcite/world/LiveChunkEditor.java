@@ -76,6 +76,13 @@ public final class LiveChunkEditor {
         };
     }
 
+    /** A passive skull with one exact saved block entity may drop and retire normally. */
+    public static boolean canRemoveSkull(LoadedChunk middle,BlockPos pos){
+        return middle!=null&&middle.position().equals(pos.chunk())&&pos.y()>=middle.world().minY()
+                &&pos.y()<middle.world().maxYExclusive()&&skull(middle.world().block(pos.x()&15,pos.y(),pos.z()&15))
+                &&ownsSkull(middle,pos);
+    }
+
     private static boolean ownsSkull(LoadedChunk middle,BlockPos pos) {
         if(!middle.entityPositions().contains(pos)
                 || !(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag list))return false;

@@ -137,13 +137,17 @@ public final class TicketedStockSimulation implements AutoCloseable {
                 var counts=world.counts(section);
                 if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
                 int baseY=world.minY()+section*16;
+                long mask=world.randomTickMask(section);
                 for(int roll=0;roll<speed;roll++){
                     blockRandom=blockRandom*3+1013904223;
                     int bits=blockRandom>>2;
-                    int x=bits&15,y=baseY+((bits>>16)&15),z=(bits>>8)&15;
-                    int state=world.block(x,y,z);
-                    if(properties.ticking(state)||properties.tickingFluid(state))
+                    int x=bits&15,localY=(bits>>16)&15,z=(bits>>8)&15;
+                    if((mask&(1L<<((localY<<2)|(z>>2))))==0)continue;
+                    int y=baseY+localY,state=world.block(x,y,z);
+                    if(properties.ticking(state)||properties.tickingFluid(state)){
                         hooks.randomTick(new calcite.game.BlockPos((column.x()<<4)+x,y,(column.z()<<4)+z),levelRandom);
+                        mask=world.randomTickMask(section);
+                    }
                 }
             }
         }

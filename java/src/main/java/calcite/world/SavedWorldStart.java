@@ -167,11 +167,12 @@ public final class SavedWorldStart implements AutoCloseable {
     private void generateBootstrap(String dimension,ChunkPos at)throws IOException {
         var bootstrap=stockBootstraps.get(dimension);
         if(bootstrap==null)throw new IOException("missing required FULL Anvil chunk "+at);
-        var cohort=bootstrap.generation().begin(at);
+        var cohort=bootstrap.generation().begin(at,bootstrap.storage().neighbors(at));
         while(cohort.advance()){}
         var columns=cohort.take().orElseThrow(()->new IOException("spawn generation did not complete"));
         var full=FreshStockLighting.finish(at,columns,bootstrap.sky(),bootstrap.ticks(),bootstrap.time().getAsLong());
-        if(bootstrap.storage().publishIfAbsent(at,full,new java.util.concurrent.atomic.AtomicBoolean(true)).isEmpty())
+        if(bootstrap.storage().publishForTicket(at,full,new java.util.concurrent.atomic.AtomicBoolean(true),
+                unused->{},cohort.lateDecorations()).isEmpty())
             throw new IOException("spawn generation did not publish "+at);
     }
 
@@ -483,7 +484,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     while(cohort.advance()){}
                     var columns=cohort.take().orElseThrow(()->new IOException("initial spawn generation did not complete"));
                     var generated=FreshStockLighting.finish(at,columns,generator.sky(),ticks,level.time());
-                    full=storage.publishIfAbsent(at,generated,permit);
+                    full=storage.publishForTicket(at,generated,permit,unused->{},cohort.lateDecorations());
                 }
                 var document=full.orElseThrow(()->new IOException("initial spawn column unavailable")).document();
                 return SavedChunkFeed.decodeStock(document,realm.bounds());
@@ -988,6 +989,47 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             public Optional<FreshStockLighting.Full> publishForTicket(ChunkPos at,FreshStockLighting.Generated generated,
                     java.util.concurrent.atomic.AtomicBoolean permitted,java.util.function.Consumer<Boolean> origin)throws IOException {
+                return publishForTicket(at,generated,permitted,origin,List.of());
+            }
+            private record LateWrite(ChunkPos at,byte[] encoded) {}
+            private Optional<List<LateWrite>> prepareLate(ChunkPos center,List<StockWorldGeneration.LateDecoration> late)throws IOException {
+                var writes=new ArrayList<LateWrite>();
+                var positions=new HashSet<ChunkPos>();
+                for(var delta:late){
+                    var before=delta.before();var after=delta.after();var at=before.position();
+                    if(at.equals(center)||!positions.add(at)||!LegacyProtoCompletion.lateWritable(before,realm.bounds())
+                            ||!LegacyProtoCompletion.lateWritable(after,realm.bounds())
+                            ||!LateProtoDecoration.retainsMetadata(before,after))
+                        throw new IOException("invalid late feature-stage border replacement: "+at);
+                    var current=VoidChunkFrontier.read(region,at);
+                    // A newer save, including FULL, wins. Rebuild the center against its new inputs.
+                    if(current.isEmpty()||!Arrays.equals(before.bytes(),current.orElseThrow()))return Optional.empty();
+                    var encoded=AnvilCompression.DEFLATE.compress(after.bytes());
+                    try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
+                        if(!file.diagnostics().isEmpty())throw new IOException("unsafe late decoration region");
+                        file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
+                    }
+                    writes.add(new LateWrite(at,encoded));
+                }
+                return Optional.of(List.copyOf(writes));
+            }
+            private void writeLate(List<LateWrite> writes,int timestamp)throws IOException {
+                // No play updates: as in D2571 these partially generated chunks do not enter the rescue journal.
+                for(var write:writes){
+                    boolean writing=false;
+                    try(var file=AnvilRegionFile.open(region,write.at().regionX(),write.at().regionZ(),false)){
+                        file.checkEncodedReplacePreflight(write.at(),write.encoded().length,AnvilCompression.DEFLATE);
+                        writing=true;
+                        file.writePreflightCompressed(write.at(),write.encoded(),AnvilCompression.DEFLATE,timestamp);
+                    }catch(IOException|RuntimeException failure){
+                        if(writing)throw fenceVoidFrontier(failure);
+                        throw failure;
+                    }
+                }
+            }
+            public Optional<FreshStockLighting.Full> publishForTicket(ChunkPos at,FreshStockLighting.Generated generated,
+                    java.util.concurrent.atomic.AtomicBoolean permitted,java.util.function.Consumer<Boolean> origin,
+                    List<StockWorldGeneration.LateDecoration> late)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
                     var existing=loaded(at);
@@ -1002,6 +1044,12 @@ public final class SavedWorldStart implements AutoCloseable {
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
                     if(!permitted.get())return Optional.empty();
+                    if(!late.isEmpty()){
+                        var writes=prepareLate(at,late);
+                        if(writes.isEmpty()||!permitted.get())return Optional.empty();
+                        // Finish admitted border writes together under the lease, then publish the new center.
+                        writeLate(writes.orElseThrow(),(int)timestamp);
+                    }
                     var publication=new SavePublication();
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty()||file.hasChunk(at))throw new IOException("stock chunk slot is not empty");

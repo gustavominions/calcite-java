@@ -266,6 +266,8 @@ public final class PlayerReconnectTest {
         volatile PlayPreChunkJoin tail;
         PlayJoinBootstrap.Bootstrap original;
         final AtomicBoolean reloadRequested=new AtomicBoolean();
+        final AtomicReference<String> pendingSystemChat=new AtomicReference<>();
+        final AtomicReference<Boolean> systemChatSent=new AtomicReference<>();
         final AtomicLong clockOffset=new AtomicLong();
         final AtomicReference<Result> resumedOptions=new AtomicReference<>(),closedOptions=new AtomicReference<>();
         final AtomicReference<AuthoritativeMovement.Snapshot> beforeRegistry=new AtomicReference<>();
@@ -348,6 +350,11 @@ public final class PlayerReconnectTest {
                     radius,2,2,PlayerChunkView.DEFAULT_BYTES_PER_TICK));
         }
         void requestedReload(){
+            String probe=pendingSystemChat.getAndSet(null);
+            if(probe!=null)try{
+                systemChatSent.set(play.emitPreparedSystemChat(List.of(
+                        new PlayChatPresentation.SystemMessage(new NbtCodec.StringTag(probe),false).encode())));
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
             if(!reloadRequested.compareAndSet(true,false))return;
             require(play.requestRegistryReload(),"active owner starts bounded registry reentry");
             var saved=movement.snapshot().physics();
@@ -722,7 +729,8 @@ public final class PlayerReconnectTest {
                     first.clockOffset.addAndGet(160);
                     a.send(ConnectionPackets.keepAlive(config,SERVERBOUND,challenge));
                 }
-                var options=new ConfigurationPackets.ClientInformation("pt_br",(byte)7,ConfigurationPackets.ChatVisibility.FULL,true,
+                var options=new ConfigurationPackets.ClientInformation("pt_br",(byte)7,orbReplay==OrbReplay.NONE
+                        ?ConfigurationPackets.ChatVisibility.HIDDEN:ConfigurationPackets.ChatVisibility.FULL,true,
                         34,ConfigurationPackets.MainHand.LEFT,false,true,ConfigurationPackets.ParticleStatus.ALL);
                 a.send(ConfigurationPackets.writeClientInformation(options));
                 a.send(ConfigurationPackets.writeBrand(SERVERBOUND,"new-listener"));
@@ -785,6 +793,25 @@ public final class PlayerReconnectTest {
                 a.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(.85,-63,.5,38,9,1)));
                 a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                 until(()->first.latest.get().position().x()==.85);
+                if(orbReplay==OrbReplay.NONE){
+                    first.pendingSystemChat.set("hidden after configuration");
+                    until(()->first.systemChatSent.get()!=null);
+                    eq(first.systemChatSent.get(),false);
+                    first.systemChatSent.set(null);
+                    var full=new ConfigurationPackets.ClientInformation(options.language(),options.viewDistance(),
+                            ConfigurationPackets.ChatVisibility.FULL,options.chatColors(),options.modelCustomisation(),
+                            options.mainHand(),options.textFiltering(),options.allowsListing(),options.particleStatus());
+                    a.send(PlayClientInformationPacket.write(full));
+                    a.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(39,9,1)));
+                    a.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                    until(()->first.latest.get().facing().yaw()==39f);
+                    first.pendingSystemChat.set("visible after configuration");
+                    until(()->first.systemChatSent.get()!=null);
+                    eq(first.systemChatSent.get(),true);
+                    var message=PlayChatPresentation.decodeSystem(a.read());
+                    eq(message.content(),new NbtCodec.StringTag("visible after configuration"));
+                    eq(message.overlay(),false);
+                }
                 eq(other.latest.get().facing().yaw(),42f);
                 eq(f.authChecks.get(),2);eq(f.numbers.get(),702);eq(f.active,Set.of(A.id(),B.id()));
                 other.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;

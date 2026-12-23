@@ -20,6 +20,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         default ChunkPos nextDecoration(){return null;}
         boolean advance();
         Optional<Map<ChunkPos,FreshStockDecoration.Column>> take();
+        /** Detached replacement of already saved feature-stage borders, after take(). */
+        default List<LateDecoration> lateDecorations(){return List.of();}
+    }
+
+    public record LateDecoration(ChunkNbtDocument before,ChunkNbtDocument after) {
+        public LateDecoration {
+            Objects.requireNonNull(before);Objects.requireNonNull(after);
+            if(!before.position().equals(after.position())||!before.status().equals(after.status()))
+                throw new IllegalArgumentException("late decoration moved its slot or stage");
+        }
     }
 
     /** Optional stock assets required when the save enables noise-world structures. */

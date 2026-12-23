@@ -467,7 +467,7 @@ final class OnlineServer {
                                     new calcite.runtime.StockRandomCommand.Access(){
                                         public Optional<calcite.world.SavedRandomSequences> sequences(){return world.randomSequences();}
                                         public java.util.OptionalInt random(int bound){return world.commandRandom(player.dimension(),bound);}
-                                        public void broadcast(List<byte[]> packets)throws IOException{access.broadcast(packets);}
+                                        public void broadcast(List<byte[]> packets)throws IOException{access.broadcastSystem(packets);}
                                     });
                             if(random.isPresent())return random;
                         }

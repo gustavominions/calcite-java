@@ -89,6 +89,8 @@ public final class PreparedCohortService {
         default int insertLoot(List<UUID> players,calcite.wire.ScalarItemStacks.Stack stack)throws IOException {return 0;}
         default int replaceLoot(List<UUID> players,int slot,int count,List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {return 0;}
         default void broadcast(List<byte[]> packets)throws IOException {throw new IllegalStateException("no packet owner");}
+        /** Non-overlay system messages honor each recipient's current chat visibility. */
+        default void broadcastSystem(List<byte[]> packets)throws IOException {broadcast(packets);}
         default void sendTo(List<UUID> players,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
         default List<UUID> changeModes(List<UUID> players,calcite.wire.PlayJoinPackets.GameMode mode)throws IOException {
             throw new IllegalStateException("no player mode owner");
@@ -773,6 +775,11 @@ public final class PreparedCohortService {
                                             check();
                                             sendGroup(owners.values(),packets);
                                         }
+                                        @Override public void broadcastSystem(List<byte[]> packets) {
+                                            check();
+                                            var group=SharedPlayPackets.forRecipients(packets,owners.size());
+                                            for(var target:owners.values())target.sendSystemChat(group);
+                                        }
                                         @Override public void sendTo(List<UUID> players,byte[] packet) {
                                             check();
                                             var group=SharedPlayPackets.forRecipients(List.of(packet),players.size());
@@ -806,7 +813,7 @@ public final class PreparedCohortService {
                                             var group=SharedPlayPackets.forRecipients(List.of(packet),present.size()-1);
                                             for(var p:present)if(!p.id().equals(source)&&afterTick.operatorLevel(p.id())>0){
                                                 var target=owners.get(p.id());
-                                                if(target!=null)target.sendPeer(group);
+                                                if(target!=null)target.sendSystemChat(group);
                                             }
                                         }
                                         @Override public boolean give(List<UUID> targets,calcite.wire.ScalarItemStacks.Stack item,
@@ -1391,7 +1398,7 @@ public final class PreparedCohortService {
         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished){
             var peer=slot.owner.peerState().orElse(null);
             if(peer!=null&&actions.operatorLevel(peer.tab().id())>0&&actions.allowPlayer(peer.tab().id()))
-                slot.owner.sendSystemChat(body);
+                slot.owner.sendSystemChat(List.of(body));
         }
     }
 

@@ -250,12 +250,16 @@ public final class OfflineWorldRecovery {
     }
 
     static Map<String, byte[]> journals(Path folder,int byteLimit) throws IOException {
+        return journals(folder,byteLimit,null);
+    }
+
+    static Map<String,byte[]> journals(Path folder,int byteLimit,String verifiedAttempt)throws IOException {
         var result = new LinkedHashMap<String, byte[]>();
         int remaining = byteLimit;
         try (var names = Files.newDirectoryStream(folder)) {
             for (Path item : names) {
                 String name = leaf(item);
-                if (!pending(name)) continue;
+                if (!pending(name) || name.equals(verifiedAttempt)) continue;
                 if (!journalName(name)) throw new IOException("recovery marker needs native Calcite: " + name);
                 if (!RescueJournalPlan.ordinaryJournal(name))
                     throw new IOException("journal requires native Calcite recovery: " + name);

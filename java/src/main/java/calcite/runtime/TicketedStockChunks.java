@@ -114,6 +114,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 AtomicBoolean permit,java.util.function.Consumer<Boolean> outcome)throws IOException {
             return publishIfAbsent(at,body,permit); // unknown provenance: no load event for this publication
         }
+        /** Publish a generated center with any changes to still-saved feature-stage borders. */
+        default Optional<FreshStockLighting.Full> publishForTicket(ChunkPos at,FreshStockLighting.Generated body,
+                AtomicBoolean permit,java.util.function.Consumer<Boolean> outcome,
+                List<StockWorldGeneration.LateDecoration> late)throws IOException {
+            if(!late.isEmpty())throw new IOException("storage cannot publish late decorated protochunks");
+            return publishForTicket(at,body,permit,outcome);
+        }
         /** Compare and persist an edited document under the same storage lease. */
         default void save(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
                           AtomicBoolean permitted)throws IOException {
@@ -133,7 +140,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     private sealed interface BorderBody permits Decorated,SavedBorder {}
     private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
-                             List<ChunkNbtDocument> inputs) implements BorderBody {}
+                             List<ChunkNbtDocument> inputs,List<StockWorldGeneration.LateDecoration> late) implements BorderBody {}
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,Future<BorderBody> job) {}
 
     private static final class Work {
@@ -310,16 +317,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,created));
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
-                var staged=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)
-                        ?CompletableFuture.completedFuture(fresh.columns)
-                        :decorations.advance(generate.begin(position,neighbors),created.permitted);
+                var reused=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)?fresh:null;
+                var cohort=reused==null?generate.begin(position,neighbors):null;
+                var staged=reused!=null?CompletableFuture.completedFuture(reused.columns):decorations.advance(cohort,created.permitted);
                 return LiveDecorationJobs.then(staged,columns->{
                     if(!created.permitted.get()||columns==null)return Optional.empty();
                     var full=FreshStockLighting.finish(position,columns,sky,tickCodec,time);
                     if(!created.permitted.get())return Optional.empty();
                     created.generated=null;
                     return prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
-                            won -> created.generated=won),created);
+                            won -> created.generated=won,reused!=null?reused.late:cohort.lateDecorations()),created);
                 });
             });
             work.put(position,created);
@@ -410,8 +417,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 return decorations.advance(cohort,permit).thenApply(columns->columns==null?null:
                         new ResumedTerrain(center.get(),neighbors,columns));
             }
-            return decorations.advance(generate.begin(at,neighbors),permit)
-                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors)));
+            var cohort=generate.begin(at,neighbors);
+            return decorations.advance(cohort,permit)
+                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors),cohort.lateDecorations()));
         });
         borders.put(at,new Border(demand,permit,job));
         return true;

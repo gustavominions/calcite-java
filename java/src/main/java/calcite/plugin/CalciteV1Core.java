@@ -1197,12 +1197,12 @@ public final class CalciteV1Core implements AutoCloseable {
         if(loan==null)return STALE_HANDLE;
         if(admission==null||!admission.owns(loan))return CalciteV1AdmissionView.OUT_OF_REGION;
         if(loan.saved()==null)return CalciteV1.UNSUPPORTED;
-        var tag=loan.saved().get();
-        if(tag==null)return CalciteV1.UNSUPPORTED;
         try {
+            var tag=loan.saved().get();
+            if(tag==null)return CalciteV1.UNSUPPORTED;
             byte[] bytes=NbtCodec.writeNetwork(tag);
             return bytes.length>1048576?BUDGET_EXCEEDED:give(memory,ptr,capacity,bytes);
-        } catch(IOException invalid){return INTERNAL;}
+        } catch(IOException|java.io.UncheckedIOException invalid){return INTERNAL;}
     }
 
     private int itemMake(byte[] memory, long raw, int count, long patchPtr, long patchLength,

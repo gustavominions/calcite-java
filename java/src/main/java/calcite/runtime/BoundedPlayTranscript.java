@@ -580,6 +580,7 @@ public final class BoundedPlayTranscript {
     }
     private static final class Exchange {
         Result authenticated; // only read/replaced on the world owner
+        calcite.wire.ConfigurationPackets.ChatVisibility chatVisibility;
         final PacketChannel channel;
         final PlayRegistryResume reload;
         final ChatSetup chatSetup;
@@ -604,7 +605,7 @@ public final class BoundedPlayTranscript {
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
         Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup,
                  java.util.function.Consumer<byte[]> outputObserver){
-            authenticated=auth;this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
+            authenticated=auth;chatVisibility=auth.clientInformation().chatVisibility();this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
             this.outputObserver=outputObserver;mods=channel.modList();
             inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
@@ -781,12 +782,23 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.session.tickTimeRequested;
     }
 
-    boolean emitPreparedSystemChat(byte[] body) {
+    boolean emitPreparedSystemChat(List<byte[]> group) {
         var e=activePreparedPlay();
-        if(e==null)return false;
-        var info=e.session.clientOptions().orElseGet(e.authenticated::clientInformation);
-        return info.chatVisibility()!=calcite.wire.ConfigurationPackets.ChatVisibility.HIDDEN
-                &&emitPreparedPeer(List.of(body));
+        return e!=null&&e.chatVisibility!=calcite.wire.ConfigurationPackets.ChatVisibility.HIDDEN&&emitPreparedPeer(group);
+    }
+
+    private static final int SYSTEM_CHAT=PacketRegistry.id(PLAY,PacketRegistry.Direction.CLIENTBOUND,"system_chat");
+    private static void commandReplies(Exchange e,Optional<List<byte[]>> reply,TickOutput out)throws IOException {
+        boolean hidden=e.chatVisibility==calcite.wire.ConfigurationPackets.ChatVisibility.HIDDEN;
+        if(reply.isEmpty()){
+            if(!hidden)out.add(new calcite.wire.PlayChatPresentation.SystemMessage(
+                    new calcite.wire.TranslatableText("command.unknown.command").toNbt(),false).encode());
+            return;
+        }
+        for(byte[] body:reply.orElseThrow()){
+            if(hidden&&new PacketReader(body).varInt()==SYSTEM_CHAT&&!calcite.wire.PlayChatPresentation.decodeSystem(body).overlay())continue;
+            out.add(body);
+        }
     }
 
     /** Only the current owner may resolve an expressly chosen tracking recipient. */
@@ -1089,10 +1101,7 @@ public final class BoundedPlayTranscript {
                     if(decision instanceof AuthenticatedPlayChat.Notice notice){
                         outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
                     }else if(decision instanceof AuthenticatedPlayChat.CommandAccepted command){
-                        var response=s.peerCommand.executeValidated(command);
-                        if(response.isPresent())for(var body:response.orElseThrow())outputs.add(body);
-                        else outputs.add(new calcite.wire.PlayChatPresentation.SystemMessage(
-                                new calcite.wire.TranslatableText("command.unknown.command").toNbt(),false).encode());
+                        commandReplies(e,s.peerCommand.executeValidated(command),outputs);
                     }else throw new ProtocolException("unexpected command routing result");
                     if(!e.chat.commandProcessed()){
                         endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
@@ -1110,15 +1119,12 @@ public final class BoundedPlayTranscript {
                     if(command.command().chars().anyMatch(c->c<32||c==127||c==167)){
                         endWithTranslation(e,outputs.bodies,"multiplayer.disconnect.illegal_characters",CloseReason.REJECTED_PACKET);return;
                     }
-                    var response=s.peerCommand.execute(command.command());
-                    if(response.isPresent())for(var body:response.orElseThrow())outputs.add(body);
-                    else outputs.add(new calcite.wire.PlayChatPresentation.SystemMessage(
-                            new calcite.wire.TranslatableText("command.unknown.command").toNbt(),false).encode());
+                    commandReplies(e,s.peerCommand.execute(command.command()),outputs);
                     if(e.chat!=null&&!e.chat.commandProcessed()){
                         endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
                     }
                 }else if(s.ordinaryHelp!=null&&id==PreparedOrdinaryHelp.PACKET){
-                    String refusal=s.ordinaryHelp.receive(packet,outputs::add);
+                    String refusal=s.ordinaryHelp.receive(packet,e.chatVisibility,outputs::add);
                     if(refusal!=null){
                         endWithTranslation(e,outputs.bodies,refusal,CloseReason.REJECTED_PACKET);
                         return;
@@ -1134,6 +1140,7 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(id==CLIENT_INFORMATION){
                     var information=calcite.wire.PlayClientInformationPacket.read(packet);
+                    e.chatVisibility=information.chatVisibility();
                     if(e.chat!=null)e.chat.preferences(information);
                     if(s.appearance!=null){
                         byte[] delta=s.appearance.update(information);
@@ -1415,7 +1422,8 @@ public final class BoundedPlayTranscript {
             s.reenter(next,e.latest,s.distance);
             var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
             e.emit(output.withPairings(pairs));
-            e.authenticated=resumed;e.liveness=new ConnectionKeepAlive(now,resumed.latencyMillis());e.reconfiguring=false;
+            e.authenticated=resumed;e.chatVisibility=resumed.clientInformation().chatVisibility();
+            e.liveness=new ConnectionKeepAlive(now,resumed.latencyMillis());e.reconfiguring=false;
             announcePlayChannels(e);
             return; // Preserve any pipelined new-Play body for the next ordinary owner tick.
         }

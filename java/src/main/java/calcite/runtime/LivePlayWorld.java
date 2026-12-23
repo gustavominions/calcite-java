@@ -29,6 +29,24 @@ public final class LivePlayWorld {
             moved=List.copyOf(moved);destroyed=List.copyOf(destroyed);affected=List.copyOf(affected);
         }
     }
+    public record PistonReceipt(BlockPos base,boolean extending,List<BlockPos> moved,List<BlockPos> destinations,
+                                List<Integer> states,List<BlockPos> destroyed) {
+        public PistonReceipt{
+            moved=List.copyOf(moved);destinations=List.copyOf(destinations);
+            states=List.copyOf(states);destroyed=List.copyOf(destroyed);
+            if(moved.size()!=destinations.size()||moved.size()!=states.size())
+                throw new IllegalArgumentException("piston receipt rows");
+        }
+    }
+    private Consumer<PistonReceipt> pistonObserver;
+    public Runnable onPistonCommitted(Consumer<PistonReceipt> observer){
+        check();Objects.requireNonNull(observer);
+        if(pistonObserver!=null)throw new IllegalStateException("piston observer already bound");
+        pistonObserver=observer;
+        return ()->{check();if(pistonObserver==observer)pistonObserver=null;};
+    }
+    boolean observesPistons(){check();return pistonObserver!=null;}
+    void pistonCommitted(PistonReceipt receipt){check();if(pistonObserver!=null)pistonObserver.accept(receipt);}
     private java.util.function.Predicate<PistonPlan> pistonListener;
     public Runnable onPistonMove(java.util.function.Predicate<PistonPlan> listener){
         check();Objects.requireNonNull(listener);
@@ -194,6 +212,21 @@ public final class LivePlayWorld {
         var result=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
         finishReplacement(result,old,3);
         return Optional.of(result);
+    }
+
+    /** Passive skulls must retain their saved identity until drops and removal commit. */
+    boolean canMineSkull(BlockPos pos){
+        check();
+        try {
+            return level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4))
+                    .filter(c->LiveChunkEditor.canRemoveSkull(c,position(pos))).isPresent();
+        } catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
+    Optional<LiveChunkEditor.Edit> removeSkull(BlockPos pos,CompoundTag expected)throws IOException{
+        check();flush();
+        if(!canMineSkull(pos)||blockEntity(pos).filter(expected::equals).isEmpty())return Optional.empty();
+        return replace(pos,0);
     }
 
     /** Banners have no live container or ticker to retire. */

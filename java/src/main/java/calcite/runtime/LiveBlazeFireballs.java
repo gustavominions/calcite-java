@@ -145,6 +145,20 @@ final class LiveBlazeFireballs {
         while(target-old>=180)old+=360;
         return old+.2f*(target-old);
     }
+    private static LiveItemEntities.EntityState pluginState(Ball r){
+        return new LiveItemEntities.EntityState(r.id,r.uuid,"minecraft:small_fireball",r.pos,r.velocity,r.yaw,r.pitch,0,0);
+    }
+    LiveItemEntities.EntityState pluginState(int id){
+        for(var r:balls.values())if(r.id==id)return pluginState(r);
+        return null;
+    }
+    void pluginStates(java.util.function.Predicate<Vec3> inside,List<LiveItemEntities.EntityState> out){
+        for(var r:balls.values())if(inside.test(r.pos))out.add(pluginState(r));
+    }
+    CompoundTag pluginSave(int id,UUID expected){
+        var r=balls.get(expected);
+        return r==null||r.id!=id?null:r.save();
+    }
     List<View> views(){return balls.values().stream().map(Ball::view).toList();}
     List<Shot> shots(){return List.copyOf(shots);}
     List<CompoundTag> save(ChunkPos pos){

@@ -47,7 +47,8 @@ final class RescueJournalPlan {
         RegionWrites { edits = List.copyOf(edits); }
     }
 
-    record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions) {
+    record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
+                String fingerprint) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); }
     }
 
@@ -75,6 +76,10 @@ final class RescueJournalPlan {
 
     /** Accepts canonical stock records only; no filesystem reads or replay. */
     static Plan plan(String level, byte[] currentLevel, Map<String, byte[]> journals) throws IOException {
+        return plan(level,currentLevel,journals,false);
+    }
+
+    static Plan plan(String level,byte[] currentLevel,Map<String,byte[]> journals,boolean fingerprint)throws IOException {
         var logs = new ArrayList<Log>();
         for (var entry : journals.entrySet()) {
             var name = entry.getKey();
@@ -158,7 +163,7 @@ final class RescueJournalPlan {
         }
         var regions = grouped.entrySet().stream().map(row -> new RegionWrites(row.getKey(),
                 row.getKey().equals("entities") || row.getKey().endsWith("/entities"),row.getValue())).toList();
-        return new Plan(tick,batches,torn,files,regions);
+        return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null);
     }
 
     private static Target target(String key) throws IOException {
@@ -270,6 +275,21 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    // Native plan_digest: insertion order across file/region records, before grouping.
+    private static String fingerprint(Map<String,Seen> latest) {
+        try {
+            var all=MessageDigest.getInstance("SHA-256");
+            var payload=MessageDigest.getInstance("SHA-256");
+            var length=ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            for(var entry:latest.entrySet()) {
+                byte[] key=entry.getKey().getBytes(StandardCharsets.UTF_8), bytes=entry.getValue().payload();
+                length.putInt(0,key.length);all.update(length.array());all.update(key);
+                length.putInt(0,bytes.length);all.update(length.array());all.update(payload.digest(bytes));
+            }
+            return HexFormat.of().formatHex(all.digest());
+        } catch(NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
     private static String digest(byte[] data) {

@@ -14,7 +14,7 @@ b82e06f9edc545d8950dfe6ca4f7e2c750790ef0	native	2	1	3	review	Keep the server fro
 8b1c2c175b3755a633ac6ffa3d0958924bdb4de0	native	5	2	15	review	Read entity chunks between the regions of a save, and wait 5 ms for them, not 2 s (CAL-1902) (#1578)	-
 4bde4605103ca4e25494e85d0d80ec91eafef1d2	native	8	4	45	review	Add a guarded natural leaf decay request for plugins (#1564)	-
 623bf3ca689d4af2bc4b351cd49a8b34cb1a2bc0	native	4	3	7	review	Look for the animals around a mob only when a goal asks for them (#1576)	-
-96480b5b92296a655789268e15194f53554ac4e1	native	7	3	11	review	Save what later decorations place in a chunk that's already saved (#1577)	-
+96480b5b92296a655789268e15194f53554ac4e1	native	7	3	11	partial	Save what later decorations place in a chunk that's already saved (#1577)	late decorations saved feature-stage End border fixture, lease and expected record guard; no entities/POI and general withdrawal checkpoint pending
 38fc93cd181166663ed2dfb0f9ebb7d7d0300aff	native	5	0	10	review	Measure how much one overloaded region slows the others (#1579)	-
 e3c7a0a92800534bf6f2b86b179616a8ce7ca8e7	other	0	0	1	review	Fix the CI planner's fixture test on main (#1582)	-
 a8873d4c7e26e82346b86d70422c5e088393ed19	native	2	3	6	review	Speed up external storage plugins by caching open file handles (#1556)	-
@@ -37,7 +37,7 @@ d35275ada8cb3fdca62e1ca79e6121ef39a70f12	native	9	1	18	review	Support asking for
 4860795bf00f15ad09dc3aee64406211db4e3516	native	5	6	17	review	Let older servers use the plugin store when a plugin asks for a newer permission (CAL-2952) (#1604)	-
 91c0cd688fbd800274e4da00be3e444858a59da0	native	6	3	48	review	Let operators set how far from the first block a plugin may keep mining (#1601)	-
 1675d8b2cbc35f199daf252d9dddad62f703ab2e	native	2	4	25	review	Show profiles in every language, on the site and on the server (CAL-2517) (#1602)	-
-a4e36f2d3ec52ce6f2c0e88a285b80071899b0cc	native	9	5	14	review	Speed up ticks with many players spread out (#1590)	-
+a4e36f2d3ec52ce6f2c0e88a285b80071899b0cc	native	9	5	14	partial	Speed up ticks with many players spread out (#1590)	64 cell conservative block masks and exact random tick sequence/stock spawn hints; native multi-region scheduler not covered
 ffc30b6e8e7430c725d89ff12efdd3501a01b8c2	native	11	3	31	review	Add /diag, one file with what it takes to look into a problem (#1607)	-
 3cde0f5f05d4b6d27fdf9f7d3a53529b64e52845	native	13	3	16	review	Read the blocks around mobs a section at a time, and look for others only when a mob needs to (#1605)	-
 f6cf3181d443f2291c8f7e6cf8a1fff71231f7ee	native	2	1	3	review	Keep a chunk's saved entities when saving them again fails (#1608)	-
@@ -68,7 +68,7 @@ cf16d37323ead38d795ea6e1377b14b6042c2ec1	native	5	3	17	review	Speed up external 
 537e7b8bfd6a1abf2a3e7598c366ac4529951bb9	test-only	0	1	1	review	Test the plugin store's uploads with two JPEGs whose tables are wrong (CAL-3018) (#1645)	-
 bf5f38cc4926c16ee94b69aabb3500e8b2f73a74	native	6	2	9	review	Stop falls into shallow water from hurting, and send mobs in vanilla's order (#1630)	-
 13d22591c66515620d174345aaa3ada6d2767350	native	2	2	4	review	Make every mob's push and path reads cheaper (#1631)	-
-b9609e7f48e73f26715a64ec7a143e0adf731c1f	native	1	1	2	partial	Put mob and player heads on note blocks again (#1646)	stock floor heads pass note-block interaction and create/remove saved heads; side wall placement and arbitrary components pending
+b9609e7f48e73f26715a64ec7a143e0adf731c1f	native	1	1	2	partial	Put mob and player heads on note blocks again (#1646)	stock floor head placement, exact saved skull mining including wall skull, note hit play/stat and redstone; wall placement and vibration pending
 2791a9a46332827a5dca4cff3251f5eb86274869	native	1	1	2	review	Keep a WebAssembly plugin's registration slots when its reload fails (#1651)	-
 2285c0f9dcd249e0680a52921394219a2dd6af0d	native	2	1	8	review	Check only nearby entities when a ridden group loads, and show its vehicle (#1639)	-
 cea38fb5f6833bc4ce2223347d8fe743c56bee96	native	1	1	2	review	Spawn mobs faster with parallel-regions on (CAL-2993) (#1654)	-
@@ -121,7 +121,7 @@ d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	review	Show what the work
 85a1a53e360042a28b7d4314e26284f9c0cd0605	native	3	4	16	review	Let plugin items take the enchantments of their base (#1673)	-
 c3f84f5eab5329dd3d79b2a7550225ccd5b8b086	native	1	1	2	review	Match Java rules in legacy access conversion (#1692)	-
 e7fb3f1cbb203791fe3810aee27efdd69c3850f0	other	0	0	2	review	Build the plugin store with a newer Calx (#1695)	-
-0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	review	Go on with a recovery that was cut off part way (#1703)	-
+0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	native marked stock saver/Anvil attempt resumes with exact plan and journal hashes; provider journals and native-format initiation pending
 b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	review	Stop the server for a tick that takes too long, not for being behind (CAL-2875) (#1698)	-
 4498355d075d0027584fbf07d63465de89dd86d7	native	4	1	12	review	Raise the limit on open files as the server starts, as Java does (CAL-2887) (#1699)	-
 2980a082d2db6dbb38c7ddfcf51194065bc5ef8d	native	4	2	21	review	Close a translated player's connection cleanly when the server crashes (CAL-2754) (#1702)	-
@@ -143,7 +143,7 @@ c16133ba24b1ace989a8d1face5a7f311bcb9082	native	4	3	16	partial	Keep the rescue j
 21999f7580385fc4a672a324dfd794c873cf7ac8	native	6	4	12	review	Bring a chunk back with its last changes in a plugin's world (CAL-3017) (#1713)	-
 e9fa4ca3e5995e9ba4de590f1e757158cc1b5798	test-only	0	1	1	review	Stop a world generator test failing on busy machines (CAL-3113) (#1719)	-
 5b40f786bd5ce512dca0a9068bc83cabf7620ff7	native	3	1	4	partial	Read items' own properties once at startup, so hits on armoured players and gliding cost less (#1712)	shared immutable pinned stock item prototypes; dynamic tag reload and whole-server timing not covered
-99b42e28e9fa3fa9e614a85aece738fc9271b63b	native	1	1	2	partial	Show plugins the mobs and items around a moving piston (#1716)	ABI 48 and 50 owner-scoped reads, 40 indexed lookup, pre-move piston event 37 and veto; committed and whole_world pending
+99b42e28e9fa3fa9e614a85aece738fc9271b63b	native	1	1	2	partial	Show plugins the mobs and items around a moving piston (#1716)	ABI 48/50 scoped reads six resident families, 40 indexed lookup, pre-move event 37/veto and committed event 75; whole_world pending
 06e144a16a177001401702b2a58cf7df07119d68	native	4	1	12	review	Let whole-server plugins reach mobs and other worlds as blocks update (#1718)	-
 22ab4514e725328b2d591d41a19919b879be13f5	native	5	2	17	review	Support plugin uploads of up to 50 MiB over MCP (#1700)	-
 3bc1b853dd0cf3ac16b0819a6a9e9714ced25e6e	native	4	6	17	review	Remember where players joined over a hot restart (#1711)	-

@@ -121,13 +121,17 @@ final class LiveDiggingIngress {
             String name=bracket<0?text:text.substring(0,bracket);
             if(name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
                 return new PlayerDigging.Cell(state,type,0,true,false);
-            if(type>=blocks.count()||registry.hasBlockEntity(state)&&!world.canMineBanner(pos)||text.contains("waterlogged=true")
+            if(type>=blocks.count()||registry.hasBlockEntity(state)&&!(calcite.world.LiveChunkEditor.skull(state)?
+                    world.canMineSkull(pos):world.canMineBanner(pos))||text.contains("waterlogged=true")
                     ||RESTRICTED.contains(name)||name.equals("minecraft:water")||name.equals("minecraft:lava")
                     ||name.equals("minecraft:bubble_column"))return null;
             return new PlayerDigging.Cell(state,type,blocks.hardness(type),false,false);
         }
         public int maximumY(int dimension){return maxY-1;}
         public boolean withinBorder(PlayerDigging.View player,BlockPos pos){return border.test(pos);}
+        public void hitBlock(PlayerDigging.View player,BlockPos pos,PlayerDigging.Cell cell){
+            if(use.hitNote(pos,cell.state()))inventory.countCustom("play_noteblock");
+        }
         public PlayerDigging.BreakOutcome breakBlock(PlayerDigging.Target target){
             var pos=target.block();var cell=state(0,pos);
             if(!player().clientLoaded()||!border.test(pos)||cell==null||cell.air()||!cell.equals(target.state()))
@@ -148,12 +152,17 @@ final class LiveDiggingIngress {
                     for(var stack:drops) { random.nextDouble();random.nextDouble();random.nextDouble(); }
                     drops=List.of();
                 }
+                boolean skull=calcite.world.LiveChunkEditor.skull(cell.state());
                 if(blockBreak!=null) {
                     var decision=blockBreak.decide(pos,cell.state(),drops);
                     if(decision.cancelled()||!cell.equals(state(0,pos))||!Objects.equals(held,inventory.held())
                             || savedEntity.isPresent()&&!savedEntity.equals(world.blockEntity(pos))) {
-                        if(visible(pos))world.state(pos).ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(pos,s)));
-                        return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                        if(visible(pos)){
+                            world.state(pos).ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(pos,s)));
+                            // Correct optimistically destroyed skulls with the current projection, never the old snapshot.
+                            if(skull)resyncSkull(pos);
+                        }
+                        return skull&&decision.cancelled()?PlayerDigging.BreakOutcome.CANCELLED:PlayerDigging.BreakOutcome.NOT_BROKEN;
                     }
                     if(decision.clearDrops())drops=List.of();
                 }
@@ -163,7 +172,9 @@ final class LiveDiggingIngress {
                     reserved=items.prepareBlockDrops(pos,drops,random).orElse(null);
                     if(reserved==null)return PlayerDigging.BreakOutcome.NOT_BROKEN;
                 }
-                if((savedEntity.isPresent()?world.removeBanner(pos,savedEntity.orElseThrow()):world.replace(pos,0)).isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                var edit=savedEntity.isPresent()?(skull?world.removeSkull(pos,savedEntity.orElseThrow()):
+                        world.removeBanner(pos,savedEntity.orElseThrow())):world.replace(pos,0);
+                if(edit.isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
                 if(reserved!=null)reserved.commit();
                 var tool=target.equipment().tool();
                 if(counts&&tool!=null&&cell.hardness()!=0)inventory.wearMiningTool(held,tool.damagePerBlock(),true);
@@ -179,6 +190,18 @@ final class LiveDiggingIngress {
         public void sendUpdate(PlayerDigging.View player,BlockPos pos,int state){
             if(visible(pos))output.accept(PlayDiggingBinding.blockUpdate(pos,state));
         }
+    }
+    private void resyncSkull(BlockPos pos)throws IOException{
+        var state=world.state(pos);
+        if(state.isEmpty()||!calcite.world.LiveChunkEditor.skull(state.getAsInt()))return;
+        var entity=world.blockEntity(pos);
+        if(entity.isEmpty()||!new calcite.wire.NbtCodec.StringTag("minecraft:skull").equals(entity.get().children().get("id")))return;
+        var at=new calcite.world.BlockPos(pos.x(),pos.y(),pos.z());
+        var visible=calcite.world.FreshStockLighting.project(at.chunk(),entity.get());
+        if(visible.isEmpty())return;
+        var e=visible.get();
+        var tag=e.data() instanceof calcite.wire.NbtCodec.CompoundTag c?c:new calcite.wire.NbtCodec.CompoundTag(java.util.Map.of());
+        output.accept(new calcite.wire.PlayBlockEntityDataPacket(at,e.kind(),tag).encode());
     }
     private boolean submerged(AuthoritativeMovement.Snapshot motion) {
         var p=motion.position();

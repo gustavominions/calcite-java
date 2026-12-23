@@ -148,6 +148,7 @@ public final class PreparedCohortTcpTest {
                 public void bindPluginMessages(PreparedCohortService.PluginMessages sink){
                     fx=(PreparedCohortService.PluginWorldMessages)sink;
                 }
+                @Override public int operatorLevel(UUID id){return id.equals(B)?2:0;}
                 @Override public PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
                         PlayCommandSuggestions.Request request) {
                     if(request.command().startsWith("/recipe "))return calcite.command.StockRecipeArguments.suggestions(
@@ -158,6 +159,18 @@ public final class PreparedCohortTcpTest {
                 }
                 public Optional<List<byte[]>> command(PreparedCohortService.Player sender,String command,
                         List<PreparedCohortService.Player> current,PreparedCohortService.CommandAccess access)throws java.io.IOException {
+                    if(command.equals("random roll 1..3")){
+                        var result=calcite.runtime.StockRandomCommand.execute(command,0,true,new StringTag(sender.name()),
+                                new calcite.runtime.StockRandomCommand.Access(){
+                                    public Optional<SavedRandomSequences> sequences(){return Optional.empty();}
+                                    public java.util.OptionalInt random(int bound){return java.util.OptionalInt.of(bound-1);}
+                                    public void broadcast(List<byte[]> packets)throws java.io.IOException{access.broadcastSystem(packets);}
+                                });
+                        if(result.isEmpty())throw new AssertionError("stock roll command not handled");
+                        access.notifyAdmins(sender.id(),message("admin reply",false));
+                        access.broadcast(List.of(message("broadcast fence",true)));
+                        return Optional.of(List.of(message("private reply",false),message("source fence",true)));
+                    }
                     if(!command.equals("group"))return Optional.empty();
                     fx.particles("minecraft:the_nether",8.5,64.5,8.5,filteredFx);
                     fx.particles(sender.dimension(),40.5,64.5,8.5,filteredFx); // exactly 32 from both block centers
@@ -287,6 +300,7 @@ public final class PreparedCohortTcpTest {
                         SavedWorldTcpAdmissionTest.require(particles==1,"expected one nearby plugin particle packet");
                     }
                     System.out.println("Shared Play: two encrypted peers observed one in-range particle and the ordered broadcast");
+                    if(cold&&enabled)checkChatVisibility(first,second);
                     if(cold){
                         b.shutdownOutput();
                         SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),B)&&contains(players.get(),A));
@@ -431,6 +445,73 @@ public final class PreparedCohortTcpTest {
         var d=ConfigurationPackets.ClientInformation.defaults();
         return PlayClientInformationPacket.write(new ConfigurationPackets.ClientInformation(d.language(),d.viewDistance(),
                 d.chatVisibility(),d.chatColors(),mask,hand,d.textFiltering(),listed,d.particleStatus()));
+    }
+
+    private static byte[] message(String text,boolean overlay)throws java.io.IOException{
+        return new PlayChatPresentation.SystemMessage(new StringTag(text),overlay).encode();
+    }
+
+    private static byte[] chatSetting(ConfigurationPackets.ChatVisibility visibility){
+        var d=ConfigurationPackets.ClientInformation.defaults();
+        return PlayClientInformationPacket.write(new ConfigurationPackets.ClientInformation(d.language(),d.viewDistance(),
+                visibility,d.chatColors(),d.modelCustomisation(),d.mainHand(),d.textFiltering(),false,d.particleStatus()));
+    }
+
+    private static void checkChatVisibility(Peer source,Peer other)throws Exception{
+        for(boolean hideSource:new boolean[]{true,false}){
+            var hidden=ConfigurationPackets.ChatVisibility.HIDDEN;var system=ConfigurationPackets.ChatVisibility.SYSTEM;
+            source.client().send(chatSetting(hideSource?hidden:system));
+            other.client().send(chatSetting(hideSource?system:hidden));
+            var ready=new PlayCommandSuggestions.Request(79,"/trigger q");
+            other.client().send(ready.encode());
+            boolean received=false;
+            for(int i=0;i<128&&!received;i++){
+                var body=other.readAndObserve();
+                if(name(body).equals("command_suggestions")){
+                    var read=new PacketReader(body);read.varInt();if(read.varInt()!=79)continue;
+                    SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(body,
+                            new PlayCommandSuggestions.Response(79,9,1,List.of()).encode()),"wrong visibility barrier");
+                    received=true;
+                }
+            }
+            SavedWorldTcpAdmissionTest.require(received,"recipient options did not reach owner");
+            source.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("unknown_visibility_probe")));
+            source.client().send(new PlayCommandSuggestions.Request(80,"/trigger q").encode());
+            int unknown=0;boolean fence=false;
+            for(int i=0;i<128&&!fence;i++){
+                var packet=source.readAndObserve();
+                if(name(packet).equals("system_chat")){
+                    SavedWorldTcpAdmissionTest.equal(messageText(packet),"command.unknown.command");unknown++;
+                }else if(name(packet).equals("command_suggestions")){
+                    var read=new PacketReader(packet);read.varInt();if(read.varInt()!=80)continue;
+                    SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(packet,
+                            new PlayCommandSuggestions.Response(80,9,1,List.of("quest")).encode()),"source fence");fence=true;
+                }
+            }
+            SavedWorldTcpAdmissionTest.require(fence,"unknown-command fence missing");
+            SavedWorldTcpAdmissionTest.equal(unknown,hideSource?0:1);
+            source.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("random roll 1..3")));
+            expectMessages(source,hideSource?List.of("broadcast fence:overlay","source fence:overlay"):
+                    List.of("commands.random.roll","broadcast fence:overlay","private reply","source fence:overlay"));
+            expectMessages(other,hideSource?List.of("commands.random.roll","admin reply","broadcast fence:overlay"):
+                    List.of("broadcast fence:overlay"));
+        }
+    }
+
+    private static void expectMessages(Peer peer,List<String> expected)throws Exception{
+        int seen=0;
+        for(int i=0;i<128&&seen<expected.size();i++){
+            var packet=peer.readAndObserve();if(!name(packet).equals("system_chat"))continue;
+            SavedWorldTcpAdmissionTest.equal(messageText(packet),expected.get(seen++));
+        }
+        SavedWorldTcpAdmissionTest.equal(seen,expected.size());
+    }
+
+    private static String messageText(byte[] packet)throws java.io.IOException{
+        var msg=PlayChatPresentation.decodeSystem(packet);
+        String text=msg.content() instanceof StringTag simple?simple.value():
+                ((StringTag)((CompoundTag)msg.content()).children().get("translate")).value();
+        return text+(msg.overlay()?":overlay":"");
     }
 
     private static void checkQuiet(java.net.InetSocketAddress address)throws Exception{

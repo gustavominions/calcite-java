@@ -1,0 +1,195 @@
+package calcite.world;
+
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** CAL-2980: resume a native format-2 changing attempt through stock Anvil only. */
+final class NativeRecoveryAttempt {
+    private static final int BUDGET=768<<20, MARKER_LIMIT=1<<20;
+    private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss").withZone(ZoneOffset.UTC);
+    private record Journal(long size,String sha) {}
+    private record Marker(String id,String plan,Set<String> stores,Map<String,Journal> journals) {}
+
+    private NativeRecoveryAttempt() {}
+
+    static void resume(Path world,Path rescue,String level,FileLock lease)throws IOException {
+        Path attempt=null;
+        try(var names=Files.newDirectoryStream(rescue)) {
+            for(var path:names)if(path.getFileName().toString().matches("recovering-[0-9a-fA-F]{32}")) {
+                if(attempt!=null)throw new IOException("two recoveries were begun");
+                requireDirectory(path);
+                attempt=path;
+            }
+        }
+        if(attempt==null)return;
+        String name=attempt.getFileName().toString();
+        var marker=marker(attempt,level);
+        var rootLogs=OfflineWorldRecovery.journals(rescue,BUDGET,name);
+        int left=BUDGET;
+        for(var bytes:rootLogs.values())left-=bytes.length;
+        var inside=OfflineWorldRecovery.journals(attempt,left);
+        var journals=new LinkedHashMap<>(rootLogs);
+        for(var entry:inside.entrySet())if(journals.putIfAbsent(entry.getKey(),entry.getValue())!=null)
+            throw new IOException("attempt journal exists in both folders: "+entry.getKey());
+        if(journals.size()>1024||!journals.keySet().equals(marker.journals.keySet()))
+            throw new IOException("attempt journal set differs from its marker");
+        for(var entry:journals.entrySet()){
+            var expected=marker.journals.get(entry.getKey());
+            if(expected.size!=entry.getValue().length||!expected.sha.equals(SavedWorldWritePlan.digest(entry.getValue())))
+                throw new IOException("attempt journal changed: "+entry.getKey());
+        }
+
+        StorageProviderPin.requireAnvil(world);
+        var levelPath=world.resolve("level.dat");
+        var plan=RescueJournalPlan.plan(level,read(levelPath,AnvilCompression.MAX_COMPRESSED_BYTES),journals,true);
+        if(plan.batches()==0||!marker.plan.equals(plan.fingerprint()))
+            throw new IOException("attempt plan differs from its marker");
+        var stores=new HashSet<String>();
+        for(var region:plan.regions())stores.add(region.folder());
+        if(!stores.equals(marker.stores))throw new IOException("attempt Anvil store set differs from its marker");
+
+        // Keep every existing before-image, including the copies made by native before the cut.
+        Path replaced=attempt.resolve("replaced");
+        var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
+        if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
+        Path active=attempt;
+        StockRescueReplay.applyOwned(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
+                target->keep(world,replaced,target));
+        // Move the exact logs into the attempt before archiving it. A cut during these
+        // renames is recoverable from the union of the two folders.
+        for(var entry:rootLogs.entrySet()){
+            Path from=rescue.resolve(entry.getKey()),to=active.resolve(entry.getKey());
+            if(attributes(to)!=null||!Arrays.equals(read(from,entry.getValue().length),entry.getValue()))
+                throw new IOException("attempt journal changed before retirement: "+from);
+            Files.move(from,to,StandardCopyOption.ATOMIC_MOVE);
+            RescueFilesystem.syncDirectory(active);
+            RescueFilesystem.syncDirectory(rescue);
+        }
+        Files.move(active,destination,StandardCopyOption.ATOMIC_MOVE);
+        RescueFilesystem.syncDirectory(rescue);
+    }
+
+    private static Marker marker(Path attempt,String level)throws IOException {
+        String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(read(attempt.resolve("attempt.bin"),MARKER_LIMIT))).toString();
+        if(!text.startsWith("calcite-rescue-attempt\n")||!text.endsWith("\n"))
+            throw new IOException("invalid attempt marker");
+        var fields=new LinkedHashMap<String,String>();
+        var stores=new HashSet<String>();
+        var journals=new LinkedHashMap<String,Journal>();
+        long total=0;
+        for(String line:text.substring("calcite-rescue-attempt\n".length()).split("\n")){
+            int eq=line.indexOf('=');
+            if(eq<1)throw new IOException("invalid attempt marker field");
+            String key=line.substring(0,eq),value=line.substring(eq+1);
+            switch(key){
+                case "format","level","world","id","plan-sha256","phase" -> {
+                    if(fields.putIfAbsent(key,value)!=null)throw new IOException("duplicate attempt "+key);
+                }
+                case "store" -> {
+                    if(!value.startsWith("anvil ")||!stores.add(value.substring(6)))
+                        throw new IOException("attempt requires unsupported or duplicate store");
+                }
+                case "journal" -> {
+                    var parts=value.split(" ",-1);
+                    try {
+                        if(parts.length!=3||!parts[0].matches("[0-9]{1,10}")||
+                                !parts[1].matches("[0-9a-f]{64}")||!parts[2].matches("journal-[0-9]+\\.bin"))
+                            throw new IOException("attempt has unsupported journal");
+                        long size=Long.parseLong(parts[0]);
+                        if(size<0||(total+=size)>BUDGET||journals.putIfAbsent(parts[2],new Journal(size,parts[1]))!=null)
+                            throw new IOException("attempt journal set exceeds bounds or repeats");
+                    }catch(NumberFormatException invalid){throw new IOException("invalid attempt journal",invalid);}
+                }
+                default -> throw new IOException("unknown attempt field: "+key);
+            }
+        }
+        String id=fields.get("id"),plan=fields.get("plan-sha256"),phase=fields.get("phase");
+        String hex=HexFormat.of().formatHex(level.getBytes(StandardCharsets.UTF_8));
+        if(!"2".equals(fields.get("format"))||!hex.equals(fields.get("level"))||!hex.equals(fields.get("world"))||
+                id==null||!id.matches("[0-9a-f]{32}")||!attempt.getFileName().toString().equals("recovering-"+id)||
+                plan==null||!plan.matches("[0-9a-f]{64}")||journals.isEmpty())
+            throw new IOException("invalid stock Anvil attempt marker or world");
+        if(!"changing".equals(phase)&&!("begun".equals(phase)&&Files.isRegularFile(attempt.resolve("changing"),NOFOLLOW_LINKS)))
+            throw new IOException("unsupported attempt phase");
+        return new Marker(id,plan,Set.copyOf(stores),Map.copyOf(journals));
+    }
+
+    private static void keep(Path world,Path replaced,Path target)throws IOException {
+        var old=attributes(target);
+        if(old==null)return;
+        if(!old.isRegularFile()||!target.startsWith(world))throw new IOException("unsafe attempt before-image: "+target);
+        Path copy=replaced.resolve(world.relativize(target));
+        Path parent=replaced;
+        createDirectory(parent);
+        for(Path component:replaced.relativize(copy.getParent())) {
+            parent=parent.resolve(component);
+            createDirectory(parent);
+        }
+        var prior=attributes(copy);
+        if(prior!=null) {
+            if(!prior.isRegularFile())throw new IOException("unsafe kept attempt file: "+copy);
+            return;
+        }
+        Path part=copy.resolveSibling(copy.getFileName()+"#part");
+        var partial=attributes(part);
+        if(partial!=null) {
+            if(!partial.isRegularFile())throw new IOException("unsafe partial attempt copy: "+part);
+            Files.delete(part);
+        }
+        try{
+            Files.copy(target,part,NOFOLLOW_LINKS);
+            try(var output=FileChannel.open(part,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){output.force(true);}
+            Files.move(part,copy,StandardCopyOption.ATOMIC_MOVE);
+            RescueFilesystem.syncDirectory(copy.getParent());
+        }catch(IOException failed){
+            try{Files.deleteIfExists(part);}catch(IOException cleanup){failed.addSuppressed(cleanup);}
+            throw failed;
+        }
+    }
+
+    private static void createDirectory(Path path)throws IOException {
+        var attrs=attributes(path);
+        if(attrs==null){
+            Files.createDirectory(path);
+            RescueFilesystem.syncDirectory(path.getParent());
+        }else if(!attrs.isDirectory())throw new IOException("unsafe attempt directory: "+path);
+    }
+
+    private static void requireDirectory(Path path)throws IOException {
+        var attrs=attributes(path);
+        if(attrs==null||!attrs.isDirectory())throw new IOException("unsafe recovery attempt folder: "+path);
+    }
+
+    private static byte[] read(Path path,int limit)throws IOException {
+        var attrs=attributes(path);
+        if(attrs==null||!attrs.isRegularFile()||attrs.size()>limit)throw new IOException("unsafe or oversized attempt file: "+path);
+        try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
+            return AnvilCompression.readBounded(in,limit);
+        }
+    }
+
+    private static BasicFileAttributes attributes(Path path)throws IOException {
+        try {return Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);}
+        catch(NoSuchFileException absent){return null;}
+    }
+
+}

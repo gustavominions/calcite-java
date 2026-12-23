@@ -167,6 +167,20 @@ final class LiveSnowballs {
         while(target-old>=180F)old+=360F;
         return old+.2F*(target-old);
     }
+    private static LiveItemEntities.EntityState pluginState(Ball r){
+        return new LiveItemEntities.EntityState(r.id,r.uuid,"minecraft:snowball",r.pos,r.velocity,r.yaw,r.pitch,0,0);
+    }
+    LiveItemEntities.EntityState pluginState(int id){
+        for(var r:balls.values())if(r.id==id)return pluginState(r);
+        return null;
+    }
+    void pluginStates(java.util.function.Predicate<Vec3> inside,List<LiveItemEntities.EntityState> out){
+        for(var r:balls.values())if(inside.test(r.pos))out.add(pluginState(r));
+    }
+    CompoundTag pluginSave(int id,UUID expected)throws IOException{
+        var r=balls.get(expected);
+        return r==null||r.id!=id?null:r.save();
+    }
     List<View> views(){return balls.values().stream().map(Ball::view).toList();}
     List<Burst> bursts(){return List.copyOf(bursts);}
     List<CompoundTag> save(ChunkPos pos)throws IOException{

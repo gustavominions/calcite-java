@@ -135,13 +135,15 @@ final class LivePistons {
         if(state.children().containsKey("Properties"))fields.put("properties",state.children().get("Properties"));
         return registry.blockStates().decode(new CompoundTag(fields));
     }
-    private void startMoving(BlockPos p,Direction d,int moved,boolean extending,boolean source,boolean sticky) throws IOException {
+    private boolean startMoving(BlockPos p,Direction d,int moved,boolean extending,boolean source,boolean sticky,boolean observe) throws IOException {
         int moving=typed("moving_piston",d,sticky);
         var entity=new CompoundTag(Map.of("id",new StringTag("minecraft:piston"),"x",new IntTag(p.x()),
                 "y",new IntTag(p.y()),"z",new IntTag(p.z()),"blockState",stateTag(moved),
                 "facing",new IntTag(Arrays.asList(DIRECTIONS).indexOf(d)),"progress",new FloatTag(0),
                 "extending",new ByteTag((byte)(extending?1:0)),"source",new ByteTag((byte)(source?1:0))));
-        if(world.replaceMoving(p,moving,entity,2).isPresent())world.scheduleBlock(blocks.blockKind(moving),p,1,0);
+        if(world.replaceMoving(p,moving,entity,2).isEmpty())return false;
+        world.scheduleBlock(blocks.blockKind(moving),p,1,0);
+        return !observe||world.blockEntity(p).filter(entity::equals).isPresent();
     }
     private boolean available(BlockPos p) {
         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)
@@ -154,23 +156,45 @@ final class LivePistons {
         for(var at:plan.broken.keySet())if(!available(at))return false;
         return true;
     }
-    private void move(Plan plan,BlockPos p,Direction d,boolean extend,boolean sticky) throws IOException {
-        for(var at:plan.broken.keySet())world.replace(at,air,2);
+    /** Actual writes, not all proposed writes; row order follows the native reversed push lists. */
+    private static final class Receipt {
+        final BlockPos base;final boolean extending;
+        List<BlockPos> moved=List.of(),destinations=List.of(),destroyed=List.of();
+        List<Integer> states=List.of();
+        Receipt(BlockPos p,boolean ext){base=p;extending=ext;}
+        LivePlayWorld.PistonReceipt freeze(){return new LivePlayWorld.PistonReceipt(base,extending,moved,destinations,states,destroyed);}
+    }
+    private void move(Plan plan,BlockPos p,Direction d,boolean extend,boolean sticky,Receipt result) throws IOException {
+        Set<BlockPos> removed=result==null?null:new HashSet<>();
+        Set<BlockPos> installed=result==null?null:new HashSet<>();
+        for(var at:plan.broken.keySet())
+            if(world.replace(at,air,2).isPresent()&&removed!=null)removed.add(at);
         var order=new ArrayList<>(plan.moving.entrySet());
         // Every destination is one step along the same axis, so process the leading blocks first.
         order.sort(Comparator.comparingInt((Map.Entry<BlockPos,Integer> e)->projection(e.getKey(),plan.push)).reversed());
         var destinations=new HashSet<BlockPos>();
         for(var e:order) {
             var to=plan.push.move(e.getKey());destinations.add(to);
-            startMoving(to,d,e.getValue(),extend,false,false);
+            if(startMoving(to,d,e.getValue(),extend,false,false,installed!=null)&&installed!=null)installed.add(e.getKey());
         }
         var head=d.move(p);
         if(extend) {
-            destinations.add(head);startMoving(head,d,typed("piston_head",d,sticky),true,true,sticky);
+            destinations.add(head);startMoving(head,d,typed("piston_head",d,sticky),true,true,sticky,false);
         }
         for(var at:plan.moving.keySet())if(!destinations.contains(at))world.replace(at,air,2);
         for(var at:plan.broken.keySet())blocks.pistonNotify(at);
         for(var at:plan.moving.keySet())blocks.pistonNotify(at);
+        if(result!=null){
+            var writes=new ArrayList<BlockPos>(installed.size());
+            var tos=new ArrayList<BlockPos>(installed.size());
+            var states=new ArrayList<Integer>(installed.size());
+            var destroyed=new ArrayList<BlockPos>(removed.size());
+            for(var row : new ArrayList<>(plan.moving.entrySet()).reversed())if(installed.contains(row.getKey())){
+                writes.add(row.getKey());tos.add(plan.push.move(row.getKey()));states.add(row.getValue());
+            }
+            for(var at:new ArrayList<>(plan.broken.keySet()).reversed())if(removed.contains(at))destroyed.add(at);
+            result.moved=writes;result.destinations=tos;result.states=states;result.destroyed=destroyed;
+        }
     }
     private LivePlayWorld.PistonPlan snapshot(Plan moves,BlockPos p,Direction d,boolean extending) {
         var affected=new LinkedHashSet<BlockPos>();
@@ -201,8 +225,10 @@ final class LivePistons {
                     plan=resolve(p,d,true,false);
                     if(plan==null||!available(plan,p,d)||!ask.affected().containsAll(snapshot(plan,p,d,true).affected()))return;
                 }
-                move(plan,p,d,true,sticky);
+                Receipt receipt=world.observesPistons()?new Receipt(p,true):null;
+                move(plan,p,d,true,sticky,receipt);
                 world.replace(p,blocks.with(s,"extended","true"),3);
+                if(receipt!=null)world.pistonCommitted(receipt.freeze());
             } else {
                 var head=d.move(p);
                 if(!available(p)||!available(head))return;
@@ -214,12 +240,14 @@ final class LivePistons {
                 }
                 if(moving(read(head)))finish(head);
                 int base=blocks.with(s,"extended","false");
-                startMoving(p,d,base,false,true,sticky);
+                Receipt receipt=world.observesPistons()?new Receipt(p,false):null;
+                startMoving(p,d,base,false,true,sticky,false);
                 Plan plan=sticky?resolve(p,d,false,true):null;
                 if(plan!=null&&available(plan,p,d)&&!plan.moving.isEmpty()&&
-                        (ask==null||ask.affected().containsAll(snapshot(plan,p,d,false).affected())))move(plan,p,d,false,true);
+                        (ask==null||ask.affected().containsAll(snapshot(plan,p,d,false).affected())))move(plan,p,d,false,true,receipt);
                 else if(head(read(head)))world.replace(head,air,3);
                 blocks.pistonNotify(p);
+                if(receipt!=null)world.pistonCommitted(receipt.freeze());
             }
         } catch(IOException failure) { throw new UncheckedIOException(failure); }
     }

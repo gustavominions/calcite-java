@@ -211,10 +211,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean structureContains(BlockPos at,String structure,boolean piece,int padding){return level.structureContains(at,structure,piece,padding);}
     @Override public java.util.Optional<String> biome(BlockPos at){return level.biome(at);}
     @Override public boolean spawnOriginOpen(BlockPos p){
-        int state=level.block(p).orElse(-1);
-        if(state<0)return false;
-        float progress=grazingEdits!=null&&ResidentSpawnPosition.lidded(state)?grazingEdits.lids.progress(p):0;
-        return !ResidentSpawnPosition.conductor(state,progress);
+        return level.spawnOriginOpen(p,state->{
+            float progress=grazingEdits!=null&&ResidentSpawnPosition.lidded(state)?grazingEdits.lids.progress(p):0;
+            return ResidentSpawnPosition.conductor(state,progress);
+        });
     }
     @Override public java.util.OptionalInt surface(int x,int z){return level.surface(x,z);}
     @Override public int light(BlockPos at,boolean sky){return level.light(at,sky);}

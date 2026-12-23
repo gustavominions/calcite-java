@@ -285,6 +285,9 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     public boolean listensForPistons(){
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(37L,0)!=0);
     }
+    public boolean observesPistons(){
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault((long)CalciteV1EventMapping.PISTON_COMMITTED,0)!=0);
+    }
     private static NbtCodec.IntArrayTag pos(calcite.game.BlockPos p){
         return new NbtCodec.IntArrayTag(new int[]{p.x(),p.y(),p.z()});
     }
@@ -299,16 +302,35 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         fields.put("world",new NbtCodec.LongTag(region.world()));fields.put("pos",pos(plan.base()));
         fields.put("extending",new NbtCodec.ByteTag((byte)(plan.extending()?1:0)));
         fields.put("blocks",positions(plan.moved()));fields.put("destroyed",positions(plan.destroyed()));
-        fields.put("affected",positions(plan.affected()));var bytes=frame(fields);
+        fields.put("affected",positions(plan.affected()));
+        return pistonEvent(37,region,players,fields,tick);
+    }
+
+    public void pistonCommitted(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+                                calcite.runtime.LivePlayWorld.PistonReceipt receipt,long tick){
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid piston phase");
+        var fields=new java.util.HashMap<String,NbtCodec.Tag>();
+        fields.put("world",new NbtCodec.LongTag(region.world()));fields.put("pos",pos(receipt.base()));
+        fields.put("extending",new NbtCodec.ByteTag((byte)(receipt.extending()?1:0)));
+        fields.put("blocks",positions(receipt.moved()));fields.put("destinations",positions(receipt.destinations()));
+        fields.put("states",new NbtCodec.IntArrayTag(receipt.states().stream().mapToInt(Integer::intValue).toArray()));
+        fields.put("destroyed",positions(receipt.destroyed()));
+        pistonEvent(CalciteV1EventMapping.PISTON_COMMITTED,region,players,fields,tick);
+    }
+
+    private boolean pistonEvent(int event,CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+                                Map<String,NbtCodec.Tag> fields,long tick){
+        var bytes=frame(fields);
         boolean cancelled=false;busy=true;
         try{
             now=tick;
             var plans=plugins.values().stream().map(Loaded::plan).toList();
-            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(37);
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(event);
             for(var route:routes){
                 var loaded=plugins.get(route.plugin());if(loaded==null)continue;
                 try{
-                    cancelled=loaded.endpoint().pistonMove(region,players,bytes,route.priority(),loaded.plan().eventMasks().get(37L),cancelled,tick);
+                    cancelled=loaded.endpoint().pistonEvent(event,region,players,bytes,route.priority(),loaded.plan().eventMasks().get((long)event),cancelled,tick);
                 }catch(RuntimeException failure){
                     if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
                     plugins.remove(route.plugin());loaded.close();

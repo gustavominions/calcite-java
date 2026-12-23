@@ -47,3 +47,20 @@ These benchmarks measure specific hot paths, not server-wide TPS.
 [Performance branch integration audit](perf-integration/README.md) covers the
 46 unique perf commits and avoids replacing newer runtime behavior with old
 versions of conflicting files.
+
+The `19e1adf0` strict reference profile pins compiler
+`d41d6e119a66983359184bdde464281da7c4debb`. The compiler's Linux package
+job completed on [Calx CI 51186172418](https://github.com/ellipog/calx/actions/runs/51186172418)
+even though other platforms prevented publication of its release.
+Artifact 17602548646 SHA256
+fe7f4113104271dc93e5e01c37ac92666ee12bb1c648588acc391043b56b37f0;
+contained checksums were verified. The local release adapter from the exact
+checkout has SHA256 2f04920704357a9f9cbe616e2e5e10be99f1e16262e59f31efbb34f3614d7ad1.
+All 41 expected JSON files and sealed fixtures match the preceding manifest,
+40 probes and 85,976 cases. This establishes corpus identity, not yet full
+cross-platform replay against the new executable.
+
+64-cell block masks, six JDK21 forks: random tick selection 24.613 to 10.627 ms
+(2.32x); conductor queries 39.795 to 28.829 ms (1.38x); same checksums.
+The lazy mask build costs 35 ms over 1,024 mixed sections in this benchmark.
+47,840 state/edit checks and 513 real selected callbacks match.

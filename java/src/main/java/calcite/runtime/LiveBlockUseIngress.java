@@ -178,6 +178,14 @@ public final class LiveBlockUseIngress {
         return used;
     }
 
+    /** A survival START_DESTROY_BLOCK hits the note without retuning it. */
+    boolean hitNote(BlockPos pos,int state){
+        check();
+        if(!blocks.name(state).equals("minecraft:note_block"))return false;
+        blocks.notes.play(pos,state);
+        return true;
+    }
+
     void inheritAcknowledgement(LiveBlockUseIngress previous) {
         check(); previous.check();
         pending = Math.max(pending, previous.pending);

@@ -493,21 +493,22 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     }
     public record ProjectileResult(Result result,boolean cancelled) {}
 
-    boolean pistonMove(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,byte[] frame,
+    boolean pistonEvent(int event,CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,byte[] frame,
                        CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick){
         require(State.LOADED);
         var edits=new CalciteV1Core.EventState(){
             private boolean veto=cancelled;
-            public int eventId(){return 37;}
+            public int eventId(){return event;}
             public byte[] input(){return frame;}
-            public boolean canCancel(){return priority!=CalciteV1JoinQuit.Priority.OBSERVE;}
+            public boolean canCancel(){return event==37&&priority!=CalciteV1JoinQuit.Priority.OBSERVE;}
             public int cancelled(){return veto?1:0;}
             public int cancel(boolean b){if(!canCancel())return -10;veto=b;return 0;}
             public int set(String key,byte[] memory,long ptr,long length){
-                return switch(key){case "world","pos","extending","blocks","destroyed","affected"->-10;default->-9;};
+                var field=CalciteV1EventMapping.field(CalciteV1EventMapping.byId(event).orElseThrow(),key);
+                return field.isPresent()||event==37&&(key.equals("destroyed")||key.equals("affected"))?-10:-9;
             }
         };
-        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(37,priority,subscriptions),frame,hooks.call(),null,tick,
+        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(event,priority,subscriptions),frame,hooks.call(),null,tick,
                 new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
         return result.status()<0?cancelled:edits.cancelled()!=0;
     }

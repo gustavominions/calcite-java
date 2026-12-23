@@ -6,6 +6,18 @@ import java.util.Optional;
 
 /** Name, scope and field lookup for the pinned built-in event catalog. */
 public final class CalciteV1EventMapping {
+    // One explicitly ported later region event. Keep the base 1.1 ABI and generated
+    // tables intact; subscribing to known event IDs does not require a newer import.
+    static final int PISTON_COMMITTED=75;
+    private static final CalciteV1Catalog.Event PISTON_RECEIPT=new CalciteV1Catalog.Event(PISTON_COMMITTED,
+            "piston_committed",1,false,10,java.util.List.of(
+            new CalciteV1Catalog.Field("world","handle:world",false,false),
+            new CalciteV1Catalog.Field("pos","block_pos",false,false),
+            new CalciteV1Catalog.Field("extending","bool",false,false),
+            new CalciteV1Catalog.Field("blocks","list:block_pos",false,false),
+            new CalciteV1Catalog.Field("destinations","list:block_pos",false,false),
+            new CalciteV1Catalog.Field("states","nbt",false,false),
+            new CalciteV1Catalog.Field("destroyed","list:block_pos",false,false)));
     private static final Map<String, CalciteV1Catalog.Event> BY_NAME = index();
 
     private CalciteV1EventMapping() {}
@@ -16,6 +28,7 @@ public final class CalciteV1EventMapping {
             if (names.put(event.name(), event) != null)
                 throw new IllegalStateException("duplicate built-in event name: " + event.name());
         }
+        names.put(PISTON_RECEIPT.name(),PISTON_RECEIPT);
         return Map.copyOf(names);
     }
 
@@ -24,7 +37,7 @@ public final class CalciteV1EventMapping {
     }
 
     public static Optional<CalciteV1Catalog.Event> byId(int id) {
-        return Optional.ofNullable(CalciteV1Catalog.event(id));
+        return Optional.ofNullable(id==PISTON_COMMITTED?PISTON_RECEIPT:CalciteV1Catalog.event(id));
     }
 
     /** The catalog may allow a single event in several scopes. */

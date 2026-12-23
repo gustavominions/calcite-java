@@ -90,6 +90,25 @@ final class LegacyProtoCompletion {
         }catch(IllegalArgumentException invalid){return false;}
     }
 
+    /** An already decorated unlit stock neighbor can receive later decoration, but not replay its own pass. */
+    static boolean lateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim) {
+        var fields=doc.tag().children();
+        if(!"features".equals(path(fields.get("status")))||!emptyList(fields.get("block_entities"))
+                ||!readyToPromote(doc,true,false,dim))return false;
+        if(doc.sections().size()!=dim.sections())return false;
+        var registry=VanillaWorldRegistries.v26_4_1();
+        for(int y=dim.minY()>>4;y<dim.maxY()>>4;y++){
+            var section=doc.section(y);
+            if(section.isEmpty()||section.orElseThrow().palette(RuntimePalette.Kind.NOISE_BIOMES,registry.biomes()).isEmpty())return false;
+            section.orElseThrow().validatePalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates());
+            section.orElseThrow().validatePalette(RuntimePalette.Kind.BIOMES,registry.biomes());
+        }
+        // Proto chunks scheduled work without delays. Do not normalize an unknown saved delay here.
+        for(String key:List.of("block_ticks","fluid_ticks"))if(fields.get(key) instanceof ListTag rows)
+            for(var row:rows.elements())if(row instanceof CompoundTag c&&!new IntTag(0).equals(c.children().get("t")))return false;
+        return true;
+    }
+
     static boolean readyToPromote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities,SavedChunkFeed.Dimension dim) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1

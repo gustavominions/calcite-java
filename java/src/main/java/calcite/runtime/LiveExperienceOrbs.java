@@ -156,6 +156,22 @@ final class LiveExperienceOrbs {
         return java.util.Optional.of(view);
     }
     List<Pickup> collections(){return List.copyOf(collections);}
+    private static LiveItemEntities.EntityState pluginState(Resident r){
+        var o=r.orb;
+        return new LiveItemEntities.EntityState(o.id(),o.uuid(),"minecraft:experience_orb",o.position(),o.velocity(),
+                o.spin(),r.pitch,0,o.onGround()?1:0);
+    }
+    LiveItemEntities.EntityState pluginState(int id){
+        for(var r:orbs.values())if(r.orb.id()==id&&!r.orb.removed())return pluginState(r);
+        return null;
+    }
+    void pluginStates(java.util.function.Predicate<Vec3> inside,List<LiveItemEntities.EntityState> out){
+        for(var r:orbs.values())if(!r.orb.removed()&&inside.test(r.orb.position()))out.add(pluginState(r));
+    }
+    CompoundTag pluginSave(int id,UUID expected){
+        var r=orbs.get(expected);
+        return r==null||r.orb.id()!=id||r.orb.removed()?null:r.save();
+    }
     List<View> views(){return orbs.values().stream().filter(r->!r.orb.removed()).map(LiveExperienceOrbs::view).toList();}
     private static View view(Resident resident){
         var o=resident.orb;

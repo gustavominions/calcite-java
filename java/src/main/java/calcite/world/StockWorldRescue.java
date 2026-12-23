@@ -40,6 +40,7 @@ final class StockWorldRescue implements AutoCloseable {
                 throw new IOException("rescue path is not a real directory: " + p);
         }
         Files.createDirectories(directory);
+        NativeRecoveryAttempt.resume(world,directory,level,lease);
         // A rotation may briefly leave the previous and replacement files together.
         var journals = OfflineWorldRecovery.journals(directory,768 << 20);
         for (String name : journals.keySet())

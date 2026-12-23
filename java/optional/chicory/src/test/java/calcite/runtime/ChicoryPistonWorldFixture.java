@@ -25,7 +25,7 @@ final class ChicoryPistonWorldFixture {
         public String name(int k){return R.blockName(k);}
         public int id(String name){return R.blockType(R.blockStates().decode(new StringTag(name)));}
     };
-    static void run(Predicate<LivePlayWorld.PistonPlan> plugin)throws Exception{
+    static void run(Predicate<LivePlayWorld.PistonPlan> plugin,java.util.function.Consumer<LivePlayWorld.PistonReceipt> observer)throws Exception{
         var storage=new StockColumns();
         try(var level=new TicketedStockLevel(2,1,storage,at->{throw new AssertionError("generation");},new Immediate(),false,
                 new SavedChunkTicks(NAMES,NAMES),()->0L,new SavedChunkFeed.Dimension(0,16,false));
@@ -55,13 +55,38 @@ final class ChicoryPistonWorldFixture {
                         plan.destroyed().isEmpty()&&plan.affected().equals(List.of(BASE,HEAD,DEST)));
                 calls.incrementAndGet();return plugin.test(plan);
             });
+            var delivered=new AtomicInteger();
+            Runnable observe=world.onPistonCommitted(receipt->{
+                int call=delivered.incrementAndGet();
+                check(receipt.base().equals(BASE));
+                if(call==1){
+                    check(receipt.extending()&&receipt.moved().equals(List.of(HEAD))&&receipt.destinations().equals(List.of(DEST))
+                            &&receipt.states().equals(List.of(state("stone")))&&receipt.destroyed().isEmpty());
+                    check(world.state(BASE).orElseThrow()!=PISTON&&world.blockEntity(DEST).isPresent());
+                }else{
+                    check(call==2&&!receipt.extending()&&receipt.moved().isEmpty()&&receipt.destinations().isEmpty()
+                            &&receipt.states().isEmpty()&&receipt.destroyed().isEmpty());
+                    check(world.blockEntity(BASE).isPresent());
+                }
+                observer.accept(receipt);
+            });
             int before=storage.saves;
             blocks.tick(R.blockType(PISTON),BASE);
             check(calls.get()==1&&world.state(BASE).orElseThrow()==PISTON&&world.state(HEAD).orElseThrow()==state("stone")
-                    &&world.state(DEST).orElseThrow()==state("air")&&before==storage.saves);
+                    &&world.state(DEST).orElseThrow()==state("air")&&before==storage.saves&&delivered.get()==0);
             detach.run();
             blocks.tick(R.blockType(PISTON),BASE);
-            check(calls.get()==1&&world.state(BASE).orElseThrow()!=PISTON&&world.blockEntity(DEST).isPresent()&&storage.saves>before);
+            check(calls.get()==1&&world.state(BASE).orElseThrow()!=PISTON&&world.blockEntity(DEST).isPresent()&&storage.saves>before&&delivered.get()==1);
+            // Finish the previous moving blocks and retract without pulling. No planned head/base
+            // is reported as a relocated block by the committed event.
+            for(int i=0;i<3;i++){
+                blocks.tick(R.blockType(world.state(HEAD).orElseThrow()),HEAD);
+                blocks.tick(R.blockType(world.state(DEST).orElseThrow()),DEST);
+            }
+            world.replace(BASE.offset(-1,0,0),state("air"),2);
+            blocks.tick(R.blockType(world.state(BASE).orElseThrow()),BASE);
+            check(delivered.get()==2);
+            observe.run();check(!world.observesPistons());
         }
     }
     private static final class StockColumns implements TicketedStockChunks.Storage {

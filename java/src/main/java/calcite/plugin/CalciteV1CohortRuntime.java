@@ -174,6 +174,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 chunkListeners.add(w.live().onPistonMove(plan->host.pistonMove(region,view(Set.of()),plan,this.tick)));
             }
         });
+        if(host.observesPistons())levels.forEach((name,w)->{
+            if(w.live()!=null){
+                var region=CalciteV1AdmissionView.Region.forOwner(0,world(name));
+                chunkListeners.add(w.live().onPistonCommitted(receipt->host.pistonCommitted(region,view(Set.of()),receipt,this.tick)));
+            }
+        });
         if(host.listensForChunks())levels.forEach((name,w) -> {
             long raw=worlds.get(name);
             var region=CalciteV1AdmissionView.Region.forOwner(0,raw);

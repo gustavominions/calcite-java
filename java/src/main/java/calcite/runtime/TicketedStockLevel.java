@@ -108,6 +108,18 @@ public final class TicketedStockLevel implements AutoCloseable {
             return OptionalInt.of(world.block(at.x()&15,at.y(),at.z()&15));
         }catch(IOException invalid){throw new IllegalStateException("could not decode held stock chunk",invalid);}
     }
+    boolean spawnOriginOpen(BlockPos at,java.util.function.IntPredicate conducts) {
+        check();
+        try{
+            var loaded=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
+            if(loaded.isEmpty())return false;
+            var world=loaded.orElseThrow().world();
+            if(at.y()<world.minY()||at.y()>=world.maxYExclusive())return false;
+            int x=at.x()&15,z=at.z()&15;
+            int hint=world.knownConductor(x,at.y(),z);
+            return hint>=0?hint==0:!conducts.test(world.block(x,at.y(),z));
+        }catch(IOException invalid){throw new IllegalStateException("could not decode held stock chunk",invalid);}
+    }
     boolean loadedColumn(int x,int z) {
         check();
         try { return chunks.editable(new ChunkPos(x,z)).isPresent(); }

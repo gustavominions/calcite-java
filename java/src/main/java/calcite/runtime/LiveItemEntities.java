@@ -465,15 +465,11 @@ public final class LiveItemEntities {
         for(var item:items.values())if(item.entity==entity&&!item.data.removed())
             return Optional.of(new EntityState(entity,item.uuid,"minecraft:item",item.position,item.velocity,
                     item.rotation.yaw(),item.rotation.pitch(),0,item.ground?1:0));
-        for(var orb:orbs.views())if(orb.entity()==entity)return Optional.of(new EntityState(entity,orb.uuid(),
-                "minecraft:experience_orb",orb.position(),orb.velocity(),orb.yaw(),orb.pitch(),0,orb.ground()?1:0));
-        for(var rocket:fireworks.views())if(rocket.entity()==entity)return Optional.of(new EntityState(entity,rocket.uuid(),
-                "minecraft:firework_rocket",rocket.position(),rocket.velocity(),rocket.yaw(),rocket.pitch(),0,0));
-        for(var ball:snowballs.views())if(ball.entity()==entity)return Optional.of(new EntityState(entity,ball.uuid(),
-                "minecraft:snowball",ball.position(),ball.velocity(),ball.yaw(),ball.pitch(),0,0));
-        for(var v:mobs.fireballViews())if(v.entity()==entity)
-            return Optional.of(new EntityState(entity,v.uuid(),"minecraft:small_fireball",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
-        return Optional.empty();
+        var resident=orbs.pluginState(entity);
+        if(resident==null)resident=fireworks.pluginState(entity);
+        if(resident==null)resident=snowballs.pluginState(entity);
+        if(resident==null)resident=mobs.pluginFireballState(entity);
+        return Optional.ofNullable(resident);
     }
     /** Native box_ids returns its non-player IDs in ascending order across resident families. */
     public List<EntityState> pluginEntities(java.util.function.Predicate<Vec3> inside){
@@ -482,14 +478,8 @@ public final class LiveItemEntities {
         mobs.pluginStates(inside,out);
         for(var v:items.values())if(!v.data.removed()&&inside.test(v.position))
             out.add(new EntityState(v.entity,v.uuid,"minecraft:item",v.position,v.velocity,v.rotation.yaw(),v.rotation.pitch(),0,v.ground?1:0));
-        for(var v:orbs.views())if(inside.test(v.position()))
-            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:experience_orb",v.position(),v.velocity(),v.yaw(),v.pitch(),0,v.ground()?1:0));
-        for(var v:fireworks.views())if(inside.test(v.position()))
-            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:firework_rocket",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
-        for(var v:snowballs.views())if(inside.test(v.position()))
-            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:snowball",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
-        for(var v:mobs.fireballViews())if(inside.test(v.position()))
-            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:small_fireball",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
+        orbs.pluginStates(inside,out);fireworks.pluginStates(inside,out);
+        snowballs.pluginStates(inside,out);mobs.pluginFireballStates(inside,out);
         out.sort(java.util.Comparator.comparingInt(EntityState::entity));
         return out;
     }
@@ -499,6 +489,11 @@ public final class LiveItemEntities {
         check();
         var item=items.get(expected);
         CompoundTag saved=item!=null&&item.entity==entity&&!item.data.removed()?item.save():mobs.pluginSave(entity,expected);
+        if(saved==null)try {
+            saved=orbs.pluginSave(entity,expected);
+            if(saved==null)saved=fireworks.pluginSave(entity,expected);
+            if(saved==null)saved=snowballs.pluginSave(entity,expected);
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         if(saved==null)return null;
         var fields=new LinkedHashMap<>(saved.children());
         fields.remove("id");

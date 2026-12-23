@@ -150,8 +150,29 @@ public final class LiveNoteBlockHeadsTest {
             check(((PlaySoundPackets.At)PlaySoundPackets.decode(direct.body())).holder()
                     .equals(new PlaySoundPackets.Direct("example:bell",Optional.empty())),"custom direct sound");
             reset(world,blocks);
+            // A lower instrument and actual neighbor signal use the same tuned state. Native
+            // block events coalesce the same position/type/bytes until they are processed.
+            var below=BASE.offset(0,-1,0);
+            check(world.replace(below,state("stone")).isPresent(),"instrument support");
+            check(blocks.prop(world.state(BASE).orElseThrow(),"instrument").equals("basedrum"),"instrument selected below");
+            var power=BASE.offset(1,0,0);
+            publications.drain();
+            for(int rise=0;rise<2;rise++){
+                check(world.replace(power,state("redstone_block")).isPresent(),"rising edge");
+                check(blocks.prop(world.state(BASE).orElseThrow(),"powered").equals("true"),"powered note");
+                check(world.replace(power,0).isPresent(),"falling edge");
+                check(blocks.prop(world.state(BASE).orElseThrow(),"powered").equals("false"),"unpowered note");
+            }
+            blocks.notes.runEvents(TICK);
+            var powered=publications.drain().stream().filter(p->p.radius()==48).toList();
+            check(powered.size()==1,"same tick repeated identical block event stays unique");
+            var bass=(PlaySoundPackets.At)PlaySoundPackets.decode(powered.getFirst().body());
+            check(bass.holder().equals(new PlaySoundPackets.Registered(ScalarItemStacks.builtin()
+                    .stockSoundId("minecraft:block.note_block.basedrum")))&&bass.pitch()==.5F,"powered base sound");
+            check(world.replace(below,0).isPresent(),"remove lower instrument");
+            check(blocks.prop(world.state(BASE).orElseThrow(),"instrument").equals("harp"),"reset lower instrument");
         }
-        System.out.println("7 native head placements, 3 ordinary tunes, 7 skull saves, stock event/pitch, custom head sound");
+        System.out.println("7 native head placements, 3 ordinary tunes, 7 skull saves, stock event/pitch, custom head sound and powered-edge deduplication");
     }
     private static final class Columns implements TicketedStockChunks.Storage {
         private final Map<ChunkPos,ChunkNbtDocument> docs=new HashMap<>();

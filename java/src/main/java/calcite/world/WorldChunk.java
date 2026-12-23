@@ -60,6 +60,7 @@ public final class WorldChunk {
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
         s.count(old,-1); s.count(state,1);
+        if(s.groups!=null)s.groups.put(y,z,state);
         updateOccupancy((y>>4)-bottomSection,s);
         for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
         return old;
@@ -101,6 +102,7 @@ public final class WorldChunk {
             target.biomes = biomes;
         }
         if (blocks != null) target.blocks = blocks;
+        target.groups=null;
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
         for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
         updateOccupancy((y>>4)-bottomSection,target);
@@ -172,6 +174,30 @@ public final class WorldChunk {
         }
     }
 
+    /** True only means a block read may be needed; a set can leave a conservative stale bit. */
+    public boolean mayRandomTick(int x,int y,int z) {
+        column(x,z);
+        if(y<minY||y>=maxY)return false;
+        return (randomTickMask((y-minY)>>4)&CellGroups.group(y,z))!=0;
+    }
+
+    /** Read this after every random tick callback, which may change blocks. */
+    public long randomTickMask(int section) {
+        var s=sections[section];
+        return s.ticking==0&&s.tickingFluid==0?0:s.groups().ticking;
+    }
+
+    /** 1: conducts, 0: clear, -1: read the actual state (mixed, dynamic or custom). */
+    public int knownConductor(int x,int y,int z) {
+        column(x,z);
+        if(y<minY||y>=maxY)return 0;
+        var section=sectionFor(y);
+        if(section.nonEmpty==0)return 0;
+        var groups=section.groups();
+        long bit=CellGroups.group(y,z);
+        return (groups.conduct&bit)!=0?1:(groups.clear&bit)!=0?0:-1;
+    }
+
     public Counts counts(int section) {
         Section s=sections[section];
         return new Counts(s.nonEmpty,s.ticking,s.fluid,s.tickingFluid);
@@ -180,6 +206,7 @@ public final class WorldChunk {
     public void recount() {
         for(int i=0;i<sections.length;i++) {
             Section s=sections[i];
+            s.groups=null;
             s.nonEmpty=s.ticking=s.fluid=s.tickingFluid=0;
             for(RuntimePalette.Count entry : s.blocks.counts()) s.count(entry.value(),entry.count());
             updateOccupancy(i,s);
@@ -228,6 +255,11 @@ public final class WorldChunk {
         RuntimePalette blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,properties.stateCount(),0);
         RuntimePalette biomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,properties.biomeCount(),initialBiome);
         int nonEmpty,ticking,fluid,tickingFluid;
+        CellGroups groups;
+        CellGroups groups() {
+            if(groups==null)groups=CellGroups.read(blocks,nonEmpty==0);
+            return groups;
+        }
         void count(int id,int delta) {
             if(properties.air(id)) return;
             nonEmpty+=delta;

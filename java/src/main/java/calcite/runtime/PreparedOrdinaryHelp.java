@@ -48,6 +48,10 @@ final class PreparedOrdinaryHelp {
 
     /** Returns the original disconnect translation for disallowed chat characters, or null. */
     String receive(byte[] packet, Consumer<byte[]> output) throws IOException {
+        return receive(packet,admitted.clientInformation().chatVisibility(),output);
+    }
+
+    String receive(byte[] packet,ChatVisibility visibility,Consumer<byte[]> output)throws IOException {
         if (!(PlayChatPackets.readInbound(packet) instanceof PlayChatPackets.Command inbound))
             throw new ProtocolException("ordinary help requires an unsigned command packet");
         String command = inbound.command();
@@ -64,7 +68,7 @@ final class PreparedOrdinaryHelp {
             throw new ProtocolException("unported ordinary help lookup argument", unsupported);
         }
 
-        if (admitted.clientInformation().chatVisibility() == ChatVisibility.HIDDEN) return null;
+        if (visibility == ChatVisibility.HIDDEN) return null;
         if (lines == null) output.accept(new SystemMessage(UNKNOWN_HELP, false).encode());
         else if (feedback) {
             for (String line : lines) output.accept(new SystemMessage(new NbtCodec.StringTag(line), false).encode());

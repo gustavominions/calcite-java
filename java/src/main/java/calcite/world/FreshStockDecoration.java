@@ -67,6 +67,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain;
+    private final java.util.Set<ChunkPos> lateInputs;
+    private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
     private int terrainNext, decorationNext;
     private boolean failed, taken;
@@ -139,6 +141,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(center,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
+        var writable=new java.util.HashSet<ChunkPos>();
+        if(!savedTerrain&&!saved.containsKey(center)&&structureCheck==null) {
+            var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,false);
+            for(var pos:required){
+                var doc=saved.get(pos);
+                if(doc!=null&&LegacyProtoCompletion.lateWritable(doc,bounds))writable.add(pos);
+            }
+        }
+        lateInputs=java.util.Set.copyOf(writable);
         if(savedTerrain){
             if(structureCheck!=null)throw new UnsupportedOperationException("saved terrain with structures requires placement handoff");
             for(var pos:required)if(!pos.equals(center)){
@@ -168,7 +179,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size())return null;
         var pos=decorationPlan.get(decorationNext);
         var prior=saved.get(pos);
-        return prior!=null&&SavedTerrainColumns.full(prior)?null:pos;
+        return prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos))?null:pos;
     }
 
     /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
@@ -182,7 +193,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var document=saved.get(pos);
                 requireSupportedSaved(document);
                 NoiseTerrain.Chunk base;
-                if(savedTerrain||document!=null&&SavedTerrainColumns.full(document)) {
+                if(savedTerrain||document!=null&&(SavedTerrainColumns.full(document)||lateInputs.contains(pos))) {
                     base=SavedTerrainColumns.terrain(document,level);
                 } else if(saved.isEmpty()) {
                     if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
@@ -198,6 +209,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 }
                 var body=new FeatureRegion.Chunk(base);
                 if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
+                else if(lateInputs.contains(pos))body.restoreSaved(document,false);
                 chunks.put(pos,body);
                 terrainNext++;
                 return true;
@@ -205,7 +217,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             if(decorationNext<decorationPlan.size()) {
                 var pos=decorationPlan.get(decorationNext);
                 var prior=saved.get(pos);
-                if(prior!=null&&SavedTerrainColumns.full(prior)) {
+                if(prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos))) {
                     decorationNext++;
                     return true;
                 }
@@ -238,6 +250,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 failed=true;
                 return Optional.empty();
             }
+            var changed=new ArrayList<StockWorldGeneration.LateDecoration>();
+            for(var pos:lateInputs.stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList())
+                LateProtoDecoration.merge(saved.get(pos),chunks.get(pos)).ifPresent(changed::add);
+            late=List.copyOf(changed);
             var result=new LinkedHashMap<ChunkPos,Column>();
             for(var pos:FeatureDependencyPlan.window(center,1)) {
                 var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
@@ -259,6 +275,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         }
     }
 
+    @Override public List<StockWorldGeneration.LateDecoration> lateDecorations(){return late;}
+
     public List<ChunkPos> decorationOrder() { return decorationPlan; }
 
     private List<ChunkNbtDocument> neighbors(ChunkPos pos) {
@@ -275,7 +293,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return quarts.computeIfAbsent(pos,p->{
             var doc=saved.get(p);
             requireSupportedSaved(doc);
-            if(doc!=null&&(SavedTerrainColumns.full(doc)||savedTerrain&&p.equals(center)))return SavedTerrainColumns.quarts(doc,level);
+            if(doc!=null&&(SavedTerrainColumns.full(doc)||savedTerrain&&p.equals(center)||lateInputs.contains(p)))return SavedTerrainColumns.quarts(doc,level);
             var blender=blender(p);
             boolean retro=retrogen(doc);
             if(retro&&!rerunsBiomes(doc)) return SavedTerrainColumns.quarts(doc,level);
@@ -321,7 +339,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     private void requireSupportedSaved(ChunkNbtDocument document) {
-        if(document==null||SavedTerrainColumns.full(document)||retrogen(document)
+        if(document==null||SavedTerrainColumns.full(document)||retrogen(document)||lateInputs.contains(document.position())
                 ||savedTerrain&&center.equals(document.position()))return;
         String status=document.status().orElse("").replace("minecraft:","");
         if(!java.util.Set.of("empty","structure_starts","structure_references","biomes","noise_biomes").contains(status))

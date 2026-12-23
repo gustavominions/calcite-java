@@ -85,7 +85,7 @@ public final class CalciteV1EventRegistration {
             if (!enabled.contains(plan.plugin())) continue;
             activeOrder.add(plan);
             for (long event : plan.eventMasks().keySet())
-                if (event < CalciteV1Catalog.EVENTS.size()) bits.add(event);
+                if (event < PLUGIN_EVENT_BASE && CalciteV1EventMapping.byId((int)event).isPresent()) bits.add(event);
         }
         return new ActiveBuiltIns(bits, List.copyOf(activeOrder));
     }
