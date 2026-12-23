@@ -71,6 +71,18 @@ public final class PlayerProgressFiles {
         return readJson(source).map(document->HistoricalPlayerProgress.load(true,document.value()));
     }
 
+    /**
+     * Native locateStatsFile (CAL-164) for the admitted, exclusively reserved
+     * player's real save owner. A successful old-name migration updates the
+     * UUID path before the first load. An unavailable migration is not a license
+     * to publish a second copy at a different path.
+     */
+    public synchronized Optional<HistoricalPlayerProgress.Loaded> loadOwnedStatistics(UUID player,String playerName)throws IOException{
+        var located=locateStats(player,playerName);
+        if(located.warning().isPresent())throw new IOException(located.warning().orElseThrow());
+        return readJson(located.path()).map(document->HistoricalPlayerProgress.load(true,document.value()));
+    }
+
     public record TypedAdvancements(List<SavedAdvancementProgress.Progress> progress,Integer sourceVersion,
                                     HistoricalPlayerProgress.Fallback fallback) {
         public TypedAdvancements { progress=List.copyOf(progress); }
@@ -237,13 +249,16 @@ public final class PlayerProgressFiles {
         Path legacy = folder.resolve(fileName);
         if (!attributes(legacy).map(BasicFileAttributes::isRegularFile).orElse(false))
             return new StatsLocation(current, Optional.empty());
-        try {
-            if (presence.isEmpty()) {
-                Files.move(legacy,current);
-                return new StatsLocation(current, Optional.empty());
+        if (presence.isEmpty()) {
+            boolean moved;
+            try {Files.move(legacy,current);moved=true;}
+            catch(IOException failedMove){moved=false;}
+            if(moved){
+                // The name, and not only the prior file contents, must be durable
+                // before a checkpoint treats the UUID file as its saved baseline.
+                syncDirectory(folder);
+                return new StatsLocation(current,Optional.empty());
             }
-        } catch (IOException failedMove) {
-            // The original file remains the read source if the owner couldn't move it.
         }
         return new StatsLocation(legacy, Optional.of("Failed to copy file " + fileName + " to " + current));
     }

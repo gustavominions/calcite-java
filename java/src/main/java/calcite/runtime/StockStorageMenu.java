@@ -46,6 +46,16 @@ final class StockStorageMenu {
                     &&(expected==null||(kind==Kind.BARREL)!=expected.equals("minecraft:barrel")
                             ||!new StringTag(expected).equals(entity.children().get("id"))))
                 throw new ProtocolException("wrong counted block entity");
+            // Command-only admission of resolved ordinary hopper and 3x3 parts.
+            // Do not give a saved tag of another owner the block's slot count.
+            if(command&&(kind==Kind.HOPPER||kind==Kind.DISPENSER||kind==Kind.DROPPER)){
+                String id="minecraft:"+kind.title;
+                var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+                int state=world.state(pos).orElse(-1);
+                if(state<0||registry.blockType(state)!=registry.blockTypeId(id)
+                        ||!new StringTag(id).equals(entity.children().get("id")))
+                    throw new ProtocolException("wrong storage block entity");
+            }
             if(entity.children().containsKey("LootTable"))throw new ProtocolException("unresolved storage loot");
             var lock=entity.children().get("lock");
             if(lock!=null&&!command) {

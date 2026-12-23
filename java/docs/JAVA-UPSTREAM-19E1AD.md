@@ -690,3 +690,30 @@ one additional native commit after tooling-only `9f1f04c6`. Its ordinary
 gameplay rule changes and remaining source correspondence are under review.
 The hosted 3184491e reference receipt must not be presented as verification
 against this newer revision.
+
+Further source review annotated 26 frozen-window rows, with verified
+partial scope for native demand-based targets, whole-owner resident
+turns, path/kin lookup, stock region failure handling and retained
+unsupported entities. The frozen window now classifies the 132 native
+commits as 1 covered, 48 partial, 83 still review. Stock analogs that
+do not implement the native change remain review. This is a source audit
+status, not a server behavior percentage.
+
+The actual saved below-zero retrogen biome owner now retains all five
+native cave types below zero, uses each old quart at Y=0 for other
+negative-Y samples and preserves each original nonnegative quart.
+Already-completed old noise biomes are preserved even if their later
+upscaling is rerun. Four physical Anvil-to-resume cases compare 6,144
+quarts; the previous source fails the sulfur-cave assertion. The
+generation input files remain unchanged before actual publication.
+
+Ordinary saved invisibility now affects stock kin acquisition and
+tracked effect expiry/hidden chain. Resolved hopper/dispenser/dropper
+item commands use their native slot/analog owner behavior. Column plant
+survival schedules one-tick support rechecks with actual drops on
+removal. Committed player statistics migrate the valid legacy-name file
+to UUID, retaining exact physical bytes and grouped recovery.
+
+Carver invariant arrays produced exact native fixture masks and lower
+allocation, but higher measured CPU: not merged.
+[Experiment](../tools/benchmarks/carver_hoist).

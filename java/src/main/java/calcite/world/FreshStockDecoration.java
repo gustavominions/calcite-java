@@ -297,14 +297,20 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return List.copyOf(out);
     }
 
-    private List<RuntimePalette> quart(ChunkPos pos) {
+    private static final java.util.Set<String> RETRO_CAVES=java.util.Set.of(
+            "minecraft:lush_caves","minecraft:dripstone_caves","minecraft:deep_dark",
+            "minecraft:sulfur_caves","minecraft:ice_caves");
+
+    List<RuntimePalette> quart(ChunkPos pos) {
         return quarts.computeIfAbsent(pos,p->{
             var doc=saved.get(p);
             requireSupportedSaved(doc);
             if(doc!=null&&(SavedTerrainColumns.full(doc)||savedTerrain&&p.equals(center)||lateInputs.contains(p)))return SavedTerrainColumns.quarts(doc,level);
             var blender=blender(p);
             boolean retro=retrogen(doc);
-            if(retro&&!rerunsBiomes(doc)) return SavedTerrainColumns.quarts(doc,level);
+            if(retro&&(!rerunsBiomes(doc)||doc.tag().children().get("blending_data") instanceof CompoundTag
+                    &&doc.status().orElse("").replace("minecraft:","").equals("noise_biomes")))
+                return SavedTerrainColumns.quarts(doc,level);
             if(blender.empty()&&!retro) return biomes.quartPalettes(p,level.minY(),level.height());
             var registry=VanillaWorldRegistries.v26_4_1().biomes();
             var oldQuarts=retro?SavedTerrainColumns.quarts(doc,level):null;
@@ -313,12 +319,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var palette=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),0);
                 for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++) {
                     String biome=blender.biomeAtQuart((p.x()<<2)+x,(level.minY()>>2)+section*4+y,(p.z()<<2)+z,biomes);
-                    if(retro&&!java.util.Set.of("minecraft:lush_caves","minecraft:dripstone_caves","minecraft:deep_dark").contains(biome)
-                            &&level.minY()<=0&&level.topExclusive()>0) {
-                        int id=oldQuarts.get((-level.minY())>>4).get(x,0,z);
-                        if(registry.encode(id) instanceof StringTag old) biome=old.value();
+                    int id=registry.decode(new StringTag(biome));
+                    if(retro&&level.minY()<=0&&level.topExclusive()>0) {
+                        int qy=(level.minY()>>2)+section*4+y;
+                        if(qy>=0) id=oldQuarts.get(section).get(x,y,z);
+                        else if(!RETRO_CAVES.contains(biome)) id=oldQuarts.get((-level.minY())>>4).get(x,0,z);
                     }
-                    palette.set(x,y,z,registry.decode(new StringTag(biome)));
+                    palette.set(x,y,z,id);
                 }
                 out.add(palette);
             }

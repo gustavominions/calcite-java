@@ -43,6 +43,13 @@ public final class VanillaColumnTick {
     /** solidOrLava tests the horizontal neighbors for cactus survival. */
     public static List<Edit> tick(int state, BlockPos pos, ToIntFunction<BlockPos> blocks,
                                   IntPredicate solidOrLava, RandomGenerator random) {
+        var registry=VanillaWorldRegistries.v26_4_1();
+        int water=registry.blockTypeId("minecraft:water"),lava=registry.blockTypeId("minecraft:lava");
+        return tick(state,pos,blocks,solidOrLava,
+                id->registry.blockType(id)==water||registry.blockType(id)==lava,random);
+    }
+    public static List<Edit> tick(int state,BlockPos pos,ToIntFunction<BlockPos> blocks,
+                                  IntPredicate solidOrLava,IntPredicate liquidBlock,RandomGenerator random) {
         int age = age(state, HOLDER.cane);
         boolean cactus = age < 0;
         int[] stages = cactus ? HOLDER.cactus : HOLDER.cane;
@@ -66,7 +73,10 @@ public final class VanillaColumnTick {
             for (BlockPos side : List.of(at(above, 1, 0, 0), at(above, -1, 0, 0),
                     at(above, 0, 0, 1), at(above, 0, 0, -1)))
                 if (solidOrLava.test(blocks.applyAsInt(side))) { canGrow = false; break; }
-            if (canGrow && random.nextDouble() <= (height >= 3 ? 0.25 : 0.1))
+            // canSurvive of the would-be cactus at the flower's position also
+            // excludes liquid one more block above it, before the chance draw.
+            if (canGrow && !liquidBlock.test(blocks.applyAsInt(at(above,0,1,0)))
+                    && random.nextDouble() <= (height >= 3 ? 0.25 : 0.1))
                 edits.add(new Edit(above, HOLDER.flower, 3));
         } else if (age == 15 && height < 3) {
             edits.add(new Edit(above, stages[0], 3));

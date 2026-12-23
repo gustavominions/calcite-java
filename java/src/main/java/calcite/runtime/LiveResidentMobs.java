@@ -43,7 +43,8 @@ final class LiveResidentMobs {
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
-                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,List<calcite.wire.PlayEquipmentPackets.Slot> equipment) {}
+                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
+                ResidentDamageEffects.EffectView effects) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -149,6 +150,7 @@ final class LiveResidentMobs {
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
         final ResidentDamageEffects wards;
+        ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         final ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
         final ResidentCombatAttributes.Defense equippedDefense; ResidentCombatAttributes.Defense defense;
@@ -220,6 +222,7 @@ final class LiveResidentMobs {
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
             fireTicks=Math.max(0,EntityNumbers.shortOr(fields.get("Fire"),0));
             wards=ResidentDamageEffects.read(fields.get("active_effects"));
+            if(wards!=null)effects=wards.effectView();
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
@@ -290,9 +293,9 @@ final class LiveResidentMobs {
             return bounds;
         }
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
-                (byte)((presentation.glowing()?64:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
+                (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,equipment);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,equipment,effects);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             if(!droppedSlots.isEmpty()&&f.get("equipment") instanceof CompoundTag gear){
@@ -730,6 +733,7 @@ final class LiveResidentMobs {
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
+        ArrayList<Mob> visibilityChanged=null;
         int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
         Boolean burns=null;
         for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
@@ -764,7 +768,13 @@ final class LiveResidentMobs {
                 }
             }
             boolean alreadyDying=m.health<=0;
-            if(m.wards!=null)m.wards.tick(m.age+1,m.id,owner);
+            if(m.wards!=null){
+                m.wards.tick(m.age+1,m.id,owner);
+                if(m.effects!=m.wards.effectView()){
+                    if(visibilityChanged==null)visibilityChanged=new ArrayList<>();
+                    visibilityChanged.add(m);
+                }
+            }
             if(m.health<=0){
                 m.endTurn();m.age++;dirty.add(from);
                 if(alreadyDying&&++m.death>=20){
@@ -872,6 +882,8 @@ final class LiveResidentMobs {
             if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,owner);
+        // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
+        if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();
     }
     private static BlockPos eyesAt(Mob m){
@@ -1086,7 +1098,8 @@ final class LiveResidentMobs {
                             if(!(box.minX()<maxX&&box.maxX()>minX&&box.minY()<maxY&&box.maxY()>minY
                                     &&box.minZ()<maxZ&&box.maxZ()>minZ))continue;
                             double d=distanceSquared(mob.pos,candidate.pos);
-                            if(partner?d<=64&&d<best:d<=best){
+                            double range=partner?partnerRange(candidate):0;
+                            if(partner?d<=range*range&&d<best:d<=best){
                                 // Native accessibility is FULL, not entity-ticking status.
                                 // A column with no qualifying candidate need not be looked up.
                                 if(!checked){checked=true;if(!world.available(candidate.column()))continue columns;}
@@ -1098,6 +1111,17 @@ final class LiveResidentMobs {
             }
         }
         return found;
+    }
+    // TargetingConditions range(8), ignoring line of sight but not invisibility.
+    private static double partnerRange(Mob candidate){
+        if(!candidate.effects.invisible())return 8.0;
+        int count=0;
+        for(var slot:candidate.equipment)switch(slot.kind()){
+            case HEAD,CHEST,LEGS,FEET -> count++;
+            default -> {}
+        }
+        float coverage=Math.max(.1F,count/4F);
+        return Math.max(2.0,8.0*(.7*(double)coverage));
     }
     UUID kinTarget(UUID uuid,boolean partner){
         var mob=mobs.get(uuid);return mob==null?null:partner?mob.mate:mob.parent;

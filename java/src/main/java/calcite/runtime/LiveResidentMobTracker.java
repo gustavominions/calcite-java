@@ -62,10 +62,14 @@ final class LiveResidentMobTracker {
                 }
                 boolean flagsChanged=old.sharedFlags()!=mob.sharedFlags();
                 boolean nameChanged=!Objects.equals(old.presentation().name(),mob.presentation().name());
-                if(flagsChanged||nameChanged){
-                    var fields=new ArrayList<PlayEntityMetadata.Field>(2);
+                boolean particlesChanged=!old.effects().particles().equals(mob.effects().particles());
+                boolean ambienceChanged=old.effects().ambient()!=mob.effects().ambient();
+                if(flagsChanged||nameChanged||particlesChanged||ambienceChanged){
+                    var fields=new ArrayList<PlayEntityMetadata.Field>(4);
                     if(flagsChanged)fields.add(sharedFlags(mob));
                     if(nameChanged)fields.add(name(mob));
+                    if(particlesChanged)fields.add(effectParticles(mob));
+                    if(ambienceChanged)fields.add(effectAmbience(mob));
                     out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
                 }
                 if(!sync&&angle(old.headYaw())!=angle(mob.headYaw()))
@@ -130,6 +134,10 @@ final class LiveResidentMobTracker {
                     new PlayEntityMetadata.Flag(true)));
         }
         fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+        if(pairing){
+            if(!mob.effects().particles().isEmpty())fields.add(effectParticles(mob));
+            if(mob.effects().ambient())fields.add(effectAmbience(mob));
+        }
         if(mob.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
         if(mob.type().equals("minecraft:zombie")&&mob.baby())
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(true)));
@@ -161,6 +169,15 @@ final class LiveResidentMobTracker {
                     fields.add(new PlayEntityMetadata.Field(slot+1,new PlayEntityMetadata.IntegerField(serializer+1,id))));
         }
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
+    }
+    private static PlayEntityMetadata.Field effectParticles(LiveResidentMobs.View mob){
+        var colors=mob.effects().particles();
+        PlayEntityMetadata.Value value=colors.size()>1?new PlayEntityMetadata.EntityEffectParticleList(colors):
+                new PlayEntityMetadata.EntityEffectParticles(colors.isEmpty()?java.util.OptionalInt.empty():java.util.OptionalInt.of(colors.getFirst()));
+        return new PlayEntityMetadata.Field(PlayEntityMetadata.EFFECT_PARTICLES_SLOT,value);
+    }
+    private static PlayEntityMetadata.Field effectAmbience(LiveResidentMobs.View mob){
+        return new PlayEntityMetadata.Field(PlayEntityMetadata.EFFECT_AMBIENCE_SLOT,new PlayEntityMetadata.Flag(mob.effects().ambient()));
     }
     private static PlayEntityMetadata.Field sharedFlags(LiveResidentMobs.View mob) {
         return new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(mob.sharedFlags()));

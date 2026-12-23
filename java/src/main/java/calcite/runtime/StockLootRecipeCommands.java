@@ -310,7 +310,9 @@ public final class StockLootRecipeCommands {
                             providerNext(operation,provider,i);
                     if(copy.index()>=0)continue; // external stack-local pick owner is out of scope
                     if(!commandBlockWrite(storage,slot,copy.stack()))continue;
-                    targetHooks.blocks().analogChanged(blockTarget);
+                    // Native set_item_changed: a hopper's setItem saves but does
+                    // not touch its comparator. A later successful transfer does.
+                    if(storage.kind!=StockStorageMenu.Kind.HOPPER)targetHooks.blocks().analogChanged(blockTarget);
                     total++;
                 }
                 if(total==0)return itemFailed(known);
@@ -389,16 +391,19 @@ public final class StockLootRecipeCommands {
         if(hooks.world().state(pos).isEmpty())throw new BlockItemFailure("argument.pos.unloaded");
         return hooks;
     }
-    /** Ordinary resolved chest/barrel part. Other actual block entities are not
+    /** Ordinary resolved container part. Other actual block entities are not
      * misreported as non-containers just because their native owner is not ported.
      */
     private static StockStorageMenu commandBlockStorage(LiveSimulationHooks hooks,BlockPos pos,boolean source)throws IOException {
         var live=hooks.world();var state=live.state(pos);
         if(state.isEmpty())throw new BlockItemFailure("argument.pos.unloaded");
-        String block=BLOCKS.commandText(state.getAsInt()).split("\\[",2)[0];
+        String block=BLOCKS.blockName(BLOCKS.blockType(state.getAsInt()));
         var kind=switch(block){
             case "minecraft:chest","minecraft:trapped_chest"->StockStorageMenu.Kind.CHEST;
             case "minecraft:barrel"->StockStorageMenu.Kind.BARREL;
+            case "minecraft:hopper"->StockStorageMenu.Kind.HOPPER;
+            case "minecraft:dispenser"->StockStorageMenu.Kind.DISPENSER;
+            case "minecraft:dropper"->StockStorageMenu.Kind.DROPPER;
             default->null;
         };
         if(kind==null){

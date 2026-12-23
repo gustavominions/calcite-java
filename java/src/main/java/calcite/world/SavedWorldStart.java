@@ -2827,13 +2827,21 @@ public final class SavedWorldStart implements AutoCloseable {
             return new PlayerProgressFiles(root).load(PlayerProgressFiles.Kind.ADVANCEMENTS,owner.id());
         }
 
-        /** Read statistics for this committed player only; never moves or rewrites a file. */
+        /** Locate statistics for this committed player under the same exclusive save and UUID lease. */
         public Optional<HistoricalPlayerProgress.Loaded> savedStatistics(Result verified,PlayerPlacement.Join joined)throws IOException {
             check();
             if(continuity==null||placement==null||!placement.committed(joined)||!owner.equals(verified.profile())||
                     !owner.id().equals(joined.player()))
                 throw new ProtocolException("saved statistics require the committed verified player");
-            return new PlayerProgressFiles(root).loadStatistics(owner.id(),owner.name());
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(lock.isShared())throw new IOException("owned statistics require an exclusive saved world");
+                synchronized(playerSessions){
+                    if(playerSessions.get(owner.id())!=continuity)
+                        throw new IOException("player statistics reservation ended");
+                }
+                return new PlayerProgressFiles(root).loadOwnedStatistics(owner.id(),owner.name());
+            }
         }
 
         /** The initialized border for this exact verified admission, not the default spawn realm's. */
