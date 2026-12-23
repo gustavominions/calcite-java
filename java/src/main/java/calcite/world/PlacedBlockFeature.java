@@ -597,6 +597,7 @@ final class PlacedBlockFeature {
                     if(p.size()!=3) throw new IllegalArgumentException("Input is not a list of 3 ints");
                     absolute.add(new Pos(SurfaceAssets.i(p.get(0)),SurfaceAssets.i(p.get(1)),SurfaceAssets.i(p.get(2))));
                 }
+                if(absolute.isEmpty())throw new IllegalArgumentException("List must have contents");
                 yield (w,r,p,next)->{
                     for(var to:absolute) if((p.x()>>4)==(to.x()>>4)&&(p.z()>>4)==(to.z()>>4)) next.visit(to);
                 };

@@ -272,7 +272,30 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                     facing.yaw(), facing.pitch(), "", departing.contains(p.id()),p.food(),p.saturation(),p.selectedSlot(),p.connection()));
         }
         return new CalciteV1PlayerView(players, List.of(), null, List.of(), null, null,
-                raw -> resident != null && resident.snapshot().entity() == raw ? resident : entityLoan(raw));
+                raw -> resident != null && resident.snapshot().entity() == raw ? resident : entityLoan(raw),this::entitiesInBox);
+    }
+
+    private List<CalciteV1EntitySnapshot> entitiesInBox(long raw,CalciteV1PlayerView.Box box){
+        if(openedWorld==null)return null;
+        for(var entry:worlds.entrySet())if(entry.getValue()==raw){
+            try {
+                var owner=openedWorld.liveItems(entry.getKey()).orElse(null);
+                if(owner==null)return null;
+                var result=new ArrayList<CalciteV1EntitySnapshot>();
+                for(var state:owner.pluginEntities(p->box.contains(p.x(),p.y(),p.z())))
+                    result.add(residentSnapshot(CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(state.entity()),1).raw(),state));
+                return result;
+            }catch(IllegalArgumentException absent){return null;}
+            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
+        return null;
+    }
+
+    private static CalciteV1EntitySnapshot residentSnapshot(long raw,calcite.runtime.LiveItemEntities.EntityState state){
+        var p=state.position();var v=state.velocity();
+        int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(state.type());
+        return new CalciteV1EntitySnapshot(raw,type,state.uuid(),p.x(),p.y(),p.z(),v.x(),v.y(),v.z(),
+                state.yaw(),state.pitch(),state.health(),state.flags());
     }
 
     private CalciteV1PlayerView.EntityLoan entityLoan(long raw) {
@@ -298,17 +321,24 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return null;
     }
 
+    private calcite.wire.NbtCodec.CompoundTag currentResidentNbt(String dimension,int id,UUID expected){
+        if(openedWorld==null)return null;
+        try {
+            var current=openedWorld.liveItems(dimension).orElse(null);
+            return current==null?null:current.pluginEntityNbt(id,expected);
+        } catch(IllegalArgumentException absent){return null;}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     private CalciteV1PlayerView.EntityLoan residentLoan(String dimension,int entity,long raw) {
         if (openedWorld == null) return null;
         try {
             var items=openedWorld.liveItems(dimension).orElse(null);
             var state=items==null?null:items.entityState(entity).orElse(null);
             if(state==null)return null;
-            var pos=state.position();var velocity=state.velocity();
-            int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId(state.type());
-            var snapshot=new CalciteV1EntitySnapshot(raw,type,state.uuid(),pos.x(),pos.y(),pos.z(),
-                    velocity.x(),velocity.y(),velocity.z(),state.yaw(),state.pitch(),state.health(),state.flags());
-            return new CalciteV1PlayerView.EntityLoan(0,world(dimension),snapshot);
+            var snapshot=residentSnapshot(raw,state);
+            return new CalciteV1PlayerView.EntityLoan(0,world(dimension),snapshot,()->
+                    currentResidentNbt(dimension,entity,state.uuid()));
         }catch(IllegalArgumentException absent){return null;}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }

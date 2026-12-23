@@ -50,12 +50,15 @@ final class FeatureProviders {
             case "minecraft:randomized_int" -> {
                 var child=read(m.get("source"),pass+1);
                 String name=SurfaceAssets.text(m.get("property"));
-                var values=CarverProviders.integer(m.get("values"),Integer.MIN_VALUE,Integer.MAX_VALUE).sample();
+                var values=CarverProviders.integer(m.get("values"),Integer.MIN_VALUE,Integer.MAX_VALUE);
                 yield (w,r,p)->{
                     int base=child.state(w,r,p);
                     var field=property(base,name);
                     if(field==null||field.firstInteger()==null) return base;
-                    int value=values.draw(r);
+                    long first=field.firstInteger(),least=(long)values.min()-first,greatest=(long)values.max()-first;
+                    // Vanilla checks for index -1, not for every negative index.
+                    if(least<=greatest&&(greatest>=field.options().length||least<=-1&&greatest>=-1))return base;
+                    int value=values.sample().draw(r);
                     int state=FeatureFacts.property(base,name,Integer.toString(value));
                     if(state<0) throw new IllegalArgumentException("Cannot set property "+name+" to "+value+
                             " on "+FeatureFacts.block(base)+", it is not an allowed value");

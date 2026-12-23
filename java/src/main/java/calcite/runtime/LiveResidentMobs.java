@@ -1167,6 +1167,21 @@ final class LiveResidentMobs {
     private static RegionActors.EntityRead entityRead(int dimension,Mob mob){
         return new RegionActors.EntityRead(dimension,mob.id,mob.uuid,mob.pos,mob.health);
     }
+    LiveItemEntities.EntityState pluginState(int id){
+        var m=byId.get(id);
+        return m==null?null:new LiveItemEntities.EntityState(id,m.uuid,m.name,m.pos,m.velocity,
+                m.yaw,m.pitch,m.health,64|(m.ground?1:0)|(m.fireTicks>0?8:0)|(m.presentation.glowing()?32:0));
+    }
+
+    void pluginStates(java.util.function.Predicate<Vec3> inside,java.util.List<LiveItemEntities.EntityState> out){
+        for(var m:mobs.values())if(inside.test(m.pos))out.add(pluginState(m.id));
+    }
+
+    CompoundTag pluginSave(int id,UUID expected){
+        var mob=byId.get(id);
+        return mob==null||!mob.uuid.equals(expected)?null:mob.save();
+    }
+
     Optional<Target> target(int id){
         var m=byId.get(id);
         return m!=null&&m.health>0?Optional.of(targetRow(m)):Optional.empty();

@@ -121,6 +121,7 @@ public final class ClimateRouter {
     private final StockAxisFields axisFields;
     private final long seed;
     private final boolean legacy;
+    boolean legacyRandom() { return legacy; }
     private final WorldgenRandom.LegacyPositions previous;
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;

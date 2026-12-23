@@ -10,7 +10,7 @@ import java.util.function.Predicate;
 final class LiveShulkerLids {
     private static final byte CLOSED=0,OPENING=1,OPEN=2,CLOSING=3;
     static final class Lid {
-        int viewers; byte phase; float previous,progress;
+        int viewers,menus; byte phase; float previous,progress;
         void event(int count){
             viewers=count;
             if(count==0)phase=CLOSING;else if(count==1)phase=OPENING;
@@ -51,14 +51,31 @@ final class LiveShulkerLids {
                 p.x()+(v[0]<0?0:v[0]>0?1.5:1),p.y()+(v[1]<0?0:v[1]>0?1.5:1),p.z()+(v[2]<0?0:v[2]>0?1.5:1));
         return clearance.test(room.deflate(1e-6));
     }
-    Runnable opened(BlockPos p){
+    final class Menu {
+        private final BlockPos pos;
+        private final int block;
+        private Lid owner;
+        private Menu(BlockPos pos,int block,Lid owner){this.pos=pos;this.block=block;this.owner=owner;}
+        void close(boolean spectator){
+            var lid=owner;
+            owner=null;
+            if(lid==null||live.get(pos)!=lid)return;
+            lid.menus--;
+            if(!spectator)count(pos,lid,block,false);
+            else if(lid.menus==0&&lid.viewers==0&&lid.phase==CLOSED&&events.stream().noneMatch(e->e.lid==lid))
+                live.remove(pos,lid);
+        }
+    }
+    Menu opened(BlockPos p,boolean spectator){
         if(!registered){level.onFullExit(this::unload);registered=true;}
         var lid=live.computeIfAbsent(p,k->new Lid());
         int block=VanillaWorldRegistries.v26_4_1().blockType(level.block(p).orElseThrow());
-        count(p,lid,block,true);
-        return ()->{if(live.get(p)==lid&&lid.viewers>0)count(p,lid,block,false);};
+        lid.menus++;
+        if(!spectator)count(p,lid,block,true);
+        return new Menu(p,block,lid);
     }
     private void count(BlockPos p,Lid lid,int block,boolean opening){
+        if(opening&&lid.viewers<0)lid.viewers=0;
         int n=opening?++lid.viewers:--lid.viewers;
         events.add(new Event(p,lid,block,n));
         if(output!=null&&(opening?n==1:n<=0))
@@ -86,7 +103,7 @@ final class LiveShulkerLids {
                 int state=level.block(p).orElse(-1);
                 if(state>=0)neighbors.accept(p,state);
             }
-            if(lid.phase==CLOSED&&lid.viewers==0)live.remove(p,lid);
+            if(lid.phase==CLOSED&&lid.viewers<=0&&lid.menus==0)live.remove(p,lid);
         }
     }
     void tick(Set<BlockPos.ChunkPos> ticking){runEvents(ticking);animate(ticking);}

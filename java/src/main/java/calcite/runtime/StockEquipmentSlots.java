@@ -17,7 +17,10 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Arrays;
+import calcite.wire.StockItemAttributes.Modifier;
+import static calcite.wire.StockItemAttributes.Operation.*;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,12 +29,12 @@ import java.util.Objects;
 /** Ordinary stock equipment slots for the player inventory menu. */
 final class StockEquipmentSlots {
     private StockEquipmentSlots() {}
-    private record Modifier(String slot, String type, String operation, double amount, String id) {}
-    private record Facts(Map<Integer,Equipment> slots, Map<Integer,List<Modifier>> modifiers) {}
-    private static final Facts FACTS = load();
+    private static final Map<Integer,Equipment> SLOTS = load();
+    private static final Equipment[] EQUIPMENT = Equipment.values();
+    private static final Modifier[] EMPTY = new Modifier[0];
 
     static Equipment preferred(Stack stack) {
-        return stack == null ? Equipment.MAINHAND : FACTS.slots().getOrDefault(stack.item(), Equipment.MAINHAND);
+        return stack == null ? Equipment.MAINHAND : SLOTS.getOrDefault(stack.item(), Equipment.MAINHAND);
     }
 
     static Equipment armorSlot(int menuSlot) {
@@ -83,48 +86,89 @@ final class StockEquipmentSlots {
     static double attribute(Map<Equipment,Stack> equipment, String type, double base) {
         var modifiers = modifiers(equipment, type);
         double added = base;
-        for (var m : modifiers) if (m.operation().equals("add_value")) added += m.amount();
+        for (var m : modifiers) {
+            if(m==null)break;
+            if(m.operation()==ADD_VALUE)added+=m.amount();
+        }
         double value = added;
-        for (var m : modifiers) if (m.operation().equals("add_multiplied_base")) value += added * m.amount();
-        for (var m : modifiers) if (m.operation().equals("add_multiplied_total")) value *= 1 + m.amount();
+        for (var m : modifiers) {
+            if(m==null)break;
+            if(m.operation()==ADD_MULTIPLIED_BASE)value+=added*m.amount();
+        }
+        for (var m : modifiers) {
+            if(m==null)break;
+            if(m.operation()==ADD_MULTIPLIED_TOTAL)value*=1+m.amount();
+        }
         return value;
     }
-    private static List<Modifier> modifiers(Map<Equipment,Stack> equipment, String type) {
-        var modifiers = new LinkedHashMap<String,Modifier>();
+    private static Modifier[] modifiers(Map<Equipment,Stack> equipment, String type) {
         int attribute=StockItemAttributes.typeId(type);
-        if(attribute<0)return List.of();
-        for (var slot : Equipment.values()) {
+        if(attribute<0)return EMPTY;
+        var modifiers=EMPTY;
+        int size=0;
+        HashSet<String> named=null;
+        var items=ScalarItemStacks.builtin();
+        for (var slot : EQUIPMENT) {
             Stack stack = equipment.get(slot);
             if (stack == null) continue;
-            var value=ScalarItemStacks.builtin().effective(stack,Component.ATTRIBUTE_MODIFIERS);
+            var value=items.effective(stack,Component.ATTRIBUTE_MODIFIERS);
             if(!(value instanceof StockItemAttributes.Modifiers entries))continue;
-            for(var m:entries.entries()) {
-                String group=StockItemAttributes.saved(m.slot());
-                if(m.attribute()!=attribute||!matches(group,slot))continue;
-                var modifier=new Modifier(group,type,StockItemAttributes.saved(m.operation()),m.amount(),m.id());
-                modifiers.putIfAbsent(modifier.id(),modifier);
+            var list=entries.entries();
+            for(int i=0;i<list.size();i++) {
+                var m=list.get(i);
+                if(m.attribute()!=attribute||!matches(m.slot(),slot))continue;
+                // keep the first named modifier, in equipment order
+                if(named!=null){
+                    if(!named.add(m.id()))continue;
+                }else{
+                    int at=0;
+                    while(at<size&&!modifiers[at].id().equals(m.id()))at++;
+                    if(at!=size)continue;
+                    // keep the ordinary tiny list allocation-free except its backing array
+                    if(size==16){
+                        named=new HashSet<>(64);
+                        for(int n=0;n<size;n++)named.add(modifiers[n].id());
+                        named.add(m.id());
+                    }
+                }
+                if(size==modifiers.length)modifiers=Arrays.copyOf(modifiers,Math.max(4,size*2));
+                modifiers[size++]=m;
             }
         }
-        return List.copyOf(modifiers.values());
+        return modifiers;
     }
     static List<PlayAttributePackets.Modifier> packetModifiers(Map<Equipment,Stack> equipment, String type) {
-        return modifiers(equipment,type).stream().map(m -> new PlayAttributePackets.Modifier(m.id(),m.amount(),
-                switch(m.operation()) {
-                    case "add_value" -> PlayAttributePackets.Operation.ADD_VALUE;
-                    case "add_multiplied_base" -> PlayAttributePackets.Operation.ADD_MULTIPLIED_BASE;
-                    case "add_multiplied_total" -> PlayAttributePackets.Operation.ADD_MULTIPLIED_TOTAL;
-                    default -> throw new IllegalStateException("unknown stock attribute operation");
-                })).toList();
+        var found=modifiers(equipment,type);
+        if(found.length==0)return List.of();
+        var result=new ArrayList<PlayAttributePackets.Modifier>(found.length);
+        for(var m:found){
+            if(m==null)break;
+            result.add(new PlayAttributePackets.Modifier(m.id(),m.amount(),switch(m.operation()) {
+                case ADD_VALUE -> PlayAttributePackets.Operation.ADD_VALUE;
+                case ADD_MULTIPLIED_BASE -> PlayAttributePackets.Operation.ADD_MULTIPLIED_BASE;
+                case ADD_MULTIPLIED_TOTAL -> PlayAttributePackets.Operation.ADD_MULTIPLIED_TOTAL;
+            }));
+        }
+        return List.copyOf(result);
     }
-    private static boolean matches(String name, Equipment slot) {
-        return name.equals("any") || name.equals(slot.saveKey())
-                || name.equals("hand") && (slot == Equipment.MAINHAND || slot == Equipment.OFFHAND)
-                || name.equals("armor") && (slot == Equipment.HEAD || slot == Equipment.CHEST || slot == Equipment.LEGS || slot == Equipment.FEET);
+    private static boolean matches(StockItemAttributes.Slot group, Equipment slot) {
+        return switch(group){
+            case ANY -> true;
+            case MAINHAND -> slot==Equipment.MAINHAND;
+            case OFFHAND -> slot==Equipment.OFFHAND;
+            case HAND -> slot==Equipment.MAINHAND||slot==Equipment.OFFHAND;
+            case FEET -> slot==Equipment.FEET;
+            case LEGS -> slot==Equipment.LEGS;
+            case CHEST -> slot==Equipment.CHEST;
+            case HEAD -> slot==Equipment.HEAD;
+            case ARMOR -> slot==Equipment.HEAD||slot==Equipment.CHEST||slot==Equipment.LEGS||slot==Equipment.FEET;
+            case BODY -> slot==Equipment.BODY;
+            case SADDLE -> slot==Equipment.SADDLE;
+        };
     }
-    private static Facts load() {
+    private static Map<Integer,Equipment> load() {
         String path = "/calcite/wire/stock-equipment-attributes-26.4.1.tsv";
         var slots = new HashMap<Integer,Equipment>();
-        var modifiers = new HashMap<Integer,List<Modifier>>();
         try (var in = new BufferedReader(new InputStreamReader(Objects.requireNonNull(StockEquipmentSlots.class.getResourceAsStream(path)), StandardCharsets.UTF_8))) {
             for (String line; (line = in.readLine()) != null;) {
                 if (line.startsWith("#")) continue;
@@ -136,11 +180,10 @@ final class StockEquipmentSlots {
                     try { slots.put(item, Equipment.valueOf(f[2].toUpperCase(Locale.ROOT))); }
                     catch (IllegalArgumentException unsupportedSlot) { /* stock non-player slot */ }
                 } else if (f[0].equals("A") && f.length == 7) {
-                    modifiers.computeIfAbsent(item, ignored -> new ArrayList<>()).add(new Modifier(f[2], f[3], f[4], Double.parseDouble(f[5]), f[6]));
+                    Double.parseDouble(f[5]); // attributes come from the typed item defaults
                 } else throw new IllegalStateException("invalid stock equipment row");
             }
         } catch (java.io.IOException failure) { throw new IllegalStateException("stock equipment defaults", failure); }
-        modifiers.replaceAll((id, list) -> List.copyOf(list));
-        return new Facts(Map.copyOf(slots), Map.copyOf(modifiers));
+        return Map.copyOf(slots);
     }
 }

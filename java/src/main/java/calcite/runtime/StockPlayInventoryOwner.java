@@ -548,7 +548,7 @@ public final class StockPlayInventoryOwner {
             if(!keep)for(var slot:PlayerInventory.Equipment.values())inventory.setWorn(slot,null);
             for(int n=0;n<=4;n++)inventory.setMenuSlot(n,null);
             if(table!=null){send.accept(PlayContainerPackets.writeClientboundClose(table.id));table=null;}
-            if(storage!=null){storage.contents.closed();send.accept(PlayContainerPackets.writeClientboundClose(storage.id));storage=null;}
+            if(storage!=null){storage.contents.closed(spectatorMode());send.accept(PlayContainerPackets.writeClientboundClose(storage.id));storage=null;}
             if(station!=null){send.accept(PlayContainerPackets.writeClientboundClose(station.id));station=null;}
             cursor=null;send.accept(contentPacket());
         }
@@ -626,7 +626,7 @@ public final class StockPlayInventoryOwner {
     public void drained(calcite.world.SavedWorldStart.PlayerSession lease, calcite.wire.LoginConfigurationSession.Result source,
                         BoundedPlayTranscript.CloseInfo close) throws IOException {
         check();
-        if(storage!=null)storage.contents.closed();
+        if(storage!=null)storage.contents.closed(spectatorMode());
         if (close.failure().isPresent() || (close.reason() != BoundedPlayTranscript.CloseReason.PEER_EOF
                 && close.reason() != BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN)) {
             lease.drainedSelectedStock(source, close, inventory, cursor, selected);
@@ -642,7 +642,7 @@ public final class StockPlayInventoryOwner {
                  BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals,
                  PreparedSavedRecipeBook savedBook,PreparedFreshRecipeBook freshBook)throws IOException {
         check();
-        if(storage!=null)storage.contents.closed();
+        if(storage!=null)storage.contents.closed(spectatorMode());
         if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if (storage != null && !closeStorage()) throw new IOException("cannot return storage cursor");
         if (station != null && !closeStation()) throw new IOException("cannot return station cursor");
@@ -1063,7 +1063,7 @@ public final class StockPlayInventoryOwner {
     private boolean closeStorage() throws ProtocolException {
         if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
         cursor=null;
-        storage.contents.closed();
+        storage.contents.closed(spectatorMode());
         menu.takeSharedInventoryView(storage.menu,storage.contents.size());
         storage=null;
         return true;

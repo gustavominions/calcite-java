@@ -13,6 +13,7 @@ import java.util.Map;
 public final class UpstreamChunkStorageTest {
     public static void main(String[] args) throws Exception {
         stagedExternalBatch();
+        for (boolean batch : List.of(false,true)) failedExternalPublish(batch);
         contiguousAppends();
         firstFitAndSidecars();
         partialRetrogen();
@@ -52,6 +53,49 @@ public final class UpstreamChunkStorageTest {
                     assert region.timestamp(pos) == 13;
                     assert Arrays.equals(region.read(pos).orElseThrow(),next);
                 }
+            }
+        } finally {
+            try (var paths = Files.walk(dir)) {
+                for (var p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+            }
+        }
+    }
+
+    private static void failedExternalPublish(boolean batch) throws Exception {
+        var dir = Files.createTempDirectory("anvil-publish-");
+        var a = new ChunkPos(0,0);
+        var b = new ChunkPos(1,0);
+        byte[] first = filled(256*4096,0x36), second = filled(256*4096,0x72);
+        var blocked = batch ? b : a;
+        try {
+            // The header succeeds, then the external stream cannot replace a nonempty directory.
+            var bad = Files.createDirectory(dir.resolve(blocked.externalFilename()));
+            Files.write(bad.resolve("keep"),new byte[]{1});
+            try (var region = AnvilRegionFile.open(dir,0,0,true)) {
+                try {
+                    if (batch) region.writePreflightBatch(List.of(new AnvilRegionFile.EncodedChunk(a,first),
+                            new AnvilRegionFile.EncodedChunk(b,second)),AnvilCompression.STORED,14);
+                    else region.write(a,second,AnvilCompression.STORED,14);
+                    throw new AssertionError("published a stream over a directory");
+                } catch (IOException expected) {
+                    try { region.write(new ChunkPos(2,0),new byte[]{1},AnvilCompression.STORED,15);
+                        throw new AssertionError("wrote through a fenced region"); }
+                    catch (IOException fenced) { assert fenced.getMessage().contains("reopening"); }
+                }
+            }
+            try (var region = AnvilRegionFile.openReadOnly(dir,0,0)) {
+                assert region.isExternal(blocked) && region.timestamp(blocked)==14;
+                if (batch) assert Arrays.equals(region.read(a).orElseThrow(),first);
+            }
+            var kept = new ArrayList<java.nio.file.Path>();
+            try (var paths = Files.newDirectoryStream(dir,"calcite-anvil-*.tmp")) { paths.forEach(kept::add); }
+            assert kept.size()==1 : "only the stream not yet published must remain";
+            assert Arrays.equals(Files.readAllBytes(kept.getFirst()),second);
+            Files.delete(bad.resolve("keep"));
+            Files.delete(bad);
+            Files.move(kept.getFirst(),bad);
+            try (var region = AnvilRegionFile.openReadOnly(dir,0,0)) {
+                assert Arrays.equals(region.read(blocked).orElseThrow(),second);
             }
         } finally {
             try (var paths = Files.walk(dir)) {

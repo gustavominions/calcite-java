@@ -61,6 +61,11 @@ public final class StockItemData {
 
     private StockItemData() {}
 
+    static Value defaultComponent(int item,String key) {
+        var type=COMPONENTS.get(key);
+        return type==null?null:REGISTRY.item(item).defaults().get(type);
+    }
+
     /** Whether a saved stack is enabled by the world's feature flags. Empty stacks are enabled. */
     public static boolean isItemEnabled(Tag stack, int enabledFeatures) {
         if (!(stack instanceof CompoundTag compound)) return true;

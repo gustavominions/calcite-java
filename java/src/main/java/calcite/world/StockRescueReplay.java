@@ -192,6 +192,7 @@ final class StockRescueReplay implements AutoCloseable {
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
             throws IOException {
         requireDirectory(world);
+        StorageProviderPin.requireAnvil(world);
         var plan = RescueJournalPlan.plan(level, read(world.resolve("level.dat")), journals);
         var files = new ArrayList<FileTarget>();
         for (var row : plan.files()) {

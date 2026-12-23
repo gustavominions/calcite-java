@@ -343,9 +343,8 @@ final class BlockSavedItems {
         if(key.equals(M+"rarity")) return value instanceof StringTag s && s.value().equals(defaults.rarity);
         if(key.equals(M+"jukebox_playable")) return value instanceof StringTag s && s.value().equals(defaults.song);
         if(key.equals(M+"writable_book_content")) return defaults.names.contains("writable_book_content") && value.equals(EMPTY);
-        var facts=ScalarItemStacks.builtin().item(index).defaults();
-        for(var e:facts.entrySet()) if(e.getKey().key().equals(key)) {
-            return switch(e.getValue()) {
+        return switch(StockItemData.defaultComponent(index,key)) {
+                case null -> false;
                 case ScalarItemStacks.NumberValue n -> value instanceof IntTag t && t.value()==n.value();
                 case ScalarItemStacks.FlagValue b -> value.equals(flag(b.value()));
                 case ScalarItemStacks.UnitValue unused -> value.equals(EMPTY);
@@ -355,8 +354,6 @@ final class BlockSavedItems {
                 case StockDispenseName v -> v.saved().equals(value);
                 default -> false;
             };
-        }
-        return false;
     }
 
     private static List<Defaults> loadDefaults() {

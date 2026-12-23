@@ -156,34 +156,43 @@ final class FeaturePredicates {
             mask|=1<<fluid;
         }
         int allow=mask;
-        var properties=m.containsKey("state")?SurfaceAssets.map(m.get("state")):Map.of();
-        boolean has=!properties.isEmpty(),bad=false;
-        Boolean src=null; int lo=Integer.MIN_VALUE,hi=Integer.MAX_VALUE;
-        for(var entry:properties.entrySet()) try {
-            switch(SurfaceAssets.text(entry.getKey())) {
-                case "source" -> {
-                    String value=SurfaceAssets.text(entry.getValue());
-                    if(value.equals("true")) src=true;
-                    else if(value.equals("false")) src=false;
-                    else bad=true;
-                }
-                case "level" -> {
-                    if(entry.getValue() instanceof String n) lo=hi=Integer.parseInt(n);
-                    else {
-                        var range=SurfaceAssets.map(entry.getValue());
-                        if(range.containsKey("min")) lo=Integer.parseInt(SurfaceAssets.text(range.get("min")));
-                        if(range.containsKey("max")) hi=Integer.parseInt(SurfaceAssets.text(range.get("max")));
-                    }
-                }
-                default -> bad=true;
+        var properties=m.get("state")!=null?SurfaceAssets.map(m.get("state")):Map.of();
+        boolean has=!properties.isEmpty(),known=true;
+        int sources=3,levels=0x1ff;
+        for(var entry:properties.entrySet()) {
+            String name=SurfaceAssets.text(entry.getKey());
+            int accepted=fluidValues(entry.getValue(),name.equals("source"));
+            switch(name) {
+                case "source" -> sources=accepted;
+                case "level" -> levels=accepted;
+                default -> known=false;
             }
-        } catch(IllegalArgumentException malformed) { bad=true; }
-        Boolean source=src; int low=lo,high=hi; boolean impossible=bad;
-        return (w,p)->{
-            int state=w.state(offset.move(p)),fl=facts.fluid(state),amount=facts.fluidAmount(state);
-            return (allow&(1<<fl))!=0&&!impossible&&(!has||fl!=0)&&(source==null||facts.fluidSource(state)==source)
-                    &&amount>=low&&amount<=high;
-        };
+        }
+        int sourceMask=sources,levelMask=known?levels:0;
+        return stateTest(offset,state->{
+            int f=facts.fluid(state);
+            return (allow&(1<<f))!=0&&(!has||f!=0)
+                    &&(sourceMask&(facts.fluidSource(state)?2:1))!=0
+                    &&(levelMask&(1<<facts.fluidAmount(state)))!=0;
+        });
+    }
+
+    private static int fluidValues(Object raw,boolean source) {
+        int first=source?0:1,last=source?1:8,lo=first,hi=last;
+        if(raw instanceof String exact)lo=hi=fluidValue(exact,source);
+        else {
+            var range=SurfaceAssets.map(raw);
+            if(range.get("min")!=null)lo=fluidValue(SurfaceAssets.text(range.get("min")),source);
+            if(range.get("max")!=null)hi=fluidValue(SurfaceAssets.text(range.get("max")),source);
+        }
+        if(lo<first||hi<first||lo>last||hi>last||hi<lo)return 0;
+        return ((1<<(hi-lo+1))-1)<<lo;
+    }
+
+    private static int fluidValue(String value,boolean source) {
+        if(source)return switch(value){case "true"->1;case "false"->0;default->-1;};
+        try{return Integer.parseInt(value);}
+        catch(NumberFormatException invalid){return -1;}
     }
 
     boolean survives(FeatureRegion w,Pos pos,int state) {

@@ -95,14 +95,19 @@ public final class LiveItemEntities {
             return landingDamage(body,feet,moved,effective.applyAsDouble(distance),safe,multiplier);
         }
         default boolean residentInLava(Aabb body){return false;}
+        default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();
     }
     public record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround,
-                       Stack stack, Stack trackedStack, long stackRevision, boolean noGravity) {
+                       Stack stack, Stack trackedStack, long stackRevision, boolean noGravity, long honeyLandings) {
+        public View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,boolean onGround,Stack stack,
+                    Stack trackedStack,long revision,boolean noGravity){
+            this(entity,uuid,position,velocity,yaw,onGround,stack,trackedStack,revision,noGravity,0);
+        }
         public View(int entity, UUID uuid, Vec3 position, Vec3 velocity, float yaw, boolean onGround, Stack stack) {
-            this(entity,uuid,position,velocity,yaw,onGround,stack,stack,0,false);
+            this(entity,uuid,position,velocity,yaw,onGround,stack,stack,0,false,0);
         }
     }
     record Pickup(long serial,UUID uuid,int entity,int collector,int amount,int itemId) {}
@@ -113,7 +118,8 @@ public final class LiveItemEntities {
         final CompoundTag original;
         final DroppedItem data;
         CompoundTag trackedStack;
-        long stackRevision;
+        long stackRevision,honeyLandings;
+        double fallDistance;
         final boolean noGravity;
         Vec3 position, velocity;
         final ResidentRotation rotation;
@@ -124,6 +130,10 @@ public final class LiveItemEntities {
             this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
             this.trackedStack=data.stack();
             this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;
+            fallDistance=switch(original.children().get("fall_distance")){
+                case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
+                case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
+            };
             portalCooldown=EntityNumbers.intOr(original.children().get("PortalCooldown"),0);
             unhurt=Math.max(0,EntityNumbers.intOr(original.children().get("invulnerable_time"),0));
         }
@@ -135,6 +145,7 @@ public final class LiveItemEntities {
             fields.put("UUID", uuidTag(uuid));
             fields.put("Pos", vector(position)); fields.put("Motion", vector(velocity));
             fields.put("Rotation",rotation.save());
+            fields.put("fall_distance",new DoubleTag(fallDistance));
             fields.put("OnGround", new ByteTag((byte)(ground ? 1 : 0)));
             fields.put("PortalCooldown",new IntTag(portalCooldown));
             if(unhurt>0)fields.put("invulnerable_time",new IntTag(unhurt));
@@ -392,18 +403,51 @@ public final class LiveItemEntities {
                               float yaw,float pitch,float health,int flags) {}
     public Optional<EntityState> entityState(int entity) {
         check();
-        for(var item:views())if(item.entity()==entity)return Optional.of(new EntityState(entity,item.uuid(),
-                "minecraft:item",item.position(),item.velocity(),item.yaw(),items.get(item.uuid()).rotation.pitch(),0,item.onGround()?1:0));
+        var mob=mobs.pluginState(entity);
+        if(mob!=null)return Optional.of(mob);
+        for(var item:items.values())if(item.entity==entity&&!item.data.removed())
+            return Optional.of(new EntityState(entity,item.uuid,"minecraft:item",item.position,item.velocity,
+                    item.rotation.yaw(),item.rotation.pitch(),0,item.ground?1:0));
         for(var orb:orbs.views())if(orb.entity()==entity)return Optional.of(new EntityState(entity,orb.uuid(),
                 "minecraft:experience_orb",orb.position(),orb.velocity(),orb.yaw(),orb.pitch(),0,orb.ground()?1:0));
         for(var rocket:fireworks.views())if(rocket.entity()==entity)return Optional.of(new EntityState(entity,rocket.uuid(),
                 "minecraft:firework_rocket",rocket.position(),rocket.velocity(),rocket.yaw(),rocket.pitch(),0,0));
         for(var ball:snowballs.views())if(ball.entity()==entity)return Optional.of(new EntityState(entity,ball.uuid(),
                 "minecraft:snowball",ball.position(),ball.velocity(),ball.yaw(),ball.pitch(),0,0));
-        for(var mob:mobs.views())if(mob.entity()==entity)return Optional.of(new EntityState(entity,mob.uuid(),
-                mob.type(),mob.position(),mob.velocity(),mob.yaw(),mob.pitch(),mob.health(),64|(mob.ground()?1:0)));
+        for(var v:mobs.fireballViews())if(v.entity()==entity)
+            return Optional.of(new EntityState(entity,v.uuid(),"minecraft:small_fireball",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
         return Optional.empty();
     }
+    /** Native box_ids returns its non-player IDs in ascending order across resident families. */
+    public List<EntityState> pluginEntities(java.util.function.Predicate<Vec3> inside){
+        check();
+        var out=new ArrayList<EntityState>();
+        mobs.pluginStates(inside,out);
+        for(var v:items.values())if(!v.data.removed()&&inside.test(v.position))
+            out.add(new EntityState(v.entity,v.uuid,"minecraft:item",v.position,v.velocity,v.rotation.yaw(),v.rotation.pitch(),0,v.ground?1:0));
+        for(var v:orbs.views())if(inside.test(v.position()))
+            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:experience_orb",v.position(),v.velocity(),v.yaw(),v.pitch(),0,v.ground()?1:0));
+        for(var v:fireworks.views())if(inside.test(v.position()))
+            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:firework_rocket",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
+        for(var v:snowballs.views())if(inside.test(v.position()))
+            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:snowball",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
+        for(var v:mobs.fireballViews())if(inside.test(v.position()))
+            out.add(new EntityState(v.entity(),v.uuid(),"minecraft:small_fireball",v.position(),v.velocity(),v.yaw(),v.pitch(),0,0));
+        out.sort(java.util.Comparator.comparingInt(EntityState::entity));
+        return out;
+    }
+
+    /** Read through the current entity owner; never publish a saved row from a previous callback. */
+    public CompoundTag pluginEntityNbt(int entity,UUID expected){
+        check();
+        var item=items.get(expected);
+        CompoundTag saved=item!=null&&item.entity==entity&&!item.data.removed()?item.save():mobs.pluginSave(entity,expected);
+        if(saved==null)return null;
+        var fields=new LinkedHashMap<>(saved.children());
+        fields.remove("id");
+        return new CompoundTag(fields);
+    }
+
     List<LiveExperienceOrbs.View> orbViews(){check();return orbs.views();}
     List<LiveFireworks.View> fireworkViews(){check();return fireworks.views();}
     List<LiveFireworks.Event> fireworkEvents(){check();return fireworks.events();}
@@ -736,7 +780,8 @@ public final class LiveItemEntities {
     List<LiveResidentMobs.Attack> mobAttacks(){check();return mobs.attacks();}
     int attachedFireworks(int entity){check();return fireworks.attachedCount(entity);}
     List<LiveExperienceOrbs.Pickup> orbCollections(){check();return orbs.collections();}
-    void orbViewer(UUID key,calcite.game.ExperienceOrb.Player player){check();orbs.viewer(key,player);}
+    void orbViewer(calcite.game.ExperienceOrb.Player player){check();orbs.viewer(player);}
+    void bindOrbRoster(LiveExperienceOrbs.Roster roster,String realm){check();orbs.bindRoster(roster,realm);}
     Runnable prepareExperience(Vec3 position,int amount)throws IOException {
         check();var pos=columnOf(position);
         if(!world.available(pos))throw new IOException("experience column unavailable");
@@ -754,7 +799,7 @@ public final class LiveItemEntities {
         var stack=decodeResidentStack(actual);
         // a count shrunk by a partial pickup does not replace the tracker's pairing data
         var tracked=i.trackedStack==actual ? stack : decodeResidentStack(i.trackedStack);
-        return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision,i.noGravity);
+        return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision,i.noGravity,i.honeyLandings);
     }
     private static Stack decodeResidentStack(CompoundTag tag) {
         var decoded=StockItemData.fromSavedPlay(tag);
@@ -800,6 +845,15 @@ public final class LiveItemEntities {
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
+                else if(i.fallDistance!=0||moved.position().y()<old.y()){
+                    var delta=new Vec3(moved.position().x()-old.x(),moved.position().y()-old.y(),moved.position().z()-old.z());
+                    var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
+                    var fall=world.residentFall(body,v,delta,i.fallDistance,moved.onGround());
+                    i.fallDistance=fall.pendingDistance();
+                    if(fall.landedDistance().isPresent()
+                            &&world.itemLanded(moved.position(),delta,EntityNumbers.intOr(i.original.children().get("Silent"),0)!=0))
+                        i.honeyLandings++;
+                }
                 if (!destination.equals(from)) activate(destination);
                 i.position=moved.position(); i.ground=moved.onGround();
                 float friction=i.ground?0.98F*(float)world.groundFriction(i.position):0.98F;

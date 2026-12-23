@@ -46,7 +46,17 @@ public final class DynamicAnvilRescueTest {
             refuses(() -> start(world,journals),"pinned world");
             assert Arrays.equals(beforeRegion,Files.readAllBytes(regionPath));
             assert Arrays.equals(logBody,Files.readAllBytes(log));
-            Files.delete(pin);
+            var rootPin=Files.createDirectory(world.resolve("storage")).resolve("pin.txt");
+            Files.move(pin,rootPin);
+            refuses(()->start(world,journals),"requires storage provider test");
+            try(var replay=StockRescueReplay.lockPrivateCopy(world)) {
+                refuses(()->replay.apply("world",Map.of("journal-9.bin",logBody),30),"requires storage provider test");
+            }
+            assert Arrays.equals(beforeRegion,Files.readAllBytes(regionPath));
+            assert Arrays.equals(beforeLevel,Files.readAllBytes(world.resolve("level.dat")));
+            assert Arrays.equals(logBody,Files.readAllBytes(log));
+            Files.delete(rootPin);
+
 
             for (var bad : List.of(new RescueJournalFrames.Record(1,10,KEY,new byte[0]),
                     new RescueJournalFrames.Record(1,10,KEY,frame(poi(VERSION,new IntTag(7)))),

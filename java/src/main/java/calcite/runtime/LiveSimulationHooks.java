@@ -27,6 +27,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final IntUnaryOperator fluidFamily;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private LiveStockStations stations;
+    private Consumer<calcite.game.Vec3> honeySound=at->{};
+    void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
 
     public LiveSimulationHooks(TicketedStockWorld dimension, boolean sky, MovementShapeCatalog shapes,
             calcite.world.StockFluidFacts fluidFacts,
@@ -52,6 +54,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
         world.lids.feedback(out,dimension,random,seeds);
+        honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
     }
     public LivePlayWorld world() { return world; }
     /** Bind the shared stock recipe catalog before the dimension starts ticking. */

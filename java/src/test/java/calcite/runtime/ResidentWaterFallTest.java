@@ -59,7 +59,8 @@ public final class ResidentWaterFallTest {
         same(ResidentFallContact.after(cells,feet,down,down,4,false).pendingDistance(),4.125);
         same(ResidentFallContact.after(cells,feet,down,down,4,true).pendingDistance(),0);
     }
-    static TicketedStockLevel level(int state){
+    static TicketedStockLevel level(int state){return level(state,0);}
+    private static TicketedStockLevel level(int state,int floor){
         return TicketedStockReadinessTest.level(new TicketedStockChunks.Storage(){
             final Map<ChunkPos,ChunkNbtDocument> docs=new HashMap<>();
             public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permit){
@@ -74,6 +75,11 @@ public final class ResidentWaterFallTest {
                     palette.set(8,0,8,state);
                     doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(palette.kind(),REG.blockStates(),palette));
                 }
+                if(pos.equals(COLUMN)&&floor!=0){
+                    var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
+                    palette.set(8,15,8,floor);
+                    doc=doc.withSection(ChunkSectionNbt.create(3).withPalette(palette.kind(),REG.blockStates(),palette));
+                }
                 var prev=docs.putIfAbsent(pos,doc);if(prev!=null)doc=prev;
                 var column=SavedChunkFeed.decodeStock(doc,new SavedChunkFeed.Dimension(-64,24,true));
                 return Optional.of(new FreshStockLighting.Full(column.packet(),new SavedChunkTicks.Queues(List.of(),List.of()),doc));
@@ -84,6 +90,10 @@ public final class ResidentWaterFallTest {
         });
     }
     static LiveItemEntities residents(TicketedStockLevel level,ItemEntityAnvil store,boolean drops)throws Exception{
+        return residents(level,store,drops,at->{});
+    }
+    private static LiveItemEntities residents(TicketedStockLevel level,ItemEntityAnvil store,boolean drops,
+                                             java.util.function.Consumer<Vec3> honey)throws Exception{
         var shapes=MovementShapeCatalog.builtin();var play=new LivePlayWorld(level,true,e->{});
         var fluids=new LiveFluidWorld(play,shapes,new LiveFluidWorld.Effects(){
             public void destroyWithDrops(calcite.game.BlockPos p,int limit){throw new AssertionError();}
@@ -92,6 +102,7 @@ public final class ResidentWaterFallTest {
             public void blockChanged(calcite.game.BlockPos p){throw new AssertionError();}
         },new Random(1),1,2,false,true,true);
         var physics=new LiveItemPhysics(level,shapes,-64,320,play,true,drops);physics.residentFluids(new LiveFluidCurrents(play,fluids));
+        physics.honeySound(honey);
         var owner=new LiveItemEntities(physics,store,new AtomicInteger()::incrementAndGet,UUID::randomUUID);
         owner.activate(COLUMN);return owner;
     }
@@ -136,5 +147,54 @@ public final class ResidentWaterFallTest {
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
-    public static void main(String[] args)throws Exception{nativeVectors();stock();}
+    private static void looseItem(boolean wet,boolean silent,String floor)throws Exception{
+        var root=Files.createTempDirectory("item-shallow-contact");
+        try{
+            var store=new ItemEntityAnvil(root);
+            var item=new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(1)));
+            var row=new CompoundTag(Map.of("id",new StringTag("minecraft:item"),"UUID",LiveItemEntities.uuidTag(new UUID(0,48)),
+                    "Item",item,"Pos",vector(8.5,65.715,8.5),"Motion",vector(0,-.9,0),"NoGravity",new ByteTag((byte)1),
+                    "Silent",new ByteTag((byte)(silent?1:0)),"fall_distance",new FloatTag(3.125F)));
+            int water=REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:water"),
+                    "properties",new CompoundTag(Map.of("level",new StringTag("7"))))));
+            int support=REG.blockStates().decode(new StringTag("minecraft:"+floor));
+            store.initializeIfAbsent(COLUMN,List.of(row),0,()->{});
+            for(int t=1;t<=2;t++)try(var level=level(wet?water:0,support);var hold=level.holdSpawn(COLUMN)){
+                level.settleBetweenTicks();level.startWork(COLUMN,true);level.startWork(COLUMN,false);
+                var publications=new LiveBlockPublications();
+                var owner=residents(level,store,true,at->publications.itemHoneySound("minecraft:overworld",at,17));
+                var viewer=new Vec3(8,65,7);var tracker=new LiveItemTracker(1,64);
+                tracker.refresh(owner.views(),viewer,p->true);
+                owner.tick(List.of(COLUMN),t,2);owner.flush(t,()->{});
+                var after=owner.views().getFirst();
+                var frames=tracker.refresh(owner.views(),viewer,p->true);
+                var honeyPacket=calcite.wire.PlayJoinBootstrap.writeEntityEvent(new calcite.wire.PlayJoinBootstrap.EntityEvent(after.entity(),(byte)54));
+                long count=frames.stream().filter(f->Arrays.equals(f,honeyPacket)).count();
+                var sounds=publications.drain();
+                if(t==1){
+                    if(after.onGround()||count!=0||!sounds.isEmpty())throw new AssertionError("early landing");
+                    same(savedFall(store),3.125+(65.715-after.position().y()));
+                }else{
+                    if(!after.onGround())throw new AssertionError("missed shallow trench floor "+after.position());
+                    same(savedFall(store),0);
+                    boolean expect=!wet&&floor.equals("honey_block");
+                    if(count!=(expect?1:0)||sounds.size()!=(expect&&!silent?1:0))throw new AssertionError("landing effects "+wet+" "+floor);
+                    if(!sounds.isEmpty()){
+                        var sound=(calcite.wire.PlaySoundPackets.At)calcite.wire.PlaySoundPackets.decode(sounds.getFirst().body());
+                        if(sound.source()!=calcite.wire.PlaySoundPackets.Source.AMBIENT||sound.seed()!=17||sound.volume()!=1||sound.pitch()!=1
+                                ||!sound.position().equals(calcite.wire.PlaySoundPackets.Position.fromBlocks(8.5,63.9375,8.5)))throw new AssertionError(sound);
+                    }
+                    if(!tracker.refresh(owner.views(),viewer,p->true).isEmpty())throw new AssertionError("duplicate honey event");
+                    var late=new LiveItemTracker(1,64);
+                    if(late.refresh(owner.views(),viewer,p->true).stream().anyMatch(f->Arrays.equals(f,honeyPacket)))throw new AssertionError("late event");
+                }
+            }
+        }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+    }
+    public static void main(String[] args)throws Exception{
+        nativeVectors();stock();
+        for(var floor:List.of("stone","honey_block"))for(boolean wet:List.of(false,true))for(boolean silent:List.of(false,true))
+            looseItem(wet,silent,floor);
+        System.out.println("8 saved item falls across reopen: shallow water, dry honey, stone, silent and paired event 54");
+    }
 }

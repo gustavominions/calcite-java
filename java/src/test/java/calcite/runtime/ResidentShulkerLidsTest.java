@@ -87,6 +87,52 @@ public final class ResidentShulkerLidsTest {
             }
         }
     }
+    private static List<Integer> counts(LiveBlockPublications packets)throws Exception{
+        var out=new ArrayList<Integer>();
+        for(var p:packets.drain())if(p.radius()==64){
+            var event=PlayBlockEventPacket.decode(p.body());
+            check(event.first()==1&&event.position().pack()==FIRST.pack(),"stock shulker event");
+            out.add(event.second());
+        }
+        return out;
+    }
+    private static void closeModes(LivePlayWorld owner)throws Exception{
+        var packets=new LiveBlockPublications();
+        owner.lids.feedback(packets,"minecraft:overworld",new Random(42),LiveBlockPublications.soundSeeds());
+        var modes=List.of(Mode.SURVIVAL,Mode.SPECTATOR);
+        for(var initial:modes)for(var finalMode:modes){
+            owner.lids.unload(CENTER);
+            var alex=new StockPlayInventoryOwner(null,0,()->true);
+            var steve=new StockPlayInventoryOwner(null,0,()->true);
+            var mode=new Mode[]{initial};
+            steve.withMode(()->mode[0]);
+            check(open(alex,owner,FIRST),"first opener");owner.lids.runEvents(TICK);
+            check(counts(packets).equals(List.of(1)),"first physical count");
+            check(open(steve,owner,FIRST),"second menu");owner.lids.tick(TICK);
+            check(counts(packets).equals(initial==Mode.SPECTATOR?List.of():List.of(2)),"open uses initial mode");
+            mode[0]=finalMode;close(steve,1);owner.lids.runEvents(TICK);
+            var wanted=finalMode==Mode.SPECTATOR?List.of():List.of(initial==Mode.SPECTATOR?0:1);
+            check(counts(packets).equals(wanted),"close uses current mode: "+initial+" -> "+finalMode);
+            close(alex,1);owner.lids.runEvents(TICK);packets.drain();
+        }
+        owner.lids.unload(CENTER);
+        var steve=new StockPlayInventoryOwner(null,0,()->true);
+        var mode=new Mode[]{Mode.SPECTATOR};steve.withMode(()->mode[0]);
+        check(open(steve,owner,FIRST),"spectator alone");owner.lids.tick(TICK);packets.drain();
+        mode[0]=Mode.SURVIVAL;close(steve,1);owner.lids.runEvents(TICK);
+        check(counts(packets).equals(List.of(255)),"negative count narrowed to native event byte");
+        check(open(steve,owner,FIRST),"reopen after negative");owner.lids.runEvents(TICK);
+        check(counts(packets).equals(List.of(1)),"next start resets negative count");
+        var stale=steve;
+        int state=owner.state(FIRST).orElseThrow();
+        owner.lids.changed(FIRST.pack(),state,0);owner.lids.changed(FIRST.pack(),0,state);
+        var fresh=new StockPlayInventoryOwner(null,0,()->true);
+        check(open(fresh,owner,FIRST),"replacement owner");
+        close(stale,2);owner.lids.runEvents(TICK);
+        check(counts(packets).equals(List.of(1)),"stale menu must not close its replacement");
+        close(fresh,1);owner.lids.runEvents(TICK);packets.drain();
+        owner.lids.unload(CENTER);
+    }
     private static void states(){
         int boxes=0;
         for(int s=0;s<R.blockStates().size();s++)if(ResidentSpawnPosition.lidded(s)){
@@ -153,10 +199,11 @@ public final class ResidentShulkerLidsTest {
             check(changes.size()==4&&changes.stream().allMatch(v->v==state("red_shulker_box","east")),"start/end neighbor updates: "+changes.size());
             owner.lids.neighbors((pos,state)->{});
             feedback(owner);
+            closeModes(owner);
             check(open(a,owner,BOX),"pre-unload opener");owner.lids.tick(TICK);
             level.close();check(!owner.lids.present(),"FULL release retained stale opener");
             close(a,3);check(!owner.lids.present(),"stale menu reactivated retired lid");
         }
-        System.out.println("shulker spawn: 102 stock states, 7 resident types, 35 native opener ticks, 8 native heard packets and retirement");
+        System.out.println("shulker spawn: 102 stock states, 7 resident types, 35 native opener ticks, 8 native heard packets, current-mode close matrix and retirement");
     }
 }

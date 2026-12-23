@@ -10,6 +10,7 @@ public final class ExperienceOrbTest {
     public static void main(String[] args) throws IOException {
         creationAndLava();
         movementOracle();
+        followedBody();
         noGravity();
         lifecycle();
     }
@@ -112,6 +113,29 @@ public final class ExperienceOrbTest {
             for (int j = 0; j < got.length; j++) equal(in.readLong(), got[j], "orb oracle tick " + next + ", coordinate " + j);
         }
         return count / 8;
+    }
+
+    // Calx test.experience_orb.kept_followed, including a reused numeric entity ID.
+    private static void followedBody() {
+        var floor=new Floor();var at=new Vec3(.5,1,.5);
+        var old=new ExperienceOrb.Player(8,1,new Vec3(3.5,1,.5),1.62F,false,false);
+        var reborn=new ExperienceOrb.Player(8,2,new Vec3(-2.5,1,.5),1.62F,false,false);
+        var other=new ExperienceOrb.Player(12,5,new Vec3(2.5,1,.5),1.62F,false,false);
+        var went=new ExperienceOrb.Player(8,1,new Vec3(-1.5,1,.5),1.62F,false,false);
+        var orb=new ExperienceOrb(13,154,at,3);
+        orb.tick(floor,0,List.of(old),List.of());
+        orb.tick(floor,0,List.of(),List.of());
+        equal(null,orb.following(),"left");
+        orb.tick(floor,0,List.of(old),List.of());
+        orb.tick(floor,0,List.of(reborn),List.of());
+        equal(reborn,orb.following(),"respawn takes new body");
+        orb.tick(floor,0,List.of(other),List.of());
+        equal(other,orb.following(),"nearby replacement");
+        orb.tick(floor,0,List.of(old),List.of());
+        orb.tick(floor,0,List.of(other),List.of(went));
+        equal(went,orb.following(),"retained in other level");
+        orb.tick(floor,0,List.of(),List.of(reborn));
+        equal(null,orb.following(),"never picks new target in another level");
     }
 
     private static void lifecycle() {

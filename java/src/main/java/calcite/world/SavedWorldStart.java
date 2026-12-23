@@ -254,6 +254,7 @@ public final class SavedWorldStart implements AutoCloseable {
             try { held=channel.tryLock(0,Long.MAX_VALUE,preflight); }
             catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
             if(held==null)throw new IOException("world session.lock is already held");
+            StorageProviderPin.requireAnvil(root);
             if(!preflight)markExclusiveLock(lockPath,channel,created);
             // A rescue journal owns publication of its world files. Convert legacy metadata
             // in a separate exclusive open before attaching that journal.

@@ -72,6 +72,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     static final class Timeline {
+        final LiveExperienceOrbs.Roster orbRoster=new LiveExperienceOrbs.Roster();
         final SavedWorldStart.StockClockStart start;
         calcite.world.StockGameRules rules;
         volatile long gameTime;
@@ -358,8 +359,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var physics=new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
                 grazingEdits,()->timeline.rules==null||timeline.rules.flag("mob_griefing"),
                 ()->timeline.rules==null||timeline.rules.flag("mob_drops"));
-        if(hooks instanceof LiveSimulationHooks live)physics.residentFluids(live.currents());
+        if(hooks instanceof LiveSimulationHooks live){
+            physics.residentFluids(live.currents());
+            physics.honeySound(live::itemHoneySound);
+        }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        items.bindOrbRoster(timeline.orbRoster,spec.dimension());
         items.universalAnger(()->timeline.rules!=null&&timeline.rules.flag("universal_anger"));
         items.spawnRules(()->border.spawning(timeline.rules==null||timeline.rules.flag("spawn_mobs")),
                 ()->timeline.rules==null||timeline.rules.flag("spawn_monsters"));

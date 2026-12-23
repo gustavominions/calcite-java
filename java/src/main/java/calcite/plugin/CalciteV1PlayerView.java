@@ -17,8 +17,23 @@ public final class CalciteV1PlayerView {
 
     /** Owner-confined lookup, invoked only during a region callback. */
     @FunctionalInterface public interface EntityLookup { EntityLoan find(long handle); }
-    public record EntityLoan(long region,long world,CalciteV1EntitySnapshot snapshot) {
+    public record Box(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
+        boolean valid(){
+            return minX<=maxX&&minY<=maxY&&minZ<=maxZ
+                    &&((long)(maxX>>4)-(minX>>4)+1)*((long)(maxZ>>4)-(minZ>>4)+1)<=1024;
+        }
+        public boolean contains(double x,double y,double z){
+            int bx=(int)Math.floor(x),by=(int)Math.floor(y),bz=(int)Math.floor(z);
+            return bx>=minX&&bx<=maxX&&by>=minY&&by<=maxY&&bz>=minZ&&bz<=maxZ;
+        }
+    }
+    /** Null when the level cannot lend its residents during this callback; empty means genuinely empty. */
+    @FunctionalInterface public interface EntityQuery { List<CalciteV1EntitySnapshot> inBox(long world,Box box); }
+
+    public record EntityLoan(long region,long world,CalciteV1EntitySnapshot snapshot,
+                             java.util.function.Supplier<calcite.wire.NbtCodec.CompoundTag> saved) {
         public EntityLoan { Objects.requireNonNull(snapshot); }
+        public EntityLoan(long region,long world,CalciteV1EntitySnapshot snapshot){this(region,world,snapshot,null);}
     }
 
     public record Identity(long handle, String name, UUID uuid) {
@@ -110,6 +125,7 @@ public final class CalciteV1PlayerView {
     private final Identity configuring;
     private final PermissionSubject permission;
     private final EntityLookup entities;
+    private final EntityQuery query;
 
     /** Null player lists are unavailable views, distinct from a published empty directory. */
     public CalciteV1PlayerView(List<Player> tick, List<Cached> tickCache,
@@ -119,6 +135,11 @@ public final class CalciteV1PlayerView {
     public CalciteV1PlayerView(List<Player> tick, List<Cached> tickCache,
                               List<Player> net, List<Cached> netCache, Identity configuring, PermissionSubject permission,
                               EntityLookup entities) {
+        this(tick,tickCache,net,netCache,configuring,permission,entities,null);
+    }
+    public CalciteV1PlayerView(List<Player> tick,List<Cached> tickCache,List<Player> net,List<Cached> netCache,
+                              Identity configuring,PermissionSubject permission,EntityLookup entities,EntityQuery query) {
+        this.query=query;
         this.tick = permission == null ? Directory.capture(tick, tickCache) : null;
         this.net = permission == null ? Directory.capture(net, netCache) : null;
         this.configuring = configuring;
@@ -138,6 +159,19 @@ public final class CalciteV1PlayerView {
 
     static boolean playerEntityHandle(CalciteV1.Handle handle) {
         return handle.isKind(2) && handle.index() < FIRST_CACHED;
+    }
+
+    List<CalciteV1EntitySnapshot> entitiesInBox(long world,Box box,CalciteV1AdmissionView.Region region){
+        if(query==null)return null;
+        var residents=query.inBox(world,box);
+        if(residents==null)return null;
+        var out=new java.util.ArrayList<CalciteV1EntitySnapshot>();
+        if(tick!=null)for(var p:tick.players())if(!p.departing()&&region.owns(p)&&box.contains(p.x(),p.y(),p.z())){
+            var live=entity(CalciteV1AdmissionView.kindOf(p.identity().handle(),2));
+            if(live!=null&&region.owns(live))out.add(live.snapshot());
+        }
+        out.addAll(residents);
+        return out;
     }
 
     boolean hasEntities(){return entities!=null;}

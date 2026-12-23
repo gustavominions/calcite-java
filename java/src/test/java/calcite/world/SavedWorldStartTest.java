@@ -48,6 +48,23 @@ public final class SavedWorldStartTest {
             try(var out=new GZIPOutputStream(Files.newOutputStream(dir.resolve(wrongVersion+".dat")))){
                 out.write(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of("DataVersion",new IntTag(1))))));
             }
+            var pinDir=Files.createDirectory(world.resolve("storage"));
+            var pin=pinDir.resolve("pin.txt");
+            String pinText="calcite storage pin\nformat=1\nprovider=kept-world\nprovider-format=4294967295\nworld=00112233445566778899aabbccddeeff\n";
+            Files.writeString(pin,pinText);
+            var journal=scratch.resolve("pinned-rescue");
+            rejects(()->SavedWorldStart.open(world),"requires storage provider kept-world");
+            rejects(()->SavedWorldStart.openForStockStartup(world,journal,"world",4<<20),"requires storage provider kept-world");
+            require(Files.notExists(journal),"provider check must precede Anvil journal creation or retirement");
+            require(Arrays.equals(before,Files.readAllBytes(level))&&pinText.equals(Files.readString(pin)),
+                    "refused owner must preserve native world and pin");
+            for(String bad:List.of(pinText.replace("4294967295","4294967296"),pinText.replace("kept-world","Kept"),
+                    pinText.replace("format=1","format=01"),pinText.stripTrailing(), pinText+"extra\n")){
+                Files.writeString(pin,bad);
+                rejects(()->SavedWorldStart.open(world),"invalid storage pin");
+            }
+            Files.move(pin,pinDir.resolve("pin.txt.part"));
+            // An unpublished .part does not select a provider.
             try(var start=SavedWorldStart.open(world)){
                 rejects(()->SavedWorldStart.open(world),"already held");
                 equal(start.metadata().name(),"Earlier world");

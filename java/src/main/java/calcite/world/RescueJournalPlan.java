@@ -91,6 +91,7 @@ final class RescueJournalPlan {
             return prefix == 0 ? Long.compareUnsigned(a.number,b.number) : prefix;
         });
         var known = new HashSet<String>();
+        var saverKnown = new HashSet<String>();
         var latest = new LinkedHashMap<String,Seen>();
         Log previous = null;
         long tick = 0, batches = 0, torn = 0;
@@ -105,7 +106,16 @@ final class RescueJournalPlan {
             if (header == null) continue;
             if (!header.level().equals(level) || header.dataVersion() != VERSION)
                 throw new IOException(log.name + ": different level or data version");
-            if (!header.levelHash().isEmpty()) known.add(header.levelHash());
+            if (!header.levelHash().isEmpty()) {
+                if (log.saver()) {
+                    // CAL-3004: a newer saver knows its starting level and the preceding pending write.
+                    // Earlier hashes may name an obsolete backup.
+                    saverKnown.clear();
+                    var prior = latest.get("level.dat");
+                    if (prior != null) saverKnown.add(digest(prior.payload()));
+                    saverKnown.add(header.levelHash());
+                } else known.add(header.levelHash());
+            }
             for (var batch : read.batches()) {
                 batches++;
                 if (Long.compareUnsigned(batch.tick(),tick) > 0) tick = batch.tick();
@@ -116,7 +126,7 @@ final class RescueJournalPlan {
                         Target target = target(key);
                         byte[] payload = record.payload();
                         validate(target,payload);
-                        if (target.kind == Kind.LEVEL) known.add(digest(payload));
+                        if (target.kind == Kind.LEVEL) saverKnown.add(digest(payload));
                         if (target.position == null && !log.saver())
                             throw new IOException("an entity thread's log holds a file");
                         Seen old = latest.get(key);
@@ -129,8 +139,11 @@ final class RescueJournalPlan {
                 }
             }
         }
-        if (batches != 0 && (currentLevel == null || !known.contains(digest(currentLevel))))
-            throw new IOException("the current level.dat is not one the journal saw");
+        if (batches != 0) {
+            String current = currentLevel == null ? "" : digest(currentLevel);
+            if (!known.contains(current) && !saverKnown.contains(current))
+                throw new IOException("the current level.dat is not one the journal saw");
+        }
         var files = new ArrayList<FileWrite>();
         var grouped = new LinkedHashMap<String,List<RegionEdit>>();
         for (var entry : latest.entrySet()) {

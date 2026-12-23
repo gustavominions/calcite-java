@@ -99,6 +99,15 @@ public final class LiveBlockPublications {
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    void itemHoneySound(String dimension,Vec3 at,long seed){
+        checkOwner();
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(
+                ScalarItemStacks.builtin().stockSoundId("minecraft:block.honey_block.slide")),
+                PlaySoundPackets.Source.AMBIENT,PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,seed);
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     /** Queue a level event for players close enough to receive it. */
     public void levelEvent(String dimension,calcite.game.BlockPos pos,int id,int data) {
         checkOwner();

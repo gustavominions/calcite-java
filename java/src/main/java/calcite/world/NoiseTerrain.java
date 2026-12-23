@@ -97,9 +97,13 @@ public final class NoiseTerrain {
     private final int fluid, solid;
 
     public NoiseTerrain(String noiseSettings,long seed) {
+        this(noiseSettings,seed,null);
+    }
+
+    NoiseTerrain(String noiseSettings,long seed,Boolean legacyOverride) {
         settings=Setting.from(noiseSettings);
         this.seed=seed;
-        density=new TerrainDensity(settings.id,seed);
+        density=legacyOverride==null?new TerrainDensity(settings.id,seed):new TerrainDensity(settings.id,seed,legacyOverride);
         fluid=stateId(settings.fluid);
         solid=stateId(settings.solid());
     }

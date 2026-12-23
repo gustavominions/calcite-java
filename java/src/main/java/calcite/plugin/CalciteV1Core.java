@@ -464,14 +464,14 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9, 10, 11, 14, 16, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
-            case 8, 55, 59, 60, 62, 73, 78, 79, 87, 109, 130, 156 -> 5;
+            case 8, 50, 55, 59, 60, 62, 73, 78, 79, 87, 109, 130, 156 -> 5;
             case 61, 64, 72, 97, 99 -> 6;
             case 65 -> 7;
             case 58 -> 4;
             case 85, 86, 202 -> 7;
             case 90 -> 8;
             case 3, 5, 6, 7, 12, 33, 38, 67, 135, 144, 161, 170, 174, 196, 198 -> 2;
-            case 4, 17, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 51, 52, 74, 80, 81, 83, 84, 129, 171, 187 -> 3;
+            case 4, 17, 19, 21, 22, 25, 26, 27, 28, 31, 36, 40, 48, 51, 52, 74, 80, 81, 83, 84, 129, 171, 187 -> 3;
             case 18, 66, 69, 70, 77, 98, 203, 204 -> 4;
             default -> CalciteV1HostServices.Wire.arity(id);
         };
@@ -508,6 +508,8 @@ public final class CalciteV1Core implements AutoCloseable {
             case 36 -> playerLocale(memory, args[0], args[1], args[2]);
             case 38 -> playerConnection(memory, args[0], args[1]);
             case 40 -> entitySnapshot(memory,args[0],args[1],args[2]);
+            case 50 -> entitiesInBox(memory,args);
+            case 48 -> entityNbt(memory,args[0],args[1],args[2]);
             case 174 -> connectionPlayer(memory, args[0], args[1]);
             case 187 -> playerFood(memory, args[0], args[1], args[2]);
             case 188 -> playerSetFood(memory,args);
@@ -1163,6 +1165,44 @@ public final class CalciteV1Core implements AutoCloseable {
         if(loan==null)return STALE_HANDLE;
         if(admission==null||!admission.owns(loan))return CalciteV1AdmissionView.OUT_OF_REGION;
         return give(memory,ptr,capacity,loan.snapshot().bytes());
+    }
+
+    private int entitiesInBox(byte[] memory,long[] args) {
+        var world=new CalciteV1.Handle(args[0]);
+        if(!world.isKind(3))return BAD_HANDLE;
+        if(args[2]!=24)return BAD_LAYOUT;
+        if(!fits(memory,args[1],24)||!fits(memory,args[3],args[4]))return BAD_ARGUMENT;
+        var region=admission==null?null:admission.region();
+        if(region==null||playerView==null||worldView==null||!worldView.directoryAvailable())return CalciteV1.WRONG_PHASE;
+        if(!worldView.eventWorldKnown(world))return STALE_HANDLE;
+        if(region.world()!=world.raw())return CalciteV1AdmissionView.OUT_OF_REGION;
+        var bytes=ByteBuffer.wrap(memory,(int)args[1],24).order(ByteOrder.LITTLE_ENDIAN);
+        var box=new CalciteV1PlayerView.Box(bytes.getInt(),bytes.getInt(),bytes.getInt(),bytes.getInt(),bytes.getInt(),bytes.getInt());
+        if(!box.valid())return BAD_ARGUMENT;
+        if(!region.singleOwner())for(int x=box.minX()>>4;x<=box.maxX()>>4;x++)
+            for(int z=box.minZ()>>4;z<=box.maxZ()>>4;z++)
+                if(!region.ownsPoint(world.raw(),x<<4,z<<4))return CalciteV1AdmissionView.OUT_OF_REGION;
+        var rows=playerView.entitiesInBox(world.raw(),box,region);
+        if(rows==null)return CalciteV1.WRONG_PHASE;
+        var out=ByteBuffer.allocate(Math.multiplyExact(96,rows.size())).order(ByteOrder.LITTLE_ENDIAN);
+        for(var v:rows)v.write(out);
+        return give(memory,args[3],args[4],out.array());
+    }
+
+    private int entityNbt(byte[] memory,long raw,long ptr,long capacity) {
+        if(!new CalciteV1.Handle(raw).isKind(2))return BAD_HANDLE;
+        if(!fits(memory,ptr,capacity))return BAD_ARGUMENT;
+        if(playerView==null||!playerView.hasEntities())return CalciteV1.WRONG_PHASE;
+        var loan=playerView.entity(raw);
+        if(loan==null)return STALE_HANDLE;
+        if(admission==null||!admission.owns(loan))return CalciteV1AdmissionView.OUT_OF_REGION;
+        if(loan.saved()==null)return CalciteV1.UNSUPPORTED;
+        var tag=loan.saved().get();
+        if(tag==null)return CalciteV1.UNSUPPORTED;
+        try {
+            byte[] bytes=NbtCodec.writeNetwork(tag);
+            return bytes.length>1048576?BUDGET_EXCEEDED:give(memory,ptr,capacity,bytes);
+        } catch(IOException invalid){return INTERNAL;}
     }
 
     private int itemMake(byte[] memory, long raw, int count, long patchPtr, long patchLength,

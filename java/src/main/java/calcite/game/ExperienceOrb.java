@@ -124,6 +124,16 @@ public final class ExperienceOrb {
     }
 
     public void tick(World world, long time, List<Player> players, List<Player> away) {
+        tick(world,time,players,kept->{
+            Player now=null;
+            for(Player p:players)if(sameObject(p,kept))now=p;
+            for(Player p:away)if(sameObject(p,kept))now=p;
+            return now;
+        });
+    }
+
+    /** A retained body may live in another level; new targets must be local. */
+    public void tick(World world,long time,List<Player> players,java.util.function.UnaryOperator<Player> retained) {
         if (removed) return;
         ++ticks;
         if (position.y() < world.minimumY() - 64.0) {
@@ -150,7 +160,7 @@ public final class ExperienceOrb {
         }
         if (ticks % 20 == 1) world.matchMerges(this);
         if (removed) return;
-        follow(players, away);
+        follow(players, retained);
         double fallSpeed = velocity.y();
         Vec3 before = position;
         var moved = BodyKinematics.resolve(world, near, box(), before, velocity, 0, onGround, true, false,
@@ -185,11 +195,8 @@ public final class ExperienceOrb {
         if (++age >= LIFETIME) removed = true;
     }
 
-    private void follow(List<Player> players, List<Player> away) {
-        if (following != null) {
-            for (Player p : players) if (sameObject(p, following)) following = p;
-            for (Player p : away) if (sameObject(p, following)) following = p;
-        }
+    private void follow(List<Player> players,java.util.function.UnaryOperator<Player> retained) {
+        if (following != null) following=retained.apply(following);
         if (following == null || following.spectator() || distance(following) > 64) {
             Player nearest = null;
             double best = 64;

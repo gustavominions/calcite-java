@@ -427,7 +427,7 @@ public final class ScalarItemStacks {
         public ItemFacts {
             Objects.requireNonNull(key);
             if (maximumStack < 1 || maximumStack > 99 || maximumDamage < 0) throw new IllegalArgumentException("bad item defaults");
-            defaults = Map.copyOf(defaults);
+            if (!(defaults instanceof StockItemDefaults)) defaults = Map.copyOf(defaults);
         }
     }
 
@@ -1635,6 +1635,7 @@ public final class ScalarItemStacks {
             var attributes = StockItemAttributes.loadDefaults(count);
             var equipment = StockItemEquipmentData.loadDefaults(count);
             var worldData = StockItemWorldData.loadDefaults(count);
+            var prototypes = new StockItemDefaults.Pool();
             int dyes = 0, cushions = 0;
             for (int i = 0; i < count; i++) {
                 var row = fields(in.readLine(), 9);
@@ -1740,7 +1741,7 @@ public final class ScalarItemStacks {
                     defaults.put(Component.CUSHION_COLOR, color);
                     cushions++;
                 }
-                items[i] = new ItemFacts(row[2], maxStack, maxDamage, defaults);
+                items[i] = new ItemFacts(row[2], maxStack, maxDamage, prototypes.bind(defaults));
             }
             require(dyes == DyeColor.values().length && cushions == DyeColor.values().length && items[air].key().equals("minecraft:air")
                     && in.readLine() == null, "item fixture end");

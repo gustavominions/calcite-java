@@ -67,6 +67,8 @@ public final class LiveItemTracker {
                         vec(p),vec(item.velocity()),(byte)0,yaw,yaw,0)));
                 out.add(PlayItemEntityPackets.metadata(item.entity(),item.trackedStack(),item.noGravity()));
             }else{
+                if(old.honeyLandings()!=item.honeyLandings())out.add(calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                        new calcite.wire.PlayJoinBootstrap.EntityEvent(item.entity(),(byte)54)));
                 if(!old.position().equals(p)||old.onGround()!=item.onGround()||old.yaw()!=item.yaw())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(item.entity(),
                             new PlayEntityPackets.LinearPosition(vec(p)),

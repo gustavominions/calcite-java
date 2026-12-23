@@ -36,7 +36,29 @@ final class LiveExperienceOrbs {
     private final Supplier<UUID> uuids;
     private final Map<UUID,Resident> orbs=new LinkedHashMap<>();
     private final ResidentTurns<Resident> turns=new ResidentTurns<>();
-    private final Map<UUID,ExperienceOrb.Player> viewers=new LinkedHashMap<>();
+    // Shared by the levels on one coordinator, never between servers.
+    static final class Roster {
+        private final Map<Integer,String> realms=new java.util.HashMap<>();
+        private final Map<String,Map<Integer,ExperienceOrb.Player>> locals=new LinkedHashMap<>();
+        void put(String realm,ExperienceOrb.Player player) {
+            var old=realms.put(player.id(),realm);
+            if(old!=null&&!realm.equals(old))locals.get(old).remove(player.id());
+            locals.computeIfAbsent(realm,k->new LinkedHashMap<>()).put(player.id(),player);
+        }
+        void remove(String realm,int id) {
+            if(realms.remove(id,realm))locals.get(realm).remove(id);
+        }
+        ExperienceOrb.Player retained(ExperienceOrb.Player kept) {
+            var realm=realms.get(kept.id());
+            var now=realm==null?null:locals.get(realm).get(kept.id());
+            return now!=null&&now.object()==kept.object()?now:null;
+        }
+        List<ExperienceOrb.Player> in(String realm) {
+            var rows=locals.get(realm);return rows==null?List.of():List.copyOf(rows.values());
+        }
+    }
+    private Roster roster=new Roster();
+    private String realm="minecraft:overworld";
     private final java.util.ArrayDeque<Pickup> collections=new java.util.ArrayDeque<>();
     private long serial;
     private final java.util.Set<ChunkPos> dirty;
@@ -86,12 +108,14 @@ final class LiveExperienceOrbs {
         }
         return ()->{for(var r:staged)orbs.put(r.orb.uuid(),r);if(!staged.isEmpty())dirty.add(at);};
     }
-    void viewer(UUID key,ExperienceOrb.Player player){viewers.put(key,player);}
-    void forgetPlayer(int entity){viewers.values().removeIf(player->player.id()==entity);}
+    void bindRoster(Roster roster,String realm){this.roster=roster;this.realm=realm;}
+    void viewer(ExperienceOrb.Player player){roster.put(realm,player);}
+    void forgetPlayer(int entity){roster.remove(realm,entity);}
     @FunctionalInterface interface Activate { void at(ChunkPos pos)throws IOException; }
     void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long gameTime,Activate activate)throws IOException {
         var active=java.util.Set.copyOf(ticking);
-        var players=List.copyOf(viewers.values());viewers.clear();
+        if(orbs.isEmpty())return;
+        var players=roster.in(realm);
         var world=new ExperienceOrb.World(){
             public List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){return physics.blocks(area);}
             public int minimumY(){return physics.minimumY();}
@@ -105,7 +129,7 @@ final class LiveExperienceOrbs {
         };
         for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
             var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
-            var from=r.column();o.tick(world,gameTime,players,List.of());var to=r.column();
+            var from=r.column();o.tick(world,gameTime,players,roster::retained);var to=r.column();
             if(!from.equals(to)){
                 if(!terrain.available(to))throw new IOException("orb entered unavailable column");
                 activate.at(to);

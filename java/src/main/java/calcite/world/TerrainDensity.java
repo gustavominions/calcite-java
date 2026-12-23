@@ -19,6 +19,8 @@ public final class TerrainDensity {
     public TerrainDensity(String settings,long seed) { graph=new ClimateRouter(settings,seed,true); }
     TerrainDensity(String settings,long seed,boolean legacyOverride) { graph=new ClimateRouter(settings,seed,true,legacyOverride); }
 
+    boolean legacyRandom() { return graph.legacyRandom(); }
+
     /** The owning thread keeps one scratch context per density graph. */
     public ClimateRouter.Context context() { return graph.context(); }
 

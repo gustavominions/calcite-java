@@ -364,8 +364,7 @@ public final class AnvilRegionFile implements AutoCloseable {
                 locations[write.slot()] = (write.start() << 8) | write.sectors();
                 timestamps[write.slot()] = timestamp;
             }
-            writeHeader();
-            sidecars.publish();
+            sidecars.publishHeaderAndStreams();
             for (var write : writes) {
                 if (write.external()) externalSlots.set(write.slot());
                 else removeSidecar(write.chunk().position(), write.slot());
@@ -401,8 +400,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             // Old sectors stay allocated through publication of the new header.
             locations[slot] = (start << 8) | n;
             timestamps[slot] = timestamp;
-            writeHeader();
-            sidecars.publish();
+            sidecars.publishHeaderAndStreams();
             if (external) externalSlots.set(slot);
             else removeSidecar(pos, slot);
             release(old);
@@ -617,6 +615,7 @@ public final class AnvilRegionFile implements AutoCloseable {
     private final class Sidecars implements AutoCloseable {
         private record Move(Path temp, Path destination) {}
         private List<Move> staged;
+        private boolean headerStarted;
 
         void stage(Path destination, byte[] bytes) throws IOException {
             if (staged == null) staged = new ArrayList<>();
@@ -628,7 +627,10 @@ public final class AnvilRegionFile implements AutoCloseable {
             }
         }
 
-        void publish() throws IOException {
+        void publishHeaderAndStreams() throws IOException {
+            // Once the first header byte can change, a staged stream may be the only copy.
+            headerStarted = true;
+            writeHeader();
             if (staged == null) return;
             for (var move : staged) {
                 try {
@@ -642,7 +644,7 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
 
         @Override public void close() throws IOException {
-            if (staged == null) return;
+            if (staged == null || headerStarted) return;
             IOException failed = null;
             for (var move : staged) {
                 try { Files.deleteIfExists(move.temp()); }

@@ -240,6 +240,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private SleepingBed sleepingBed;
     private int sleepTicks;
     private boolean deathSettled,respawnRequested;
+    private static final java.util.concurrent.atomic.AtomicLong BODY_IDS=new java.util.concurrent.atomic.AtomicLong();
+    private long orbBody=BODY_IDS.incrementAndGet();
     private Optional<PlayJoinPackets.GameMode> changedPreviousMode;
 
     /** Apply a server-authorized game mode change on the player owner. */
@@ -1045,6 +1047,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 var items=ticketWorld.liveItems(dimension).orElse(null);
                 if(items!=null&&play.hasActivePreparedPlay()){
                     var motion=entry.motion().snapshot();
+                    publishOrbBody(items,motion);
                     followResidents(items,motion);
                     var mobHits=mobDamage.tick(items,entry.motion(),vitals,stockInventory,ticketRegistries,
                             entry.join().entityId(),difficulty,canHandleDeath(),this::publishTracked);
@@ -1059,9 +1062,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()&&vitals.health()>0){
                         itemMenuChanges=collectItems(items,peerId(),entry.join().entityId(),
                                 motion.box().inflate(1,.5,1),stockInventory);
-                        var body=motion.profile().body();
-                        items.orbViewer(peerId(),new calcite.game.ExperienceOrb.Player(entry.join().entityId(),
-                                entry.join().entityId(),motion.position(),(float)body.pose().eyeHeight(body.scale()),false,false));
+
                         if(experiencePickupDelay==0){
                             var picked=items.pickupOrb(motion.box().inflate(1,0.5,1),entry.join().entityId());
                             if(picked.isPresent()){
@@ -1322,8 +1323,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
         realmChange=Objects.requireNonNull(callback);
     }
 
+    private void publishOrbBody(LiveItemEntities items,AuthoritativeMovement.Snapshot motion) {
+        var body=motion.profile().body();
+        items.orbViewer(new calcite.game.ExperienceOrb.Player(entry.join().entityId(),orbBody,
+                motion.position(),(float)body.pose().eyeHeight(body.scale()),
+                motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR,!body.alive()||vitals.health()<=0));
+    }
+
     void publishedRealmChange(String from)throws IOException {
         bindOwner();
+        if(entry!=null&&vitals!=null&&ticketWorld!=null&&play.hasActivePreparedPlay())
+            ticketWorld.liveItems(currentDimension(entry.join().dimension()))
+                    .ifPresent(items->publishOrbBody(items,entry.motion().snapshot()));
         if(realmChange==null)return;
         var peer=peerState().orElse(null);
         if(peer!=null&&!peer.dimension().equals(from))realmChange.published(from,peer);
@@ -1506,6 +1517,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(!play.respawnTicketed(target,collision,global.dimension(),destination,
                 new AuthoritativeMovement.Angles(respawnYaw,respawnPitch),packets))
             throw new IOException("respawn owner unavailable");
+        orbBody=BODY_IDS.incrementAndGet();
         ticketLevel=target;
         if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
         releaseDeathHold();deathBed=null;deathSettled=false;respawnRequested=false;

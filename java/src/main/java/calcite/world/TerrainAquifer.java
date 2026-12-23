@@ -27,7 +27,10 @@ final class TerrainAquifer {
 
     private final TerrainDensity fields;
     private final ClimateRouter.Context context;
-    private final WorldgenRandom.XoroshiroPositions random;
+    @FunctionalInterface private interface Positions {
+        WorldgenRandomBits at(int x,int y,int z);
+    }
+    private final Positions random;
     private final int sea,air,water,lava,solid,skipAbove;
     private final Status globalWater, globalLava;
     private final Map<Grid,Cell> cells=new HashMap<>();
@@ -52,7 +55,9 @@ final class TerrainAquifer {
         globalWater=new Status(sea,water); globalLava=new Status(-54,lava);
         context=fields.context();
         context.blendAccess(blend);
-        random=new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf("minecraft:aquifer").forkPositional();
+        random=fields.legacyRandom()
+                ?new WorldgenRandom.Legacy(seed).forkPositional().fromHashOf("minecraft:aquifer").forkPositional()::at
+                :new WorldgenRandom.Xoroshiro(seed).forkPositional().fromHashOf("minecraft:aquifer").forkPositional()::at;
         // Use native packed-int grid arithmetic for diagnostics before acquiring scratch caches.
         int minGX=(minX-5)>>4, maxGX=((maxX-5)>>4)+1;
         int minGZ=(minZ-5)>>4, maxGZ=((maxZ-5)>>4)+1;
