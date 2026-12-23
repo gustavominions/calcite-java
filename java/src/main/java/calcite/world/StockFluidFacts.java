@@ -51,6 +51,7 @@ public final class StockFluidFacts {
     public boolean solid(int state) { return facts.solid(state); }
     public boolean sturdy(int state,int face) { return facts.sturdy(state,face); }
     public boolean attachmentFace(int state,int face){return facts.sturdy(state,face)||facts.collisionFace(state,face);}
+    public boolean centerSupport(int state,int face){return facts.sturdyCenter(state,face);}
     public boolean blocker(int state) { return blockers[state]; }
     public boolean holds(int state) { return holds[state]; }
     public boolean ice(int state) { return ice[state]; }

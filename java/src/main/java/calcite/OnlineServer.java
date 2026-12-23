@@ -561,6 +561,7 @@ final class OnlineServer {
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{
                             scoreboard.set(StockScoreboardCommands.open(opts.world));
+                            dataCommands.bind(save);
                             commandFeedback.set(save.commandFeedback());
                             commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
                             return factory.open(save);

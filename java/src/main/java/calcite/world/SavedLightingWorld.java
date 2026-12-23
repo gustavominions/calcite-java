@@ -86,7 +86,7 @@ public final class SavedLightingWorld {
         lighting = new WorldLighting(dimension.minY(), dimension.sections(), dimension.hasSky(), states, p -> {
             LoadedChunk c = this.chunks.get(p);
             return c == null ? null : c.world();
-        }, sources::get);
+        }, sources::get,true);
         var arrivals = chunks.values().stream()
                 .map(c -> new WorldLighting.Arrival(c.position(), true, c.block(), c.sky()))
                 .toList();

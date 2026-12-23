@@ -498,7 +498,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsShape(int s) {
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s);
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s);
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
@@ -545,6 +545,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(LiveMushroomSpread.mushroom(s)){
+            var below=pos.offset(0,-1,0);var held=state(below);
+            if(held.isPresent()&&fluids.mushroomSupport(below,held.getAsInt())==0)fluids.displace(pos,0,limit);
+            return;
+        }
         if(LiveVineGrowth.vine(s)){
             if(direction!=Direction.DOWN){
                 int next=LiveVineGrowth.updated(s,pos,world,fluids);

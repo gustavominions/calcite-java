@@ -2,11 +2,10 @@ package calcite.runtime;
 
 import calcite.command.StockPlayerSelectors;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.SavedWorldStart;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.TranslatableText;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,7 +18,16 @@ import static calcite.runtime.StockCommandFeedback.*;
 /** The command-storage data accessor and NBT modifications, backed by the world saved-data files. */
 public final class StockDataCommands {
     private final Path root;
+    private SavedWorldStart.StockCommandStorage saved;
     public StockDataCommands(Path world){root=world.toAbsolutePath().normalize();}
+    public void bind(SavedWorldStart world)throws IOException{
+        if(saved!=null)throw new IOException("command storage owner already bound");
+        saved=world.stockCommandStorage(root);
+    }
+    private SavedWorldStart.StockCommandStorage owner()throws IOException{
+        if(saved==null)throw new IOException("command storage owner is not bound");
+        return saved;
+    }
     private record Id(String namespace,String path) {
         static Id read(String raw) {
             String name=raw.indexOf(':')<0?"minecraft:"+raw:raw;
@@ -30,33 +38,11 @@ public final class StockDataCommands {
         }
         public String toString(){return namespace+":"+path;}
     }
-    private Path file(Id id,boolean create)throws IOException {
-        Path data=root.resolve("data");
-        if(!Files.isDirectory(data,LinkOption.NOFOLLOW_LINKS))throw new IOException("missing world data directory");
-        Path namespace=data.resolve(id.namespace);
-        if(Files.notExists(namespace,LinkOption.NOFOLLOW_LINKS)) {
-            if(!create)return null;
-            Files.createDirectory(namespace);
-        }
-        if(!Files.isDirectory(namespace,LinkOption.NOFOLLOW_LINKS))throw new IOException("invalid storage namespace");
-        return namespace.resolve("command_storage.dat");
+    private CompoundTag read(Id id)throws IOException{
+        return owner().read(id.namespace,id.path);
     }
-    private CompoundTag read(Id id)throws IOException {
-        var path=file(id,false);
-        if(path==null)return new CompoundTag(Map.of());
-        var root=StockCommandFiles.read(path);
-        if(root.children().get("data") instanceof CompoundTag data&&data.children().get("contents") instanceof CompoundTag contents
-                &&contents.children().get(id.path) instanceof CompoundTag result)return result;
-        return new CompoundTag(Map.of());
-    }
-    private void write(Id id,CompoundTag result)throws IOException {
-        var file=file(id,true);var root=StockCommandFiles.read(file);
-        var data=root.children().get("data") instanceof CompoundTag d?d:new CompoundTag(Map.of());
-        var contents=data.children().get("contents") instanceof CompoundTag c?c:new CompoundTag(Map.of());
-        var fields=new LinkedHashMap<>(contents.children());
-        if(result.children().isEmpty())fields.remove(id.path);else fields.put(id.path,result);
-        var outer=new LinkedHashMap<>(data.children());outer.put("contents",new CompoundTag(fields));
-        StockCommandFiles.write(file,StockCommandFiles.root(new CompoundTag(outer)));
+    private void write(Id id,CompoundTag result)throws IOException{
+        owner().write(id.namespace,id.path,result);
     }
     private static Tag snbt(String value) {
         var parsed=CommandSnbtPrefix.read(value,0);

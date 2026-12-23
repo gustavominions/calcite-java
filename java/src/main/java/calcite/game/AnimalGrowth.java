@@ -109,6 +109,9 @@ public final class AnimalGrowth {
         return locked ? Lock.LOCKED : Lock.UNLOCKED;
     }
 
+    /** Animal.actuallyHurt clears the love timer, not the saved LoveCause. */
+    public void resetLove() { inLove = 0; }
+
     /** Both cooldown and love are reset by this phase after the caller completes breeding. */
     public void finishBreeding() {
         age = 6000;

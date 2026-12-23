@@ -620,3 +620,27 @@ On 6,272 animals over 64 turns, six alternating JVM forks: median CPU
 Allocation increased from 3.188 to 4.202 MB (+31.8%), so this is a CPU
 tradeoff, not a memory claim. No other species, custom/plugin visibility
 or region-worker scope is inferred.
+
+Stock live mushroom spreading now follows the native five ordered walks,
+same-species neighborhood cap and survivability tests, with stock held
+chunk ownership and physical Anvil replay. The accepted animal damage
+path also clears in-love ticks for the five ordinary stock breedable
+species, including accepted zero/absorbed/resisted damage, retaining the
+love cause; rejected damage remains unchanged. Stock command storage
+caches first-read namespaces under the exclusive saved-world owner and
+uses journaled saved-data publication for mutations. Unknown formats and
+stale writes are refused; provider-backed custom saves are not covered.
+
+The stable stock light-drain read cache replaces repeated owner map
+lookups only where chunk identity stays fixed within a drain. Replacement
+between drains is covered by exact nibble comparisons. A deterministic
+19,631-dequeue benchmark with six alternating forks measured 22.849 to
+19.831 ms median, with higher measured allocation. The cache is cleared
+after each drain and is not used for dynamic arrival owners.
+[Benchmark](../tools/benchmarks/light_read_cache).
+
+Parked saved tick chunks now defer membership index creation until actual
+queue mutation/unpack, rather than allocating a hash table at registration.
+The cold-chunk benchmark preserves all 64,000 saved tick entries and
+measures 6,310,968 to 1,631,708 allocated bytes (74.1% reduction).
+[Benchmark](../tools/benchmarks/saved_tick_membership).

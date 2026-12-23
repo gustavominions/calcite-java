@@ -47,12 +47,29 @@ public final class ScheduledBlockTicks {
 
     private static final class Container {
         private final PriorityQueue<Tick> queue = new PriorityQueue<>(DRAIN_ORDER);
-        private final Set<Place> places = new HashSet<>();
+        private Set<Place> places;
         private List<Saved> pending;
 
         private Container(List<Saved> pending) {
             this.pending = List.copyOf(pending);
-            for (Saved saved : pending) places.add(new Place(saved.kind(), saved.position()));
+        }
+
+        // Saved chunks can stay parked indefinitely. Build membership only when the
+        // queue is mutated, and leave the original saved ordering intact.
+        private Set<Place> indexPlaces() {
+            if (places == null) {
+                places = new HashSet<>();
+                for (Saved saved : pending) places.add(new Place(saved.kind(), saved.position()));
+            }
+            return places;
+        }
+
+        private boolean has(int kind, BlockPos position) {
+            if (places != null) return places.contains(new Place(kind, position));
+            for (Saved saved : pending) {
+                if (saved.kind() == kind && saved.position().equals(position)) return true;
+            }
+            return false;
         }
 
         private Tick poll() {
@@ -98,6 +115,7 @@ public final class ScheduledBlockTicks {
         long key = chunk.pack();
         Container c = containers.get(key);
         if (c == null || c.pending.isEmpty()) return;
+        c.indexPlaces();
         long order = -((long) c.pending.size());
         for (Saved n : c.pending) {
             var tick = new Tick(n.kind(), n.position(), gameTime + n.delay(), n.priority(), order++);
@@ -112,7 +130,7 @@ public final class ScheduledBlockTicks {
         long key = tick.position().chunk().pack();
         Container c = containers.get(key);
         if (c == null) return false;
-        if (c.places.add(tick.place())) {
+        if (c.indexPlaces().add(tick.place())) {
             c.queue.add(tick);
             if (tick.equals(c.queue.peek())) noteNext(key, tick.trigger());
         }
@@ -121,7 +139,7 @@ public final class ScheduledBlockTicks {
 
     public boolean has(int kind, BlockPos position) {
         Container c = containers.get(position.chunk().pack());
-        return c != null && c.places.contains(new Place(kind, position));
+        return c != null && c.has(kind, position);
     }
 
     public int count(ChunkPos chunk) {

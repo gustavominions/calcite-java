@@ -217,9 +217,11 @@ public final class FixedBlockLight {
         }
 
         void drain(LongConsumer action) {
+            if(size==0)return;
             if (hasZero) action.accept(0);
             for (int i = keys.length - 1; i >= 0; i--) if (keys[i] != 0) action.accept(keys[i]);
-            keys = new long[BASE];
+            if(keys.length==BASE)java.util.Arrays.fill(keys,0L);
+            else keys = new long[BASE];
             hasZero = false;
             size = 0;
         }

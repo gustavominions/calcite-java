@@ -1403,6 +1403,9 @@ final class LiveResidentMobs {
         var m=mobs.get(strike.target().uuid());
         m.fireTicks=strike.nextFire();
         if(m.absorption!=null)m.absorption.amount=strike.absorptionAfter();
+        // Animal.actuallyHurt runs after admission even for zero, resisted or absorbed hits.
+        // Rejected/cancelled/cooldown-ignored strikes never reach this settlement.
+        if(m.growth!=null)m.growth.resetLove();
         recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),strike.kind()!=HitKind.FALL);
         m.velocity=knocked(m,strike,source,m.aiRandom);
         dirty.add(m.column());return m.health;

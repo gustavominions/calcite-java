@@ -49,7 +49,7 @@ public final class LiveChunkLighting {
         this.dimension = Objects.requireNonNull(dimension);
         var states = LightStates.vanilla26_4_1();
         lighting = new WorldLighting(dimension.minY(), dimension.sections(), dimension.hasSky(), states,
-                at -> columns.containsKey(at) ? columns.get(at).world() : null, sources::get);
+                at -> {var column=columns.get(at);return column==null?null:column.world();}, sources::get,true);
         batch = new LightUpdateBatch(lighting, this::published);
     }
 

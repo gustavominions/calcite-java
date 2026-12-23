@@ -98,13 +98,14 @@ public final class SavedWorldStart implements AutoCloseable {
     private final Map<String,LinkedHashMap<ChunkPos,StockPoiUpdates.Plan>> pendingStockPois=new LinkedHashMap<>();
     private StockClockSave stockClockSave;
     private calcite.runtime.StockMapScaling stockMapScaling;
+    private StockCommandStorage stockCommandStorage;
     private StockWorldRescue rescue;
     private record RescueSetup(Path directory,String level,long maxBytes) {}
 
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -116,6 +117,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case WORLD_TIME -> "world time write may be partial; inspect level.dat and world clocks before reopening";
                 case CHUNK_TICKETS -> "chunk ticket write may be partial; inspect chunk_tickets.dat before reopening";
                 case MAP_DATA -> "map index or map write may be partial; inspect or recover saved maps before reopening";
+                case COMMAND_STORAGE -> "command storage write may be partial; inspect or recover saved data before reopening";
             },cause);
             this.part=part;
         }
@@ -404,6 +406,89 @@ public final class SavedWorldStart implements AutoCloseable {
         });
         return stockMapScaling;
     }
+    /** Native CommandStorage reads each namespace once within its owning world. */
+    public synchronized StockCommandStorage stockCommandStorage(Path expectedWorld)throws IOException{
+        active();
+        if(uncertainSave!=null)throw new IOException("saved world is fenced after a possibly partial write",uncertainSave);
+        if(lock.isShared()||!root.equals(expectedWorld.toAbsolutePath().normalize()))
+            throw new IOException("command storage requires its exclusive world owner");
+        if(stockCommandStorage==null)stockCommandStorage=new StockCommandStorage();
+        return stockCommandStorage;
+    }
+
+    public final class StockCommandStorage {
+        private record Namespace(WorldTimeFiles.Image source,CompoundTag payload,CompoundTag contents) {}
+        private final Thread owner=Thread.currentThread();
+        private final Map<String,Namespace> namespaces=new HashMap<>();
+        private StockCommandStorage(){}
+
+        private void check(String namespace,String path)throws IOException{
+            active();requireKnownSave();
+            if(Thread.currentThread()!=owner||lock.isShared())
+                throw new IOException("command storage requires its world owner");
+            if(!namespace.matches("[a-z0-9_.-]+")||namespace.equals(".")||namespace.equals("..")
+                    ||!path.matches("[a-z0-9/_.-]+"))
+                throw new IOException("invalid saved command storage ID");
+        }
+
+        private Namespace load(String namespace)throws IOException{
+            var prior=namespaces.get(namespace);
+            if(prior!=null)return prior;
+            var file=directory("data/"+namespace,false).resolve("command_storage.dat");
+            var image=WorldTimeFiles.Image.capture(file);
+            CompoundTag payload=image.bytes()==null?new CompoundTag(Map.of()):readData(file,true,"command_storage");
+            Tag raw=payload.children().get("contents");
+            if(raw==null&&image.bytes()!=null)throw new IOException("saved command storage lacks contents");
+            if(raw!=null&&!(raw instanceof CompoundTag))throw new IOException("invalid saved command storage contents");
+            var contents=raw instanceof CompoundTag rows?rows:new CompoundTag(Map.of());
+            // Preserve unfamiliar or malformed files rather than saving a partial
+            // interpretation of a namespace over its original data.
+            for(var entry:contents.children().entrySet())
+                if(!entry.getKey().matches("[a-z0-9/_.-]+")||!(entry.getValue() instanceof CompoundTag))
+                    throw new IOException("unsupported saved command storage entry");
+            image.verify();
+            var found=new Namespace(image,payload,contents);
+            namespaces.put(namespace,found);
+            return found;
+        }
+
+        public CompoundTag read(String namespace,String path)throws IOException{
+            synchronized(SavedWorldStart.this){
+                check(namespace,path);
+                var rows=load(namespace).contents();
+                return rows.children().get(path) instanceof CompoundTag value?value:new CompoundTag(Map.of());
+            }
+        }
+
+        public void write(String namespace,String path,CompoundTag value)throws IOException{
+            synchronized(SavedWorldStart.this){
+                check(namespace,path);
+                var prior=load(namespace);
+                var rows=new LinkedHashMap<>(prior.contents().children());
+                if(value.children().isEmpty())rows.remove(path);
+                else rows.put(path,value);
+                var contents=new CompoundTag(rows);
+                if(contents.equals(prior.contents()))return;
+                var fields=new LinkedHashMap<>(prior.payload().children());
+                fields.put("contents",contents);
+                var next=new CompoundTag(fields);
+                var publication=new SavePublication();
+                try{
+                    var image=WorldTimeFiles.writeSavedData(prior.source(),next,stages->{
+                        publication.part=SaveWriteUncertain.Part.COMMAND_STORAGE;
+                        rescueStages(stages);
+                    });
+                    namespaces.put(namespace,new Namespace(image,next,contents));
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;
+                    throw uncertain;
+                }
+            }
+        }
+    }
+
     public ServerDataPacks dataPacks(){return dataPacks;}
     /** The same registry view must be used for configuration, join and dimension transfers. */
     public PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {

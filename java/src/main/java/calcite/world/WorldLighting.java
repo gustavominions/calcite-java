@@ -44,12 +44,23 @@ public final class WorldLighting {
     private final PersistentSkyLight.SourceChunks sources;
     private final PersistentBlockLight block;
     private final PersistentSkyLight sky;
+    private final boolean stableChunks;
+    private boolean reading;
+    private long validChunks;
+    private long[] chunkKeys;
+    private WorldChunk[] chunkRefs;
     private ChunkPos freshCenter;
     private FreshPhase freshPhase;
     private enum FreshPhase { INITIALIZED, PROPAGATED, DRAINED }
 
     public WorldLighting(int minY, int sections, boolean hasSky, LightStates states, Chunks chunks,
                          PersistentSkyLight.SourceChunks sources) {
+        this(minY,sections,hasSky,states,chunks,sources,false);
+    }
+
+    WorldLighting(int minY,int sections,boolean hasSky,LightStates states,Chunks chunks,
+                  PersistentSkyLight.SourceChunks sources,boolean stableChunks) {
+        this.stableChunks=stableChunks;
         if ((minY & 15) != 0 || minY < -2032 || sections < 1 || sections > (2032 - minY) / 16)
             throw new IllegalArgumentException("light sections must fit within -2032 to 2032");
         minSection = minY >> 4;
@@ -101,7 +112,7 @@ public final class WorldLighting {
             source.fillFrom();
             sources.put(entry.getKey(), source);
         }
-        var light = new WorldLighting(middle.minY(), middle.sectionCount(), hasSky, states, columns::get, sources::get);
+        var light = new WorldLighting(middle.minY(), middle.sectionCount(), hasSky, states, columns::get, sources::get,true);
         // Tell all occupied sections before the single initialize drain, X before Z.
         for (var pos : columns.keySet()) light.initializeChunkSections(pos);
         light.runLightUpdates();
@@ -115,7 +126,19 @@ public final class WorldLighting {
     }
 
     private int state(int x, int y, int z) {
-        WorldChunk chunk = chunks.get(new ChunkPos(x >> 4, z >> 4));
+        int cx=x>>4,cz=z>>4;
+        WorldChunk chunk;
+        if(!reading)chunk=chunks.get(new ChunkPos(cx,cz));
+        else{
+            if(chunkKeys==null){chunkKeys=new long[64];chunkRefs=new WorldChunk[64];}
+            int slot=(cx*73856093^cz*19349663)&63;
+            long bit=1L<<slot,key=((long)cx<<32)|(cz&0xffff_ffffL);
+            if((validChunks&bit)!=0&&chunkKeys[slot]==key)chunk=chunkRefs[slot];
+            else{
+                chunk=chunks.get(new ChunkPos(cx,cz));
+                chunkKeys[slot]=key;chunkRefs[slot]=chunk;validChunks|=bit;
+            }
+        }
         return chunk == null ? FixedBlockLight.MISSING_CHUNK_STATE : chunk.block(x & 15, y, z & 15);
     }
 
@@ -319,11 +342,23 @@ public final class WorldLighting {
     }
 
     public Run runLightUpdates() {
-        var b = block.runLightUpdates();
-        var s = sky == null ? null : sky.runLightUpdates();
-        if (freshPhase == FreshPhase.PROPAGATED) freshPhase = FreshPhase.DRAINED;
-        return s == null ? new Run(b.drainedEntries(), b.publication(), Optional.empty())
-                : new Run(b.drainedEntries() + s.drainedEntries(), b.publication(), Optional.of(s.publication()));
+        // Production owners keep the tracked column set fixed for a synchronous drain.
+        // Keep neither missing nor present references after returning to the owner.
+        if(!stableChunks||reading)return drainLight();
+        reading=true;validChunks=0;
+        try{return drainLight();}
+        finally{
+            reading=false;validChunks=0;
+            if(chunkRefs!=null)java.util.Arrays.fill(chunkRefs,null);
+        }
+    }
+
+    private Run drainLight(){
+        var b=block.runLightUpdates();
+        var s=sky==null?null:sky.runLightUpdates();
+        if(freshPhase==FreshPhase.PROPAGATED)freshPhase=FreshPhase.DRAINED;
+        return s==null?new Run(b.drainedEntries(),b.publication(),Optional.empty()):
+                new Run(b.drainedEntries()+s.drainedEntries(),b.publication(),Optional.of(s.publication()));
     }
 
     public boolean hasLightWork() { return block.hasLightWork() || sky != null && sky.hasLightWork(); }
