@@ -3,6 +3,9 @@
 import argparse
 import hashlib
 import json
+import math
+import os
+import shutil
 from pathlib import Path
 import platform
 import statistics
@@ -12,7 +15,7 @@ import time
 
 import bench_oracle as bench
 from parity_inventory import read_sealed_cases
-from reference_profiles import load_reference, require
+from reference_profiles import PROFILES, load_reference, require
 
 
 def classpath_hash(roots):
@@ -25,6 +28,19 @@ def classpath_hash(roots):
             with path.open('rb') as stream:
                 digest.update(hashlib.file_digest(stream, 'sha256').digest())
     return digest.hexdigest()
+
+
+def process_cpu_seconds(pid):
+    # Whole adapter CPU, including its JIT and GC threads; Linux only.
+    try:
+        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def percentile(values, fraction):
+    return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)]
 
 
 def sample(command, upstream, versions, records, warmup, rounds):
@@ -41,22 +57,33 @@ def sample(command, upstream, versions, records, warmup, rounds):
                 bench.run_frame(proc, frame, rid)
 
         verify()
+        warmup_ms = []
         for _ in range(warmup):
+            start = time.perf_counter_ns()
             sweep()
+            warmup_ms.append((time.perf_counter_ns() - start) / 1e6)
         timings = []
+        cpu_before = process_cpu_seconds(proc.pid)
         for _ in range(rounds):
             start = time.perf_counter_ns()
             sweep()
             timings.append((time.perf_counter_ns() - start) / 1e6)
+        cpu_after = process_cpu_seconds(proc.pid)
         verify()
-        return {'startup_ms': startup / 1e6, 'round_ms': timings,
+        return {'startup_ms': startup / 1e6, 'warmup_ms': warmup_ms,
+                'round_ms': timings, 'median_ms': statistics.median(timings),
+                'p95_ms': percentile(timings, .95),
+                'cpu_ms_per_round': (cpu_after - cpu_before) * 1000 / rounds
+                    if cpu_before is not None and cpu_after is not None else None,
                 'peak_rss_kib': bench.linux_peak_kib(proc.pid), 'about': hello.get('about', {})}
 
 
 def case_breakdown(command, upstream, versions, records, warmup, rounds, java_profile=False):
     """Measure individual frames. Java reports time inside the feature entry point."""
     if java_profile:
-        command = [command[0], '-Dcalcite.profile.features=true', *command[1:]]
+        command = list(command)
+        java_index = 3 if command[:2] == ['taskset', '-c'] else 0
+        command.insert(java_index + 1, '-Dcalcite.profile.features=true')
     rows = {f'{probe}/{ident}': [] for _, probe, ident, _, _, _ in records}
     with bench.adapter(command, upstream) as (proc, hello, _):
         require(all(hello['probes'].get(k) == v for k, v in versions.items()), 'probe versions differ')
@@ -93,7 +120,11 @@ def case_breakdown(command, upstream, versions, records, warmup, rounds, java_pr
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--reference', default='faf2c24c', choices=tuple(PROFILES),
+                        help='Source, compiler and corpus receipt profile')
     parser.add_argument('--upstream', required=True, type=Path)
+    parser.add_argument('--java', default='java', help='Explicit JDK executable')
+    parser.add_argument('--cpu', type=int, help='Optional Linux logical CPU affinity for all processes')
     parser.add_argument('--native', required=True, type=Path)
     parser.add_argument('--receipt', required=True, type=Path)
     parser.add_argument('--classes', required=True, type=Path, action='append', help='One or more classpath roots')
@@ -110,7 +141,16 @@ def main():
     args = parser.parse_args()
     require(min(args.warmup, args.rounds, args.forks) > 0, 'timing counts must be positive')
     upstream = args.upstream.resolve()
-    manifest, expected, _, _ = load_reference(upstream, 'faf2c24c')
+    manifest, expected, _, manifest_hash = load_reference(upstream, args.reference)
+    require(not any(os.environ.get(k) for k in ('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS')),
+            'unset inherited Java flags before comparing')
+    java=shutil.which(args.java)
+    require(java is not None,'Java executable unavailable')
+    affinity=[]
+    if args.cpu is not None:
+        require(platform.system()=='Linux' and args.cpu in os.sched_getaffinity(0) and shutil.which('taskset'),
+                'CPU affinity unavailable')
+        affinity=['taskset','-c',str(args.cpu)]
     native = args.native.resolve()
     receipt = json.loads(args.receipt.read_text(encoding='utf-8'))
     with native.open('rb') as stream:
@@ -141,11 +181,11 @@ def main():
 
     def java_command(roots):
         require(all(root.is_dir() for root in roots), 'missing classpath directory')
-        return ['java', '-Xms512m', '-Xmx512m', '-cp',
+        return [*affinity, java, '-Xms512m', '-Xmx512m', '-cp',
                 __import__('os').pathsep.join(str(root.resolve()) for root in roots),
                 'calcite.oracle.Main', *args.java_arg]
 
-    commands = {'candidate': java_command(args.classes), 'native': [str(native)]}
+    commands = {'candidate': java_command(args.classes), 'native': [*affinity,str(native)]}
     if args.baseline_classes:
         commands['baseline'] = java_command(args.baseline_classes)
     observations = {label: [] for label in commands}
@@ -153,18 +193,21 @@ def main():
         for label in list(commands)[::1 if fork % 2 == 0 else -1]:
             observations[label].append(sample(commands[label], upstream, versions, records,
                                                args.warmup, args.rounds))
-    result = {'reference': manifest['source_commit'], 'native_receipt': receipt,
+    result = {'reference_profile':args.reference,'reference': manifest['source_commit'],
+              'manifest_sha256':manifest_hash,'native_receipt': receipt,'cpu_affinity':args.cpu,
               'platform': platform.platform(), 'probes': versions, 'cases_per_round': len(records),
               'case_filter': sorted(selected), 'java_args': args.java_arg,
               'input_sha256': hashlib.sha256(b''.join(r[4] for r in records)).hexdigest(),
               'candidate_classpath_sha256': classpath_hash(args.classes),
               'baseline_classpath_sha256': classpath_hash(args.baseline_classes) if args.baseline_classes else None,
-              'java_version': subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True).strip(),
+              'java_version': subprocess.check_output([java, '-version'], stderr=subprocess.STDOUT, text=True).strip(),
               'warmup': args.warmup, 'rounds': args.rounds, 'forks': args.forks, 'measurements': {}}
     for label, rows in observations.items():
         times = [ms for row in rows for ms in row['round_ms']]
         median = statistics.median(times)
-        result['measurements'][label] = {'median_ms': median, 'p95_ms': bench.median_p95(times)['p95'],
+        result['measurements'][label] = {'median_ms': median, 'p95_ms': percentile(times, .95),
+                                         'p99_ms': percentile(times, .99),
+                                         'fork_median_ms': [row['median_ms'] for row in rows],
                                          'cases_per_second': len(records) * 1000 / median, 'processes': rows}
         print(f'{label}: {median:.3f} ms, {len(records) * 1000 / median:.1f} cases/s')
     native_rate = result['measurements']['native']['cases_per_second']

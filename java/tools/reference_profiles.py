@@ -13,6 +13,7 @@ MANIFEST = HERE / "reference" / "26.4.1-strict-manifest.json"
 PROFILES = {
     DEFAULT_REFERENCE: None,
     "faf2c24c": HERE / "reference" / "26.4.1-strict-faf2c24c-profile.json",
+    "3184491e": HERE / "reference" / "26.4.1-strict-3184491e-profile.json",
 }
 
 
@@ -45,6 +46,8 @@ def load_manifest(profile=DEFAULT_REFERENCE):
         require(pinned["corpus_manifest_sha256"] == identity,
                 "reference profile corpus manifest differs")
         manifest["source_commit"] = pinned["source_commit"]
+        if "calx_commit" in pinned:
+            manifest["calx_commit"] = pinned["calx_commit"]
         identity = sha(raw)
     return manifest, identity
 
