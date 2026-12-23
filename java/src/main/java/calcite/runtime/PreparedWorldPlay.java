@@ -2019,6 +2019,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return true;
     }
 
+    int replaceCommandCopies(int[] slots,List<calcite.game.PlayerInventory.PickedStack<Stack>> copies)throws IOException {
+        bindOwner();
+        if(stockInventory==null)return 0;
+        var packets=new ArrayList<byte[]>();
+        int count=stockInventory.replaceCommandCopies(slots,copies,packets::add);
+        if(!packets.isEmpty())sendPeer(packets);
+        return count;
+    }
+    int modifyCommandItems(int[] slots,java.util.function.UnaryOperator<Stack> modifier)throws IOException {
+        bindOwner();
+        if(stockInventory==null)return 0;
+        var packets=new ArrayList<byte[]>();
+        int count=stockInventory.modifyCommandSlots(slots,modifier,packets::add);
+        if(!packets.isEmpty())sendPeer(packets);
+        return count;
+    }
+
     Optional<Stack> commandHand(boolean offhand) {
         bindOwner();
         if(stockInventory==null)return Optional.empty();

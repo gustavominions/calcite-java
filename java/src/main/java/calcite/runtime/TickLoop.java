@@ -17,7 +17,11 @@ import java.util.function.LongSupplier;
  * interrupting a commit/save in progress. close waits for the final tick and owner stop action.
  */
 public final class TickLoop implements AutoCloseable {
-    public record OverloadWarning(long behindMillis, long skippedTicks, long windowSeconds, long averageMillis) {}
+    public record OverloadWarning(long behindMillis,long skippedTicks,long windowSeconds,long averageMillis,long ticks) {
+        public OverloadWarning(long behindMillis,long skippedTicks,long windowSeconds,long averageMillis) {
+            this(behindMillis,skippedTicks,windowSeconds,averageMillis,0);
+        }
+    }
     /** The off-owner reporter must not wait for the tick thread. */
     public record WatchPolicy(Duration maxLate, Consumer<TickWatchdog.Hang> report) {
         public WatchPolicy {

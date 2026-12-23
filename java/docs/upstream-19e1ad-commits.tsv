@@ -13,7 +13,7 @@ e7c6a114cb35e2ce04f03dfefc6b47926fc8918f	other	0	0	15	review	Upgrade the store s
 b82e06f9edc545d8950dfe6ca4f7e2c750790ef0	native	2	1	3	review	Keep the server from freezing when the generator only has strongholds left to place (#1574)	-
 8b1c2c175b3755a633ac6ffa3d0958924bdb4de0	native	5	2	15	review	Read entity chunks between the regions of a save, and wait 5 ms for them, not 2 s (CAL-1902) (#1578)	-
 4bde4605103ca4e25494e85d0d80ec91eafef1d2	native	8	4	45	partial	Add a guarded natural leaf decay request for plugins (#1564)	actual stock random leaf decay, fluid restoration, ordinary block drops and gamerule suppression; native plugin guard and full body RNG binding pending
-623bf3ca689d4af2bc4b351cd49a8b34cb1a2bc0	native	4	3	7	review	Look for the animals around a mob only when a goal asks for them (#1576)	-
+623bf3ca689d4af2bc4b351cd49a8b34cb1a2bc0	native	4	3	7	partial	Look for the animals around a mob only when a goal asks for them (#1576)	actual normal stock resident species/section index queried by parent and breed goal, updated on movement and reload; other species, visibility and worker ownership pending
 96480b5b92296a655789268e15194f53554ac4e1	native	7	3	11	partial	Save what later decorations place in a chunk that's already saved (#1577)	late stock End decorations on feature-stage border and compatible newer unlit stage/time rebase; no entities/POI or arbitrary withdrawal handoff
 38fc93cd181166663ed2dfb0f9ebb7d7d0300aff	native	5	0	10	review	Measure how much one overloaded region slows the others (#1579)	-
 e3c7a0a92800534bf6f2b86b179616a8ce7ca8e7	other	0	0	1	review	Fix the CI planner's fixture test on main (#1582)	-
@@ -22,7 +22,7 @@ c3d1d5c3e24d3b34a044364acfbeaa2b25ec09fe	test-only	0	1	1	review	Fix a test that 
 9ad699da600749db5f0b8e31e923ae5fde645c61	test-only	0	9	9	review	Run the storage tests that start a real server in CI (CAL-2886) (#1571)	-
 81fa399edf3e9550e4c83a442e40c2bfba8ba146	native	1	1	2	review	Let a plugin's break record read what its break event saved (#1595)	-
 64687897b23a6af1b2aae42805d6b3456548f2f5	other	0	0	4	review	Run the CI planner's tests on every pull request that runs tests (CAL-2941) (#1588)	-
-5a49fb3a145413103d693ee23a8e0d4cede2037d	native	6	1	14	review	Say what took the time when the server can't keep up (#1587)	-
+5a49fb3a145413103d693ee23a8e0d4cede2037d	native	6	1	14	partial	Say what took the time when the server can't keep up (#1587)	actual owner prints overload and native wall-gap attribution vs completed tick window; detailed slowest-phase history and native memory stats pending
 b53d8e8992b79398a224a4eb909cc7a3b595f315	native	8	2	10	partial	Keep a snow golem farm with thousands of snowballs from slowing the server down (#1558)	direct snowball packet movement, identity-stable snapshot reads, amortized impact membership; portal/custom redirect, effects and async journal snapshots pending
 9d5c6a54bb217f4183182017fd20a14481ca72ea	native	3	2	5	partial	Stop the locator bar from checking far players whose direction can't have changed (#1580)	change-only stock locator processing and exact packet parity; native far angular index not implemented
 34c0afdaa70c61ecdd8321eb23d948a303429353	native	3	3	23	review	Ask for a port's maintainers in Creator Studio, and replace broken images in link previews (CAL-2782, CAL-2708) (#1586)	-
@@ -98,7 +98,7 @@ faa8d9c5d98ea5222c4143e3798d80b9db164186	native	1	4	5	review	Stop four tests fro
 facf9e72cc937420d1214b1af0b790f4caa7a5a9	native	1	1	2	review	Open worlds that have a very tall stack of entities riding each other (#1670)	-
 70dc7d9f59c3a85c4a47635fbd71f87f8f06e1a0	native	3	7	14	review	Hide saved entities from commands in a dimension where nothing has loaded (#1675)	-
 8faeac3f084d9a481292bbfbff639911430e5304	native	3	4	15	review	Let a plugin's database keep a write-ahead log (#1636)	-
-e78879153a82da56c248a724bfd79ba8361f8bd9	native	14	3	17	partial	Stop reading blocks at the first one met, and follow partners and targets wherever they are (#1671)	stock breeding goal retains held partner identity through timeout and rejects panic continuation; parent held continuation; first qualifying block-contact reads on live boolean checks; wider native acquisition and movement gaps pending
+e78879153a82da56c248a724bfd79ba8361f8bd9	native	14	3	17	partial	Stop reading blocks at the first one met, and follow partners and targets wherever they are (#1671)	stock breeding goal retains held partner identity through timeout and rejects panic continuation; parent held continuation; first qualifying block-contact reads on live boolean checks and section-ordered stock kin acquisition; wider entity families, visibility and movement gaps pending
 eb4b62e41c6d979dc80bdabd67360e5ed8bd92e3	native	10	3	24	review	Add a setting that keeps ticks short while lots of TNT goes off (#1622)	-
 74f2b631002d36b916bb714f53eecbc8127064f9	native	2	3	42	partial	Let plugins have commands like //wand, and tell them a command's whole path (#1635)	slash-root full paths, actual player preprocess with signed rewrite revalidation, scalar ask_server read-only suggestions; console/RCON live source and broader suggestion providers pending
 8509d9e996afdbc550390eb2905d4b64f9d6b9c8	native	2	1	3	review	Show and hide ores right with raycast on as blocks beside them or the daylight change (CAL-2831, CAL-2830, CAL-2832) (#1676)	-
@@ -121,7 +121,7 @@ d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	review	Show what the work
 85a1a53e360042a28b7d4314e26284f9c0cd0605	native	3	4	16	review	Let plugin items take the enchantments of their base (#1673)	-
 c3f84f5eab5329dd3d79b2a7550225ccd5b8b086	native	1	1	2	review	Match Java rules in legacy access conversion (#1692)	-
 e7fb3f1cbb203791fe3810aee27efdd69c3850f0	other	0	0	2	review	Build the plugin store with a newer Calx (#1695)	-
-0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	resume and initiate native format-2 stock Anvil attempts before mutation, exact stream and fixed-size old-slot witnesses; provider journals and Windows rename retries pending
+0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	resume and initiate native format-2 stock Anvil attempts before mutation, exact stream and fixed-size old-slot witnesses; bounded Windows sharing/access recovery-rename retries; provider journals pending
 b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	partial	Stop the server for a tick that takes too long, not for being behind (CAL-2875) (#1698)	actual TickLoop watchdog uses current start or next due; slow paced backlog plus genuine blocked tick and rollover tests; native crash report policy separate
 4498355d075d0027584fbf07d63465de89dd86d7	native	4	1	12	review	Raise the limit on open files as the server starts, as Java does (CAL-2887) (#1699)	-
 2980a082d2db6dbb38c7ddfcf51194065bc5ef8d	native	4	2	21	review	Close a translated player's connection cleanly when the server crashes (CAL-2754) (#1702)	-

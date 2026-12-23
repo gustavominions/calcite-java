@@ -139,12 +139,50 @@ final class NativeRecoveryAttempt {
             Path from=rescue.resolve(entry.getKey()),to=active.resolve(entry.getKey());
             if(attributes(to)!=null||!Arrays.equals(read(from,entry.getValue().length),entry.getValue()))
                 throw new IOException("attempt journal changed before retirement: "+from);
-            Files.move(from,to,StandardCopyOption.ATOMIC_MOVE);
+            moveRecovery(from,to,4);
             RescueFilesystem.syncDirectory(active);
             RescueFilesystem.syncDirectory(rescue);
         }
-        Files.move(active,destination,StandardCopyOption.ATOMIC_MOVE);
+        moveRecovery(active,destination,20);
         RescueFilesystem.syncDirectory(rescue);
+    }
+
+    @FunctionalInterface interface RecoveryMove { void run()throws IOException; }
+    @FunctionalInterface interface RecoveryDelay { void pause()throws InterruptedException; }
+
+    private static void moveRecovery(Path from,Path to,int retries)throws IOException{
+        boolean windows=System.getProperty("os.name","").startsWith("Windows");
+        retryRecoveryMove(windows,retries,()->{
+            if(attributes(to)!=null)throw new java.nio.file.FileAlreadyExistsException(to.toString());
+            Files.move(from,to,StandardCopyOption.ATOMIC_MOVE);
+        },()->Thread.sleep(250));
+    }
+
+    // D2620 retries only blocked Windows recovery renames, never unsupported moves
+    // or a missing source. NIO exposes access denial and the sharing/lock reason,
+    // not the underlying Win32 numeric status.
+    static void retryRecoveryMove(boolean windows,int retries,RecoveryMove move,RecoveryDelay delay)throws IOException{
+        for(int remaining=windows?retries:0;;){
+            try{move.run();return;}
+            catch(IOException failure){
+                if(remaining==0||!blockedRecoveryMove(failure))throw failure;
+                remaining--;
+                try{delay.pause();}
+                catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    var stopped=new java.io.InterruptedIOException("recovery rename interrupted");
+                    stopped.initCause(interrupted);stopped.addSuppressed(failure);throw stopped;
+                }
+            }
+        }
+    }
+
+    private static boolean blockedRecoveryMove(IOException failure){
+        if(failure instanceof java.nio.file.AccessDeniedException)return true;
+        if(!(failure instanceof java.nio.file.FileSystemException file))return false;
+        String reason=file.getReason();
+        return reason!=null&&(reason.equalsIgnoreCase("The process cannot access the file because it is being used by another process")
+                ||reason.equalsIgnoreCase("The process cannot access the file because another process has locked a portion of the file"));
     }
 
     private static Marker marker(Path attempt,String level)throws IOException {

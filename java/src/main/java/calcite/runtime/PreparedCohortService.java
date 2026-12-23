@@ -110,6 +110,10 @@ public final class PreparedCohortService {
         /** Apply a compiled direct modifier to one actual physical inventory slot on its owner. */
         default boolean modifyItem(UUID player,int slot,java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)
                 throws IOException {return false;}
+        default int replaceCommandCopies(UUID player,int[] slots,
+                List<calcite.game.PlayerInventory.PickedStack<calcite.wire.ScalarItemStacks.Stack>> copies)throws IOException {return 0;}
+        default int modifyItems(UUID player,int[] slots,java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)
+                throws IOException {return 0;}
         default int insertLoot(List<UUID> players,calcite.wire.ScalarItemStacks.Stack stack)throws IOException {return 0;}
         default int replaceLoot(List<UUID> players,int slot,int count,List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {return 0;}
         default void broadcast(List<byte[]> packets)throws IOException {throw new IllegalStateException("no packet owner");}
@@ -957,6 +961,18 @@ public final class PreparedCohortService {
                                             var target=owners.get(id);
                                             return target!=null&&target.modifyCommandItem(slot,modifier);
                                         }
+                                        @Override public int replaceCommandCopies(UUID id,int[] slots,
+                                                List<calcite.game.PlayerInventory.PickedStack<calcite.wire.ScalarItemStacks.Stack>> copies)throws IOException {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target==null?0:target.replaceCommandCopies(slots,copies);
+                                        }
+                                        @Override public int modifyItems(UUID id,int[] slots,
+                                                java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)throws IOException {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target==null?0:target.modifyCommandItems(slots,modifier);
+                                        }
                                         @Override public int insertLoot(List<UUID> targets,calcite.wire.ScalarItemStacks.Stack stack)throws IOException {
                                             check();
                                             int count=0;
@@ -1363,7 +1379,13 @@ public final class PreparedCohortService {
                     tickFailure.set(failure instanceof IOException io?io:new IOException("cohort owner failed",failure));
                     current.requestStop();return false;
                 }
-            },ignored->{},()->{
+            },warning->{
+                System.err.printf("Can't keep up! Is the server overloaded? Running %dms or %d ticks behind%n",
+                        warning.behindMillis(),warning.skippedTicks());
+                if(warning.ticks()>0)System.err.printf("Backlog: %d turns over %ds, average %dms%n",
+                        warning.ticks(),warning.windowSeconds(),warning.averageMillis());
+                else System.err.println("Backlog mostly accumulated between ticks");
+            },()->{
                 var slots=gates.stop();
                 // A listener or stopping callback failure does not invalidate a healthy player's snapshot.
                 var failureBeforeStop=tickFailure.get();

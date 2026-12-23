@@ -136,10 +136,13 @@ public final class StockCommandTree {
         addSelected(nodes,children,2025,recipe::contains);
         var loot=java.util.Set.of(1852,1853,1860,1861,1864,1865,1866,1867,1868);
         addSelected(nodes,children,1765,loot::contains);
-        var item=java.util.Set.of(1649,1650,1651,1652,1653,1654,1655,1656,1657,1662,1663,1664,1742,1743,1744,1745,1746);
+        var item=java.util.Set.of(1649,1650,1651,1652,1653,1654,1655,1656,1657,1662,1663,1664,
+                1680,1681,1682,1683,1684,1685,1686,1687,1688,1693,1694,1695,
+                1711,1712,1713,1714,1715,1716,1717,1718,1719,1724,1725,1726,
+                1742,1743,1744,1745,1746);
         addSelected(nodes,children,1648,item::contains);
         var clear=java.util.Set.of(379,380,381);
-        addSelected(nodes,children,378,clear::contains);        addSelected(nodes,children,1648,item::contains);
+        addSelected(nodes,children,378,clear::contains);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());

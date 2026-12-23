@@ -22,7 +22,7 @@ public final class TickPacingTest {
         pacing.done(stall + 3050 * MS, STEP);
         pacing.start(stall + 3050 * MS, STEP, false, warnings::add);
         eq(pacing.deadline(), stall + 3100 * MS);
-        eq(warnings, List.of(new TickLoop.OverloadWarning(3000, 60, 3, 3050)));
+        eq(warnings, List.of(new TickLoop.OverloadWarning(3000, 60, 3, 3050,1)));
         pacing.done(stall + 3055 * MS, STEP);
         for (int i = 0; i < 400; i++) healthy(pacing, warnings);
         long between = pacing.deadline() + 3000 * MS;
@@ -30,6 +30,16 @@ public final class TickPacingTest {
         eq(pacing.deadline(), between + STEP);
         eq(warnings.getLast(), new TickLoop.OverloadWarning(3000, 60, 0, 0));
         eq(warnings.size(), 2);
+    }
+
+    private static void attribution() {
+        var warnings=new ArrayList<TickLoop.OverloadWarning>();
+        var pacing=new TickPacing(STEP);
+        long start=pacing.deadline();
+        pacing.start(start,STEP,false,warnings::add);
+        pacing.done(start+52*MS,STEP);
+        pacing.start(start+5052*MS,STEP,false,warnings::add);
+        eq(warnings.getFirst(),new TickLoop.OverloadWarning(5002,100,0,0,0));
     }
 
     private static void healthy(TickPacing pacing, List<TickLoop.OverloadWarning> warnings) {
@@ -50,8 +60,8 @@ public final class TickPacingTest {
             now += 85 * MS;
             pacing.done(now, STEP);
         }
-        eq(warnings, List.of(new TickLoop.OverloadWarning(2030, 40, 5, 85),
-                new TickLoop.OverloadWarning(10530, 210, 26, 85)));
+        eq(warnings, List.of(new TickLoop.OverloadWarning(2030, 40, 5, 85,58),
+                new TickLoop.OverloadWarning(10530, 210, 26, 85,300)));
         eq(warningIndices, List.of(58, 358));
     }
 
@@ -103,7 +113,7 @@ public final class TickPacingTest {
             check(reached.await(2, TimeUnit.SECONDS));
         }
         eq(starts, List.of(50 * MS, 100 * MS, 2625 * MS, 2650 * MS));
-        eq(warnings, List.of(new TickLoop.OverloadWarning(2500, 100, 3, 2525)));
+        eq(warnings, List.of(new TickLoop.OverloadWarning(2500, 100, 3, 2525,1)));
         check(owner[0].failure().isEmpty());
         eq(owner[0].completedTicks(), 4L);
     }
@@ -140,7 +150,7 @@ public final class TickPacingTest {
     }
 
     public static void main(String[] args) throws Exception {
-        stalls();
+        stalls();attribution();
         sustainedOverload();
         timingBoundaries();
         ownerLoop();

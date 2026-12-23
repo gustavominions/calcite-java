@@ -396,8 +396,7 @@ public final class StockPlayInventoryOwner {
         var next=copy.stack();
         if(!commandStackFits(slot,next))return false;
         int index=copy.index();
-        if(index>=0&&(!(next!=null&&items.effective(next,Component.BUNDLE_CONTENTS) instanceof ScalarItemStacks.BundleValue bundle)
-                ||index>=bundle.contents().size()))return false;
+        if(!commandPickFits(next,index))return false;
         Stack prior=slot==99?inventory.menuSlot(45):null;
         // setPickedStack replaces the selected stack epoch even for a byte-identical copy.
         if(slot==499)cursor=next;
@@ -406,6 +405,49 @@ public final class StockPlayInventoryOwner {
         return true;
     }
 
+    private boolean commandPickFits(Stack next,int index){
+        return index<0||next!=null&&items.effective(next,Component.BUNDLE_CONTENTS) instanceof ScalarItemStacks.BundleValue bundle
+                &&index<bundle.contents().size();
+    }
+    private static void checkCommandRange(int[] slots){
+        if(slots.length==0||slots.length>PlayerInventory.SLOTS)throw new IllegalArgumentException("invalid physical slot range");
+        long seen=0;
+        for(int slot:slots){
+            if(slot<0||slot>=PlayerInventory.SLOTS||(seen&(1L<<slot))!=0)
+                throw new IllegalArgumentException("invalid physical slot range");
+            seen|=1L<<slot;
+        }
+    }
+    /** Native provider cuts are already copied and resolved in source order. Set each chosen
+     * physical destination in turn (including equal and empty writes), broadcast once per owner.
+     */
+    int replaceCommandCopies(int[] slots,List<PlayerInventory.PickedStack<Stack>> copies,Consumer<byte[]> output)throws ProtocolException{
+        check();checkCommandRange(slots);
+        if(slots.length!=copies.size())throw new IllegalArgumentException("provider cut length");
+        if(!pluginSlotsReady())return 0;
+        int changed=0;
+        for(int n=0;n<slots.length;n++){
+            var copy=copies.get(n);var next=copy.stack();int slot=slots[n];
+            if(!commandStackFits(slot,next)||!commandPickFits(next,copy.index()))continue;
+            inventory.setPickedStack(commandMenuSlot(slot),copy);
+            changed++;
+        }
+        if(changed>0)broadcastCommandInventory(output);
+        return changed;
+    }
+    int modifyCommandSlots(int[] slots,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)throws ProtocolException{
+        check();checkCommandRange(slots);
+        if(!pluginSlotsReady())return 0;
+        int changed=0;
+        for(int slot:slots){
+            var next=modifier.apply(inventory.slot(slot,selected));
+            if(!commandStackFits(slot,next))continue;
+            inventory.setSlot(slot,selected,next);
+            changed++;
+        }
+        if(changed>0)broadcastCommandInventory(output);
+        return changed;
+    }
     private boolean commandStackFits(int slot,Stack next){
         if(next==null)return true;
         try{

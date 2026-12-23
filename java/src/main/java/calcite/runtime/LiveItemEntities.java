@@ -613,6 +613,7 @@ public final class LiveItemEntities {
     void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
     void residentRain(java.util.function.Predicate<calcite.game.BlockPos> source){check();mobs.rain(source);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
+    UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
     /** Lift loose items intersecting the top slab when farmland becomes dirt. */
     public void pushUp(calcite.game.BlockPos pos) {

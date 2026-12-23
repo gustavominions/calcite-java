@@ -104,7 +104,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -115,6 +115,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case PLAYER -> "player write may be partial and terrain may already be saved; inspect the save before reopening";
                 case WORLD_TIME -> "world time write may be partial; inspect level.dat and world clocks before reopening";
                 case CHUNK_TICKETS -> "chunk ticket write may be partial; inspect chunk_tickets.dat before reopening";
+                case MAP_DATA -> "map index or map write may be partial; inspect or recover saved maps before reopening";
             },cause);
             this.part=part;
         }
@@ -337,7 +338,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(stockMapScaling==null)stockMapScaling=new calcite.runtime.StockMapScaling(new calcite.runtime.StockMapScaling.Store() {
             private final Map<Integer,Optional<calcite.runtime.StockMapScaling.MapData>> maps=new HashMap<>();
             private int last=-1;
-            private boolean indexed;
+            private WorldTimeFiles.Image indexSource;
             @Override public calcite.runtime.StockMapScaling.MapData read(int id) {
                 synchronized(SavedWorldStart.this) {
                     active();
@@ -356,32 +357,48 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public int create(calcite.runtime.StockMapScaling.MapData data) {
                 synchronized(SavedWorldStart.this) {
                     active();
+                    var publication=new SavePublication();
                     try {
+                        requireKnownSave();
                         Path folder=ensureStockDirectory("data/minecraft/maps");
                         Path index=folder.resolve("last_id.dat");
-                        var image=WorldTimeFiles.Image.capture(index);
-                        if(!indexed) {
+                        if(indexSource==null) {
+                            var image=WorldTimeFiles.Image.capture(index);
                             var saved=readData(index,false,"map_index").children().get("map");
                             if(saved!=null&&!(saved instanceof IntTag))throw new IOException("invalid map index");
-                            last=saved instanceof IntTag value?value.value():-1;
-                            if(last< -1)throw new IOException("invalid map index");
-                            indexed=true;
-                        }
+                            int initial=saved instanceof IntTag value?value.value():-1;
+                            if(initial< -1)throw new IOException("invalid map index");
+                            image.verify();
+                            last=initial;indexSource=image;
+                        }else indexSource.verify();
                         int id=last;
                         Path target;
                         do {
                             if(id==Integer.MAX_VALUE)throw new IOException("map IDs exhausted");
                             target=folder.resolve((++id)+".dat");
                         } while(Files.exists(target,NOFOLLOW_LINKS));
-                        // Reserve the ID first so an interrupted write cannot reuse it.
-                        WorldTimeFiles.writeMapData(image,new CompoundTag(Map.of("map",new IntTag(id))));
-                        last=id;
                         var targetImage=WorldTimeFiles.Image.capture(target);
-                        if(targetImage.bytes()!=null)throw new IOException("map ID already exists");
-                        WorldTimeFiles.writeMapData(targetImage,data.freshData());
+                        // Journal both images before the first rename, retaining the
+                        // native index-first order. Do not expose a new item ID until
+                        // both stock saved-data records have been published.
+                        indexSource=WorldTimeFiles.writeMapFamily(indexSource,
+                                new CompoundTag(Map.of("map",new IntTag(id))),targetImage,data.freshData(),
+                                ()->publication.part=SaveWriteUncertain.Part.MAP_DATA,stages->{
+                                    if(rescue!=null)publication.part=SaveWriteUncertain.Part.MAP_DATA;
+                                    rescueStages(stages);
+                                });
+                        last=id;
                         maps.put(id,Optional.of(data));
                         return id;
-                    } catch(IOException failure) {throw new java.io.UncheckedIOException(failure);}
+                    } catch(IOException|RuntimeException failure) {
+                        if(publication.part!=null){
+                            var uncertain=new SaveWriteUncertain(publication.part,failure);
+                            uncertainSave=uncertain;
+                            throw new java.io.UncheckedIOException(uncertain);
+                        }
+                        if(failure instanceof IOException io)throw new java.io.UncheckedIOException(io);
+                        throw (RuntimeException)failure;
+                    }
                 }
             }
         });

@@ -564,3 +564,59 @@ unchanged. Exact packed SHA256
 5525651de088b7caca959a7f9e595b323fc6b9afea8f19bf393ae8f0a79c89bd.
 Actual handoff/wide storage golden cases also passed. No whole-server TPS
 claim.
+
+Stock terrain spreading now uses live native grass/mycelium/nylium rules:
+ordered draws, snowy state, light occlusion and water checks, exact flags
+and physical cross-chunk Anvil transitions. Custom tags and plugin guards
+remain outside this subset.
+
+D2620 recovery rename retry now recognizes Windows access denial and the
+NIO sharing/lock reason, with 4 retries for moving root journal logs and
+20 before final archive retirement, at 250 ms. Missing sources and
+unsupported atomic moves are not retried. Physical interrupted recovery
+and injected retry/interrupt cases passed on Linux; native Windows
+sharing behavior and localized OS errors are not claimed.
+
+Native map creation publishes the index and new map behind one exact
+family journal witness in index-first order, retaining actual cached ID
+preflight and read-only refusal. Physical interruption on either side
+restores byte-identical index/map and incremented next ID. Provider
+records and inventory+map atomicity remain unclaimed.
+
+Native plain physical item command ranges now admit hotbar/inventory/
+container providers: replace stops, fill cycles, override supplies empty
+remainder, and modification uses the actual stock owner with one batch
+broadcast. Filtered/mixed or external owner ranges remain separate.
+
+#1587 live overload warning now distinguishes a wall-time gap after
+the most recent turn from accumulated in-turn pacing debt, retaining
+native throttle and rounded completed-turn count. A 52 ms turn followed
+by a five-second pause produces zero blamed turns; actual tick owner logs
+the warning instead of dropping it. Detailed slowest-phase attribution
+is still outside this slice.
+
+Primitive block light FIFO candidate was tested against exact official
+witnesses, 338,583 dequeued entries and full nibble bytes. In measured
+alternating forks, it reduced allocation ~48.8% but raised median time
+~10.5%; not merged. Keep the existing faster workload until a better
+primitive loop is demonstrated.
+
+Hosted cross-platform gate [51433786790](https://github.com/gustavominions/calcite-java/actions/runs/51433786790)
+completed 22/22 jobs against Calx 3184491e and Java fa11a007. All
+85,976 unique inventory cases pass: Linux 85,591, Windows 85,556. Six
+Vanilla reference differences remain on each host, not Calx divergences.
+[Verified CI log summary and artifact receipt](evidence/hosted-cross-platform-3184491e-fa11a007.md).
+This is inventory parity, not whole-server behavior.
+
+Stock animal parent and breed acquisition now use a live owner-maintained
+native species/section index, with signed section order, exact stock
+acquisition boxes and native equal-distance tie rules. Actual accessible
+FULL terrain is not confused with entity-ticking state. Held partner and
+parent identity are separate from fresh acquisitions. Physical fixtures
+cover 14 scenes and 144 lookups through 66 unloads/reloads.
+On 6,272 animals over 64 turns, six alternating JVM forks: median CPU
+573.702 to 157.535 ms (3.64x), 402,432 identical saved bytes SHA256
+520d83332e0c5e318f04033f660d219476b944b27e798e7e643c30751f4064cd.
+Allocation increased from 3.188 to 4.202 MB (+31.8%), so this is a CPU
+tradeoff, not a memory claim. No other species, custom/plugin visibility
+or region-worker scope is inferred.

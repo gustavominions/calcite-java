@@ -354,6 +354,7 @@ final class LiveResidentMobs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
     private final Map<Integer,Mob> byId=new HashMap<>();
+    private final Map<String,KinSections> kinSections=new HashMap<>();
     private final ResidentTurns<Mob> turns=new ResidentTurns<>();
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
@@ -533,7 +534,7 @@ final class LiveResidentMobs {
             if(!mob.box().intersects(slab))continue;
             double rise=Math.min(1.0/16,top-mob.pos.y());
             if(rise<=0)continue;
-            mob.pos=new Vec3(mob.pos.x(),mob.pos.y()+rise,mob.pos.z());
+            relocate(mob,new Vec3(mob.pos.x(),mob.pos.y()+rise,mob.pos.z()));
             dirty.add(mob.column());
         }
     }
@@ -785,9 +786,9 @@ final class LiveResidentMobs {
                 if(m.growth!=null){
                     if(m.panicTicks>0)pursuing=panicMovement(m);
                     else{
-                        pursuing=breedMovement(m,ticking,activate,owner);
+                        pursuing=breedMovement(m,activate,owner);
                         if(!pursuing)pursuing=temptMovement(m);
-                        if(!pursuing)pursuing=followParent(m,ticking);
+                        if(!pursuing)pursuing=followParent(m);
                     }
                 }
                 eating=grazing(m,pursuing);
@@ -823,7 +824,7 @@ final class LiveResidentMobs {
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
             var fall=world.residentFall(m.box(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
             m.fallDistance=fall.pendingDistance();
-            m.pos=next;m.ground=moved.onGround();
+            relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()&&m.landing!=null){
@@ -950,24 +951,125 @@ final class LiveResidentMobs {
         if(!navigate(mob,mob.panicTarget,speed))mob.panicTarget=null;
         return true;
     }
-    private boolean followParent(Mob mob,Set<ChunkPos> ticking){
+    // EntitySectionStorage keys sort signed x, then unsigned z and unsigned y.
+    private static int kinSection(double v){return (int)Math.floor(v)>>4;}
+    private static long kinKey(int x,int y,int z){return ((long)x&0x3fffffL)<<42|((long)z&0x3fffffL)<<20|((long)y&0xfffffL);}
+    private static long kinKey(Vec3 p){return kinKey(kinSection(p.x()),kinSection(p.y()),kinSection(p.z()));}
+    // Primitive packed keys avoid boxing every empty section a nearby search goes through.
+    // Values are short arrival-ordered rows; null is the empty slot (including key zero).
+    private static final class KinSections {
+        private long[] keys=new long[16];
+        private ArrayList<Mob>[] rows=slots(16);
+        private int size;
+        @SuppressWarnings("unchecked")
+        private static ArrayList<Mob>[] slots(int size){return (ArrayList<Mob>[])new ArrayList<?>[size];}
+        private int find(long key){
+            long hash=(key^(key>>>30))*0xbf58476d1ce4e5b9L;
+            hash=(hash^(hash>>>27))*0x94d049bb133111ebL;
+            int mask=rows.length-1,at=(int)(hash^(hash>>>31))&mask;
+            while(rows[at]!=null&&keys[at]!=key)at=(at+1)&mask;
+            return at;
+        }
+        ArrayList<Mob> get(long key){return rows[find(key)];}
+        private void insert(long key,ArrayList<Mob> row){
+            int at=find(key);keys[at]=key;rows[at]=row;
+        }
+        private void grow(){
+            var oldKeys=keys;var oldRows=rows;
+            keys=new long[oldKeys.length*2];rows=slots(keys.length);
+            for(int i=0;i<oldRows.length;i++)if(oldRows[i]!=null)insert(oldKeys[i],oldRows[i]);
+        }
+        void add(long key,Mob mob){
+            var row=get(key);
+            if(row==null){
+                if((size+1)*3>rows.length*2)grow();
+                row=new ArrayList<>(2);insert(key,row);size++;
+            }
+            row.add(mob);
+        }
+        void remove(long key,Mob mob){
+            int at=find(key);var row=rows[at];
+            if(row==null||!row.remove(mob))throw new IllegalStateException("resident missing from kin section");
+            if(!row.isEmpty())return;
+            rows[at]=null;size--;
+            // Reinsert the cluster so an absent slot never hides another live key.
+            int mask=rows.length-1;
+            for(int i=(at+1)&mask;rows[i]!=null;i=(i+1)&mask){
+                var next=rows[i];long nextKey=keys[i];rows[i]=null;insert(nextKey,next);
+            }
+        }
+        boolean empty(){return size==0;}
+    }
+    private void enterKin(Mob mob,long key){
+        if(mob.growth!=null)kinSections.computeIfAbsent(mob.name,ignored->new KinSections()).add(key,mob);
+    }
+    private void leaveKin(Mob mob,long key){
+        if(mob.growth==null)return;
+        var species=kinSections.get(mob.name);species.remove(key,mob);
+        if(species.empty())kinSections.remove(mob.name);
+    }
+    private void relocate(Mob mob,Vec3 at){
+        if(mob.growth!=null){
+            long before=kinKey(mob.pos),after=kinKey(at);
+            if(before!=after){leaveKin(mob,before);enterKin(mob,after);}
+        }
+        mob.pos=at;
+    }
+    // CAL-2820: search only when the goal asks, through the sections and species it can see.
+    // No temporary candidate list or sort; each bucket is in its section-entry order.
+    private Mob nearestKin(Mob mob,boolean partner){
+        var species=kinSections.get(mob.name);if(species==null)return null;
+        var body=mob.box();double up=partner?8:4;
+        double minX=body.minX()-8,maxX=body.maxX()+8,minZ=body.minZ()-8,maxZ=body.maxZ()+8;
+        double minY=body.minY()-up,maxY=body.maxY()+up;
+        int x0=kinSection(minX-2),x1=kinSection(maxX+2);
+        int y0=kinSection(minY-4),y1=kinSection(maxY);
+        int z0=kinSection(minZ-2),z1=kinSection(maxZ+2);
+        Mob found=null;double best=Double.POSITIVE_INFINITY;
+        for(int x=x0;x<=x1;x++)for(int zpass=0;zpass<2;zpass++){
+            int za=zpass==0?Math.max(0,z0):z0,zb=zpass==0?z1:Math.min(-1,z1);
+            columns:for(int z=za;z<=zb;z++){
+                boolean checked=false;
+                for(int ypass=0;ypass<2;ypass++){
+                    int ya=ypass==0?Math.max(0,y0):y0,yb=ypass==0?y1:Math.min(-1,y1);
+                    for(int y=ya;y<=yb;y++){
+                        var section=species.get(kinKey(x,y,z));if(section==null)continue;
+                        for(int i=0;i<section.size();i++){
+                            var candidate=section.get(i);if(candidate==mob)continue;
+                            if(partner){
+                                if(!candidate.canBreed()||candidate.panicTicks>0)continue;
+                            }else if(candidate.baby())continue;
+                            var box=candidate.box();
+                            if(!(box.minX()<maxX&&box.maxX()>minX&&box.minY()<maxY&&box.maxY()>minY
+                                    &&box.minZ()<maxZ&&box.maxZ()>minZ))continue;
+                            double d=distanceSquared(mob.pos,candidate.pos);
+                            if(partner?d<=64&&d<best:d<=best){
+                                // Native accessibility is FULL, not entity-ticking status.
+                                // A column with no qualifying candidate need not be looked up.
+                                if(!checked){checked=true;if(!world.available(candidate.column()))continue columns;}
+                                best=d;found=candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return found;
+    }
+    UUID kinTarget(UUID uuid,boolean partner){
+        var mob=mobs.get(uuid);return mob==null?null:partner?mob.mate:mob.parent;
+    }
+    private boolean followParent(Mob mob){
         if(!mob.baby()){mob.parent=null;return false;}
         if(!runsOrdinaryGoals(mob))return mob.parent!=null;
         Mob adult=mobs.get(mob.parent);
-        if(adult==null||adult.health<=0||adult.baby()
-                ||distanceSquared(mob.pos,adult.pos)>256){
-            mob.parent=null;adult=null;double closest=64;
-            for(var candidate:mobs.values()){
-                if(candidate==mob||candidate.health<=0||candidate.baby()||!candidate.name.equals(mob.name)
-                        ||!ticking.contains(candidate.column()))continue;
-                double distance=distanceSquared(mob.pos,candidate.pos);
-                if(distance<closest){closest=distance;adult=candidate;}
-            }
-            if(adult==null||closest<9)return false;
+        double distance=adult==null?Double.POSITIVE_INFINITY:distanceSquared(mob.pos,adult.pos);
+        // CAL-2888: continuation holds the entity itself even outside the acquisition box.
+        if(adult==null||adult.health<=0||distance<9||distance>256){
+            if(mob.parent!=null){mob.parent=null;mob.path.clear();mob.dx=mob.dz=0;}
+            adult=nearestKin(mob,false);
+            if(adult==null||distanceSquared(mob.pos,adult.pos)<9)return false;
             mob.parent=adult.uuid;mob.repath=0;
-        }
-        if(distanceSquared(mob.pos,adult.pos)<9){
-            mob.parent=null;mob.path.clear();mob.dx=mob.dz=0;return false;
         }
         navigate(mob,adult.pos,.085);return true;
     }
@@ -1011,7 +1113,7 @@ final class LiveResidentMobs {
     private void clearMate(Mob mob){
         mob.mate=null;mob.mateTicks=0;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;mob.repath=0;
     }
-    private boolean breedMovement(Mob mob,Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,
+    private boolean breedMovement(Mob mob,LiveExperienceOrbs.Activate activate,
                                   LiveItemEntities owner)throws IOException{
         if(!mob.canBreed()){if(mob.mate!=null)clearMate(mob);return false;}
         if(!runsOrdinaryGoals(mob))return mob.mate!=null;
@@ -1019,15 +1121,7 @@ final class LiveResidentMobs {
         // A selected partner is retained by identity, even after leaving the acquisition box.
         if(other==null||!other.canBreed()||other.panicTicks>0||mob.mateTicks>=60){
             if(mob.mate!=null)clearMate(mob);
-            other=null;double best=Double.POSITIVE_INFINITY;
-            var search=mob.box().inflate(8,8,8);
-            for(var candidate:mobs.values()){
-                if(candidate==mob||!candidate.canBreed()||candidate.panicTicks>0
-                        ||!candidate.name.equals(mob.name)||!ticking.contains(candidate.column())
-                        ||!search.intersects(candidate.box()))continue;
-                double d=distanceSquared(mob.pos,candidate.pos);
-                if(d<=64&&d<best){best=d;other=candidate;}
-            }
+            other=nearestKin(mob,true);
             if(other==null)return false;
             mob.mate=other.uuid;mob.repath=0;
         }
@@ -1372,13 +1466,13 @@ final class LiveResidentMobs {
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
         rows.addAll(fireballs.save(pos));return rows;
     }
-    private void add(Mob m){mobs.put(m.uuid,m);byId.put(m.id,m);}
-    private void remove(Mob m){mobs.remove(m.uuid,m);byId.remove(m.id,m);}
+    private void add(Mob m){mobs.put(m.uuid,m);byId.put(m.id,m);enterKin(m,kinKey(m.pos));}
+    private void remove(Mob m){leaveKin(m,kinKey(m.pos));mobs.remove(m.uuid,m);byId.remove(m.id,m);}
     void unload(ChunkPos pos){
         var it=mobs.values().iterator();
         while(it.hasNext()){
             var m=it.next();
-            if(m.column().equals(pos)){it.remove();byId.remove(m.id,m);}
+            if(m.column().equals(pos)){leaveKin(m,kinKey(m.pos));it.remove();byId.remove(m.id,m);}
         }
         fireballs.unload(pos);
     }

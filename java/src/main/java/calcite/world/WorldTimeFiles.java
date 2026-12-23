@@ -410,9 +410,26 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer);
     }
 
-    /** D188 stock saved-data replacement, not the level.dat safe_replace/backup path. */
-    private static Image writeSingleSavedData(Image source,CompoundTag data,Runnable begins,
-            StagedWitness observer)throws IOException{
+    /** Native map index + new map are a single recoverable saved-data family (CAL-1039). */
+    static Image writeMapFamily(Image index,CompoundTag indexData,Image map,CompoundTag mapData,
+            Runnable begins,StagedWitness observer)throws IOException{
+        if(map.bytes()!=null||index.path().equals(map.path()))throw new IOException("map ID already exists");
+        try(var id=Stage.saved(index,savedDataBytes(index,indexData));
+            var entry=Stage.saved(map,savedDataBytes(map,mapData))){
+            if(id==null||entry==null)throw new IOException("map allocation did not advance the saved index");
+            var expected=id.image();entry.image();
+            var stages=List.of(id,entry);
+            verifySavedTargets(stages);
+            notifyStaged(observer,stages);
+            begins.run();
+            verifySavedTargets(stages);
+            id.publish(ignored->{});
+            entry.publish(ignored->{});
+            return expected;
+        }
+    }
+
+    private static byte[] savedDataBytes(Image source,CompoundTag data)throws IOException{
         String name="";
         CompoundTag root;
         if(source.bytes()!=null){
@@ -423,7 +440,13 @@ final class WorldTimeFiles {
             root=new CompoundTag(fields);
         }
         root=replace(replace(root,"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)),"data",data);
-        byte[] encoded=AnvilCompression.GZIP.compress(encode(name,root));
+        return encode(name,root);
+    }
+
+    /** D188 stock saved-data replacement, not the level.dat safe_replace/backup path. */
+    private static Image writeSingleSavedData(Image source,CompoundTag data,Runnable begins,
+            StagedWitness observer)throws IOException{
+        byte[] encoded=AnvilCompression.GZIP.compress(savedDataBytes(source,data));
         source.verifyWritable();
         // Match replace_file: an identical compressed image is already the save.
         // No temp file, journal witness, rename or fsync for this unchanged data.
