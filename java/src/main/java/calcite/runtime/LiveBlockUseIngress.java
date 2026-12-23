@@ -257,6 +257,10 @@ public final class LiveBlockUseIngress {
             } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
             return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
+        @Override public boolean openSpectatorMenu(PlayerBlockUse.Hit hit,int state){
+            try{return openStorage(hit.pos(),state);}
+            catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+        }
         @Override public boolean blockItem(Stack stack) {
             return stack != null && (cubes.containsKey(stack.item()) || ordinaryObserver(stack)
                     || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
@@ -449,6 +453,8 @@ public final class LiveBlockUseIngress {
         var states=new java.util.ArrayList<Integer>();
         parts.add(pos);states.add(state);
         if(kind==StockStorageMenu.Kind.CHEST) {
+            var above=world.state(pos.offset(0,1,0));
+            if(above.isPresent()&&blocks.conductor(above.getAsInt(),pos.offset(0,1,0)))return false;
             String type=property(text,"type"),facing=property(text,"facing");
             if(type.equals("left")||type.equals("right")) {
                 int dx=0,dz=0;
@@ -464,19 +470,38 @@ public final class LiveBlockUseIngress {
                 var other=world.state(neighbor);
                 if(other.isEmpty())return false;
                 String otherText=registry.commandText(other.getAsInt());
-                if(!otherText.split("\\[",2)[0].equals(block)||!property(otherText,"facing").equals(facing)
-                        ||!property(otherText,"type").equals(type.equals("left")?"right":"left"))return false;
-                if(type.equals("left")) {parts.add(neighbor);states.add(other.getAsInt());}
-                else {parts.add(0,neighbor);states.add(0,other.getAsInt());}
-                kind=StockStorageMenu.Kind.DOUBLE_CHEST;
+                if(otherText.split("\\[",2)[0].equals(block)&&property(otherText,"facing").equals(facing)
+                        &&property(otherText,"type").equals(type.equals("left")?"right":"left")){
+                    var roof=world.state(neighbor.offset(0,1,0));
+                    if(roof.isPresent()&&blocks.conductor(roof.getAsInt(),neighbor.offset(0,1,0)))return false;
+                    String expectedKind=calcite.world.LiveChunkEditor.countedId(other.getAsInt());
+                    if(world.blockEntity(neighbor).filter(e->new StringTag(expectedKind).equals(e.children().get("id"))).isPresent()){
+                        // Native DoubleBlockCombiner: right's inventory and opener event precede left's.
+                        if(type.equals("right")) {parts.add(neighbor);states.add(other.getAsInt());}
+                        else {parts.add(0,neighbor);states.add(0,other.getAsInt());}
+                        kind=StockStorageMenu.Kind.DOUBLE_CHEST;
+                    }
+                }
             }
         }
         var expected=List.copyOf(states);
         var positions=List.copyOf(parts);
         return inventory.openStorage(world,positions,kind,()->{
-            if(!blockValid(pos,state))return false;
-            for(int n=0;n<positions.size();n++)if(world.state(positions.get(n)).orElse(-1)!=expected.get(n))return false;
+            var m=motion.get();var body=m.profile().body();
+            if(!m.loaded()||m.awaitingTeleport()||!body.alive()
+                    ||!Mining.blockInReach(pos,m.position(),body.pose(),body.scale(),4.5,1.0))return false;
+            for(int n=0;n<positions.size();n++){
+                int observed=world.state(positions.get(n)).orElse(-1);
+                if(observed==expected.get(n))continue;
+                // Opening a barrel changes only its open bit, without changing its block entity.
+                if(observed<0||!block.equals("minecraft:barrel")
+                        ||blocks.with(observed,"open","false")!=blocks.with(expected.get(n),"open","false"))return false;
+            }
             return true;
+        },()->{
+            var m=motion.get();
+            return m.loaded()&&!m.awaitingTeleport()&&m.profile().body().alive()?calcite.game.PlayerPose.STANDING.box(m.position(),1):
+                    new Aabb(Double.POSITIVE_INFINITY,0,0,Double.POSITIVE_INFINITY,0,0);
         },output);
     }
     private static boolean air(int state) {

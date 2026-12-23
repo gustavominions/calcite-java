@@ -29,6 +29,7 @@ public final class PreparedCohortListener implements AutoCloseable {
     private final PendingConnectionLimit pending;
     private final boolean loopbackOnly,acceptsTransfers,legacyStatus;
     private final Optional<Supplier<WireServer.Status>> status;
+    private volatile ResourcePackDownloads downloads;
     private int admitted;
     private boolean closed;
 
@@ -105,6 +106,12 @@ public final class PreparedCohortListener implements AutoCloseable {
     /** Called on the world owner; arbitrary fixed status providers need no roster maintenance. */
     public void refreshStatus(long now,boolean changed,int count,Supplier<java.util.List<WireServer.PlayerSample>> ordered){
         if(status.orElse(null) instanceof StockStatusRoster roster)roster.refresh(now,changed,count,ordered);
+    }
+
+    /** Owner installs a published-catalog responder before accepting any connection. */
+    public synchronized void withPackDownloads(ResourcePackDownloads responder){
+        if(closed||!connections.isEmpty()||downloads!=null)throw new IllegalStateException("pack responder binding");
+        downloads=Objects.requireNonNull(responder);
     }
 
     public InetSocketAddress boundAddress(){return (InetSocketAddress)listener.getLocalSocketAddress();}
@@ -205,7 +212,32 @@ public final class PreparedCohortListener implements AutoCloseable {
 
         /** Classify the first read as the native legacy handler does, then replay modern bytes. */
         private MinecraftProtocol.Handshake readHandshake()throws IOException {
-            var input=socket.getInputStream();
+            java.io.InputStream input=socket.getInputStream();
+            var responder=downloads;
+            if(responder!=null){
+                // Preserve the ordinary first-read timeout for game clients. GET/HEAD cannot
+                // be a Minecraft handshake: modern's second byte is packet ID zero.
+                int first=input.read();
+                long deadline=System.nanoTime()+ResourcePackDownloads.HEAD_NS;
+                if(first<0)throw new java.io.EOFException("connection closed before handshake");
+                byte[] want=first=='G'?new byte[]{'G','E','T',' '}:first=='H'?new byte[]{'H','E','A','D',' '}:null;
+                byte[] prefix=new byte[want==null?1:want.length];prefix[0]=(byte)first;int n=1;
+                if(want!=null){
+                    while(n<want.length){
+                        long left=deadline-System.nanoTime();
+                        if(left<=0)throw new java.net.SocketTimeoutException("pack prefix deadline");
+                        socket.setSoTimeout((int)Math.min(readTimeout,Math.max(1,(left+999999L)/1_000_000L)));
+                        int next=input.read();if(next<0)throw new java.io.EOFException("connection ended in prefix");
+                        prefix[n]=(byte)next;
+                        if(prefix[n++]!=want[n-1])break;
+                    }
+                    if(n==want.length&&java.util.Arrays.equals(prefix,want)){
+                        responder.serve(socket,input,prefix,deadline);return null;
+                    }
+                }
+                socket.setSoTimeout(readTimeout);
+                input=new SequenceInputStream(new ByteArrayInputStream(prefix,0,n),input);
+            }
             if(status.isEmpty()||!legacyStatus)return PreparedLoopbackLauncher.readHandshake(input);
             int first=input.read();
             if(first<0)throw new java.io.EOFException("connection closed before handshake");
@@ -251,12 +283,13 @@ public final class PreparedCohortListener implements AutoCloseable {
     }
 
     @Override public void close()throws IOException {
-        Set<Connection> remaining;
+        Set<Connection> remaining;ResourcePackDownloads packResponder;
         synchronized(this){
             if(closed)return;
             closed=true;
-            remaining=Set.copyOf(connections);
+            remaining=Set.copyOf(connections);packResponder=downloads;
         }
+        if(packResponder!=null)packResponder.close();
         IOException failure=null;
         try { listener.close(); } catch(IOException error){failure=error;}
         for(var connection:remaining)try { connection.close(); }

@@ -308,7 +308,7 @@ public final class StockPlayInventoryOwner {
         check();
         if(table!=null)return table.valid.getAsBoolean();
         if(station!=null)return station.live();
-        if(storage!=null)return storage.valid.getAsBoolean()&&storage.contents.readable();
+        if(storage!=null)return storage.live()&&storage.contents.readable();
         return true;
     }
     void syncPluginInventory(long changed,Consumer<byte[]> output)throws ProtocolException{
@@ -751,6 +751,10 @@ public final class StockPlayInventoryOwner {
 
     boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
                         BooleanSupplier valid,Consumer<byte[]> send) throws ProtocolException {
+        return openStorage(world,parts,kind,valid,()->null,send);
+    }
+    boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
+                        BooleanSupplier valid,java.util.function.Supplier<calcite.game.Aabb> viewer,Consumer<byte[]> send)throws ProtocolException{
         check();
         if(table!=null||storage!=null||station!=null||cursor!=null||!ready.getAsBoolean()||!valid.getAsBoolean())return false;
         for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
@@ -762,7 +766,7 @@ public final class StockPlayInventoryOwner {
         storage=new Storage(nextContainer,contents,valid);
         send.accept(contents.open(nextContainer));
         storage.withOutput(send,storage.menu::initialize);
-        contents.opened(spectatorMode());
+        contents.opened(this::spectatorMode,viewer);
         return true;
     }
 
@@ -1098,7 +1102,7 @@ public final class StockPlayInventoryOwner {
             return;
         }
         if(storage!=null) {
-            if(!storage.valid.getAsBoolean()) { closeStorageAndNotify(send);return; }
+            if(!storage.live()) { closeStorageAndNotify(send);return; }
             boolean still=storage.contents.stillSaved();
             if(!still)storage.contents.refresh();
             storage.withOutput(send,()->{if(!still||!storage.menu.broadcastIfStill())storage.menu.broadcast();});
@@ -1148,9 +1152,10 @@ public final class StockPlayInventoryOwner {
             }
             return;
         }
-        if(!storage.valid.getAsBoolean()){closeStorageAndNotify(send);return;}
+        if(!storage.live()){closeStorageAndNotify(send);return;}
         if(!storage.contents.stillSaved())storage.contents.refresh();
         storage.withOutput(send,()->storage.binding.click(body));
+        if(spectatorMode())return;
         try { storage.contents.save(); }
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
@@ -1168,6 +1173,7 @@ public final class StockPlayInventoryOwner {
             menu=new InventoryMenu<>(this,0,id);
             binding=new PlayInventoryBinding<>(menu,new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
         }
+        boolean live(){return contents.sameOwner()&&valid.getAsBoolean();}
         @FunctionalInterface interface Operation { void run()throws ProtocolException; }
         void withOutput(Consumer<byte[]> sink,Operation operation)throws ProtocolException {
             if(output!=null)throw new IllegalStateException("nested storage output");
@@ -1177,7 +1183,7 @@ public final class StockPlayInventoryOwner {
         int start(){return contents.size();}
         @Override public int menuSize(){return start()+36;}
         @Override public boolean resultSlot(int n){return false;}
-        @Override public boolean ready(){return ready.getAsBoolean()&&valid.getAsBoolean();}
+        @Override public boolean ready(){return ready.getAsBoolean()&&live();}
         @Override public boolean spectator(){return spectatorMode();}
         @Override public boolean infiniteMaterials(){return creativeMode();}
         @Override public void acted(){}

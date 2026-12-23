@@ -32,7 +32,7 @@ dc18eb6554ae27309d04cab57ea48969ab2df70c	native	7	4	11	partial	Read mobs' armor 
 bfba4d5217c996ff249fce2fe9eb8399064e7f0c	native	1	2	4	review	Keep animals already saved where a pregen makes new land (#1596)	-
 c965acc04b1ef904138fdefe03defc446f0f8a9f	native	7	4	13	review	Go on saving when a storage plugin refuses a save (CAL-2828) (#1600)	-
 86229a3eba2ab806d7be48d3e5f305f4c126cdde	native	4	3	7	review	Fix entity fluid tag checks and saved arrow state (#1597)	-
-d35275ada8cb3fdca62e1ca79e6121ef39a70f12	native	9	1	18	review	Support asking for part of a resource pack (#1598)	-
+d35275ada8cb3fdca62e1ca79e6121ef39a70f12	native	9	1	18	partial	Support asking for part of a resource pack (#1598)	opt-in registered resource-pack partial HTTP GET HEAD, exact ranges and safe same-port classification; automatic plugin pack publication and translated relay pending
 038272f4b7745decc56ed280ab3ae3d507861d0f	native	13	8	47	review	Add a setting that shares a world's work between cores (#1593)	-
 4860795bf00f15ad09dc3aee64406211db4e3516	native	5	6	17	review	Let older servers use the plugin store when a plugin asks for a newer permission (CAL-2952) (#1604)	-
 91c0cd688fbd800274e4da00be3e444858a59da0	native	6	3	48	review	Let operators set how far from the first block a plugin may keep mining (#1601)	-
@@ -51,13 +51,13 @@ f787cb81fa7a1440ea41d705e4d2fca79b14e74d	native	2	1	4	review	Keep what's telepor
 8714a4f472b2b8f73869ffe2761d8ad3580e8cb8	native	1	1	2	review	Count the save before an empty server pauses as saving (CAL-2935) (#1616)	-
 acf958d2ec35b07dbee0edd0eaccafc8a941f199	native	3	5	10	review	Decode uploaded images in a process of their own (CAL-2995) (#1618)	-
 3c9a102726351b0a590bc6a9e5604bebf7ad34c1	native	1	1	2	review	Show the storage plugin lines added since in the /diag file (CAL-2991) (#1617)	-
-f7014552018ac9a101f86ce51b04063f4aa0adce	native	4	5	9	review	Log a failed chunk save at once (CAL-2966) (#1620)	-
+f7014552018ac9a101f86ce51b04063f4aa0adce	native	4	5	9	partial	Log a failed chunk save at once (CAL-2966) (#1620)	immediate stock Anvil save error diagnostics through physical failures; async storage-provider log relay pending
 84e858a21a4b76ec0a26c65c0e3e399787cc36c6	native	1	1	10	review	Send a rescue journal batch in the tick it's due (#1621)	-
 c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name test, and others that read files, when those files change (CAL-3002) (#1619)	-
 991bef8240b0b411e9cb364ba312d6b558e1ca85	native	1	1	2	review	Fail a test when two log records share a number (CAL-2992) (#1628)	-
 5bb79e6f4e5a6f53f4041f9bc60520ddb44ac092	other	0	0	5	review	Keep a rig batch running when vanilla can't make one session's world (CAL-2999) (#1638)	-
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
-81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	review	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	-
+81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	actual resident regen/magic heal event 27 cancellable amount, scope/rollback; damage/player-heal paths pending
 2780d563261e5c4b9e5004a66f979ab50931ab55	native	2	1	3	review	Give a replay the answer a recorded flush had (CAL-3007) (#1637)	-
 0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator and hidden handling; rider/team and custom icons pending
 b7d133086bcd045628c74e8809ab02fa7879714a	native	1	1	2	review	Leave a removed player where they are when sent to another dimension (CAL-2740) (#1641)	-
@@ -132,7 +132,7 @@ e097264df7abe39c2d806812561a1618e8af49a8	test-only	0	2	6	review	Stop the deep te
 b1f3e8eb4ce89993d40f9b3b64914bb26c4cac46	native	11	2	14	review	Draw maps of a saved world with calcite --render (#1705)	-
 917a38beca4dc00899dfaa07834ebb5b567de036	native	2	2	13	partial	Read a player's inventory and NBT for a plugin only when it asks for them (CAL-2911) (#1706)	lazy owner-scoped live player NBT capture on ABI 48; further native borrowed item fields and same-call semantics pending
 93b7cad18289a399875381ea7c062e373a567fd1	native	4	3	10	partial	Fix experience orb follower reset and leash knot int streams (#1694)	orb live-body identity, removal and cross-dimension follow; leash knot streams not covered
-1bd5b000163abab49a0a9f3e0037336d56bdffe5	native	3	2	5	review	Stop leaving finished chunk light for later when the server was busy (CAL-3068) (#1701)	-
+1bd5b000163abab49a0a9f3e0037336d56bdffe5	native	3	2	5	partial	Stop leaving finished chunk light for later when the server was busy (CAL-3068) (#1701)	bounded ready-light continuation for synchronous stock owner, 150 FULL input burst; native async coalescing and sharded pregen remain
 3375e416d64a32e4e7098ea164c4e7376a6eeef7	native	3	2	5	review	Show ores right far away and after a restart with ray tracing on (CAL-3065) (#1707)	-
 a6f6149409a091004bbf29f95f5ca2881299dbf9	other	0	0	10	review	Start main's deep test runs at least four hours apart (CAL-3080) (#1709)	-
 72554aaba40a15eb9c8d1dd7360bc9af4d5d86d9	other	0	0	12	review	Stop the restart graph's labels overlapping on phones, and settle three Norwegian words (CAL-2825, CAL-2748) (#1714)	-
@@ -147,7 +147,7 @@ e9fa4ca3e5995e9ba4de590f1e757158cc1b5798	test-only	0	1	1	review	Stop a world gen
 06e144a16a177001401702b2a58cf7df07119d68	native	4	1	12	review	Let whole-server plugins reach mobs and other worlds as blocks update (#1718)	-
 22ab4514e725328b2d591d41a19919b879be13f5	native	5	2	17	review	Support plugin uploads of up to 50 MiB over MCP (#1700)	-
 3bc1b853dd0cf3ac16b0819a6a9e9714ced25e6e	native	4	6	17	review	Remember where players joined over a hot restart (#1711)	-
-dd013fc0ade13d5803e4e8d854c47b3841fcc16e	native	11	2	13	partial	Match vanilla in six small things about mobs, chests, sculk, creakings and water (#1720)	shulker close mode and shallow-water item fall; other fixes not covered
+dd013fc0ade13d5803e4e8d854c47b3841fcc16e	native	11	2	13	partial	Match vanilla in six small things about mobs, chests, sculk, creakings and water (#1720)	current-mode chest/shulker/barrel close/recheck and trapped outputs, shallow item fall, live death-time mob_drops; creakings/sculk and minecart remain
 583688ea4e98d7bf70734178e2f1e65dcb988732	test-only	0	1	1	review	Fail the store's image process test on hosted Linux when nothing is confined (CAL-3063) (#1723)	-
 b7e40af56e2cb4cdd0e9d056b13602ef4f1f0207	native	5	6	13	partial	Keep a plugin world's saves safe after a restart that failed (CAL-2902) (#1721)	canonical storage pin refusal before stock startup or journal replay; plugin hot restart not implemented
 7d8a49ef18874c545d460ec8e15838c0a1179390	test-only	0	1	1	review	Test the hits that no test cancelled from a plugin yet (#1726)	-

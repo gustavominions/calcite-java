@@ -188,6 +188,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         for(var d:SHAPE_ORDER)neighbors.shape(d.move(pos),d.opposite(),state,3,512);
         neighbors.around(pos,blockKind(state),pos,null,null);
     }
+    void trappedChanged(BlockPos pos,int state){
+        int id=blockKind(state);
+        neighbors.around(pos,id,pos,null,null);
+        neighbors.around(Direction.DOWN.move(pos),id,pos,null,null);
+    }
     void pistonNotify(BlockPos pos) {
         neighbors.around(pos,blockKind(read(pos)),pos,null,null);
     }
@@ -647,6 +652,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(calcite.world.LiveChunkEditor.countedId(s)!=null){world.containers.recheck(pos);return;}
         if (is(s,"hopper")) { hoppers.tick(pos,s); return; }
         if(pistons.base(s)) { pistons.act(pos,s); return; }
         if(pistons.moving(s)) { pistons.tickMoving(pos,s); return; }
@@ -915,12 +921,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
-                || is(s,"target") || lightningRod(s);
+                || is(s,"target") || is(s,"trapped_chest") || lightningRod(s);
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
         if (button(s)) return flag(s,"powered") ? 15 : 0;
         if (is(s,"redstone_block")) return 15;
+        if (is(s,"trapped_chest"))return Math.clamp(world.containers.count(pos),0,15);
         if (is(s,"lever") || lightningRod(s)) return flag(s,"powered") ? 15 : 0;
         if (is(s,"target")) return targetPower(s);
         if (is(s,"redstone_wire")) {
@@ -936,6 +943,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     public int strong(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return d==Direction.UP?platePower(s):0;
+        if (is(s,"trapped_chest"))return d==Direction.UP?weak(s,pos,d,wires):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if (is(s,"repeater") || is(s,"comparator") || is(s,"observer")) return weak(s,pos,d,wires);
         if (lightningRod(s)) return flag(s,"powered") && facing(s)==d ? 15 : 0;

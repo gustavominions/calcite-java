@@ -56,6 +56,7 @@ final class LiveShulkerLids {
         private final int block;
         private Lid owner;
         private Menu(BlockPos pos,int block,Lid owner){this.pos=pos;this.block=block;this.owner=owner;}
+        boolean live(){return owner!=null&&live.get(pos)==owner;}
         void close(boolean spectator){
             var lid=owner;
             owner=null;

@@ -46,6 +46,17 @@ import java.util.function.Supplier;
  * Sidecar writes are explicit and preserve unrelated entity records.
  */
 public final class LiveItemEntities {
+    /** Actual owned resident before health is changed. */
+    public record ResidentHeal(int entity,UUID uuid,float amount,String reason) {}
+    public record HealDecision(boolean cancelled,float amount) {
+        public HealDecision{
+            if(!Float.isFinite(amount)||amount<0)throw new IllegalArgumentException("invalid heal amount");
+        }
+    }
+    public Runnable onResidentHeal(java.util.function.Function<ResidentHeal,HealDecision> listener){
+        check();var detach=mobs.onHeal(listener);
+        return ()->{if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign resident heal owner");detach.run();};
+    }
     /** A projectile collision has exactly one target, either an entity or a block. */
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
     public enum Fluid { NONE, WATER, LAVA }
@@ -717,46 +728,69 @@ public final class LiveItemEntities {
         var attacker=player!=null||mobs.entityId(shooter)>=0?shooter:null;
         return prepareStrike(strike,source,attacker,player!=null,player==null?null:player.mainHand());
     }
+    private record DeathRewards(BlockDrops drops,Runnable experience,ResidentDeathEquipment.Plan worn) {}
+    private DeathRewards reserveDeathRewards(LiveResidentMobs.Strike strike,Vec3 source,boolean player,
+            java.util.function.Supplier<Stack> mainHand)throws IOException {
+        var target=strike.target();
+        var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
+        boolean playerKill=player||strike.recentPlayer();
+        var loot=new ArrayList<Stack>();
+        java.util.function.BiConsumer<String,Integer> add=(name,count)->{
+            if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
+        };
+        switch(target.type()){
+            case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept(strike.burning()?"cooked_beef":"beef",1+random.nextInt(3));}
+            case "minecraft:pig" -> {add.accept(strike.burning()?"cooked_porkchop":"porkchop",1+random.nextInt(3));}
+            case "minecraft:sheep" -> {
+                var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
+                        "light_gray","cyan","purple","blue","brown","green","red","black");
+                if(!target.sheared())add.accept(colors.get(target.color())+"_wool",1);
+                add.accept(strike.burning()?"cooked_mutton":"mutton",1+random.nextInt(2));
+            }
+            case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept(strike.burning()?"cooked_chicken":"chicken",1);}
+            case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));}
+            case "minecraft:blaze" -> {if(playerKill)add.accept("blaze_rod",random.nextInt(2));}
+            default -> throw new IllegalArgumentException("unsupported resident");
+        }
+        int looting=player&&mainHand!=null?LiveCombatEnchantments.level(mainHand.get(),"looting"):0;
+        var gear=mobs.deathEquipment(strike,source,playerKill,looting);
+        for(var slot:gear.dropped())loot.add(slot.stack());
+        int experience=gear.reward();
+        var drops=prepareDropsAt(at,loot,random).orElse(null);
+        if(drops==null)return null;
+        Runnable xp=experience>0?prepareExperience(at,experience):()->{};
+        return new DeathRewards(drops,xp,gear);
+    }
+
     private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker,boolean player,java.util.function.Supplier<Stack> mainHand)throws IOException{
         if(strike==null)return null;
         var target=strike.target();
-        var at=target.position();var random=java.util.concurrent.ThreadLocalRandom.current();
-        boolean lethal=strike.dealt()>=target.health();
-        BlockDrops drops=null;Runnable xp=()->{};ResidentDeathEquipment.Plan gear=null;
-        if(lethal&&(!target.baby()||target.type().equals("minecraft:zombie"))&&world.mobDrops()){
-            boolean playerKill=player||strike.recentPlayer();
-            var loot=new ArrayList<Stack>();
-            java.util.function.BiConsumer<String,Integer> add=(name,count)->{
-                if(count>0)loot.add(new Stack(StockItemData.id("minecraft:"+name),count,List.of()));
-            };
-            switch(target.type()){
-                case "minecraft:cow","minecraft:mooshroom" -> {add.accept("leather",random.nextInt(3));add.accept(strike.burning()?"cooked_beef":"beef",1+random.nextInt(3));}
-                case "minecraft:pig" -> {add.accept(strike.burning()?"cooked_porkchop":"porkchop",1+random.nextInt(3));}
-                case "minecraft:sheep" -> {
-                    var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
-                            "light_gray","cyan","purple","blue","brown","green","red","black");
-                    if(!target.sheared())add.accept(colors.get(target.color())+"_wool",1);
-                    add.accept(strike.burning()?"cooked_mutton":"mutton",1+random.nextInt(2));
-                }
-                case "minecraft:chicken" -> {add.accept("feather",random.nextInt(3));add.accept(strike.burning()?"cooked_chicken":"chicken",1);}
-                case "minecraft:zombie" -> {add.accept("rotten_flesh",random.nextInt(3));}
-                case "minecraft:blaze" -> {if(playerKill)add.accept("blaze_rod",random.nextInt(2));}
-                default -> throw new IllegalArgumentException("unsupported resident");
-            }
-            int looting=player&&mainHand!=null?LiveCombatEnchantments.level(mainHand.get(),"looting"):0;
-            gear=mobs.deathEquipment(strike,source,playerKill,looting);
-            for(var slot:gear.dropped())loot.add(slot.stack());
-            int experience=gear.reward();
-            drops=prepareDropsAt(at,loot,random).orElse(null);
-            if(drops==null)return null;
-            if(experience>0)xp=prepareExperience(at,experience);
-        }
-        var reserved=drops;var award=xp;var worn=gear;
+        boolean eligible=strike.dealt()>=target.health()&&(!target.baby()||target.type().equals("minecraft:zombie"));
+        // Prepare a successful reservation before the caller consumes its attack, as before.
+        boolean requested=eligible&&world.mobDrops();
+        DeathRewards planned=requested?reserveDeathRewards(strike,source,player,mainHand):null;
+        if(requested&&planned==null)return null;
         return ()->{
-            check();if(worn!=null)mobs.checkEquipmentDeath(target,worn);
+            check();
+            DeathRewards reward=planned;
+            if(eligible){
+                // CAL-2872: the rule as it is now, not as the mob's last turn or the
+                // reserved strike had it. A deferred action may have crossed a rule edit.
+                if(!world.mobDrops())reward=null;
+                else if(reward==null){
+                    try{reward=reserveDeathRewards(strike,source,player,mainHand);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                    if(reward==null)return;
+                }
+            }
+            if(reward!=null)mobs.checkEquipmentDeath(target,reward.worn());
             float health=mobs.damage(strike,source);
             if(attacker!=null)mobs.hurtBy(target.uuid(),attacker,player);
-            if(health<=0&&reserved!=null){reserved.commit();mobs.applyEquipmentDeath(target,worn);award.run();}
+            if(health<=0&&reward!=null){
+                reward.drops().commit();
+                mobs.applyEquipmentDeath(target,reward.worn());
+                reward.experience().run();
+            }
             pendingTransfers=true;
         };
     }

@@ -1125,11 +1125,26 @@ final class LiveResidentMobs {
         dirty.add(mob.column());
     }
     ResidentCombatAttributes.Absorption absorption(int entity){return byId.get(entity).absorption;}
+    private java.util.function.Function<LiveItemEntities.ResidentHeal,LiveItemEntities.HealDecision> healListener;
+    Runnable onHeal(java.util.function.Function<LiveItemEntities.ResidentHeal,LiveItemEntities.HealDecision> listener){
+        Objects.requireNonNull(listener);
+        if(healListener!=null)throw new IllegalStateException("resident heal listener already bound");
+        healListener=listener;
+        return ()->{if(healListener==listener)healListener=null;};
+    }
     void healEffect(int entity,float amount,boolean regeneration){
         var m=byId.get(entity);
-        if(m==null||m.health<=0)return;
+        if(m==null||m.health<=0||amount<=0)return;
         float cap=(float)m.defense.maxHealth();
-        if(!regeneration||m.health<cap)m.health=Math.min(cap,m.health+amount);
+        if(healListener!=null&&m.health<cap){
+            var edit=healListener.apply(new LiveItemEntities.ResidentHeal(entity,m.uuid,amount,regeneration?"regen":"magic"));
+            if(edit.cancelled()||byId.get(entity)!=m||m.health<=0)return;
+            amount=edit.amount();cap=(float)m.defense.maxHealth();
+        }
+        if(!regeneration||m.health<cap){
+            float next=Math.min(cap,m.health+amount);
+            if(next!=m.health){m.health=next;dirty.add(m.column());}
+        }
     }
     Strike planStrike(Target target,float amount,HitKind kind){
         var m=mobs.get(target.uuid());

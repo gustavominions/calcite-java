@@ -29,6 +29,7 @@ final class StockStorageMenu {
     private final Tag[] readItems;
     private boolean readCurrent;
     private LiveShulkerLids.Menu lid;
+    private LiveContainerOpeners.Menu counted;
 
     StockStorageMenu(LivePlayWorld world,List<BlockPos> parts,Kind kind,Stack key) throws ProtocolException {
         this(world,parts,kind,key,false);
@@ -40,6 +41,11 @@ final class StockStorageMenu {
         readItems=new Tag[parts.size()];
         for(var pos:parts) {
             var entity=world.blockEntity(pos).orElseThrow(()->new ProtocolException("missing storage block entity"));
+            String expected=calcite.world.LiveChunkEditor.countedId(world.state(pos).orElse(-1));
+            if((kind==Kind.CHEST||kind==Kind.DOUBLE_CHEST||kind==Kind.BARREL)
+                    &&(expected==null||(kind==Kind.BARREL)!=expected.equals("minecraft:barrel")
+                            ||!new StringTag(expected).equals(entity.children().get("id"))))
+                throw new ProtocolException("wrong counted block entity");
             if(entity.children().containsKey("LootTable"))throw new ProtocolException("unresolved storage loot");
             var lock=entity.children().get("lock");
             if(lock!=null&&!command) {
@@ -55,8 +61,15 @@ final class StockStorageMenu {
         return world.blockEntity(p).filter(e->new StringTag("minecraft:shulker_box").equals(e.children().get("id"))).isPresent()
                 &&world.lids.canOpen(p,world.state(p).orElse(-1));
     }
-    void opened(boolean spectator){if(kind==Kind.SHULKER)lid=world.lids.opened(parts.getFirst(),spectator);}
-    void closed(boolean spectator){if(lid!=null){lid.close(spectator);lid=null;}}
+    void opened(java.util.function.BooleanSupplier spectator,java.util.function.Supplier<calcite.game.Aabb> viewer){
+        if(kind==Kind.SHULKER)lid=world.lids.opened(parts.getFirst(),spectator.getAsBoolean());
+        else if(kind==Kind.CHEST||kind==Kind.DOUBLE_CHEST||kind==Kind.BARREL)counted=world.containers.open(parts,spectator,viewer);
+    }
+    boolean sameOwner(){return (lid==null||lid.live())&&(counted==null||counted.live());}
+    void closed(boolean spectator){
+        if(lid!=null){lid.close(spectator);lid=null;}
+        if(counted!=null){counted.close(spectator);counted=null;}
+    }
     int size() { return slots.length; }
     Stack slot(int n) { return slots[n]; }
     void set(int n,Stack stack) { slots[n]=stack; readCurrent=false; }

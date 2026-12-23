@@ -530,6 +530,16 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return result.status()<0?cancelled:edits.cancelled()!=0;
     }
 
+    calcite.runtime.LiveItemEntities.HealDecision entityHeal(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView directory,CalciteV1EntitySnapshot victim,String reason,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,calcite.runtime.LiveItemEntities.HealDecision previous,long tick){
+        require(State.LOADED);
+        var edits=new CalciteV1EntityHeal(victim,reason,previous,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(27,priority,subscriptions),edits.input(),hooks.call(),null,tick,
+                new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()<0?previous:edits.decision();
+    }
+
     /** Dispatch a natural spawn while its reserved identity is still owned by the world. */
     public EntitySpawnResult entitySpawn(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
             CalciteV1EntitySnapshot snapshot,int reason,CalciteV1JoinQuit.Priority priority,int subscriptions,

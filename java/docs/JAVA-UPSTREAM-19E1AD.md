@@ -77,3 +77,19 @@ First release-adapter replay against 19e1adf0: Java revision 7f677573
 ordinary Linux 84,862/84,862 and structures 89/89, total 84,951/85,591
 eligible; 640 feature cases still pending at this checkpoint, Windows
 not re-run. Vanilla six differences remain in the ordinary inventory.
+
+The fork main was then fast-forwarded to `5560a62eaeccb76e436336ef5f0e97e898c419b6`.
+The follow-on window contains three commits and 23 changed paths (20 under
+src, 10 under src/test). They are tracked separately from the frozen
+19e1adf0 reference: #1729 native test early-end check, #1727 Windows journal
+merge file-handle closure, and #1730 stock gameplay/item/loot/flat-world
+fixes. They are not silently counted against the earlier reference.
+
+Region claim lookup (native 16x16 chunk cell buckets), 200 separated players
+and 200 tickets, 120,000 point/box queries, six JVM forks: point median
+50.398 to 3.748 ms (13.45x); box 88.821 to 9.032 ms (9.83x),
+215.967 to 136.632 bytes/box query. 62,936 exact checks including old immutable
+snapshots, signed/extreme coordinates and migration. Rebuilding 200 changing
+snapshots costs 31.870 versus 46.019 ms, approximately 71 microseconds more
+per rebuild; measured break-even ~182 point or 106 box queries, so the index
+is for multi-actor snapshots with bounded fallback. Not a whole TPS result.

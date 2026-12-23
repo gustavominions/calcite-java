@@ -113,10 +113,34 @@ public final class LiveChunkEditor {
                 &&new IntTag(pos.z()).equals(e.children().get("z"));
     }
 
+    /** Supported stock counted container entity kind, excluding other families. */
+    public static String countedId(int state){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=r.blockStates().size()||!BlockEntityStates.hasBlockEntity(state))return null;
+        String block=r.blockName(r.blockType(state));
+        return switch(block){
+            case "minecraft:chest","minecraft:trapped_chest","minecraft:barrel"->block;
+            default->null;
+        };
+    }
+    /** Only an empty, validated container can enter the ordinary edit's destructive transition. */
+    private static boolean emptyCounted(LoadedChunk middle,BlockPos pos,String kind){
+        if(!middle.entityPositions().contains(pos)
+                ||!(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag rows))return false;
+        int matches=0;
+        for(var raw:rows.elements())if(raw instanceof CompoundTag e&&at(e,pos)){
+            if(!new StringTag(kind).equals(e.children().get("id"))||++matches!=1
+                    ||e.children().containsKey("LootTable"))return false;
+            Tag items=e.children().get("Items");
+            if(items!=null&&!(items instanceof ListTag list&&list.elements().isEmpty()))return false;
+        }
+        return matches==1;
+    }
     /** Apply supported passive and redstone entity lifecycles to a projected edit. */
     public static Change projectEntityTransition(Change change, LoadedChunk prior, BlockPos pos, int old, int state) {
+        String fromContainer=countedId(old),toContainer=countedId(state);
         if(comparator(old)==comparator(state)&&hopper(old)==hopper(state)&&skull(old)==skull(state)
-                &&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old)))return change;
+                &&Objects.equals(fromContainer,toContainer)&&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old)))return change;
         var doc=change.document();
         var entities=new ArrayList<Tag>();
         if(doc.tag().children().get("block_entities") instanceof ListTag list)
@@ -137,6 +161,11 @@ public final class LiveChunkEditor {
         } else if(skull(state)) {
             var entity=new CompoundTag(Map.of("id",new StringTag("minecraft:skull"),"x",new IntTag(pos.x()),
                     "y",new IntTag(pos.y()),"z",new IntTag(pos.z())));
+            entities.add(entity);
+            FreshStockLighting.project(change.position(),entity).ifPresent(projected::add);
+        } else if(toContainer!=null){
+            var entity=new CompoundTag(Map.of("id",new StringTag(toContainer),"x",new IntTag(pos.x()),
+                    "y",new IntTag(pos.y()),"z",new IntTag(pos.z()),"Items",new ListTag(0,List.of())));
             entities.add(entity);
             FreshStockLighting.project(change.position(),entity).ifPresent(projected::add);
         } else if(hopper(state)) {
@@ -165,6 +194,10 @@ public final class LiveChunkEditor {
             if (before.substring(0,a < 0 ? before.length() : a).equals(after.substring(0,b < 0 ? after.length() : b)))
                 return true;
         }
+        // Empty stock containers have their own owner and one saved empty tag.
+        String priorContainer=countedId(old),nextContainer=countedId(state);
+        if(priorContainer!=null&&!BlockEntityStates.hasBlockEntity(state))return emptyCounted(middle,pos,priorContainer);
+        if(nextContainer!=null&&!BlockEntityStates.hasBlockEntity(old))return !middle.entityPositions().contains(pos);
         // Skull placement and removal use the passive entity lifecycle above.
         if(skull(old)&&!BlockEntityStates.hasBlockEntity(state))return ownsSkull(middle,pos);
         if(skull(state)&&!BlockEntityStates.hasBlockEntity(old))return !middle.entityPositions().contains(pos);

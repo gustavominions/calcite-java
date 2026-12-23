@@ -22,6 +22,7 @@ import java.util.TreeSet;
  * persisting its changes, and retains the returned documents until its storage writes succeed.
  */
 public final class LiveChunkLighting {
+    private static final int COLUMNS_PER_STEP = 64;
     private static final Comparator<ChunkPos> ORDER = Comparator.comparingInt(ChunkPos::x)
             .thenComparingInt(ChunkPos::z);
     private final Thread owner = Thread.currentThread();
@@ -176,19 +177,30 @@ public final class LiveChunkLighting {
     }
 
     // A FULL column can be lit only after its entire surrounding 3x3 is initialized.
+    private boolean haloInitialized(ChunkPos at) {
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+                if (!initialized.contains(new ChunkPos(at.x() + dx, at.z() + dz))) return false;
+        return true;
+    }
+
+    /**
+     * Whether a further owner step is runnable without another arrival. CAL-3068:
+     * finishing a bounded batch must not strand ready work until unrelated input.
+     * Incomplete halos are not work that the owner can advance.
+     */
+    public boolean hasReadyLight() {
+        check();
+        for (var at : awaitingLight) if (haloInitialized(at)) return true;
+        return false;
+    }
+
     // Propagate up to the pinned light service's 64-column step together.
     private void lightReady() {
         var ready = new ArrayList<ChunkPos>();
         for (var at : awaitingLight) {
-            boolean complete = true;
-            for (int dx = -1; dx <= 1 && complete; dx++)
-                for (int dz = -1; dz <= 1; dz++)
-                    if (!initialized.contains(new ChunkPos(at.x() + dx, at.z() + dz))) {
-                        complete = false;
-                        break;
-                    }
-            if (complete) ready.add(at);
-            if (ready.size() == 64) break;
+            if (haloInitialized(at)) ready.add(at);
+            if (ready.size() == COLUMNS_PER_STEP) break;
         }
         for (var at : ready) {
             lighting.propagateChunk(at);

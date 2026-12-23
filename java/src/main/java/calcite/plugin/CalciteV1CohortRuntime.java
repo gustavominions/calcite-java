@@ -103,6 +103,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         }
         // Start the bound host when the owner becomes ready, before the first tick is advanced.
         init(0);
+        if(host.listensForEntityHeal())for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")){
+            calcite.runtime.LiveItemEntities items;
+            try{items=world.liveItems(dimension).orElse(null);}
+            catch(IllegalArgumentException absent){continue;}
+            if(items!=null)chunkListeners.add(items.onResidentHeal(heal->residentHeal(dimension,heal)));
+        }
     }
 
     private CalciteV1WorldBlocks.World level(String name) {
@@ -258,6 +264,15 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             if(host.projectileHit(region,view(Set.of()),projectile,entity,block,false,tick))return false;
         }
         return next.allowProjectileHit(dimension,impact);
+    }
+
+    private calcite.runtime.LiveItemEntities.HealDecision residentHeal(String dimension,calcite.runtime.LiveItemEntities.ResidentHeal heal){
+        long raw=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(heal.entity()),1).raw();
+        var loan=residentLoan(dimension,heal.entity(),raw);
+        if(loan==null||!loan.snapshot().uuid().equals(heal.uuid()))
+            return new calcite.runtime.LiveItemEntities.HealDecision(false,heal.amount());
+        var region=CalciteV1AdmissionView.Region.forOwner(0,world(dimension));
+        return host.entityHeal(region,view(Set.of(),loan),loan.snapshot(),heal.reason(),heal.amount(),tick);
     }
 
     private CalciteV1PlayerView view(Set<UUID> departing) {

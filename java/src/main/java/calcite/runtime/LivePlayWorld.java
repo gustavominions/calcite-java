@@ -59,6 +59,7 @@ public final class LivePlayWorld {
     private final Thread owner = Thread.currentThread();
     private final TicketedStockLevel level;
     final LiveShulkerLids lids;
+    final LiveContainerOpeners containers;
     private final boolean sky;
     private final Consumer<LiveChunkEditor.Edit> changed;
     private final LinkedHashMap<ChunkPos, FreshStockLighting.Full> pending = new LinkedHashMap<>();
@@ -75,6 +76,7 @@ public final class LivePlayWorld {
         this.level = Objects.requireNonNull(level);
         this.sky = sky;
         lids=new LiveShulkerLids(level);
+        containers=new LiveContainerOpeners(level,this);
         this.changed = Objects.requireNonNull(changed);
     }
     public LivePlayWorld(TicketedStockWorld dimension, boolean sky, Consumer<LiveChunkEditor.Edit> changed) {
@@ -334,6 +336,7 @@ public final class LivePlayWorld {
             previousState = publication.previousState();
             var update=publication.edit().block();
             if(update!=null&&lids.present())lids.changed(update.packedPosition(),previousState,update.stateId());
+            if(update!=null&&containers.present())containers.changed(update.packedPosition(),previousState,update.stateId());
             try { changed.accept(publication.edit()); }
             finally { updateFlags = previous; previousState = oldState; }
         }

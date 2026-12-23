@@ -151,6 +151,7 @@ public final class ChicoryEndpointTest {
         calcite.runtime.ChicoryPlayerExperienceFixture.run();
         calcite.plugin.ChicoryStockSoundFixture.run();
         calcite.runtime.ChicoryPlayerHealFixture.run();
+        calcite.runtime.ChicoryResidentHealFixture.run();
         calcite.runtime.ChicoryPlayerVelocityFixture.run();
         calcite.plugin.ChicoryPlayerTitleFixture.run();
         calcite.plugin.ChicoryWorldSettingsFixture.run();

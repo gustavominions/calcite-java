@@ -698,6 +698,15 @@ public final class SavedWorldStart implements AutoCloseable {
         };
     }
 
+    // CAL-2966: report failed writes on the storage lane itself. A quiet level may
+    // never have another generation completion to carry the diagnostic; the caller
+    // still receives the original failure (or its existing durability fence).
+    private static void logChunkSaveFailure(ChunkPos at,Throwable failure) {
+        var logger=System.getLogger(SavedWorldStart.class.getName());
+        logger.log(System.Logger.Level.ERROR,"Failed to store chunk ["+at.x()+", "+at.z()+"]: "+failure);
+        logger.log(System.Logger.Level.ERROR,"Failed to save chunk "+at.x()+","+at.z(),failure);
+    }
+
     /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
@@ -1008,6 +1017,9 @@ public final class SavedWorldStart implements AutoCloseable {
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe late decoration region");
                         file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
+                    }catch(IOException|RuntimeException failure){
+                        logChunkSaveFailure(at,failure);
+                        throw failure;
                     }
                     writes.add(new LateWrite(at,encoded));
                 }
@@ -1022,6 +1034,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         writing=true;
                         file.writePreflightCompressed(write.at(),write.encoded(),AnvilCompression.DEFLATE,timestamp);
                     }catch(IOException|RuntimeException failure){
+                        logChunkSaveFailure(write.at(),failure);
                         if(writing)throw fenceVoidFrontier(failure);
                         throw failure;
                     }
@@ -1071,6 +1084,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         publication.part=SaveWriteUncertain.Part.TERRAIN;
                         file.write(at,bytes,AnvilCompression.DEFLATE,(int)timestamp);
                     }catch(IOException|RuntimeException failure){
+                        logChunkSaveFailure(at,failure);
                         if(publication.part!=null){
                             var uncertain=new SaveWriteUncertain(publication.part,failure);
                             uncertainSave=uncertain;
@@ -1100,47 +1114,50 @@ public final class SavedWorldStart implements AutoCloseable {
                     byte[] compressed=AnvilCompression.DEFLATE.compress(bytes);
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
-                    var path=region.resolve("r."+at.regionX()+"."+at.regionZ()+".mca");
-                    if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
-                        throw new IOException("stock save region is not a regular file");
-                    var poiUpdate=StockPoiUpdates.prepare(poi,normalizedForPoi.getOrDefault(expected,expected),updated,realm.bounds().minY()>>4,
-                            realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),pendingPois.get(at));
                     boolean writing=false;
                     boolean writingPoi=false;
                     var pair=new SavePublication();
                     var transfer=pendingEntities.get(expected);
-                    try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
-                        if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
-                        file.checkReplacePreflight(at);
-                        var current=file.read(at).orElseThrow(()->new IOException("stock save chunk disappeared"));
-                        // Requiring an exact round trip also protects duplicate keys or other
-                        // noncanonical input that the document representation cannot preserve.
-                        if(!Arrays.equals(current,before))throw new IOException("stock save chunk changed after loading: "+at);
-                        file.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
-                        if(!permitted.get())return;
-                        if(transfer!=null){
-                            if(!(updated.tag().children().get("LastUpdate") instanceof LongTag))
-                                throw new IOException("saved proto transfer requires a journalable LastUpdate");
-                            stockEntityStorage(dimension).write(Map.of(at,transfer.prior()),Map.of(at,transfer.rows()),
-                                    (int)timestamp,()->{},records->{
-                                        if(!permitted.get())throw new IOException("saved entity transfer was withdrawn");
-                                        pair.part=SaveWriteUncertain.Part.ENTITIES;
-                                        rescue.finishProto(folder,at,updated.tag(),compressed,records.get(at));
-                                    });
-                        }else if(rescue!=null)rescue.terrain(folder+"/region",at,updated.tag(),bytes);
-                        writing=true;
-                        file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
-                        if(poiUpdate.isPresent()){
-                            writingPoi=true;
-                            poiUpdate.orElseThrow().write((int)timestamp,()->{});
-                            pendingPois.remove(at);
+                    try {
+                        var path=region.resolve("r."+at.regionX()+"."+at.regionZ()+".mca");
+                        if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+                            throw new IOException("stock save region is not a regular file");
+                        var poiUpdate=StockPoiUpdates.prepare(poi,normalizedForPoi.getOrDefault(expected,expected),updated,realm.bounds().minY()>>4,
+                                realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),pendingPois.get(at));
+                        try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
+                            if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
+                            file.checkReplacePreflight(at);
+                            var current=file.read(at).orElseThrow(()->new IOException("stock save chunk disappeared"));
+                            // Requiring an exact round trip also protects duplicate keys or other
+                            // noncanonical input that the document representation cannot preserve.
+                            if(!Arrays.equals(current,before))throw new IOException("stock save chunk changed after loading: "+at);
+                            file.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
+                            if(!permitted.get())return;
+                            if(transfer!=null){
+                                if(!(updated.tag().children().get("LastUpdate") instanceof LongTag))
+                                    throw new IOException("saved proto transfer requires a journalable LastUpdate");
+                                stockEntityStorage(dimension).write(Map.of(at,transfer.prior()),Map.of(at,transfer.rows()),
+                                        (int)timestamp,()->{},records->{
+                                            if(!permitted.get())throw new IOException("saved entity transfer was withdrawn");
+                                            pair.part=SaveWriteUncertain.Part.ENTITIES;
+                                            rescue.finishProto(folder,at,updated.tag(),compressed,records.get(at));
+                                        });
+                            }else if(rescue!=null)rescue.terrain(folder+"/region",at,updated.tag(),bytes);
+                            writing=true;
+                            file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
+                            if(poiUpdate.isPresent()){
+                                writingPoi=true;
+                                poiUpdate.orElseThrow().write((int)timestamp,()->{});
+                                pendingPois.remove(at);
+                            }
+                            var listed=readForPoi.remove(expected);
+                            normalizedForPoi.remove(expected);
+                            sourceForPromotion.remove(expected);
+                            pendingEntities.remove(expected);
+                            if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
                         }
-                        var listed=readForPoi.remove(expected);
-                        normalizedForPoi.remove(expected);
-                        sourceForPromotion.remove(expected);
-                        pendingEntities.remove(expected);
-                        if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
                     }catch(IOException|RuntimeException failure){
+                        logChunkSaveFailure(at,failure);
                         if(writingPoi){
                             var fenced=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
                             uncertainSave=fenced;

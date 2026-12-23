@@ -40,6 +40,7 @@ final class StockWorldRescue implements AutoCloseable {
                 throw new IOException("rescue path is not a real directory: " + p);
         }
         Files.createDirectories(directory);
+        RescueRetirement.resume(directory,level,lease);
         NativeRecoveryAttempt.resume(world,directory,level,lease);
         // A rotation may briefly leave the previous and replacement files together.
         var journals = OfflineWorldRecovery.journals(directory,768 << 20);
@@ -48,11 +49,7 @@ final class StockWorldRescue implements AutoCloseable {
                 throw new IOException("this world owner cannot retire a separate rescue writer: " + name);
         if (!journals.isEmpty() && !NativeRecoveryAttempt.begin(world,directory,level,lease,journals)) {
             StockRescueReplay.applyOwned(world, lease, level, journals, (int) java.time.Instant.now().getEpochSecond());
-            // Oldest first: a crash during retirement cannot resurrect an older snapshot.
-            var names = new ArrayList<>(journals.keySet());
-            names.sort((a,b) -> Long.compareUnsigned(ordinal(a), ordinal(b)));
-            for (String name : names) Files.delete(directory.resolve(name));
-            RescueFilesystem.syncDirectory(directory);
+            RescueRetirement.retire(directory,level,lease,journals);
         }
         String id = UUID.randomUUID().toString().replace("-", "");
         Path target = directory;
@@ -68,10 +65,6 @@ final class StockWorldRescue implements AutoCloseable {
                     SavedWorldWritePlan.digest(bytes), System.currentTimeMillis());
         });
         return new StockWorldRescue(world,level,rotation);
-    }
-
-    private static long ordinal(String name) {
-        return Long.parseUnsignedLong(name.substring(8, name.length() - 4));
     }
 
     synchronized void tick(long tick) { this.tick = tick; }

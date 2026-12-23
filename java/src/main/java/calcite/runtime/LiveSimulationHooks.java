@@ -54,6 +54,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
         world.lids.feedback(out,dimension,random,seeds);
+        world.containers.feedback(out,dimension,random,seeds,blocks);
         blocks.notes.feedback(out,dimension,seeds);
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
     }

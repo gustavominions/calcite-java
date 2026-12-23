@@ -90,6 +90,15 @@ public final class LiveBlockPublications {
         }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    void containerSound(String dimension,Vec3 pos,String sound,float pitch,long seed){
+        checkOwner();
+        var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockSoundId(sound));
+        var packet=new PlaySoundPackets.At(holder,PlaySoundPackets.Source.BLOCKS,
+                PlaySoundPackets.Position.fromBlocks(pos.x(),pos.y(),pos.z()),.5F,pitch,seed);
+        try{effects.add(new Packet(dimension,ChunkPos.containing(pos.x(),pos.z()),false,packet.encode(),pos,16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     void shulkerSound(String dimension,calcite.game.BlockPos pos,boolean open,float pitch,long seed){
         checkOwner();
         var at=new BlockPos(pos.x(),pos.y(),pos.z());

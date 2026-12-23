@@ -127,7 +127,21 @@ public final class OpenStorageStillTest {
             var doc=ChunkNbtDocument.createFull(pos,0);
             var fields=new LinkedHashMap<>(doc.tag().children());
             fields.put("isLightOn",new ByteTag((byte)1));
-            if(pos.equals(CENTER))fields.put("block_entities",new ListTag(10,List.of(chest(LEFT),chest(RIGHT))));
+            if(pos.equals(CENTER)){
+                fields.put("block_entities",new ListTag(10,List.of(chest(LEFT),chest(RIGHT))));
+                var r=VanillaWorldRegistries.v26_4_1();
+                var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,r.blockStates().size(),0);
+                for(var p:List.of(LEFT,RIGHT)){
+                    int state=r.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:chest"),
+                            "properties",new CompoundTag(Map.of("facing",new StringTag("north"),
+                                    "type",new StringTag(p.equals(LEFT)?"left":"right"))))));
+                    column.setBlock(p.x()&15,p.y(),p.z()&15,state);palette.set(p.x()&15,p.y()&15,p.z()&15,state);
+                }
+                doc=doc.withSection(ChunkSectionNbt.create(LEFT.y()>>4).withPalette(palette.kind(),r.blockStates(),palette));
+                var changed=new java.util.LinkedHashMap<>(doc.tag().children());changed.putAll(fields);
+                // Preserve the new section list instead of copying the original empty one.
+                changed.put("sections",doc.tag().children().get("sections"));fields=changed;
+            }
             doc=doc.withTag(new CompoundTag(fields));docs.put(pos,doc);
             return Optional.of(new FreshStockLighting.Full(ChunkPacket.fromWorld(pos,column,
                     ChunkPacket.Light.fromLayers(List.of(),List.of()),List.of()),new SavedChunkTicks.Queues(List.of(),List.of()),doc));

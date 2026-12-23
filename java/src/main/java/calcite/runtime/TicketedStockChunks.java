@@ -516,6 +516,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             work.putAll(additions);
             lighting.arriveMixed(arrivals);
             collectLighting();
+        } else if (lighting.hasReadyLight()) {
+            // CAL-3068: the preceding bounded light step may have left initialized
+            // columns ready. Poll them on the next owner advance even if no halo
+            // body arrived in the meantime. Do not spin on an incomplete halo.
+            collectLighting();
         }
     }
 
