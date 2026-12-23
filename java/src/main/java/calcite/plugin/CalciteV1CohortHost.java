@@ -54,6 +54,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     private final CalciteV1EndpointSession.Services services;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final CalciteV1ConnectionPosts connectionPosts;
+    private final CalciteV1InventoryClick.SnapshotSequence inventorySnapshots=new CalciteV1InventoryClick.SnapshotSequence(0);
     private calcite.plugin.CalciteV1ConfigurationChannels channels=new calcite.plugin.CalciteV1ConfigurationChannels();
     private long nextSubscription, now, lastTick = -1;
     private boolean tickOpen;
@@ -202,6 +203,34 @@ public final class CalciteV1CohortHost implements AutoCloseable {
 
     boolean listensForConsumption() {
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(18L,0)!=0);
+    }
+
+    public boolean listensForInventoryClick(){
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(19L,0)!=0);
+    }
+    public boolean cancelInventoryClick(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,
+            CalciteV1InventoryClick.Input input,boolean cancelled,long tick){
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid inventory click phase");
+        busy=true;
+        try{
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(19);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try{
+                    cancelled=loaded.endpoint().cancelInventoryClick(region,players,subject,input,inventorySnapshots,
+                            route.priority(),loaded.plan().eventMasks().get(19L),cancelled,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
     }
 
     public boolean cancelConsumption(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,

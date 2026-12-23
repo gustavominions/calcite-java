@@ -75,6 +75,39 @@ final class PlayerAdvancementLedger {
         return event("tick",now,Map::isEmpty);
     }
     List<Reward> slept(long now){return event("slept_in_bed",now,Map::isEmpty);}
+    /** Location/distance predicates used by the pinned fall_from_height criterion. */
+    List<Reward> fell(calcite.game.Vec3 start,calcite.game.Vec3 end,long now){
+        return event("fall_from_height",now,c->{
+            if(!Set.of("start_position","distance","player").containsAll(c.keySet()))return false;
+            if(c.containsKey("start_position")&&!height(c.get("start_position"),start.y()))return false;
+            if(c.containsKey("distance")){
+                if(!(c.get("distance") instanceof Map<?,?> d)||!Set.of("y").containsAll(d.keySet())
+                        ||!numberRange(d.get("y"),Math.abs(start.y()-end.y())))return false;
+            }
+            if(!c.containsKey("player"))return true;
+            if(!(c.get("player") instanceof Map<?,?> p)||p.size()!=3
+                    ||!"minecraft:entity_properties".equals(p.get("type"))||!"this".equals(p.get("entity"))
+                    ||!(p.get("predicate") instanceof Map<?,?> predicates)||predicates.size()!=1)return false;
+            return height(predicates.get("minecraft:location"),end.y());
+        });
+    }
+    private static boolean height(Object raw,double y){
+        return raw instanceof Map<?,?> location&&location.size()==1
+                &&location.get("position") instanceof Map<?,?> position&&Set.of("y").containsAll(position.keySet())
+                &&numberRange(position.get("y"),y);
+    }
+    private static boolean numberRange(Object raw,double value){
+        if(raw==null)return true;
+        if(raw instanceof JsonReader.NumberToken number)return value==finite(number);
+        if(!(raw instanceof Map<?,?> range)||!Set.of("min","max").containsAll(range.keySet()))return false;
+        return (!range.containsKey("min")||value>=finite(range.get("min")))
+                &&(!range.containsKey("max")||value<=finite(range.get("max")));
+    }
+    private static double finite(Object raw){
+        if(!(raw instanceof JsonReader.NumberToken n))return Double.NaN;
+        try{double v=Double.parseDouble(n.text());return Double.isFinite(v)?v:Double.NaN;}
+        catch(NumberFormatException invalid){return Double.NaN;}
+    }
     List<Reward> dimension(String from,String to,long now){
         return event("changed_dimension",now,c->Set.of("from","to").containsAll(c.keySet())
                 &&(!c.containsKey("from")||from.equals(c.get("from")))&&(!c.containsKey("to")||to.equals(c.get("to"))));

@@ -64,3 +64,16 @@ cross-platform replay against the new executable.
 (2.32x); conductor queries 39.795 to 28.829 ms (1.38x); same checksums.
 The lazy mask build costs 35 ms over 1,024 mixed sections in this benchmark.
 47,840 state/edit checks and 513 real selected callbacks match.
+
+Ground navigation benchmark: 62 paths on held rough terrain, 1,198 ordered
+positions SHA256 3d0a8b23761040827183a22abbf2465549c7084e7aa0d9208477dab1ec5d1df7
+unchanged. Stand queries 219,109 to 49,415 (77.45% less);
+median CPU 440.216 to 103.888 ms (4.24x), allocated 20,993,678.5 to
+5,127,422.8 bytes/route (75.58% less) in six JDK21 forks. Separate primitive
+node-index graph kernel 79.213 to 50.321 ms (1.57x), 800 exact route/debug
+results incl hash collisions, checksum 90aec0868b366c3f. Not server TPS.
+
+First release-adapter replay against 19e1adf0: Java revision 7f677573
+ordinary Linux 84,862/84,862 and structures 89/89, total 84,951/85,591
+eligible; 640 feature cases still pending at this checkpoint, Windows
+not re-run. Vanilla six differences remain in the ordinary inventory.

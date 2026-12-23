@@ -108,7 +108,7 @@ public final class CalciteV1InventoryClick {
         return new Outcome(target, snapshot, returned, returned < 0 ? initiallyCancelled : stage.cancelled, results);
     }
 
-    private static final class State implements CalciteV1Core.EventInventory {
+    static final class State implements CalciteV1Core.EventInventory {
         private final long snapshot;
         private final List<Optional<Stack>> slots;
         private final byte[] input;

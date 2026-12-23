@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.wire.SharedPlayPackets;
 
+import calcite.game.PlayerInventory;
 import calcite.game.AnimalGrowth;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BlockRaycast;
@@ -218,6 +219,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PeerCommand peerCommand;
     private BlockPlacementHandler blockPlacement;
     private BlockBreakHandler blockBreak;
+    private java.util.function.BooleanSupplier listensForInventoryClick;
+    private StockPlayInventoryOwner.ClickGate inventoryClick;
     private BiFunction<PreparedCohortService.Player,calcite.wire.CommandTreePacket.Tree,calcite.wire.CommandTreePacket.Tree> commandTree;
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
@@ -670,6 +673,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
                     ticketWorld.crafting().orElse(null), world.stockMapScaling());
             stockInventory.withMode(()->motion.snapshot().profile().mode());
+            if(inventoryClick!=null)stockInventory.withClickGate(listensForInventoryClick,inventoryClick);
             stockInventory.withItemTransfers(this::itemTransfers);
             itemTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
             orbTracker=new LiveOrbTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:experience_orb"));
@@ -806,6 +810,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if(ticketWorld!=null && ticketWorld.advancements().isPresent()) {
                     advancementLedger=new PlayerAdvancementLedger(ticketWorld.advancements().orElseThrow(),
                             prepared.savedAdvancements(source,joined).orElse(null));
+                    if(vitals!=null)vitals.completedFall((start,end)->
+                            applyAdvancementRewards(advancementLedger.fell(start,end,advancementTime)));
                 }
                 preparedStatistics=readStatistics(source,joined);
                 session.withPreparedStatistics(acknowledged.finish(),joined,preparedStatistics);
@@ -1223,6 +1229,41 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 stockInventory.selected(),vitals));
     }
 
+    /** Read without a checkpoint write or menu-close simulation. Match both the current body and realm. */
+    Optional<calcite.wire.NbtCodec.CompoundTag> pluginNbt(int expectedEntity,String expectedDimension)throws IOException {
+        bindOwner();
+        var verified=finalized.get();
+        Result admission=verified==null?replayFinal:verified.result();
+        if(stopped||entry==null||ticketWorld==null||stockInventory==null||vitals==null||admission==null
+                ||!play.hasActivePreparedPlay()||entry.join().entityId()!=expectedEntity)return Optional.empty();
+        var realm=play.currentSavedRealm();
+        if(realm.isEmpty()||!realm.orElseThrow().dimension().equals(expectedDimension))return Optional.empty();
+        var close=new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,
+                entry.motion().snapshot(),Optional.empty(),realm);
+        var tag=lease.checkpointLiveStock(admission,close,pluginReadInventory(stockInventory),
+                stockInventory.selected(),vitals);
+        return Optional.of(pluginSelectedItem(tag,stockInventory.held()));
+    }
+
+    static PlayerInventory<Stack> pluginReadInventory(StockPlayInventoryOwner owner){
+        // Read only real carried slots. A checkpoint simulates returning the cursor and crafting
+        // inputs; those virtual transfers are not part of the live entity NBT.
+        var snapshot=owner.inventory().snapshot(owner.selected());
+        return PlayerInventory.restore(snapshot.items(),snapshot.equipment());
+    }
+
+    static calcite.wire.NbtCodec.CompoundTag pluginSelectedItem(calcite.wire.NbtCodec.CompoundTag tag,Stack held)throws IOException {
+        var fields=new java.util.LinkedHashMap<>(tag.children());
+        fields.remove("SelectedItem");
+        fields.remove("id");
+        if(held!=null){
+            var item=calcite.world.StockItemData.toSavedPlay(held);
+            if(item==null)throw new IOException("live selected stack could not be saved");
+            fields.put("SelectedItem",item);
+        }
+        return new calcite.wire.NbtCodec.CompoundTag(fields);
+    }
+
     /** Run only on the serialized storage lane. */
     void writeCheckpoint(calcite.wire.NbtCodec.CompoundTag snapshot)throws IOException {
         lease.writeCheckpoint(snapshot);
@@ -1277,6 +1318,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
     @FunctionalInterface interface BlockBreakHandler {
         PreparedCohortService.BreakDecision decide(calcite.game.BlockPos pos,int state,List<Stack> drops)throws IOException;
+    }
+    void withCohortInventoryClick(java.util.function.BooleanSupplier listens,StockPlayInventoryOwner.ClickGate click){
+        if(peerUsed.get()||inventoryClick!=null)throw new IllegalStateException("inventory click already bound");
+        listensForInventoryClick=Objects.requireNonNull(listens);inventoryClick=Objects.requireNonNull(click);
     }
     void withCohortBlockBreak(BlockBreakHandler handler){
         if(peerUsed.get()||blockBreak!=null)throw new IllegalStateException("block break already bound");
@@ -1751,14 +1796,26 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private AuthoritativeMovement.World ticketCollision(String dimension,TicketedStockLevel level) {
         var border=world.liveBorder(dimension);
         boolean overworld=dimension.equals("minecraft:overworld");
-        return residentMovement(new LiveMovementGeometry(level::block,ticketShapes,border::bounds,
-                overworld?-64:0,overworld?320:256),player->{
-            if(entry==null||stockInventory==null||!play.hasActivePreparedPlay()
-                    ||!dimension.equals(currentDimension(entry.join().dimension())))return;
-            try{
-                ticketWorld.liveItems(dimension).ifPresent(items->followResidents(items,player));
-            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
-        });
+        return new MovementCollisionWorld(new LiveMovementGeometry(level::block,ticketShapes,border::bounds,
+                overworld?-64:0,overworld?320:256)){
+            @Override public void teleported(AuthoritativeMovement.Snapshot player,Vec3 previous,AuthoritativeMovement.Teleport correction){
+                if(vitals!=null&&play.hasActivePreparedPlay()&&(!player.position().equals(previous)||player.profile().posture().changingDimension()))
+                    vitals.environmentTeleport();
+                if(!player.loaded()||player.profile().posture().changingDimension()||entry==null||stockInventory==null
+                        ||!play.hasActivePreparedPlay()||!dimension.equals(currentDimension(entry.join().dimension())))return;
+                try{ticketWorld.liveItems(dimension).ifPresent(items->followResidents(items,player));}
+                catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            }
+            @Override public void playerMoved(AuthoritativeMovement.Snapshot player,Vec3 previous,boolean ground,boolean accepted,boolean movedUp){
+                if(!accepted||vitals==null||entry==null||stockInventory==null||!play.hasActivePreparedPlay()
+                        ||!dimension.equals(currentDimension(entry.join().dimension())))return;
+                try{
+                    var cells=ticketWorld.liveHooks(dimension).map(LiveSimulationHooks::currents).orElse(null);
+                    var packets=vitals.environmentMove(entry.join().entityId(),player,previous,level,cells,stockInventory);
+                    if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            }
+        };
     }
 
     static MovementCollisionWorld residentMovement(MovementCollisionWorld.Geometry geometry,

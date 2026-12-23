@@ -228,8 +228,7 @@ public final class SavedChunkFeed {
             // The stock sender promotes waiting entities before building a chunk packet.
             // Project that public view without mutating the saved body on a read.
             if(usesVanillaRegistries()&&SavedPendingBlockEntity.waiting(document)){
-                var resolved=SavedPendingBlockEntity.resolve(document,world);
-                if(resolved.isPresent())packetRows=new ListTag(10,List.of(resolved.get()));
+                packetRows=SavedPendingBlockEntity.projectedRows(document,world);
             }
             var projected = entities(pos, packetRows, positions);
             return new LoadedChunk(pos, world, sky, block, projected, positions, document, sourceDigest);

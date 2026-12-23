@@ -670,6 +670,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(current.demand!=null&&tickets.fullDemand(entry.getKey().pack()).filter(current.demand::equals).isPresent()
                     &&current.full!=null&&(current.full.document()==null||current.editable!=null)
                     &&current.readyOrder==0&&!lighting.isAwaitingLight(entry.getKey())) {
+                if(current.full.document()!=null&&current.editable!=null){
+                    var typed=calcite.world.SavedPendingBlockEntity.normalizeActive(current.full.document(),current.editable.world());
+                    if(typed.isPresent()){
+                        // The supported ordinary containers expose only their type/position, not Items.
+                        saveOwned(entry.getKey(),new FreshStockLighting.Full(current.full.packet(),current.full.ticks(),typed.orElseThrow()));
+                    }
+                }
                 current.readyOrder=++lastReadyOrder;
                 current.halo=Map.of();
                 becameFull.accept(entry.getKey());

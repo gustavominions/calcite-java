@@ -111,6 +111,16 @@ public final class StockPlayVitals {
         check();try{return environment.tick(entity,motion,level,environmentRules,this,inventory,tracked);}
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
+    void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
+        check();environment.completedFall(observer);
+    }
+    void environmentTeleport(){check();environment.forgetMovement();}
+    java.util.List<byte[]> environmentMove(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
+            calcite.game.Vec3 previous,TicketedStockLevel level,calcite.game.FluidCurrents.Blocks cells,
+            StockPlayInventoryOwner inventory){
+        check();try{return environment.acceptedMove(entity,motion,previous,level,cells,environmentRules,this,inventory);}
+        catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     PlayerHurt.Result environmentHit(float amount,StockPlayInventoryOwner inventory,boolean armor,boolean fire){
         return environmentHit(amount,inventory,fire?LiveCombatEnchantments.Source.FIRE:
                 armor?LiveCombatEnchantments.Source.CACTUS:LiveCombatEnchantments.Source.MAGIC,armor);

@@ -1205,7 +1205,7 @@ public final class BoundedPlayTranscript {
                 else if(s.stockOwner!=null&&id==calcite.wire.PlayContainerButtonPackets.ID)
                     s.stockOwner.receiveButton(id,packet,outputs::add);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {
-                    if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.receiveTable(id,packet,outputs::add);
+                    if(s.stockOwner!=null)s.stockOwner.receiveInventory(id,packet,outputs::add);
                     else s.inventory.receive(id,packet,outputs::add);
                 }
                 else if(s.blockUse!=null&&LiveBlockUseIngress.supports(id))s.blockUse.receive(packet,outputs::add,s.view::sent);

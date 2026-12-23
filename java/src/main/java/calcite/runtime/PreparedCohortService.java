@@ -69,6 +69,11 @@ public final class PreparedCohortService {
     public record BlockPlacement(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
                                  int state,boolean cancelled) {}
     public record PlacementDecision(int state,boolean cancelled) {}
+    public record InventoryClick(Player player,calcite.wire.PlayContainerPackets.Header header,
+            List<calcite.wire.ScalarItemStacks.Stack> visible,calcite.wire.ScalarItemStacks.Stack carried,
+            boolean cancelled){
+        public InventoryClick{visible=java.util.Collections.unmodifiableList(new ArrayList<>(visible));}
+    }
     public record BlockBreak(Player player,calcite.game.BlockPos pos,int state,
                              List<calcite.wire.ScalarItemStacks.Stack> drops,boolean cancelled,boolean clearDrops) {
         public BlockBreak { drops=List.copyOf(drops); }
@@ -171,6 +176,10 @@ public final class PreparedCohortService {
         /** Only loan a live player owner that can resolve its effective health cap. */
         default Optional<PluginHealing> healing(UUID player){return Optional.empty();}
         Optional<calcite.wire.PlayJoinPackets.Abilities> abilities(UUID player);
+        /** Assemble only the named current player's saved form, never a directory-wide snapshot. */
+        default Optional<calcite.wire.NbtCodec.CompoundTag> playerNbt(UUID player,int entity,String dimension)throws IOException{
+            return Optional.empty();
+        }
         /** Detached inventory in plugin slot order, with empty slots preserved. */
         Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID player);
         boolean mode(UUID player, calcite.wire.PlayJoinPackets.GameMode mode) throws IOException;
@@ -247,6 +256,8 @@ public final class PreparedCohortService {
         default PlacementDecision blockPlacement(BlockPlacement event)throws IOException {
             return new PlacementDecision(event.state(),event.cancelled());
         }
+        default boolean listensForInventoryClick(){return false;}
+        default boolean inventoryClick(InventoryClick event)throws IOException{return event.cancelled();}
         default BreakDecision blockBreak(BlockBreak event)throws IOException {
             return new BreakDecision(event.cancelled(),event.clearDrops());
         }
@@ -669,6 +680,14 @@ public final class PreparedCohortService {
                                     if(source==null)return new PlacementDecision(state,true);
                                     return afterTick.blockPlacement(new BlockPlacement(player(source),pos,against,state,false));
                                 });
+                                owner.withCohortInventoryClick(afterTick::listensForInventoryClick,(header,slots,cursor)->{
+                                    var source=owner.peerState().orElse(null);
+                                    if(source==null)return true;
+                                    boolean cancelled=afterTick.inventoryClick(new InventoryClick(player(source),header,slots,cursor,false));
+                                    var after=owner.peerState().orElse(null);
+                                    return cancelled||after==null||!after.dimension().equals(source.dimension())
+                                            ||after.motion().awaitingTeleport()||!after.motion().profile().body().alive();
+                                });
                                 owner.withCohortBlockBreak((pos,state,drops)->{
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return new BreakDecision(true,false);
@@ -999,6 +1018,10 @@ public final class PreparedCohortService {
                                 }
                                 @Override public Optional<List<Optional<calcite.wire.ScalarItemStacks.Stack>>> inventory(UUID id) {
                                     var player=find(id);return player==null?Optional.empty():player.pluginInventory();
+                                }
+                                @Override public Optional<calcite.wire.NbtCodec.CompoundTag> playerNbt(UUID id,int entity,String dimension)throws IOException {
+                                    var player=find(id);
+                                    return player==null?Optional.empty():player.pluginNbt(entity,dimension);
                                 }
                                 @Override public Optional<PluginVelocity> velocity(UUID id,String dimension,PluginRegionPoint region){
                                     var player=find(id);

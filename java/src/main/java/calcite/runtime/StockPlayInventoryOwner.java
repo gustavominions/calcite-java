@@ -1012,6 +1012,68 @@ public final class StockPlayInventoryOwner {
         }
     }
 
+    @FunctionalInterface interface ClickGate {
+        boolean cancelled(PlayContainerPackets.Header click,List<Stack> visible,Stack cursor)throws IOException;
+    }
+    private BooleanSupplier listensForClick=()->false;
+    private ClickGate clickGate;
+    void withClickGate(BooleanSupplier listens,ClickGate gate){
+        check();if(clickGate!=null)throw new IllegalStateException("click gate already installed");
+        listensForClick=Objects.requireNonNull(listens);clickGate=Objects.requireNonNull(gate);
+    }
+    private InventoryMenu<Stack> activeMenu(){
+        return table!=null?table.menu:storage!=null?storage.menu:station!=null?station.menu:menu;
+    }
+    private int menuId(){return table!=null?table.id:storage!=null?storage.id:station!=null?station.id:0;}
+    private boolean validMenu(){
+        return table!=null?table.valid.getAsBoolean():storage!=null?storage.valid.getAsBoolean():station!=null?station.live():true;
+    }
+    private void correctCancelledClick(Consumer<byte[]> output,boolean offhand)throws ProtocolException{
+        if(table!=null)table.withOutput(output,table.menu::cancelledClick);
+        else if(storage!=null)storage.withOutput(output,storage.menu::cancelledClick);
+        else if(station!=null)station.withOutput(output,()->{station.menu.cancelledClick();station.sendData();});
+        else {ingress.cancelledClick(output);return;}
+        if(offhand){
+            var held=inventory.menuSlot(45);
+            menu.equipmentSent(45,held);
+            output.accept(calcite.wire.PlayStockInventoryReturns.equipment(40,held));
+        }
+    }
+    private boolean interceptClick(byte[] body,Consumer<byte[]> output)throws ProtocolException{
+        if(clickGate==null||!listensForClick.getAsBoolean()||!ready.getAsBoolean()||spectatorMode()||!validMenu())return false;
+        var incoming=PlayContainerPackets.readHeader(body);var header=incoming.header();var clicked=activeMenu();
+        if(header.container()!=menuId()||header.slot()>=clicked.world().menuSize())return false;
+        // Faults must occur before any trusted handler can observe this packet.
+        PlayContainerPackets.readPredictions(incoming.payload(),new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
+        if(storage!=null&&!storage.contents.stillSaved())storage.contents.refresh();
+        var slots=new ArrayList<Stack>(clicked.world().menuSize());
+        for(int n=0;n<clicked.world().menuSize();n++)slots.add(clicked.world().slot(n));
+        boolean cancelled;
+        try{cancelled=clickGate.cancelled(header,java.util.Collections.unmodifiableList(slots),cursor);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+        // Plugin writes are committed independently. A redirected click must never run against
+        // the new menu or its state; the predicted player's own slots are sent again.
+        if(clicked!=activeMenu()||header.container()!=menuId()||!validMenu()){
+            if(!validMenu()){
+                if(table!=null)closeInvalidTable(output);
+                else if(storage!=null)closeStorageAndNotify(output);
+                else if(station!=null)closeStationAndNotify(output);
+            }
+            ingress.repair(output);return true;
+        }
+        if(cancelled||!ready.getAsBoolean()||spectatorMode()){
+            correctCancelledClick(output,header.input()==PlayContainerPackets.Input.SWAP&&header.button()==40);
+            return true;
+        }
+        return false;
+    }
+    void receiveInventory(int id,byte[] body,Consumer<byte[]> output)throws ProtocolException{
+        check();
+        if(id==PlayContainerPackets.CLICK_ID&&interceptClick(body,output))return;
+        if(tableOpen())receiveTable(id,body,output);
+        else ingress.receive(id,body,output);
+    }
+
     void receiveTable(int id, byte[] body, Consumer<byte[]> send) throws ProtocolException {
         check();
         if(station!=null) { receiveStation(id,body,send);return; }

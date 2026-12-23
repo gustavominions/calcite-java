@@ -32,8 +32,13 @@ final class LivePlayerEnvironment {
     private boolean sentBurning;
     private boolean inWater,climbing;
     private double fall;
-    private Double previousY;
+    private calcite.game.Vec3 previousPosition,fallStart;
     private TicketedStockLevel previousLevel;
+    private boolean touchedWater,inLava;
+    private java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> completedFall=(from,to)->{};
+    void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
+        completedFall=java.util.Objects.requireNonNull(observer);
+    }
 
     LivePlayerEnvironment(CompoundTag saved) {
         if(saved==null)return;
@@ -139,9 +144,61 @@ final class LivePlayerEnvironment {
                 new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
-    void reset() { fire=-20;fall=0;previousY=null;previousLevel=null;sentAir=300;sentBurning=false;inWater=false;climbing=false; }
+    void reset() { fire=-20;forgetMovement();sentAir=300;sentBurning=false;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
-    void resetFall(){fall=0;}
+    void resetFall(){fall=0;fallStart=null;}
+    void forgetMovement(){resetFall();previousPosition=null;previousLevel=null;touchedWater=false;}
+    private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
+        var start=fallStart;
+        resetFall();
+        if(start!=null&&vitals.health()>0)completedFall.accept(start,position);
+    }
+
+    /** Native checks damage on each accepted move; the advancement origin is separate from that distance. */
+    private calcite.game.PlayerHurt.Result move(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,
+            calcite.game.Vec3 previous,boolean sampledWater,boolean sampledLava,calcite.game.FluidCurrents.Blocks cells,
+            Rules rules,StockPlayVitals vitals,StockPlayInventoryOwner inventory){
+        var feet=motion.position();
+        if(previousLevel!=null&&previousLevel!=level)resetFall();
+        previousLevel=level;previousPosition=feet;
+        double dy=feet.y()-previous.y();
+        if(dy<0&&cells!=null){
+            var contacted=PlayerFallContacts.onWay(cells,previous,feet,motion.box());
+            if(contacted.reset())landed(feet,vitals);
+            touchedWater|=contacted.water();
+        }
+        // Calx chunks_about_loaded: do not assess landing in an unloaded bordering column.
+        var box=motion.box().inflate(1,1,1);
+        for(int x=floor(box.minX())>>4;x<=floor(Math.ceil(box.maxX()))>>4;x++)
+            for(int z=floor(box.minZ())>>4;z<=floor(Math.ceil(box.maxZ()))>>4;z++)
+                if(!level.loadedColumn(x,z)){
+                    if(dy>0)landed(feet,vitals);
+                    return null;
+                }
+        if(dy<0)fall-=dy;
+        if(sampledWater||touchedWater)fall=0; // not resetFall(): keep the origin until an actual reset.
+        else if(sampledLava)fall*=.5;
+        calcite.game.PlayerHurt.Result hit=null;
+        if(motion.physics().onGround()){
+            int damage=fallDamage(level,motion,inventory,fall);
+            if(rules.fall()&&damage>0)hit=vitals.environmentHit(damage,inventory,LiveCombatEnchantments.Source.FALL,false);
+            landed(feet,vitals);
+        }else if(dy>0)landed(feet,vitals);
+        return hit;
+    }
+
+    List<byte[]> acceptedMove(int entity,AuthoritativeMovement.Snapshot motion,calcite.game.Vec3 previous,
+            TicketedStockLevel level,calcite.game.FluidCurrents.Blocks cells,Rules rules,StockPlayVitals vitals,
+            StockPlayInventoryOwner inventory)throws IOException{
+        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive())return List.of();
+        var hit=move(motion,level,previous,inWater,inLava,cells,rules,vitals,inventory);
+        if(hit==null||!hit.accepted())return List.of();
+        var packets=new ArrayList<byte[]>();
+        inventory.broadcastCommandInventory(packets::add);
+        if(hit.full())packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
+        packets.add(vitals.healthPacket());
+        return packets;
+    }
     boolean inWater(){return inWater;}
     boolean climbing(){return climbing;}
     /** The projectile sets fire before damage, restoring the old value if the hit is rejected. */
@@ -161,7 +218,7 @@ final class LivePlayerEnvironment {
                       StockPlayVitals vitals,StockPlayInventoryOwner inventory,
                       java.util.function.Consumer<byte[]> tracked)throws IOException {
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()){
-            previousY=null;previousLevel=null;fall=0;return List.of();
+            forgetMovement();return List.of();
         }
         var box=motion.box().deflate((double)1e-5F);
         boolean water=false,lava=false,flame=false,soul=false;
@@ -178,7 +235,7 @@ final class LivePlayerEnvironment {
                         contacts.add(c.contact());
                     }
                 }
-        inWater=water;
+        inWater=water;inLava=lava;
         var feetState=level.block(new BlockPos(floor(motion.position().x()),floor(motion.position().y()),floor(motion.position().z())));
         String feetBlock=feetState.isPresent()?blockName(VanillaWorldRegistries.v26_4_1().commandText(feetState.getAsInt())):"";
         climbing=feetBlock.equals("minecraft:ladder")||feetBlock.equals("minecraft:vine")
@@ -237,23 +294,20 @@ final class LivePlayerEnvironment {
             status.setAir(air);
         } else if(status.air()<300)status.setAir(Math.min(300,status.air()+4));
 
-        double y=feet.y();
-        if(previousLevel==null||previousY==null) { /* Retain a saved fall until movement resumes. */ }
-        else if(previousLevel!=level||Math.abs(y-previousY)>8)fall=0;
-        else {
-            fall+=Math.max(0,previousY-y);
-            if(water)fall=0;
-            else if(lava)fall*=.5;
-            if(motion.physics().onGround()) {
-                int damage=fallDamage(level,motion,inventory,fall);
-                if(rules.fall()&&damage>0) {
-                    var hit=vitals.environmentHit(damage,inventory,LiveCombatEnchantments.Source.FALL,false);
-                    hurt|=hit.accepted();full|=hit.full();
-                }
-                fall=0;
+        // A move through water remains wet until the next fluid sample. A saved fall origin
+        // is tracked at the player tick (Calx track_fall_start), including later water entry.
+        if(previousLevel!=null&&previousLevel!=level)resetFall();
+        if(previousLevel==level&&previousPosition!=null&&!previousPosition.equals(feet)){
+            // Owner-produced motion outside the client route is sampled once; accepted client
+            // packets already ran move above and cannot be counted again here.
+            if(Math.abs(feet.y()-previousPosition.y())>8)resetFall();
+            else{
+                var hit=move(motion,level,previousPosition,water,lava,null,rules,vitals,inventory);
+                if(hit!=null){hurt|=hit.accepted();full|=hit.full();}
             }
         }
-        previousY=y;previousLevel=level;
+        previousPosition=feet;previousLevel=level;touchedWater=false;
+        if(fall>0&&fallStart==null)fallStart=feet;
         if(hurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
         if(hurt)packets.add(vitals.healthPacket());

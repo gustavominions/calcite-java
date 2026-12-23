@@ -79,6 +79,10 @@ public final class CalciteV1ModerationHost {
             @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
             @Override public PreparedCohortService.PlacementDecision blockPlacement(
                     PreparedCohortService.BlockPlacement event)throws IOException { return next.blockPlacement(event); }
+            @Override public boolean listensForInventoryClick(){return next.listensForInventoryClick();}
+            @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
+                return next.inventoryClick(event);
+            }
             @Override public PreparedCohortService.BreakDecision blockBreak(
                     PreparedCohortService.BlockBreak event)throws IOException { return next.blockBreak(event); }
             @Override public boolean allowProjectileHit(String dimension,calcite.runtime.LiveItemEntities.ProjectileImpact impact)

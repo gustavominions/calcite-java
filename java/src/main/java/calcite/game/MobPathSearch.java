@@ -5,7 +5,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -49,6 +48,46 @@ public final class MobPathSearch {
         private Node read() { return new Node(cell.pos(), cell.kind(), cell.malus(), closed, walked, f); }
     }
 
+    /** Indexed by the native path finder's int hash, including its existing collisions. */
+    private static final class Steps {
+        private int[] keys=new int[16];
+        private Step[] values=new Step[16];
+        private int size;
+
+        private int find(int key){
+            int h=key^(key>>>16);
+            h*=0x7feb352d;h^=h>>>15;h*=0x846ca68b;h^=h>>>16;
+            int mask=values.length-1,slot=h&mask;
+            while(values[slot]!=null&&keys[slot]!=key)slot=(slot+1)&mask;
+            return slot;
+        }
+        Step get(int key){return values[find(key)];}
+        void put(int key,Step value){
+            int slot=find(key);
+            if(values[slot]==null){
+                if(size*3>=values.length*2){grow();slot=find(key);}
+                size++;
+            }
+            keys[slot]=key;values[slot]=value;
+        }
+        Step getOrCreate(int key,Candidate candidate){
+            int slot=find(key);
+            var old=values[slot];
+            if(old!=null)return old;
+            if(size*3>=values.length*2){grow();slot=find(key);}
+            var step=new Step(candidate);
+            keys[slot]=key;values[slot]=step;size++;
+            return step;
+        }
+        private void grow(){
+            var oldKeys=keys;var oldValues=values;
+            keys=new int[oldKeys.length*2];values=new Step[keys.length];
+            for(int i=0;i<oldKeys.length;i++)if(oldValues[i]!=null){
+                int slot=find(oldKeys[i]);keys[slot]=oldKeys[i];values[slot]=oldValues[i];
+            }
+        }
+    }
+
     private static final class Target {
         private final BlockPos pos;
         private Step closest;
@@ -64,9 +103,9 @@ public final class MobPathSearch {
     public static Optional<Path> find(Candidate start, List<BlockPos> targets, Neighbors next, Limits limits) {
         if (targets.isEmpty()) return Optional.empty();
         List<Target> ordered = targetOrder(targets).stream().map(Target::new).toList();
-        Map<Integer, Step> nodes = new HashMap<>();
+        var nodes=new Steps();
         Step first = new Step(start);
-        nodes.put(nodeHash(start.pos()), first);
+        nodes.put(nodeHash(start.pos()),first);
         first.f = bestHeuristic(first, ordered);
         Heap open = new Heap();
         open.add(first);
@@ -87,7 +126,7 @@ public final class MobPathSearch {
             if (closed != null) closed.add(new NodeKey(current.pos()));
             if (distance(current.pos(), start.pos()) >= limits.range()) continue;
             for (Candidate candidate : next.of(current.pos())) {
-                Step step = nodes.computeIfAbsent(nodeHash(candidate.pos()), k -> new Step(candidate));
+                Step step=nodes.getOrCreate(nodeHash(candidate.pos()),candidate);
                 if (step.closed) continue;
                 float delta = limits.acrossOnly() ? across(current.pos(), step.pos()) : distance(current.pos(), step.pos());
                 float walked = current.walked + delta;

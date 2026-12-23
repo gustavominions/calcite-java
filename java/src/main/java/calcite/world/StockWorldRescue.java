@@ -46,7 +46,7 @@ final class StockWorldRescue implements AutoCloseable {
         for (String name : journals.keySet())
             if (!name.matches("journal-[0-9]+\\.bin"))
                 throw new IOException("this world owner cannot retire a separate rescue writer: " + name);
-        if (!journals.isEmpty()) {
+        if (!journals.isEmpty() && !NativeRecoveryAttempt.begin(world,directory,level,lease,journals)) {
             StockRescueReplay.applyOwned(world, lease, level, journals, (int) java.time.Instant.now().getEpochSecond());
             // Oldest first: a crash during retirement cannot resurrect an older snapshot.
             var names = new ArrayList<>(journals.keySet());

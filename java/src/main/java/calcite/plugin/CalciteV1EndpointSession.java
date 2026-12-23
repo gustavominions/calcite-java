@@ -281,6 +281,23 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return result.status()>=0?edits.cancelled()!=0:cancelled;
     }
 
+    /** Regional click event exposes the exact menu snapshot as a read-only, one-call handle. */
+    public boolean cancelInventoryClick(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+            long subject,CalciteV1InventoryClick.Input original,CalciteV1InventoryClick.SnapshotSequence sequence,
+            CalciteV1JoinQuit.Priority priority,int subscriptions,boolean cancelled,long tick){
+        require(State.LOADED);
+        var player=Objects.requireNonNull(directory).session(CalciteV1.Scope.REGION.code(),subject);
+        if(player==null||player.departing()||!region.owns(player))
+            throw new IllegalArgumentException("inventory click subject outside region");
+        var edits=new CalciteV1InventoryClick.State(subject,sequence.next(),original,cancelled,
+                priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        byte[] input=edits.input();
+        if(input.length>MAX_INPUT)return cancelled;
+        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(19,priority,subscriptions),input,
+                hooks.call(),null,tick,new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()>=0?edits.cancelled()!=0:cancelled;
+    }
+
     /** Deliver a changed hotbar selection to one committed regional observer or handler. */
     public boolean cancelHeldSelection(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
             long subject,int previous,int requested,CalciteV1JoinQuit.Priority priority,int subscriptions,

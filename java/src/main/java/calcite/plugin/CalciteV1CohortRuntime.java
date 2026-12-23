@@ -322,7 +322,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             int type=calcite.runtime.StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:player");
             var snapshot=new CalciteV1EntitySnapshot(raw,type,id,pos.x(),pos.y(),pos.z(),velocity.x(),velocity.y(),velocity.z(),
                     facing.yaw(),facing.pitch(),p.health(),64|128|(motion.physics().onGround()?1:0));
-            return new CalciteV1PlayerView.EntityLoan(0,world(p.dimension()),snapshot);
+            return new CalciteV1PlayerView.EntityLoan(0,world(p.dimension()),snapshot,()->
+                    currentPlayerNbt(player,id,p.entity(),p.dimension()));
         }
         if(handle.generation()!=1||openedWorld==null)return null;
         int entity=(int)(handle.index()&0x7fff_ffffL);
@@ -331,6 +332,15 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             if (loan != null) return loan;
         }
         return null;
+    }
+
+    private NbtCodec.CompoundTag currentPlayerNbt(long raw,UUID expected,int entity,String dimension){
+        // Revalidate at the read, not when the player directory or event was first made.
+        if(playerControls==null||!expected.equals(identities.get(raw)))return null;
+        var p=online.get(expected);
+        if(p==null||p.entity()!=entity||!p.dimension().equals(dimension))return null;
+        try{return playerControls.playerNbt(expected,entity,dimension).orElse(null);}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     private calcite.wire.NbtCodec.CompoundTag currentResidentNbt(String dimension,int id,UUID expected){
@@ -452,6 +462,39 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 event.state(),event.cancelled(),tick);
         return next.blockPlacement(new PreparedCohortService.BlockPlacement(player,event.pos(),event.against(),
                 decision.state(),decision.cancelled()));
+    }
+    @Override public boolean listensForInventoryClick(){
+        return host!=null&&host.listensForInventoryClick()||next.listensForInventoryClick();
+    }
+    @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
+        boolean cancelled=event.cancelled();
+        if(host!=null&&host.listensForInventoryClick()&&ownsSession(event.player())){
+            var player=event.player();online.put(player.id(),player);
+            CalciteV1InventoryClick.Input input=null;
+            try{
+                var slots=new ArrayList<Optional<CalciteV1InventoryClick.Stack>>(event.visible().size());
+                for(var s:event.visible())slots.add(clickStack(s));
+                var h=event.header();
+                input=new CalciteV1InventoryClick.Input(h.slot(),h.button(),
+                        CalciteV1InventoryClick.Action.values()[h.input().ordinal()],clickStack(event.carried()),slots);
+            }catch(IllegalArgumentException|IOException unsupported){
+                // A registered veto must not be bypassed because a slot exceeds the current
+                // snapshot codec envelope. Keep the stock unchanged and repair the view.
+                return true;
+            }
+            if(input!=null){
+                var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+                cancelled=host.cancelInventoryClick(region,view(Set.of()),handle(player.id()),input,cancelled,tick);
+            }
+        }
+        return next.inventoryClick(new PreparedCohortService.InventoryClick(event.player(),event.header(),
+                event.visible(),event.carried(),cancelled));
+    }
+    private static Optional<CalciteV1InventoryClick.Stack> clickStack(calcite.wire.ScalarItemStacks.Stack s)throws IOException{
+        if(s==null)return Optional.empty();
+        var saved=calcite.world.StockItemData.toSavedPlay(s);
+        if(saved==null)throw new IOException("unrepresentable inventory stack");
+        return Optional.of(new CalciteV1InventoryClick.Stack(NbtCodec.writeNetwork(saved)));
     }
     @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
         if(host==null||!ownsSession(event.player()))return next.blockBreak(event);

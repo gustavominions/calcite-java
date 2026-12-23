@@ -3,7 +3,7 @@ package calcite.world;
 import calcite.wire.NbtCodec.*;
 import java.util.*;
 
-/** A single waiting stock block entity with no ticker, listener or custom codec. */
+/** Stock waiting and active container rows with no ticker, listener or custom codec. */
 public final class SavedPendingBlockEntity {
     private SavedPendingBlockEntity() {}
     private static final Set<String> MARKER=Set.of("x","y","z","id");
@@ -26,8 +26,12 @@ public final class SavedPendingBlockEntity {
     }
 
     private static CompoundTag row(ChunkNbtDocument doc,boolean requirePacked){
-        if(!(doc.tag().children().get("block_entities") instanceof ListTag list)||list.elements().size()!=1
-                ||!(list.elements().getFirst() instanceof CompoundTag tag))return null;
+        if(!(doc.tag().children().get("block_entities") instanceof ListTag list)||list.elements().size()!=1)return null;
+        return row(doc,list.elements().getFirst(),requirePacked);
+    }
+
+    private static CompoundTag row(ChunkNbtDocument doc,Tag candidate,boolean requirePacked){
+        if(!(candidate instanceof CompoundTag tag))return null;
         var f=tag.children();
         if(!(f.get("id") instanceof StringTag id))return null;
         if(id.value().equals("DUMMY")){
@@ -71,11 +75,12 @@ public final class SavedPendingBlockEntity {
         fields.put("block_entities",new ListTag(10,List.of(new CompoundTag(f))));
     }
 
-    public static boolean waiting(ChunkNbtDocument doc){return row(doc,true)!=null;}
+    public static boolean waiting(ChunkNbtDocument doc){
+        return doc.tag().children().get("block_entities") instanceof ListTag rows
+                &&rows.elements().stream().anyMatch(candidate->row(doc,candidate,true)!=null);
+    }
 
-    static Optional<CompoundTag> resolve(ChunkNbtDocument doc,WorldChunk body){
-        var row=row(doc,true);
-        if(row==null)return Optional.empty();
+    private static Optional<CompoundTag> resolve(WorldChunk body,CompoundTag row){
         var f=row.children();int x=((IntTag)f.get("x")).value(),y=((IntTag)f.get("y")).value(),z=((IntTag)f.get("z")).value();
         if(y<body.minY()||y>=body.maxYExclusive())return Optional.empty();
         String type=type(body.block(x&15,y,z&15));
@@ -103,11 +108,84 @@ public final class SavedPendingBlockEntity {
         return out;
     }
 
+    private static BlockPos position(Tag tag){
+        if(tag instanceof CompoundTag c&&c.children().get("x") instanceof IntTag x
+                &&c.children().get("y") instanceof IntTag y&&c.children().get("z") instanceof IntTag z)
+            return new BlockPos(x.value(),y.value(),z.value());
+        return null;
+    }
+
+    private static Tag activeContainer(WorldChunk body,CompoundTag row){
+        var f=row.children();String id=((StringTag)f.get("id")).value();
+        if(!CONTAINERS.contains(id)||f.get("keepPacked") instanceof ByteTag packed&&packed.value()!=0
+                ||f.containsKey("LootTable")||!(f.get("Items") instanceof ListTag items))return row;
+        var pos=position(row);
+        if(pos.y()<body.minY()||pos.y()>=body.maxYExclusive()
+                ||!id.equals(type(body.block(pos.x()&15,pos.y(),pos.z()&15))))return row;
+        // Canonical plain rows need no codec allocation on the common load path.
+        int capacity=id.equals("minecraft:dispenser")||id.equals("minecraft:dropper")?9:27;
+        if(canonicalSlots(items,capacity))return row;
+        // The saved slotted-item codec keeps the last item at each valid slot, in slot order.
+        var own=BlockEntitySaveOracle.readPendingContainer(id,f);
+        if(own==null||Objects.equals(items,own.get("Items")))return row;
+        var normalized=new LinkedHashMap<>(f);
+        for(String key:List.of("Items","LootTable","LootTableSeed"))normalized.remove(key);
+        normalized.putAll(own);
+        normalized.put("components",new CompoundTag(Map.of()));
+        return new CompoundTag(normalized);
+    }
+
+    private static boolean canonicalSlots(ListTag items,int capacity){
+        int previous=-1;
+        for(var entry:items.elements()){
+            var stack=((CompoundTag)entry).children();
+            if(!(stack.get("Slot") instanceof ByteTag slot)||!(stack.get("id") instanceof StringTag id)
+                    ||!id.value().startsWith("minecraft:")||!(stack.get("count") instanceof IntTag count)
+                    ||count.value()<1||count.value()>99)return false;
+            int index=Byte.toUnsignedInt(slot.value());
+            if(index<=previous||index>=capacity)return false;
+            previous=index;
+        }
+        return true;
+    }
+
+    private static Tag rewriteRows(ChunkNbtDocument doc,WorldChunk body,boolean packed){
+        var old=doc.tag().children().get("block_entities");
+        if(!(old instanceof ListTag rows)||rows.elements().isEmpty())return old;
+        var seen=new HashSet<BlockPos>();var duplicates=new HashSet<BlockPos>();
+        for(var entry:rows.elements()){
+            var pos=position(entry);
+            if(pos!=null&&!seen.add(pos))duplicates.add(pos);
+        }
+        List<Tag> next=null;
+        for(int i=0;i<rows.elements().size();i++){
+            var entry=rows.elements().get(i);var candidate=row(doc,entry,packed);
+            if(candidate==null||duplicates.contains(position(candidate)))continue;
+            Tag normalized=packed?resolve(body,candidate).<Tag>map(t->t).orElse(entry):activeContainer(body,candidate);
+            if(normalized.equals(entry))continue;
+            if(next==null)next=new ArrayList<>(rows.elements());
+            next.set(i,normalized);
+        }
+        return next==null?old:new ListTag(10,next);
+    }
+
+    /** Read-only cached packet projection tries each waiting row independently. */
+    static Tag projectedRows(ChunkNbtDocument doc,WorldChunk body){return rewriteRows(doc,body,true);}
+
+    private static Optional<ChunkNbtDocument> rewrite(ChunkNbtDocument doc,WorldChunk body,boolean packed){
+        var rows=rewriteRows(doc,body,packed);
+        if(rows==doc.tag().children().get("block_entities"))return Optional.empty();
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.put("block_entities",rows);
+        return Optional.of(doc.withTag(new CompoundTag(fields)));
+    }
+
+    /** Normalize known active rows with the codecs already available at first FULL admission. */
+    public static Optional<ChunkNbtDocument> normalizeActive(ChunkNbtDocument doc,WorldChunk body){
+        return rewrite(doc,body,false);
+    }
+
     public static Optional<ChunkNbtDocument> afterMarks(ChunkNbtDocument doc,WorldChunk body){
         if(SavedPostProcessing.hasMarks(doc))return Optional.empty();
-        return resolve(doc,body).map(tag->{
-            var fields=new LinkedHashMap<>(doc.tag().children());fields.put("block_entities",new ListTag(10,List.of(tag)));
-            return doc.withTag(new CompoundTag(fields));
-        });
+        return rewrite(doc,body,true);
     }
 }

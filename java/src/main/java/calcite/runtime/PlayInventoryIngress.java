@@ -84,6 +84,11 @@ public final class PlayInventoryIngress {
         finally { output = null; }
     }
 
+    void cancelledClick(Consumer<byte[]> out){
+        begin(out);
+        try{menu.cancelledClick();}finally{output=null;}
+    }
+
     void repair(Consumer<byte[]> out) {
         begin(out);
         try { menu.sendAll(); }

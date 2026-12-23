@@ -156,6 +156,8 @@ public final class ChicoryEndpointTest {
         calcite.plugin.ChicoryWorldSettingsFixture.run();
         calcite.runtime.ChicoryPlayerBookFixture.run();
         calcite.runtime.ChicoryPlayerInventoryFixture.run();
+        calcite.runtime.ChicoryInventoryClickFixture.run();
+        calcite.runtime.ChicoryPlayerNbtFixture.run();
         calcite.runtime.ChicoryRegionEntityNbtFixture.run();
         System.out.println("ChicoryEndpointTest: ok (echo and scratch target fixtures, 11 linked imports, bounded profile)");
         if (args.length != 0 && args[0].equals("--bench")) {

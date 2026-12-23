@@ -32,6 +32,7 @@ final class NativeRecoveryAttempt {
     private NativeRecoveryAttempt() {}
 
     static void resume(Path world,Path rescue,String level,FileLock lease)throws IOException {
+        clearCutMarkers(rescue);
         Path attempt=null;
         try(var names=Files.newDirectoryStream(rescue)) {
             for(var path:names)if(path.getFileName().toString().matches("recovering-[0-9a-fA-F]{32}")) {
@@ -50,6 +51,64 @@ final class NativeRecoveryAttempt {
         var journals=new LinkedHashMap<>(rootLogs);
         for(var entry:inside.entrySet())if(journals.putIfAbsent(entry.getKey(),entry.getValue())!=null)
             throw new IOException("attempt journal exists in both folders: "+entry.getKey());
+        finish(world,rescue,level,lease,attempt,marker,rootLogs,journals);
+    }
+
+    static boolean begin(Path world,Path rescue,String level,FileLock lease,Map<String,byte[]> journals)throws IOException {
+        Path attempt=mark(world,rescue,level,lease,journals);
+        if(attempt==null)return false;
+        finish(world,rescue,level,lease,attempt,marker(attempt,level),journals,journals);
+        return true;
+    }
+
+    /** First change may follow only after publication of this marker. A no-op makes none. */
+    static Path mark(Path world,Path rescue,String level,FileLock lease,Map<String,byte[]> journals)throws IOException {
+        for(String name:journals.keySet())if(!name.matches("journal-[0-9]+\\.bin"))
+            throw new IOException("attempt has unsupported journal: "+name);
+        var plan=StockRescueReplay.attemptPlan(world,lease,level,journals);
+        if(plan==null)return null;
+        String id=java.util.UUID.randomUUID().toString().replace("-","");
+        String hex=HexFormat.of().formatHex(level.getBytes(StandardCharsets.UTF_8));
+        var text=new StringBuilder("calcite-rescue-attempt\nformat=2\nlevel=").append(hex)
+                .append("\nworld=").append(hex).append("\nid=").append(id)
+                .append("\nplan-sha256=").append(plan.fingerprint()).append("\nphase=changing\n");
+        for(var region:plan.regions())text.append("store=anvil ").append(region.folder()).append('\n');
+        for(var entry:journals.entrySet())text.append("journal=").append(entry.getValue().length).append(' ')
+                .append(SavedWorldWritePlan.digest(entry.getValue())).append(' ').append(entry.getKey()).append('\n');
+        byte[] marker=text.toString().getBytes(StandardCharsets.UTF_8);
+        if(marker.length>MARKER_LIMIT)throw new IOException("attempt marker exceeds bound");
+        Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
+        Files.createDirectory(part);
+        Files.write(part.resolve("attempt.bin"),marker,StandardOpenOption.CREATE_NEW);
+        try(var output=FileChannel.open(part.resolve("attempt.bin"),StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+            output.force(true);
+        }
+        RescueFilesystem.syncDirectory(part);
+        Files.move(part,attempt,StandardCopyOption.ATOMIC_MOVE);
+        RescueFilesystem.syncDirectory(rescue);
+        return attempt;
+    }
+
+    /** Only the inert marker files can exist before a directory becomes a changing attempt. */
+    private static void clearCutMarkers(Path rescue)throws IOException {
+        try(var names=Files.newDirectoryStream(rescue)){
+            for(var part:names)if(part.getFileName().toString().matches("recovering-[0-9a-fA-F]{32}\\.part")){
+                requireDirectory(part);
+                try(var files=Files.newDirectoryStream(part)){
+                    for(var file:files)if(!Set.of("attempt.bin","attempt.bin.part").contains(file.getFileName().toString())
+                            ||!Files.isRegularFile(file,NOFOLLOW_LINKS))
+                        throw new IOException("cut attempt holds data; refusing cleanup: "+part);
+                }
+                Files.deleteIfExists(part.resolve("attempt.bin"));
+                Files.deleteIfExists(part.resolve("attempt.bin.part"));
+                Files.delete(part);
+                RescueFilesystem.syncDirectory(rescue);
+            }
+        }
+    }
+
+    private static void finish(Path world,Path rescue,String level,FileLock lease,Path attempt,Marker marker,
+                               Map<String,byte[]> rootLogs,Map<String,byte[]> journals)throws IOException {
         if(journals.size()>1024||!journals.keySet().equals(marker.journals.keySet()))
             throw new IOException("attempt journal set differs from its marker");
         for(var entry:journals.entrySet()){

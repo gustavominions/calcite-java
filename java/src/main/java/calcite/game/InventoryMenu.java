@@ -270,6 +270,9 @@ public final class InventoryMenu<S> {
         return Outcome.CLICKED;
     }
 
+    /** An owner vetoed a complete client prediction before committing any slot action. */
+    public void cancelledClick(){resetQuickCraft();sendAll();}
+
     public void initialize() {
         Collections.fill(last, null);
         listenAll();

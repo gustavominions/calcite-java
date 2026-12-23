@@ -39,7 +39,7 @@ d35275ada8cb3fdca62e1ca79e6121ef39a70f12	native	9	1	18	review	Support asking for
 1675d8b2cbc35f199daf252d9dddad62f703ab2e	native	2	4	25	review	Show profiles in every language, on the site and on the server (CAL-2517) (#1602)	-
 a4e36f2d3ec52ce6f2c0e88a285b80071899b0cc	native	9	5	14	partial	Speed up ticks with many players spread out (#1590)	64 cell conservative block masks and exact random tick sequence/stock spawn hints; native multi-region scheduler not covered
 ffc30b6e8e7430c725d89ff12efdd3501a01b8c2	native	11	3	31	review	Add /diag, one file with what it takes to look into a problem (#1607)	-
-3cde0f5f05d4b6d27fdf9f7d3a53529b64e52845	native	13	3	16	review	Read the blocks around mobs a section at a time, and look for others only when a mob needs to (#1605)	-
+3cde0f5f05d4b6d27fdf9f7d3a53529b64e52845	native	13	3	16	partial	Read the blocks around mobs a section at a time, and look for others only when a mob needs to (#1605)	Java ground navigation caches per-search stand results, skips blocked diagonals and uses primitive node index; native wider movement and entity queries pending
 f6cf3181d443f2291c8f7e6cf8a1fff71231f7ee	native	2	1	3	review	Keep a chunk's saved entities when saving them again fails (#1608)	-
 7720c3e381d330547f2379fe017dc54e405d9bf6	native	6	3	18	review	Skip a plugin release the server doesn't understand instead of refusing the whole store (CAL-2981) (#1606)	-
 f5060e42d48cad9bb5d89c669f56790e65552667	native	9	1	17	review	Save what a long tick did, and the ticks before it (#1609)	-
@@ -86,7 +86,7 @@ e1a1115b6c482c52c581344e92a31cc84f9190f7	native	8	5	53	review	Keep players a plu
 c1629006617fe87b1388f42bcfa8717fa8f73f89	native	2	1	3	review	Keep lit TNT and falling blocks through a restart (#1667)	-
 0c4bf6b9f0686c8a4f18a439393af2aab49a9021	native	1	1	2	review	Say in the change log which player broke an armor stand or a boat, and what it wore (#1652)	-
 d51268b259e47b56d050b1f1106e2b89c50ed248	native	1	1	10	review	Install calcite.pdb with the program when a Windows server updates itself (CAL-2670) (#1665)	-
-d22ee7f2ed64c439285d6fc963574859254d1ba7	native	1	1	2	review	Show the player's own items again after a plugin refuses or redirects a click (#1640)	-
+d22ee7f2ed64c439285d6fc963574859254d1ba7	native	1	1	2	partial	Show the player's own items again after a plugin refuses or redirects a click (#1640)	actual stock inventory_click regional event 19, owner recheck, physical offhand resync and redirected stock menu view; virtual plugin menu lifecycle pending
 bbca902b695e193695335617569d65cec66d53af	native	2	1	3	review	Keep a recording playable after a save has failed (#1650)	-
 5c90b96cd7128b0e6b34b08fe676bf433fd4b1b7	native	3	3	14	review	Send players their chunks again after a hot restart where ore decoys are on (#1656)	-
 1def82cda3ff8e2788473458415d74111045975f	native	2	2	7	review	Confine the plugin store's image process on Linux (CAL-3009) (#1669)	-
@@ -102,7 +102,7 @@ e78879153a82da56c248a724bfd79ba8361f8bd9	native	14	3	17	review	Stop reading bloc
 eb4b62e41c6d979dc80bdabd67360e5ed8bd92e3	native	10	3	24	review	Add a setting that keeps ticks short while lots of TNT goes off (#1622)	-
 74f2b631002d36b916bb714f53eecbc8127064f9	native	2	3	42	review	Let plugins have commands like //wand, and tell them a command's whole path (#1635)	-
 8509d9e996afdbc550390eb2905d4b64f9d6b9c8	native	2	1	3	review	Show and hide ores right with raycast on as blocks beside them or the daylight change (CAL-2831, CAL-2830, CAL-2832) (#1676)	-
-c8f6c2a5e3527bec2e36e6065bfd5583f1ca91cb	native	2	2	8	review	Load the block entities of the first chunks a server reads as vanilla does (CAL-2794) (#1680)	-
+c8f6c2a5e3527bec2e36e6065bfd5583f1ca91cb	native	2	2	8	partial	Load the block entities of the first chunks a server reads as vanilla does (CAL-2794) (#1680)	stock chest invalid saved slot removed and multi-row pending packed barrel promotion before FULL; dynamic custom registries pending
 6bb88e00bdf67446134fedb716c69e318688e3dd	native	4	1	23	review	Keep shots and mounts from pressing plates and buttons in a protected area (#1623)	-
 4d707735a199b278bbc79dcae8f4bfb46964c3f7	native	1	1	2	review	Close players' menus on their screens before a restart that keeps them connected (#1679)	-
 faf82a9825308868b6978fa40d68e470a395958e	native	5	1	32	review	Keep a change log's numbers going after a restart, so plugins can tell they missed something (#1634)	-
@@ -114,14 +114,14 @@ eefb4e5833ff097b80ded486f8040a9dc65f1d1b	native	2	1	3	review	Let a tall stack of
 a9d4aea21ccc8d3efe38e7cc4bce09e7dcb9b9fa	native	2	1	3	review	Never leave half a plugin world when the server is killed while making it (#1681)	-
 76f1a72f942d47678ca3a272dd7dff250dc27d4f	native	1	2	3	review	Show a player's own levels and off hand after a plugin's menu gets in between (#1678)	-
 34195306d250a90051fae4d8e3e34f869e9bcea3	native	4	1	27	review	Say in the change log who threw an item (#1672)	-
-42c0df6e0d57dafd821af4b7ec8a747fb0cb4fa5	native	4	3	10	review	Keep a fall into water counted, so falling from the top of the world gives its advancement (#1674)	-
+42c0df6e0d57dafd821af4b7ec8a747fb0cb4fa5	native	4	3	10	partial	Keep a fall into water counted, so falling from the top of the world gives its advancement (#1674)	accepted stock player movement, water/slime/vine fall history and pinned advancement criterion; missing-column loading and portals pending
 d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	review	Show what the worker threads and waits cost in a profile (#1691)	-
 1e175fa491e2ccdfa3209d92d92d43419f038ea0	native	2	1	4	review	Keep a mount, a rider or a teleported entity when the server crashes (#1693)	-
 75fd52aca9cfae7a05401fa3c928ad031f2d329c	native	1	2	3	review	Stop a world's generator threads when the world is unloaded (#1684)	-
 85a1a53e360042a28b7d4314e26284f9c0cd0605	native	3	4	16	review	Let plugin items take the enchantments of their base (#1673)	-
 c3f84f5eab5329dd3d79b2a7550225ccd5b8b086	native	1	1	2	review	Match Java rules in legacy access conversion (#1692)	-
 e7fb3f1cbb203791fe3810aee27efdd69c3850f0	other	0	0	2	review	Build the plugin store with a newer Calx (#1695)	-
-0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	native marked stock saver/Anvil attempt resumes with exact plan and journal hashes; provider journals and native-format initiation pending
+0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	resume and initiate native format-2 stock Anvil attempts before mutation, exact stream and before-image validation; provider journals pending
 b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	review	Stop the server for a tick that takes too long, not for being behind (CAL-2875) (#1698)	-
 4498355d075d0027584fbf07d63465de89dd86d7	native	4	1	12	review	Raise the limit on open files as the server starts, as Java does (CAL-2887) (#1699)	-
 2980a082d2db6dbb38c7ddfcf51194065bc5ef8d	native	4	2	21	review	Close a translated player's connection cleanly when the server crashes (CAL-2754) (#1702)	-
@@ -130,7 +130,7 @@ e097264df7abe39c2d806812561a1618e8af49a8	test-only	0	2	6	review	Stop the deep te
 39aae6ee17a922f56ea06bd66bbe118abaf1cff0	native	3	1	4	covered	Fix worldgen state, fluid predicate and fixed placement parity (#1696)	randomized_int range and RNG; matching_fluids boolean range; nonempty fixed placement
 2d1eeb612f27ccf8a01ee121999dd7c2e5653b1e	native	7	1	8	partial	Load a saved world's structures without making its world generator (#1708)	held and unheld saved stock start geometry rebuilt without terrain generation; canonical NBT rewrite and custom registries pending
 b1f3e8eb4ce89993d40f9b3b64914bb26c4cac46	native	11	2	14	review	Draw maps of a saved world with calcite --render (#1705)	-
-917a38beca4dc00899dfaa07834ebb5b567de036	native	2	2	13	review	Read a player's inventory and NBT for a plugin only when it asks for them (CAL-2911) (#1706)	-
+917a38beca4dc00899dfaa07834ebb5b567de036	native	2	2	13	partial	Read a player's inventory and NBT for a plugin only when it asks for them (CAL-2911) (#1706)	lazy owner-scoped live player NBT capture on ABI 48; further native borrowed item fields and same-call semantics pending
 93b7cad18289a399875381ea7c062e373a567fd1	native	4	3	10	partial	Fix experience orb follower reset and leash knot int streams (#1694)	orb live-body identity, removal and cross-dimension follow; leash knot streams not covered
 1bd5b000163abab49a0a9f3e0037336d56bdffe5	native	3	2	5	review	Stop leaving finished chunk light for later when the server was busy (CAL-3068) (#1701)	-
 3375e416d64a32e4e7098ea164c4e7376a6eeef7	native	3	2	5	review	Show ores right far away and after a restart with ray tracing on (CAL-3065) (#1707)	-

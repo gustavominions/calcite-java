@@ -146,6 +146,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return next.blockPlacement(new PreparedCohortService.BlockPlacement(event.player(), event.pos(),
                 event.against(), value, result.cancelled()));
     }
+    @Override public boolean listensForInventoryClick(){return next.listensForInventoryClick();}
+    @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
+        return next.inventoryClick(event);
+    }
     @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
         if (!plugins.listens("block_break")) return next.blockBreak(event);
         var result = plugins.dispatch(new PluginEvent("block_break", PluginEvent.Scope.REGION, true,
