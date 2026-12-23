@@ -27,6 +27,13 @@ public final class PlayStockInventoryReturns {
         STACKS.write(w, placed.stack());
         return finish(w);
     }
+    /** Physical armor and offhand slots omitted by an open container, including clears. */
+    public static byte[] equipment(int slot,Stack stack)throws ProtocolException{
+        if(slot<36||slot>40)throw new ProtocolException("not an equipment index");
+        var w=new PacketWriter().varInt(UPDATE).varInt(slot);
+        ScalarItemStacks.builtin().stockMapCodec().write(w,stack);
+        return finish(w);
+    }
     private static int physical(int slot) throws ProtocolException {
         if (slot < 0 || slot >= 36) throw new ProtocolException("stock return outside ordinary player inventory");
         return slot;

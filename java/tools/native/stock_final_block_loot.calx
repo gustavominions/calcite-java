@@ -1,0 +1,59 @@
+/// Native hive, player-skull and pot table outputs with the same saved context.
+module stock_final_block_loot
+import rig.registries.{load_vanilla}
+import server.level.{Level}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,roll_table}
+import world.be_components.{collect_components,decorations_of}
+import world.drops.{loot_table_of}
+import world.random_sequences.{sequence_of}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+pub fn main() {
+    let loaded=load_vanilla()!
+    let r=loaded.registries.copy()
+    let b=r.find_builtin(String("block"))!
+    let fl=r.find_builtin(String("fluid"))!
+    let f=Facts.new(r.builtin[b].copy(),r.builtin[fl].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r.copy()))
+    let level=Level.new(10,10)
+    let silk=loaded.items.value.stack(parse(String("\{id:\"minecraft:diamond_pickaxe\",count:1,components:\{\"minecraft:enchantments\":\{\"minecraft:silk_touch\":1\}\}\}"))!,false)
+    let cases:List<(str,str,str,bool,str)>=[
+        ("bee_nest","honey_level","5",true,"\{id:\"minecraft:beehive\",bees:[\{entity_data:\{id:\"minecraft:bee\",Health:8.0f,Age:0,HasNectar:1b\},ticks_in_hive:90,min_ticks_in_hive:600\}]\}"),
+        ("beehive","honey_level","0",true,"\{id:\"minecraft:beehive\",bees:[]\}"),
+        ("beehive","honey_level","3",false,"\{id:\"minecraft:beehive\",bees:[\{entity_data:\{id:\"minecraft:bee\"\},ticks_in_hive:90,min_ticks_in_hive:600\}]\}"),
+        ("player_head","","",false,"\{id:\"minecraft:skull\",profile:\{name:\"TestPlayer\"\},note_block_sound:\"minecraft:entity.zombie.ambient\",custom_name:\"Head\"\}"),
+        ("player_wall_head","","",false,"\{id:\"minecraft:skull\",profile:\{name:\"TestPlayer\"\}\}"),
+        ("decorated_pot","cracked","true",false,"\{id:\"minecraft:decorated_pot\",sherds:\{left:\"minecraft:arms_up_pottery_sherd\",back:\"minecraft:brick\",front:\"minecraft:skull_pottery_sherd\",right:\"minecraft:brick\"\}\}"),
+        ("decorated_pot","cracked","false",false,"\{id:\"minecraft:decorated_pot\",sherds:\{left:\"minecraft:arms_up_pottery_sherd\",back:\"minecraft:brick\",front:\"minecraft:skull_pottery_sherd\",right:\"minecraft:brick\"\}\}")]
+    for (name,property,value,tool,be_text) in cases {
+        let block=f.named_block(String(name))!
+        var state=f.default_state(block)
+        if property!=""{state=f.with_name(state,String(property),String(value))!}
+        let be=parse(String(be_text))!
+        let table=loot_table_of(f,block)!
+        var random=sequence_of(42i64,some(table.copy()))
+        var missing=List<String>()
+        var params=LootParams{state:some(state),has_tool:true,tool:if tool{silk.copy()}else{none},block_entity:some(collect_components(loaded.items.value,be.copy()))}
+        if name=="decorated_pot" {
+            var pieces=List<Tag?>()
+            let Tag.Compound(sides)=decorations_of(loaded.items.value,be.copy()) else panic("decorations")
+            for side in [String("left"),String("back"),String("front"),String("right")] {
+              if sides.contains(side.copy()){
+                let Tag.Compound(found)=sides[side].copy() else panic("template")
+                var stack=found.copy()
+                if not stack.contains("count"){stack.insert(String("count"),Tag.Int(1))}
+                pieces.push(some(Tag.Compound(stack)))
+              }
+            }
+            params.dynamic.push((String("minecraft:sherds"),pieces))
+        }
+        let drops=roll_table(loot,f,level,mut random,params,table.copy(),mut missing)
+        if not missing.is_empty(){panic("missing {missing[0]}")}
+        var row="{name}\t{property}\t{value}\t{if tool{1}else{0}}\t{table}\t{be.to_snbt()}"
+        for drop in drops {if let stack=drop{row.push_str("\t{stack.to_snbt()}")}}
+        let (lo,hi)=random.seeds()
+        println("{row}\t{lo}\t{hi}")
+    }
+}

@@ -142,7 +142,7 @@ public final class LiveChunkLighting {
 
     /** Queue an ordinary block edit. Call finishStep to collect all resulting publications. */
     public int editBlock(BlockPos pos, int state) {
-        return editBlock(pos, state, false);
+        return editBlock(pos, state, false, false);
     }
 
     private static boolean movingPiston(int state) {
@@ -150,7 +150,7 @@ public final class LiveChunkLighting {
         return text.equals("minecraft:moving_piston") || text.startsWith("minecraft:moving_piston[");
     }
 
-    private int editBlock(BlockPos pos, int state, boolean moving) {
+    private int editBlock(BlockPos pos, int state, boolean moving, boolean banner) {
         check();
         Objects.requireNonNull(pos);
         if (!pos.equals(BlockPos.unpack(pos.pack())) || !columns.containsKey(pos.chunk())
@@ -165,7 +165,7 @@ public final class LiveChunkLighting {
             if ((!wasMoving && !nowMoving) || !wasMoving && (BlockEntityStates.hasBlockEntity(old) || c.entityPositions().contains(pos))
                     || !nowMoving && BlockEntityStates.hasBlockEntity(state))
                 throw new IllegalArgumentException("invalid moving piston transition");
-        } else if (!LiveChunkEditor.canReplace(c, pos, state)) {
+        } else if (banner ? state!=0 || !LiveChunkEditor.canRemoveBanner(c,pos) : !LiveChunkEditor.canReplace(c, pos, state)) {
             throw new IllegalArgumentException("block entity edits require the gameplay owner");
         }
         batch.addTask(() -> {
@@ -252,17 +252,21 @@ public final class LiveChunkLighting {
 
     /** Single edit convenience for the gameplay owner. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) {
-        return replace(pos, state, false);
+        return replace(pos, state, false, false);
     }
 
     /** The gameplay owner must supply the moving piston entity in the same save. */
     public Optional<LiveChunkEditor.Edit> replaceMoving(BlockPos pos, int state) {
-        return replace(pos, state, true);
+        return replace(pos, state, true, false);
     }
 
-    private Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, boolean moving) {
+    public Optional<LiveChunkEditor.Edit> removeBanner(BlockPos pos) {
+        return replace(pos, 0, false, true);
+    }
+
+    private Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, boolean moving, boolean banner) {
         var prior = columns.get(pos.chunk());
-        int old = editBlock(pos, state, moving);
+        int old = editBlock(pos, state, moving, banner);
         if (old < 0) return Optional.empty();
         var step = finishStep();
         var changes = moving ? step.changes() : step.changes().stream()

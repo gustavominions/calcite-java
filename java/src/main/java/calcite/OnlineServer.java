@@ -32,6 +32,7 @@ import calcite.wire.PlayerRecipeBook;
 import calcite.wire.PreparedCohortListener;
 import calcite.wire.ProtocolException;
 import calcite.wire.StockStatusRoster;
+import calcite.wire.StockServerList;
 import calcite.wire.WireServer;
 import calcite.world.PreparedOverworldEnvironment;
 import java.io.IOException;
@@ -245,10 +246,6 @@ final class OnlineServer {
         return 10;
     }
 
-    static WireServer.Status status(int capacity,int count,boolean secure) {
-        return new WireServer.Status(capacity,count,"Calcite Java",List.of(),Optional.empty(),secure,"");
-    }
-
     private static void serve(Options opts, AtomicBoolean stopping) throws IOException, InterruptedException {
         if (opts.createSeed == null && opts.createFlatSeed == null && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
@@ -280,8 +277,8 @@ final class OnlineServer {
                 throw new IOException("recording already exists: "+opts.recordReplay);
             calcite.runtime.ReplayWorldSnapshot.capture(opts.world,calcite.runtime.ReplayWorldSnapshot.beside(opts.recordReplay));
         }
-        var roster=new StockStatusRoster(status(opts.players,0,chat!=null),
-                Boolean.parseBoolean(properties.get("hide-online-players")));
+        var listing=StockServerList.load(properties,Path.of("."),opts.world,opts.players,chat!=null,System.err::println);
+        var roster=new StockStatusRoster(listing.initial(),listing.hidden());
         var commandFeedback = new AtomicBoolean(true);
         var commandWorld = new java.util.concurrent.atomic.AtomicReference<StockPlayerCommands.World>();
         var scoreboard = new java.util.concurrent.atomic.AtomicReference<StockScoreboardCommands>();
@@ -292,6 +289,7 @@ final class OnlineServer {
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {
+            if(tape!=null)tape.startupServerList(listing.initial());
             if(tape!=null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty())
                 tape.startupPlugins(List.of());
             plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
@@ -309,7 +307,7 @@ final class OnlineServer {
             loaded.rejected().forEach((id, reason) -> System.err.println("Plugin " + id + " rejected: " + reason));
             var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
-                    roster,perAddress,logIps)) {
+                    roster,listing,perAddress,logIps)) {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 var observer = new PreparedCohortService.AfterTick() {
                     private final calcite.runtime.StockFunctionCommands functionCommands =
@@ -546,9 +544,9 @@ final class OnlineServer {
                     // Retain the existing WebAssembly plugin data location across upgrades.
                     callbacks=new calcite.plugin.CalciteV1CohortRuntime(modules,opts.world.resolve("wasm-plugin-data"),callbacks,null,factory.pluginLanguage());
                 }
-                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(opts.players, roster.get().onlinePlayers(), rate, update,
+                PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(roster.get(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
-                        java.util.Objects.requireNonNull(scoreboard.get()).snapshot(),chat!=null);
+                        java.util.Objects.requireNonNull(scoreboard.get()).snapshot());
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{
@@ -563,9 +561,9 @@ final class OnlineServer {
         }
     }
 
-    static PreparedJoinPresentation.OwnerView view(int capacity, int count, TickRate rate,
+    static PreparedJoinPresentation.OwnerView view(WireServer.Status advertised, TickRate rate,
             PinnedStockRecipeUpdate update, PinnedStockRecipeBook catalog, PlayerPlacement.Join placed,int permission,
-            List<byte[]> initialState,boolean secureChat) throws IOException {
+            List<byte[]> initialState) throws IOException {
         CompoundTag data = placed.savedData() == null ? new CompoundTag(Map.of()) : placed.savedData();
         var slots = new ArrayList<PlayLevelInfoPackets.Stack>();
         // The ticketed inventory owner supplies the actual stack codec and contents during Play preparation.
@@ -578,7 +576,7 @@ final class OnlineServer {
         var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(),
                 calcite.wire.PlayRecipeBookPackets.packAdd(restored.snapshot()));
         var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
-        return new PreparedJoinPresentation.OwnerView(status(capacity,count,secureChat), permission, 2, 0,
+        return new PreparedJoinPresentation.OwnerView(advertised, permission, 2, 0,
                 rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0,0,0,0),
                 new PlayLevelInfoPackets.Content(0, 0, slots, PlayLevelInfoPackets.Stack.empty()),initialState);
     }

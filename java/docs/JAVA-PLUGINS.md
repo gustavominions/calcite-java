@@ -433,5 +433,6 @@ does not enable those calls.
 
 `inventory_set` (#70) stages saved stock stacks or clears for a live player's 41 slots.
 Within the callback `inventory_get` sees these writes. Success flushes the normal inventory
-menu once; a failed callback, stale owner, or unsupported container cannot change it.
-This binding does not grant virtual or open-container mutation.
+menu once; a failed callback or stale owner cannot change it. While a stock table, storage
+or station is open, visible player slots sync through that menu, followed by direct updates
+for touched armor and offhand slots. This does not grant access to the container's contents.

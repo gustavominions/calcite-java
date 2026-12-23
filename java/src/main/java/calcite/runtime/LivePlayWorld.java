@@ -141,6 +141,25 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** Banners have no live container or ticker to retire. */
+    public boolean canMineBanner(BlockPos pos) {
+        check();
+        try {
+            return level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4))
+                    .filter(c->LiveChunkEditor.canRemoveBanner(c,position(pos))).isPresent();
+        } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    }
+
+    public Optional<LiveChunkEditor.Edit> removeBanner(BlockPos pos,CompoundTag expected) throws IOException {
+        check();
+        flush();
+        if(!canMineBanner(pos)||!blockEntity(pos).filter(expected::equals).isPresent())return Optional.empty();
+        int old=level.block(pos).orElseThrow();
+        var edit=level.lighting().removeBanner(position(pos));
+        if(edit.isPresent())finishReplacement(edit.orElseThrow(),old,3);
+        return edit;
+    }
+
     private static boolean movingPiston(int state) {
         String text = calcite.world.VanillaWorldRegistries.v26_4_1().commandText(state);
         return text.equals("minecraft:moving_piston") || text.startsWith("minecraft:moving_piston[");

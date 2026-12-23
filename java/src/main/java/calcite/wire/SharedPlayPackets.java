@@ -27,6 +27,9 @@ public final class SharedPlayPackets extends AbstractList<byte[]> {
                 ? bodies : new SharedPlayPackets(bodies);
     }
 
+    /** Keep a broadcast group intact after one recipient's block view has replaced some bodies. */
+    public SharedPlayPackets projected(List<byte[]> result){return new SharedPlayPackets(result);}
+
     @Override public int size() { return bodies.length; }
     @Override public byte[] get(int index) { return bodies[index].clone(); }
     public long byteSize() { return byteSize; }

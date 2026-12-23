@@ -40,6 +40,10 @@ public final class PreparedCohortTcpTest {
 
     private static final LoginPackets.Profile GAMMA=new LoginPackets.Profile(C,"CohortGamma",List.of());
 
+    private static final byte[] ICON=java.util.HexFormat.of().parseHex("89504e470d0a1a0a0000000d4948445200000040000000400806");
+    private static final String MOTD="um mundo §a / ☀";
+    private static final String CONTACT="operators@example.invalid";
+
     public static void main(String[] args)throws Exception {
         String export=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(export==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
@@ -52,14 +56,16 @@ public final class PreparedCohortTcpTest {
             savedPlayer(saves,B,B_START);
             savedPlayer(saves,C,new Vec3(9.5,64,8.5));
             Files.deleteIfExists(root.resolve("players/data/"+A+".dat_old"));
-            exercise(root,registries,false);
+            Files.write(root.resolve("icon.png"),ICON);
+            exercise(root,registries,false,true);
             checkStored(saves,A,A_MOVED,16,7);
             checkStored(saves,B,B_START,0,0);
             checkStored(saves,C,C_MOVED,25,3);
             for(var id:List.of(A,B,C))
                 SavedWorldTcpAdmissionTest.require(Files.size(root.resolve("players/stats/"+id+".json"))>0,
                         "missing statistics after a verified save for "+id);
-            exercise(root,registries,true);
+            exercise(root,registries,true,true);
+            exercise(root,registries,true,false);
             checkStored(saves,A,A_MOVED,16,7);
             checkStored(saves,B,B_START,0,0);
             try(var reopened=SavedWorldStart.open(root)){
@@ -97,7 +103,7 @@ public final class PreparedCohortTcpTest {
         SavedWorldTcpAdmissionTest.equal(item.children().get("id"),new StringTag("minecraft:stone"));
     }
 
-    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registries,boolean cold)throws Exception {
+    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registries,boolean cold,boolean enabled)throws Exception {
         var stop=new AtomicBoolean();
         var players=new AtomicReference<List<PreparedCohortService.Player>>(List.of());
         var interaction=new AtomicReference<PreparedCohortService.Interaction>();
@@ -111,7 +117,12 @@ public final class PreparedCohortTcpTest {
                 new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
         var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),
                 new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
-        var view=new PreparedJoinPresentation.OwnerView(new WireServer.Status(8,0,"Cohort fixture"),0,2,0,
+        var props=new calcite.config.OrderedProperties();
+        props.set("motd",MOTD);props.set("status-contact-details",CONTACT);
+        props.set("hide-online-players",Boolean.toString(cold));props.set("enable-status",Boolean.toString(enabled));
+        props.set("enable-legacy-status",Boolean.toString(!cold||!enabled));
+        var listing=StockServerList.load(props,root.resolve("settings"),root,4,false,issue->{throw new AssertionError(issue);});
+        var view=new PreparedJoinPresentation.OwnerView(listing.initial(),0,2,0,
                 rate.snapshot(),recipes,effects,new PreparedOverworldEnvironment.Levels(0,0,0,0),
                 new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),
                         PlayLevelInfoPackets.Stack.empty()));
@@ -120,8 +131,9 @@ public final class PreparedCohortTcpTest {
             SavedWorldTcpAdmissionTest.require(ip.isLoopbackAddress()&&digest.matches("[0-9A-V]{40}"),"invalid verifier transport");
             return List.of(ALPHA,BETA,GAMMA).stream().filter(p->p.name().equals(name)).findFirst();
         };
-        var roster=new StockStatusRoster(new WireServer.Status(4,0,"Cohort fixture"),cold);
-        try(var listener=PreparedCohortListener.bind(new java.net.InetSocketAddress("127.0.0.1",0),200,30000,4,roster);
+        var roster=new StockStatusRoster(listing.initial(),listing.hidden());
+        try(var listener=PreparedCohortListener.bind(new java.net.InetSocketAddress("127.0.0.1",0),200,30000,4,
+                roster,listing,32,true);
             var service=Executors.newSingleThreadExecutor()) {
             var address=listener.boundAddress();
             var group=List.of(new PlayChatPresentation.SystemMessage(new StringTag("short"),false).encode(),
@@ -210,7 +222,8 @@ public final class PreparedCohortTcpTest {
                     for(int mask:new int[]{64,65,1,64})first.client().send(clientSkin(mask));
                     for(var viewer:List.of(first,second))for(boolean hat:new boolean[]{true,false,true})
                         expectHat(viewer,A,hat);
-                    checkStatus(address,2,cold,0);
+                    if(enabled)checkStatus(address,2,cold,0);else checkQuiet(address);
+                    checkLegacy(address,enabled&&listing.legacyEnabled());
                     first.client().send(clientSkin(193,ConfigurationPackets.MainHand.LEFT,true));
                     var changed=List.of(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.IntegerField(42,0)),
                             new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Tiny((byte)193)));
@@ -277,7 +290,7 @@ public final class PreparedCohortTcpTest {
                     if(cold){
                         b.shutdownOutput();
                         SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),B)&&contains(players.get(),A));
-                        checkStatus(address,1,true,0);
+                        if(enabled)checkStatus(address,1,true,0);else checkQuiet(address);
                         a.shutdownOutput();
                         SavedWorldTcpAdmissionTest.until(()->!contains(players.get(),A)&&!contains(players.get(),B));
                         return;
@@ -420,6 +433,25 @@ public final class PreparedCohortTcpTest {
                 d.chatVisibility(),d.chatColors(),mask,hand,d.textFiltering(),listed,d.particleStatus()));
     }
 
+    private static void checkQuiet(java.net.InetSocketAddress address)throws Exception{
+        try(var probe=new Socket(address.getAddress(),address.getPort())){
+            probe.setSoTimeout(3000);
+            var frames=TcpFrameCodec.uncompressed();
+            frames.write(probe.getOutputStream(),new MinecraftProtocol.Handshake(778,"localhost",address.getPort(),MinecraftProtocol.Intent.STATUS).encode());
+            probe.getOutputStream().flush();
+            SavedWorldTcpAdmissionTest.equal(probe.getInputStream().read(),-1);
+        }
+    }
+
+    private static void checkLegacy(java.net.InetSocketAddress address,boolean enabled)throws Exception{
+        try(var probe=new Socket(address.getAddress(),address.getPort())){
+            probe.setSoTimeout(3000);probe.getOutputStream().write(new byte[]{(byte)0xfe,1});probe.shutdownOutput();
+            byte[] reply=probe.getInputStream().readAllBytes();
+            byte[] expected=enabled?LegacyStatus.response(LegacyStatus.Kind.V1,new WireServer.Status(4,2,MOTD)):new byte[0];
+            SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(reply,expected),"unexpected legacy response");
+        }
+    }
+
     private static void checkStatus(java.net.InetSocketAddress address,int online,boolean hidden,int alpha)throws Exception{
         try(var poll=new Socket()){
             poll.connect(address,3000);poll.setSoTimeout(5000);
@@ -430,6 +462,8 @@ public final class PreparedCohortTcpTest {
             var in=new PacketReader(frames.read(poll.getInputStream()));
             SavedWorldTcpAdmissionTest.equal(in.varInt(),0);
             var json=in.string(32767);in.finish();
+            SavedWorldTcpAdmissionTest.require(json.contains("\"description\":\""+MOTD+"\"")&&json.contains("\"contact\":\""+CONTACT+"\"")&&
+                    json.contains("data:image/png;base64,"+java.util.Base64.getEncoder().encodeToString(ICON)),json);
             SavedWorldTcpAdmissionTest.require(json.contains("\"online\":"+online+",")||json.contains("\"online\":"+online+"}"),json);
             SavedWorldTcpAdmissionTest.equal(json.contains("\"sample\""),!hidden);
             SavedWorldTcpAdmissionTest.equal(json.contains(A.toString()),alpha==1);
@@ -520,7 +554,7 @@ public final class PreparedCohortTcpTest {
         client.configure(profile,port,profile.id(),SERVER,true);
         SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(client.read(),ConfigurationPackets.finish()),"configuration finish");
         client.send(ConfigurationPackets.acceptedFinish());
-        int entity=-1;boolean announced=false;PlayJoinBootstrap.PlayerPosition initial=null;
+        int entity=-1;boolean announced=false,serverData=false;PlayJoinBootstrap.PlayerPosition initial=null;
         var tabs=new HashSet<UUID>();var hats=new HashMap<UUID,Boolean>();var spawned=new HashMap<Integer,PlayEntityPackets.Spawn>();
         var appearance=new HashMap<Integer,List<PlayEntityMetadata.Field>>();
         for(int i=0;i<128;i++) {
@@ -529,6 +563,12 @@ public final class PreparedCohortTcpTest {
             observe(packet,tabs,hats,spawned,appearance);
             switch(name) {
                 case "login" -> entity=PlayJoinPackets.readLogin(packet).entityId();
+                case "server_data" -> {
+                    var data=PlayJoinBootstrap.readServerData(packet);
+                    SavedWorldTcpAdmissionTest.equal(data.motd(),new StringTag(MOTD));
+                    SavedWorldTcpAdmissionTest.require(java.util.Arrays.equals(data.icon().orElseThrow(),ICON),"wrong play server icon");
+                    serverData=true;
+                }
                 case "player_position" -> {
                     var position=PlayJoinBootstrap.readPosition(packet);
                     SavedWorldTcpAdmissionTest.ack(client,position);
@@ -542,7 +582,7 @@ public final class PreparedCohortTcpTest {
                     announced=true;
                 }
                 case "chunk_batch_finished" -> {
-                    SavedWorldTcpAdmissionTest.require(announced,"missing play channel announcement");
+                    SavedWorldTcpAdmissionTest.require(announced&&serverData,"missing server data or play channel announcement");
                     PlayWorldPackets.readBatchFinish(packet);
                     client.send(PlayWorldPackets.writeBatchAcknowledged(30));
                     SavedWorldTcpAdmissionTest.require(entity>0&&initial!=null,"chunk sent before join");

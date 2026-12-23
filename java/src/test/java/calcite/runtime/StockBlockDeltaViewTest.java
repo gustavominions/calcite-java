@@ -37,8 +37,7 @@ public final class StockBlockDeltaViewTest {
     private static final class Peer implements AutoCloseable {
         final BlockingQueue<byte[]> sent=new LinkedBlockingQueue<>();
         final CountDownLatch stop=new CountDownLatch(1),ready=new CountDownLatch(1);
-        final Result auth=new Result(new LoginPackets.Profile(UUID.randomUUID(),"LocalTest",List.of()),
-                ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
+        final Result auth;
         final ArrayList<byte[]> observations=new ArrayList<>();
         final BoundedPlayTranscript service;
         final Thread runner;
@@ -48,6 +47,11 @@ public final class StockBlockDeltaViewTest {
             this(SavedChunkViewSource.forStockClient(folder,new SavedChunkFeed.Dimension(0,1,false),view));
         }
         Peer(SavedChunkViewSource.Reader reader)throws IOException,InterruptedException {
+            this(reader,new Result(new LoginPackets.Profile(UUID.randomUUID(),"LocalTest",List.of()),
+                ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true),null);
+        }
+        Peer(SavedChunkViewSource.Reader reader,Result auth,LoginConfigurationSession.ActivePlayChannel transport)throws IOException,InterruptedException {
+            this.auth=auth;
             service=new BoundedPlayTranscript(verified->{
                 var source=new SavedChunkViewSource(reader,1);
                 var chunks=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
@@ -67,7 +71,11 @@ public final class StockBlockDeltaViewTest {
                         try { stop.await(); } catch(InterruptedException interrupted){throw new IOException(interrupted);}
                         return null;
                     }
-                    public void send(byte[] body) { sent.add(body.clone()); }
+                    public void send(byte[] body)throws IOException {if(transport!=null)transport.send(body);sent.add(body.clone());}
+                    public void sendShared(SharedPlayPackets bodies)throws IOException {
+                        if(transport!=null)transport.sendShared(bodies);
+                        for(byte[] body:bodies)sent.add(body);
+                    }
                     public void stopReading() { stop.countDown(); }
                 });} catch(Throwable ex) { error=ex; }
             });
@@ -109,6 +117,18 @@ public final class StockBlockDeltaViewTest {
             check(peer.service.emitPreparedPeer(input),"publication refused");
             peer.expect(expected);
         }
+    }
+
+    public static void publishToTransport(SavedChunkViewSource.Reader reader,Result auth,LoginConfigurationSession.ActivePlayChannel channel,
+            List<byte[]> input,List<byte[]> ownerExpected)throws IOException {
+        try(var peer=new Peer(reader,auth,channel)) {
+            check(peer.service.emitPreparedPeer(input),"composed publication refused");
+            peer.expect(ownerExpected);
+            byte[] unknown=input.getFirst().clone();unknown[unknown.length-2]=(byte)0x82; // final damage_type 130, outside this CONFIG
+            check(peer.service.emitPreparedPeer(SharedPlayPackets.forRecipients(List.of(input.getFirst(),unknown),2)),
+                    "block-only stage rejected a value owned by damage CONFIG");
+        }catch(IOException e){throw e;}
+        catch(Exception e){throw new IOException("prepared writer failed",e);}
     }
 
     public static void main(String[] args)throws Exception {

@@ -54,7 +54,7 @@ def main():
     ap.add_argument("pinned_source", type=Path)
     ap.add_argument("bundle", type=Path)
     ap.add_argument("output", type=Path)
-    ap.add_argument("--plain-post-shapes", type=Path, help="write the stock BlockBehaviour shape mask")
+    ap.add_argument("--plain-post-shapes", type=Path, help="write the stock shape mask that needs no work when dry")
     ap.add_argument("--post-support", type=Path, help="write the stock static support and attachment tables")
     args = ap.parse_args()
     with args.bundle.open("rb") as f:
@@ -78,8 +78,15 @@ def main():
     if args.plain_post_shapes:
         shapes = tables["shape_classes"]
         bits = bytearray((len(shapes) + 7) // 8)
+        # Native SHAPE_NONE, SHAPE_WATERLOGGED_ONLY and SHAPE_MANGROVE_ROOTS.
+        quiet = {
+            "BlockBehaviour", "SlabBlock", "ChainBlock", "TrapDoorBlock", "BaseRailBlock", "EnderChestBlock",
+            "BarrierBlock", "CandleBlock", "ConduitBlock", "CopperGolemStatueBlock", "DecoratedPotBlock",
+            "DriedGhastBlock", "HeavyCoreBlock", "LightBlock", "LightningRodBlock", "SculkSensorBlock",
+            "SculkShriekerBlock", "ShelfBlock", "SignBlock", "WaterloggedTransparentBlock", "MangroveRootsBlock",
+        }
         for index, shape in enumerate(shapes):
-            if shape == "BlockBehaviour":
+            if shape in quiet:
                 bits[index // 8] |= 1 << (index % 8)
         args.plain_post_shapes.write_bytes(bits)
     if args.post_support:

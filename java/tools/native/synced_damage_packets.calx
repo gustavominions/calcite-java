@@ -1,6 +1,7 @@
 // Capture with the 1644c95e registry, item stream, and packet remappers. Run in an empty directory.
 module test.synced_damage_packets
-import plugin.abi_v1.{REGISTRY_DAMAGE_TYPE}
+import plugin.abi_v1.{REGISTRY_BLOCK,REGISTRY_DAMAGE_TYPE}
+import plugin.block_views.{BlockView}
 import plugin.net_hooks.{ConnHooks,NetHooks}
 import protocol.common.{ClientboundUpdateTags}
 import protocol.configuration.{ClientboundRegistryData}
@@ -78,6 +79,23 @@ fn icon(w:mut Writer,mode:i32) {
     }
     w.varint(19)
 }
+fn tool_stack(w:mut Writer,template:bool){
+    w.varint(if template{1}else{3});w.varint(if template{3}else{1})
+    w.varint(3);w.varint(0);w.varint(28);w.varint(2)
+    w.varint(7);for b in [1311,1,2,1311,2,1]{w.varint(b)}
+    w.bool(true);w.i32(2143289351);w.bool(true);w.bool(true)
+    w.varint(0);w.string(String("test:soil"),32767);w.bool(false);w.bool(false)
+    w.i32(-2147483648);w.varint(129);w.bool(true)
+    w.varint(27);w.varint(7);for t in [0,1,129,1,2,0]{w.varint(t)}
+    w.varint(8);w.varint(129)
+}
+fn mixed(key:String,raw:own List<u8>,plain:NetHooks,full:NetHooks,swap:ConnHooks,fb:ConnHooks,block_fb:ConnHooks,c:ItemCodecs,s:Streams){
+    write_file("{key}-in",raw.copy())!
+    write_file("{key}-a-block",client_packet(ConnHooks(),plain,State.Play,raw.copy(),some(c.copy()),some(s.copy()))!)!
+    write_file("{key}-b-block",client_packet(block_fb,plain,State.Play,raw.copy(),some(c.copy()),some(s.copy()))!)!
+    write_file("{key}-a",client_packet(swap,full,State.Play,raw.copy(),some(c.copy()),some(s.copy()))!)!
+    write_file("{key}-b",client_packet(fb,full,State.Play,raw.copy(),some(c.copy()),some(s.copy()))!)!
+}
 pub fn main() {
     var h=NetHooks()
     assert(h.server_remap.set(REGISTRY_DAMAGE_TYPE,[0u8,0,0,0,129,0,0,0,129,0,0,0,0,0,0,0])==0)
@@ -91,7 +109,7 @@ pub fn main() {
     for i in 0..82 {
         let key=match i {
             3=>String("damage"),6=>String("custom_name"),8=>String("damage_type"),11=>String("lore"),
-            21=>String("enchantment_glint_override"),25=>String("use_remainder"),27=>String("damage_resistant"),
+            21=>String("enchantment_glint_override"),25=>String("use_remainder"),27=>String("damage_resistant"),28=>String("tool"),
             52=>String("charged_projectiles"),53=>String("bundle_contents"),77=>String("pot_decorations"),
             78=>String("container"),81=>String("sulfur_cube_content"),_=>"test:c{i}",
         }
@@ -216,5 +234,30 @@ pub fn main() {
         var opt=Writer.new();icon(mut opt,kind);let bytes=opt.into_bytes()
         slot.varint(3);slot.varint(1);for i in 2usize..bytes.len(){slot.u8(bytes[i])}
         save("nested{kind}",State.Play,slot.into_bytes(),h,swap,fb,codecs,streams)
+    }
+    let plain=NetHooks{block_view:BlockView.of(37840,[1u32],1311,[1u32],49,[])}
+    var full=plain.copy();full.server_remap=h.server_remap.copy()
+    var block_fb=ConnHooks();assert(block_fb.remap.set_fallback_for_client(REGISTRY_BLOCK,[1u8,0,0,0,2,0,0,0])==0)
+    var both_fb=fb.copy();assert(both_fb.remap.set_fallback_for_client(REGISTRY_BLOCK,[1u8,0,0,0,2,0,0,0])==0)
+    var slot=Writer.new();slot.varint(ClientboundSetCursorItem.id(State.Play));tool_stack(mut slot,false)
+    mixed(String("mix-slot"),slot.into_bytes(),plain,full,swap,both_fb,block_fb,codecs,streams)
+    var m=Writer.new();m.varint(ClientboundSetEntityData.id(State.Play));m.varint(129);m.u8(3);m.varint(14);m.varint(37840)
+    m.u8(4);m.varint(7);tool_stack(mut m,false);m.u8(5);m.varint(15);m.varint(0);m.u8(255)
+    mixed(String("mix-meta"),m.into_bytes(),plain,full,swap,both_fb,block_fb,codecs,streams)
+    var item=Writer.new();tool_stack(mut item,true);let pitem=Particle{id:58,option:item.into_bytes()}
+    var pst=Writer.new();pst.varint(37840);let pblock=Particle{id:1,option:pst.into_bytes()}
+    for (key,particle_option) in [("item",pitem.copy()),("block",pblock.copy())]{
+        var level=Writer.new();level.varint(ClientboundLevelParticles.id(State.Play))
+        ClientboundLevelParticles{particle:particle_option.copy(),override_limiter:true,always_show:false,x:1.25,y:64.5,z:-9.0,
+            x_dist:-0.0f32,y_dist:0.125f32,z_dist:1.0f32,x_speed:1.25f32,y_speed:-1.0f32,z_speed:-0.0f32,count:129,randomization:1}.write(mut level)
+        mixed("mix-level-{key}",level.into_bytes(),plain,full,swap,both_fb,block_fb,codecs,streams)
+    }
+    let explosion=ClientboundExplode{center:Point{x:1.25,y:3.5,z:-8.0},radius:0.5,block_count:129,
+        particle:some(pitem.copy()),sound:some(SoundHolder{id:7}),block_particles:[
+        BlastParticle{particle:pblock.copy(),scaling:1.0,speed:-0.0f32,weight:129},
+        BlastParticle{particle:pitem.copy(),scaling:0.25,speed:0.25,weight:1}]}
+    write_file("mix-explode-in",blast_bytes(explosion))!
+    for (key,c,hooks) in [("a-block",ConnHooks(),plain.copy()),("b-block",block_fb.copy(),plain.copy()),("a",swap.copy(),full.copy()),("b",both_fb.copy(),full.copy())] {
+        write_file("mix-explode-{key}",blast_bytes(client_explosion(c,hooks,explosion.copy(),some(codecs.copy()),some(streams.copy()))!))!
     }
 }

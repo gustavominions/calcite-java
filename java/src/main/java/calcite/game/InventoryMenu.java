@@ -194,6 +194,12 @@ public final class InventoryMenu<S> {
         remote.set(slot, Remote.sent(stack));
     }
 
+    /** A physical equipment update sent outside this player's active container. */
+    public void equipmentSent(int slot,S stack){
+        if(container!=0||slot!=45&&(slot<5||slot>8))throw new IllegalArgumentException("not player equipment");
+        remote.set(slot,Remote.sent(stack));
+    }
+
     /** Call at the beginning of the serverbound click branch, before the registry payload is read. */
     public boolean beginClick() {
         world.acted();

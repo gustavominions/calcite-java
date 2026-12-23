@@ -25,7 +25,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Offline replay for the supported plugin-free, movement-only recording subset. */
 final class ReplayCommand {
@@ -100,7 +99,8 @@ final class ReplayCommand {
                     PinnedStockStonecutter.load(opts.assets().resolve("stonecutter.tsv")));
             var catalog=PinnedStockRecipeBook.load(opts.assets().resolve("recipe-book.tsv"));
             var report=ReplayDriver.run(opts.recording(),opts.world(),registry,(privateWorld,tape)->{
-                var publications=new LiveBlockPublications();var rate=new TickRate();var count=new AtomicInteger();
+                var publications=new LiveBlockPublications();var rate=new TickRate();
+                var advertised=tape.replayServerList(opts.players());
                 var factory=new OnlineWorldFactory(opts.assets(),registry,publications,
                         (dimension,edit)->publications.sink(dimension).accept(edit),rate::runs,true);
                 return new ReplayDriver.Environment(){
@@ -110,14 +110,11 @@ final class ReplayCommand {
                     }
                     @Override public PreparedJoinPresentation presentation(PinnedVanillaRegistrySnapshot registries,
                             PreparedCohortService.TicketedWorld world){return new PreparedJoinPresentation(registries,
-                                    (ack,placed)->OnlineServer.view(opts.players(),count.get(),rate,update,catalog,placed,
-                                            operatorLevel(ack.profile().id()),scoreboard.snapshot(),false));}
+                                    (ack,placed)->OnlineServer.view(advertised,rate,update,catalog,placed,
+                                            operatorLevel(ack.profile().id()),scoreboard.snapshot()));}
                     @Override public int operatorLevel(UUID player){return opts.operators().getOrDefault(player,0);}
                     @Override public java.util.Optional<LiveBlockPublications> publications(){return java.util.Optional.of(publications);}
                     @Override public java.util.Optional<TickRate> rate(){return java.util.Optional.of(rate);}
-                    @Override public void afterTracking(long tick,java.util.List<calcite.runtime.PreparedWorldPlay> peers){
-                        count.set(ReplayDriver.activePlayers(peers));
-                    }
                 };
             });
             System.out.println("Replay ticks "+report.ticks()+", compared "+report.compared()+", differences "+report.differences());

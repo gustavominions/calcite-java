@@ -222,14 +222,16 @@ public final class StockItemData {
             boolean liveStatue=tree.savedCosmetics&&type==Component.BLOCK_STATE;
             boolean liveBannerTooltip=tree.savedCosmetics&&type==Component.TOOLTIP_DISPLAY;
             boolean liveShulkerLoot=tree.savedCosmetics&&type==Component.CONTAINER_LOOT;
+            boolean liveHeadSound=tree.savedCosmetics&&type==Component.NOTE_BLOCK_SOUND;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || tree.savedCosmetics
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || tree.savedCosmetics
                             && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             if(liveStatue&&remove)return Read.unsupported("cannot remove live statue pose");
             if(liveBannerTooltip&&remove)return Read.unsupported("cannot remove live banner tooltip");
             if(liveShulkerLoot&&remove)return Read.unsupported("cannot remove live shulker loot table");
+            if(liveHeadSound&&remove)return Read.unsupported("cannot remove live head sound");
             if (liveStew && (remove || count != 1 || !itemName.equals("minecraft:suspicious_stew")))
                 return Read.unsupported("invalid live stew result patch");
             Value typed = null;
@@ -324,7 +326,7 @@ public final class StockItemData {
                 if (lock == null) return Read.unsupported("lock predicate outside the detached literal subset");
                 typed = lock;
             } else if (type == Component.PROFILE) {
-                var profile = parseDisplayProfile(value, nbt, tree.extended);
+                var profile = parseDisplayProfile(value, nbt, tree.extended||tree.savedCosmetics&&itemName.equals("minecraft:player_head"));
                 if (profile != null) typed = profile;
                 else if (tree.extended) {
                     var parsed = StockDisplayFields.read(value, nbt);
@@ -446,8 +448,8 @@ public final class StockItemData {
                 }
                 try { typed=new StockItemMetadata.Properties(properties); }
                 catch (IllegalArgumentException outside) { return Read.unsupported("stock item block properties outside bounds"); }
-                if(liveStatue&&!ScalarItemStacks.liveStatueState(itemName,typed))
-                    return Read.unsupported("live block state must be a stock statue pose");
+                if(liveStatue&&!ScalarItemStacks.liveBlockState(itemName,typed))
+                    return Read.unsupported("live block state must be a pinned statue or hive property");
             } else if (type == Component.TOOLTIP_STYLE || type == Component.NOTE_BLOCK_SOUND) {
                 typed = PresentationId.parse(string(value));
                 if (typed == null) return Read.unsupported("invalid stock presentation identifier");
@@ -570,7 +572,7 @@ public final class StockItemData {
                 why = book.error();
             } else if (type == Component.BEES) {
                 typed = readHive(value, nbt);
-                if (typed == null && tree.extended) {
+                if (typed == null && (tree.extended||tree.savedCosmetics)) {
                     var hive = readStoredHive(value, nbt);
                     if (hive != null) {
                         typed = hive.value();
@@ -578,6 +580,8 @@ public final class StockItemData {
                     }
                 }
                 if (typed == null && why == null) return Read.unsupported("bee data outside the passive stock subset");
+                if(tree.savedCosmetics&&!ScalarItemStacks.liveStoredBees(itemName,typed))
+                    return Read.unsupported("live bees must belong to a stock hive");
             } else if (type == Component.FIREWORK_EXPLOSION || type == Component.FIREWORKS) {
                 typed = type == Component.FIREWORK_EXPLOSION ? parseExplosion(value, nbt, tree.extended) : parseFireworks(value, nbt, tree.extended);
                 if (typed == null && tree.extended && type == Component.FIREWORK_EXPLOSION)
@@ -635,6 +639,8 @@ public final class StockItemData {
                     continue;
                 }
             }
+            if(liveHeadSound&&!ScalarItemStacks.liveHeadSound(itemName,typed))
+                return Read.unsupported("live note block sound must belong to a player head");
             if(liveShulkerLoot&&!ScalarItemStacks.liveShulkerLoot(itemName,typed))
                 return Read.unsupported("live container loot table must belong to a stock shulker");
             if(liveBannerTooltip&&!ScalarItemStacks.liveBannerTooltip(itemName,typed))

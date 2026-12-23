@@ -299,6 +299,25 @@ public final class StockPlayInventoryOwner {
         check();
         if(table!=null||storage!=null||station!=null)broadcastTable(output);else ingress.broadcast(output);
     }
+    boolean pluginSlotsReady(){
+        check();
+        if(table!=null)return table.valid.getAsBoolean();
+        if(station!=null)return station.live();
+        if(storage!=null)return storage.valid.getAsBoolean()&&storage.contents.readable();
+        return true;
+    }
+    void syncPluginInventory(long changed,Consumer<byte[]> output)throws ProtocolException{
+        broadcastCommandInventory(output);
+        if(!tableOpen())return;
+        for(int slot=36;slot<=40;slot++){
+            if((changed&(1L<<slot))==0)continue;
+            int menuSlot=slot==40?45:8-(slot-36);
+            var current=inventory.menuSlot(menuSlot);
+            var packet=calcite.wire.PlayStockInventoryReturns.equipment(slot,current);
+            menu.equipmentSent(menuSlot,current);
+            output.accept(packet);
+        }
+    }
     /** Apply mending to equipped damaged stacks, returning the XP left to award. */
     int repairExperience(int amount) {
         check();

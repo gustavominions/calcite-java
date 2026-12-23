@@ -1,6 +1,8 @@
 package calcite.world;
 
 import calcite.world.FeatureRegion.Pos;
+import java.util.function.IntBinaryOperator;
+import java.util.function.IntUnaryOperator;
 
 final class FeatureWallAttachments {
     private static final int[] HORIZONTAL={2,5,3,4};
@@ -14,19 +16,30 @@ final class FeatureWallAttachments {
     }
 
     static int vine(FeatureRegion world,Pos pos,int state) {
-        int above=world.state(pos.move(0,1,0));
-        boolean aboveVine=FeatureFacts.blockId(above)==FeatureFacts.blockId(state);
+        return vine(state,d->world.state(NetherDecoration.moved(pos,NetherDecoration.SIDES[d])),
+                (support,face)->supports(world.facts(),support,face)?1:0);
+    }
+
+    /** A live face may also be kept by the corresponding face of the vine directly above. */
+    static int vine(int state,IntUnaryOperator neighbor,IntBinaryOperator supports) {
+        int above=neighbor.applyAsInt(1);
+        boolean aboveVine=above>=0&&FeatureFacts.blockId(above)==FeatureFacts.blockId(state);
         boolean any=false;
         if(active(state,"up")) {
-            // stock vine update checks the top face of the block above
-            if(supports(world.facts(),above,1)) any=true;
+            // VineBlock tests the top face of the block above, not its underside.
+            int face=above<0?-1:supports.applyAsInt(above,1);
+            if(face<0)return -1;
+            if(face!=0)any=true;
             else state=FeatureFacts.property(state,"up","false");
         }
         for(int direction:HORIZONTAL) {
             String face=FeaturePredicates.direction(direction);
-            if(!active(state,face)) continue;
-            var neighbor=NetherDecoration.moved(pos,NetherDecoration.SIDES[direction]);
-            if(supports(world.facts(),world.state(neighbor),direction^1)||aboveVine&&active(above,face)) any=true;
+            if(!active(state,face))continue;
+            if(aboveVine&&active(above,face)){any=true;continue;}
+            int side=neighbor.applyAsInt(direction);
+            int held=side<0?-1:supports.applyAsInt(side,direction^1);
+            if(held<0||held==0&&above<0)return -1;
+            if(held!=0)any=true;
             else state=FeatureFacts.property(state,face,"false");
         }
         return any?state:FeatureRegion.AIR;

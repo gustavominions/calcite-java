@@ -58,6 +58,11 @@ public final class FeatureHeightUpdateTest {
     }
 
     private static void carriedMarks(FeatureFacts facts){
+        var dryShapes=java.util.Set.of(
+                "BlockBehaviour","SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock",
+                "BarrierBlock","CandleBlock","ConduitBlock","CopperGolemStatueBlock","DecoratedPotBlock",
+                "DriedGhastBlock","HeavyCoreBlock","LightBlock","LightningRodBlock","SculkSensorBlock",
+                "SculkShriekerBlock","ShelfBlock","SignBlock","WaterloggedTransparentBlock","MangroveRootsBlock");
         int dry=0;
         var walls=java.util.Set.copyOf(facts.resolve("block","#minecraft:walls"));
         String[] turns={"north","east","south","west"};
@@ -76,7 +81,7 @@ public final class FeatureHeightUpdateTest {
             }
         }
         for(int s=0;s<ChunkProperties.vanilla26_4_1().stateCount();s++){
-            boolean nativeDry=facts.fluid(s)==0&&facts.shape(s).equals("BlockBehaviour");
+            boolean nativeDry=facts.fluid(s)==0&&dryShapes.contains(facts.shape(s));
             assert SavedPostProcessing.inert(s)==nativeDry : "post-process shape mismatch for "+s;
             if(nativeDry)dry++;
             String name=FeatureFacts.block(s);

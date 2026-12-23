@@ -46,13 +46,13 @@ public final class PlayExplosionPackets {
         w.varInt(p.type().ordinal());PlayParticlePackets.writeOptions(w,p.options());
     }
     /** Walk item templates before individual particle boundaries are lost; leave every other option in place. */
-    public static void visitItems(byte[] bytes,PlayParticlePackets.ItemOptionReader item)throws ProtocolException {
+    public static void visitItems(byte[] bytes,PlayParticlePackets.OptionReader fields)throws ProtocolException {
         var r=PlayPacketSupport.expect(bytes,ID);r.bytes(32);
-        if(r.bool())PlayParticlePackets.visitItemOption(r,item);
+        if(r.bool())PlayParticlePackets.visitOption(r,fields);
         if(r.bool())stockSound(PlaySoundPackets.readHolder(r));
         int n=PlayPacketSupport.count(r,MAX_PARTICLES,10);
         for(int i=0;i<n;i++){
-            PlayParticlePackets.visitItemOption(r,item);r.i32();r.i32();r.varInt();
+            PlayParticlePackets.visitOption(r,fields);r.i32();r.i32();r.varInt();
         }
         r.finish();
     }

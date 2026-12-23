@@ -148,6 +148,7 @@ public final class DecoratedBorderTest {
                     productionSaved(root,world,overworld,"features-multiface");
                     productionSaved(root,world,overworld,"features-corners");
                     productionSaved(root,world,overworld,"features-doors");
+                    productionSaved(root,world,overworld,"features-vines");
                     productionSaved(root,world,overworld,"terrain-edited");
                     productionSaved(root,world,overworld,"terrain-withdrawn");
                     productionSaved(root,world,overworld,"features-ticks");
@@ -367,12 +368,12 @@ public final class DecoratedBorderTest {
         boolean retro=status.equals("retrogen"),features=status.equals("features"),ticks=stage.endsWith("-ticks");
         boolean loot=stage.endsWith("-loot"),items=stage.endsWith("-items");
         boolean faces=stage.equals("features-multiface"),corners=stage.equals("features-corners");
-        boolean doors=stage.equals("features-doors");
-        boolean torches=stage.endsWith("-torches")||faces||corners||doors,wall=stage.equals("features-wall-torches");
+        boolean doors=stage.equals("features-doors"),vines=stage.equals("features-vines");
+        boolean torches=stage.endsWith("-torches")||faces||corners||doors||vines,wall=stage.equals("features-wall-torches");
         int floatingId=wall?state("wall_torch","facing","west"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:torch"));
         int heldId=wall?state("soul_wall_torch","facing","east"):VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:soul_torch"));
         boolean pending=stage.endsWith("-marker")||loot||items,marks=stage.endsWith("-marks")||pending||torches;
-        var originalMarks=doors?marks(8,0xd62,0xd72,0xd64,0xd74,0xd67,0xd77,0x161,0x166,0x16b,0x46f,0x666,0x563,0x132,0x869):corners?marks(8,0xd62,0xd67,0xd6c,0x161,0x168,0x16c,0xd62,0x666,0x563,0x132,0x869):faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
+        var originalMarks=vines?marks(8,0xd62,0xd64,0xd66,0xd68,0xd69,0x163,0x168,0x165,0xd6f,0x666,0x563,0x132,0x869):doors?marks(8,0xd62,0xd72,0xd64,0xd74,0xd67,0xd77,0x161,0x166,0x16b,0x46f,0x666,0x563,0x132,0x869):corners?marks(8,0xd62,0xd67,0xd6c,0x161,0x168,0x16c,0xd62,0x666,0x563,0x132,0x869):faces?marks(8,0xd62,0xd64,0xc6b,0xe6b,0xe6c,0xd62,0x666,0x563,0x132,0x869):wall?marks(8,0x666,0xa6a,0xc6c,0x36b,0x36c,0x563,0x132,0x869,0x666):torches?marks(8,0x666,0x563,0x132,0x869,0x666):marks(8,0x563,0x132,0x563);
         var savedRow=new LinkedHashMap<String,NbtCodec.Tag>(Map.of("id",new StringTag(loot||items?"minecraft:chest":"DUMMY"),
                 "x",new IntTag(4),"y",new IntTag(70),"z",new IntTag(5)));
         if(loot||items){
@@ -402,6 +403,18 @@ public final class DecoratedBorderTest {
                 keep.set(11,6,3,roots);keep.set(11,7,3,state("oak_slab","type","bottom"));
                 keep.set(12,6,3,roots);keep.set(12,7,3,state("oak_slab","type","top"));
             }else keep.set(9,5,8,stone);
+            if(vines){
+                keep.set(2,6,13,state("vine","up","true"));keep.set(2,7,13,state("oak_slab","type","top"));
+                keep.set(4,6,13,state("vine","up","true"));keep.set(4,7,13,state("oak_slab","type","bottom"));
+                keep.set(6,6,13,state("vine","west","true","south","true"));
+                keep.set(6,7,13,state("vine","west","true"));
+                keep.set(8,6,13,state("vine","east","true"));
+                keep.set(9,6,13,state("oak_slab","type","double"));
+                keep.set(3,6,1,state("oak_trapdoor","open","true"));
+                keep.set(8,6,1,state("mangrove_roots"));
+                keep.set(5,6,1,state("rail","shape","ascending_east"));
+                keep.set(15,6,13,state("vine","east","true"));keep.set(15,7,13,state("vine","east","true"));
+            }
             if(doors){
                 keep.set(2,5,13,stone);keep.set(2,6,13,state("oak_door","facing","east"));
                 keep.set(2,7,13,state("iron_door","half","upper","facing","south","open","true","hinge","right"));
@@ -572,9 +585,20 @@ public final class DecoratedBorderTest {
                 assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED:reason;
                 assert Arrays.equals(invalid.bytes(),file.read(at).orElseThrow()):reason;
             }
-            if(corners||doors){
+            if(vines)for(String reason:List.of("wet-mark","moving-attachment")){
                 var cells=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();
-                cells.set(0,6,6,doors?state("oak_fence_gate","facing","north"):state("oak_stairs","facing","west"));
+                if(reason.equals("wet-mark"))cells.set(3,6,1,state("oak_trapdoor","open","true","waterlogged","true"));
+                else cells.set(9,6,13,state("moving_piston"));
+                layers=new ArrayList<>(((ListTag)original.tag().children().get("sections")).elements());
+                layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),cells).tag());
+                bad=new LinkedHashMap<>(original.tag().children());bad.put("sections",new ListTag(10,layers));
+                var guarded=original.withTag(new CompoundTag(bad));guarded.writeTo(file,AnvilCompression.DEFLATE,12);
+                assert disk.borderProbe().orElseThrow().inspect(at)==TicketedStockChunks.BorderSlot.OCCUPIED:reason;
+                assert Arrays.equals(guarded.bytes(),file.read(at).orElseThrow()):reason;
+            }
+            if(corners||doors||vines){
+                var cells=original.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates()).orElseThrow();
+                cells.set(0,6,6,vines?state("vine","west","true"):doors?state("oak_fence_gate","facing","north"):state("oak_stairs","facing","west"));
                 layers=new ArrayList<>(((ListTag)original.tag().children().get("sections")).elements());
                 layers.set(8,original.section(4).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registries.blockStates(),cells).tag());
                 bad=new LinkedHashMap<>(original.tag().children());bad.put("sections",new ListTag(10,layers));
@@ -749,6 +773,17 @@ public final class DecoratedBorderTest {
                         assert resumed.world().block(12,70,12)==0;
                         assert resumed.world().block(11,70,3)==registries.blockStates().decode(new StringTag("minecraft:hanging_roots"));
                         assert resumed.world().block(12,70,3)==0;
+                    }
+                    if(vines){
+                        assert resumed.world().block(2,70,13)==state("vine","up","true");
+                        assert resumed.world().block(4,70,13)==0;
+                        assert resumed.world().block(6,70,13)==state("vine","west","true");
+                        assert resumed.world().block(8,70,13)==state("vine","east","true");
+                        assert resumed.world().block(15,70,13)==state("vine","east","true");
+                        assert resumed.world().block(9,70,13)==state("oak_slab","type","double");
+                        assert resumed.world().block(3,70,1)==state("oak_trapdoor","open","true");
+                        assert resumed.world().block(8,70,1)==state("mangrove_roots");
+                        assert resumed.world().block(5,70,1)==state("rail","shape","ascending_east");
                     }
                     if(doors){
                         assert resumed.world().block(2,70,13)==state("iron_door","half","lower","facing","south","open","true","hinge","right");

@@ -80,6 +80,7 @@ public final class SyncedDamageViewTest {
                 base.withDamageTypeIds(bad,SyncedRegistryIds.Connection.INHERIT,Map.of());throw new AssertionError("invalid permutation");
             }catch(ProtocolException accepted){}
         }finally{Files.delete(folder);}
+        checkComposed(base,packs,f);
         var dims=rows("synced-dimension-26.4.1.tsv");
         var dvalues=ConfigurationPackets.readRegistry(dims.get("compact-in")).entries().stream().map(e->new LoginConfigurationSession.RegistryValue(e.id(),
                 e.data()==null?new CompoundTag(Map.of()):e.data(),e.data()==null?packs.getFirst():null)).toList();
@@ -92,7 +93,34 @@ public final class SyncedDamageViewTest {
         var b=both.withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.FALLBACK,fb).configuration()
                 .withDimensionTypeIds(SERVER,SyncedRegistryIds.Connection.INHERIT,Map.of());
         LoginConfigurationTest.checkDamageWire(a,b,packs,f,dims);
-        System.out.println("synced damage: 84 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer and same-connection reload");
+        System.out.println("synced damage: 84 native packet projections, 7 encrypted CONFIG controls plus encrypted combined dimension/damage prelude, live shared writer, same-connection reload, and 20 mixed-registry results through two encrypted prepared writers");
+    }
+    private static void checkComposed(LoginConfigurationSession.Configuration base,List<ConfigurationPackets.KnownPack> packs,
+            Map<String,byte[]> f)throws Exception {
+        var name=new NbtCodec.StringTag("test:stone");
+        var registry=GeneratedBlockRegistry.withAppendedStates(List.of(new GeneratedBlockRegistry.State(name,new ChunkProperties.CustomState(false,false,false,false,true))));
+        var block=StockChunkBlockView.of(registry,Map.of(name,"stone")).withBlockTypeDefaults(List.of(name));
+        var damageA=base.withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.PERMUTATION,Map.of(1,129,129,1)).configuration();
+        var damageB=base.withDamageTypeIds(SERVER,SyncedRegistryIds.Connection.FALLBACK,Map.of(1,0,129,0)).configuration();
+        var keys=List.of("mix-slot","mix-meta","mix-level-item","mix-level-block","mix-explode");
+        var shared=SharedPlayPackets.forRecipients(keys.stream().map(k->f.get(k+"-in")).toList(),2);
+        var folder=Files.createTempDirectory("combined-registry");
+        try(var thread=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+            var futures=new ArrayList<java.util.concurrent.Future<Void>>();
+            for(var key:List.of("a","b")){
+                boolean b=key.equals("b");
+                var reader=calcite.runtime.SavedChunkViewSource.forConfiguredClient(folder,new SavedChunkFeed.Dimension(0,1,false),
+                        b?block.withFallbacks(Map.of(1,2)):block);
+                futures.add(thread.submit(()->{
+                    String mode=b?"fallback":"swap";
+                    LoginConfigurationTest.checkComposedWire(b?damageB:damageA,packs,f.get("compact-"+mode),f.get("config-tags-"+mode),
+                            reader,shared,keys.stream().map(k->f.get(k+"-"+key+"-block")).toList(),keys.stream().map(k->f.get(k+"-"+key)).toList());
+                    return null;
+                }));
+            }
+            for(var future:futures)future.get(12,java.util.concurrent.TimeUnit.SECONDS);
+        }finally{Files.delete(folder);}
+        for(int i=0;i<keys.size();i++)check(Arrays.equals(shared.get(i),f.get(keys.get(i)+"-in")),"changed shared server packet "+i);
     }
     private static Map<String,byte[]> rows(String file)throws IOException {
         var f=new HashMap<String,byte[]>();

@@ -593,18 +593,22 @@ public final class ScalarItemStacks {
                         throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
                 }
             }
+            if(view==View.STOCK_MAP&&c.component()==Component.NOTE_BLOCK_SOUND&&!liveHeadSound(defaults.key(),c.value()))
+                throw new ProtocolException("live note block sound must belong to a player head");
+            if(view==View.STOCK_MAP&&c.component()==Component.BEES&&!liveStoredBees(defaults.key(),c.value()))
+                throw new ProtocolException("live bees must belong to a stock hive");
             if(view==View.STOCK_MAP&&c.component()==Component.CONTAINER_LOOT&&!liveShulkerLoot(defaults.key(),c.value()))
                 throw new ProtocolException("live container loot table must belong to a stock shulker");
             if(view==View.STOCK_MAP&&c.component()==Component.TOOLTIP_DISPLAY&&!liveBannerTooltip(defaults.key(),c.value()))
                 throw new ProtocolException("live tooltip must belong to a stock banner");
-            if (view == View.STOCK_MAP && c.component() == Component.BLOCK_STATE && !liveStatueState(defaults.key(),c.value()))
-                throw new ProtocolException("live block state must be a stock statue pose");
+            if (view == View.STOCK_MAP && c.component() == Component.BLOCK_STATE && !liveBlockState(defaults.key(),c.value()))
+                throw new ProtocolException("live block state must be a pinned statue or hive property");
             if (view == View.STOCK_MAP && c.component() == Component.SUSPICIOUS_STEW_EFFECTS
                     && (!liveStew(defaults, stack.count()) || !(c.value() instanceof StewEffects stew) || !stew.pinnedRecipe()))
                 throw new ProtocolException("live stew must have one pinned stock recipe effect");
             if (preservePatch && c.component().wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if (view != View.STOCK_MODELS && (c.value() instanceof StockItemLabel && view != View.STOCK_MAP || c.value() instanceof StockItemLabel.Lore
-                    || c.value() instanceof StockBookCodec.StyledBook || c.value() instanceof StockItemWorldData.Hive))
+                    || c.value() instanceof StockBookCodec.StyledBook || c.value() instanceof StockItemWorldData.Hive && view != View.STOCK_MAP))
                 throw new ProtocolException("styled item labels only belong to the detached projection");
             if (!composedLabels(view) && c.value() instanceof ItemLiteral label && !label.siblings().isEmpty())
                 throw new ProtocolException("item name siblings outside the selected item projection");
@@ -698,20 +702,24 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
+            if(view==View.STOCK_MAP&&type==Component.NOTE_BLOCK_SOUND&&(!liveHeadSound(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("live note block sound must belong to a player head");
+            if(view==View.STOCK_MAP&&type==Component.BEES&&(!liveStoredBees(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("live bees must belong to a stock hive");
             if(view==View.STOCK_MAP&&type==Component.CONTAINER_LOOT&&(!liveShulkerLoot(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("live container loot table must belong to a stock shulker");
             if(view==View.STOCK_MAP&&type==Component.TOOLTIP_DISPLAY&&(!liveBannerTooltip(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("live tooltip must belong to a stock banner");
-            if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE&&(!liveStatueState(defaults.key(),value)||changes.containsKey(type)))
-                throw new ProtocolException("live block state must be a stock statue pose");
+            if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE&&(!liveBlockState(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("live block state must be a pinned statue or hive property");
             if (view != View.BASIC && !(detached && value instanceof NumberValue)) checkValue(type, value);
             changes.put(type, value);
         }
         for (int n = 0; n < removing; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
-            if(view==View.STOCK_MAP&&type==Component.BLOCK_STATE)
-                throw new ProtocolException("cannot remove live statue pose");
+            if(view==View.STOCK_MAP&&(type==Component.BLOCK_STATE||type==Component.BEES||type==Component.NOTE_BLOCK_SOUND))
+                throw new ProtocolException("cannot remove this live stock world component");
             if(view==View.STOCK_MAP&&type==Component.TOOLTIP_DISPLAY)
                 throw new ProtocolException("cannot remove live banner tooltip");
             if(view==View.STOCK_MAP&&type==Component.CONTAINER_LOOT)
@@ -860,7 +868,8 @@ public final class ScalarItemStacks {
                 for (int i = 0; i < count; i++) explosions.add(readExplosion(r, view == View.STOCK_MODELS));
                 yield new Fireworks(flight, explosions);
             }
-            case BEES -> view == View.STOCK_MODELS ? StockItemWorldData.Hive.read(r) : readHive(r);
+            case BEES -> view == View.STOCK_MODELS ? StockItemWorldData.Hive.read(r) :
+                    view==View.STOCK_MAP ? liveHive(r) : readHive(r);
             case WRITABLE_BOOK -> StockBookCodec.readWritable(r);
             case WRITTEN_BOOK -> view == View.STOCK_MODELS ? StockBookCodec.readProjectedWritten(r) : StockBookCodec.readWritten(r);
             case ITEM_NAME -> readItemName(r, view == View.STOCK_MODELS);
@@ -956,6 +965,13 @@ public final class ScalarItemStacks {
             throw new ProtocolException("item name outside the plain stock projection");
         }
         throw new ProtocolException("item name outside the plain stock projection");
+    }
+
+    private static Value liveHive(PacketReader reader)throws ProtocolException {
+        Value value=StockItemWorldData.Hive.read(reader);
+        if(value instanceof StockItemWorldData.Hive hive&&hive.occupants().stream().allMatch(o->o.entity().data().children().isEmpty()))
+            return new HiveOccupants(hive.occupants().stream().map(o->new BeeOccupant(o.ticks(),o.minimum())).toList());
+        return value;
     }
 
     private HiveOccupants readHive(PacketReader reader) throws ProtocolException {
@@ -1501,9 +1517,17 @@ public final class ScalarItemStacks {
             default -> false;
         };
     }
-    public static boolean liveStatueState(String key,Value value) {
-        return statue(key)&&value instanceof StockItemMetadata.Properties p&&p.values().size()==1&&
-                Set.of("standing","sitting","running","star").contains(p.values().getOrDefault("copper_golem_pose",""));
+    private static boolean hiveItem(String key){return key.equals("minecraft:bee_nest")||key.equals("minecraft:beehive");}
+    public static boolean liveBlockState(String key,Value value) {
+        if(!(value instanceof StockItemMetadata.Properties p)||p.values().size()!=1)return false;
+        if(statue(key))return Set.of("standing","sitting","running","star").contains(p.values().getOrDefault("copper_golem_pose",""));
+        return hiveItem(key)&&Set.of("0","1","2","3","4","5").contains(p.values().getOrDefault("honey_level",""));
+    }
+    public static boolean liveStoredBees(String key,Value value) {
+        return hiveItem(key)&&(value instanceof HiveOccupants||value instanceof StockItemWorldData.Hive);
+    }
+    public static boolean liveHeadSound(String key,Value value) {
+        return key.equals("minecraft:player_head")&&value instanceof PresentationId id&&id.equals(PresentationId.parse(id.id()));
     }
 
     public static boolean liveShulkerLoot(String key,Value value) {
@@ -1520,7 +1544,7 @@ public final class ScalarItemStacks {
     }
 
     private static boolean allowed(Component c, View view) {
-        if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY || c == Component.CONTAINER_LOOT) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
+        if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY || c == Component.CONTAINER_LOOT || c == Component.NOTE_BLOCK_SOUND) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.wireOnly()) return view == View.STOCK_MODELS;
         if (c == Component.POT_DECORATIONS || c == Component.SUSPICIOUS_STEW_EFFECTS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.modelData() || c.inertMetadata() || c.brewData() || c.tuning() || c.utility() || c.ornament() || c.stockContents() || c.attributeData() || c.signText() || c.effectsData() || c.useData() || c.equipmentData() || c.combatData() || c.worldData() || c.blockFilter()) return view == View.STOCK_MODELS;
@@ -1698,6 +1722,7 @@ public final class ScalarItemStacks {
                     case "minecraft:ominous_bottle" -> defaults.put(Component.OMINOUS_BOTTLE_AMPLIFIER, new NumberValue(0));
                 }
                 if(statue(key))defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(Map.of("copper_golem_pose","standing")));
+                if(hiveItem(key))defaults.put(Component.BLOCK_STATE,new StockItemMetadata.Properties(Map.of("honey_level","0")));
                 if (key.endsWith("_pottery_sherd")) {
                     var pattern = StockAnimalVariant.PROVIDES_POTTERY_PATTERN.fromSaved(
                             key.substring(10, key.length() - "_pottery_sherd".length()));

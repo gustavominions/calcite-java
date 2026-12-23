@@ -63,7 +63,24 @@ public final class ChicoryPlayerInventoryFixture {
             var restart=new StockPlayInventoryOwner(saved,0,()->true);
             check(restart.inventory().snapshot(0).equals(owner.inventory().snapshot(0))&&diamond.equals(restart.held())&&
                     diamond.equals(restart.inventory().slot(100,0))&&restart.inventory().slot(99,0)==null);
+            check(owner.openTable(()->true,packet->{}));
+            var equipment=List.of("iron_boots","iron_leggings","iron_chestplate","iron_helmet","shield");
+            for(int call=3;call<=5;call++){
+                int count=groups.size();
+                host.changedWorld(region,dir,player.identity().handle(),CalciteV1.Handle.make(3,1,1).raw(),WORLD,call);
+                check(groups.size()==count+1&&groups.getLast().size()==5);
+                for(int i=0;i<5;i++){
+                    var packet=new PacketReader(groups.getLast().get(i));
+                    check(packet.varInt()==PlayStockInventoryReturns.UPDATE&&packet.varInt()==36+i);
+                    var stack=registry.stockMapCodec().read(packet);packet.finish();
+                    check(Objects.equals(stack,owner.inventory().slot(i==4?99:100+i,0)));
+                    if(call==3)check(stack!=null&&stack.count()==1&&registry.item(stack.item()).key().equals("minecraft:"+equipment.get(i)));
+                    else check(stack==null);
+                }
+            }
+            owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(1),frame->{throw new AssertionError("close");});
+            owner.broadcastCommandInventory(frame->{throw new AssertionError("hidden equipment already synced");});
         }finally{try(var files=Files.walk(root)){for(var path:files.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
-        System.out.println("Chicory player inventory: staged hotbar, feet and offhand, three menu frames, save/reload, rollback and owner isolation");
+        System.out.println("Chicory player inventory: staged hotbar, feet and offhand, three menu frames, save/reload, rollback and owner isolation; 15 ordered equipment updates with a table open");
     }
 }

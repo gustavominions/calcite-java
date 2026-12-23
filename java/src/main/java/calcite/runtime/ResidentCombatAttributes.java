@@ -10,12 +10,14 @@ import java.util.*;
 
 /** Saved bases, persistent modifiers and stock equipment in the order Living applies them. */
 record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,Defense equipped,Absorption absorption) {
-    record Defense(double armor,double toughness,double resistance,double maxHealth){}
+    record Defense(double armor,double toughness,double resistance,double maxHealth,double burningTime){
+        int burning(int ticks){return (int)Math.ceil(ticks*burningTime);}
+    }
     double maxHealth(){return equipped.maxHealth();}
     double maxHealthBeforeGear(){return beforeGear.maxHealth();}
     private enum Key {
         FOLLOW("follow_range",0,2048),DAMAGE("attack_damage",0,2048),ARMOR("armor",0,30),
-        TOUGHNESS("armor_toughness",0,20),RESISTANCE("knockback_resistance",-2,1),HEALTH("max_health",1,1024),ABSORPTION("max_absorption",0,2048);
+        TOUGHNESS("armor_toughness",0,20),RESISTANCE("knockback_resistance",-2,1),HEALTH("max_health",1,1024),ABSORPTION("max_absorption",0,2048),BURNING("burning_time",0,1024);
         final int id;final double min,max;
         Key(String name,double min,double max){id=StockItemAttributes.typeId("minecraft:"+name);this.min=min;this.max=max;}
     }
@@ -153,13 +155,14 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
         var damage=new Attribute(Key.DAMAGE,blaze?6:zombie?3:0);
         var armor=new Attribute(Key.ARMOR,zombie?2:0);var tough=new Attribute(Key.TOUGHNESS,0);
         var resistance=new Attribute(Key.RESISTANCE,0);var health=new Attribute(Key.HEALTH,defaultHealth);
+        var burning=new Attribute(Key.BURNING,1);
         var raw=SavedPlayerPosition.number(root.children().get("AbsorptionAmount"));
         Absorption abs=null;
         if(raw!=null&&raw.floatValue()!=0||hasAbsorptionEffect(root)){
             abs=new Absorption();abs.amount=raw==null?0:raw.floatValue();
         }
         var attrs=new HashMap<Integer,Attribute>();
-        for(var attr:new Attribute[]{follow,armor,tough,resistance,health})attrs.put(attr.key.id,attr);
+        for(var attr:new Attribute[]{follow,armor,tough,resistance,health,burning})attrs.put(attr.key.id,attr);
         if(blaze||zombie)attrs.put(damage.key.id,damage);
         if(root.children().get("attributes") instanceof ListTag list)for(var entry:list.elements()){
             if(!(entry instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag id))continue;
@@ -180,7 +183,7 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
                 if(k>=0){var mod=new Modifier(mid,amount.doubleValue(),k);attr.put(mod,false);if(abs!=null&&attr==abs.cap)abs.permanent.put(mid,mod);}
             }
         }
-        var base=new Defense(armor.value(),tough.value(),resistance.value(),health.value());
+        var base=new Defense(armor.value(),tough.value(),resistance.value(),health.value(),burning.value());
         if(root.children().get("equipment") instanceof CompoundTag gear)for(var slot:Equipment.values()){
             if(!(gear.children().get(slot.saveKey()) instanceof CompoundTag item))continue;
             var held=StockItemData.savedMobAttributeItem(item);if(held==null)continue;
@@ -200,9 +203,14 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
                         abs.gear.add(mod);
                     }else attr.put(mod,true);
                 }
+            if(matches(StockItemAttributes.Slot.ARMOR,slot)){
+                int lv=LiveCombatEnchantments.level(StockItemData.savedMobEnchantmentItem(item),"fire_protection");
+                if(lv>0)burning.put(new Modifier("minecraft:enchantment.fire_protection/"+slot.saveKey(),
+                        -.15F+(-.15F)*(lv-1),1),true);
+            }
         }
         return new ResidentCombatAttributes(follow.value(),damage.value(),base,
-                new Defense(armor.value(),tough.value(),resistance.value(),health.value()),abs);
+                new Defense(armor.value(),tough.value(),resistance.value(),health.value(),burning.value()),abs);
     }
 
     private static boolean hasAbsorptionEffect(CompoundTag root){
@@ -218,7 +226,7 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
     private static boolean matches(StockItemAttributes.Slot group,Equipment slot){
         return switch(group){
             case ANY->true;case HAND->slot==Equipment.MAINHAND||slot==Equipment.OFFHAND;
-            case ARMOR->slot==Equipment.FEET||slot==Equipment.LEGS||slot==Equipment.CHEST||slot==Equipment.HEAD;
+            case ARMOR->slot==Equipment.FEET||slot==Equipment.LEGS||slot==Equipment.CHEST||slot==Equipment.HEAD||slot==Equipment.BODY;
             default->group.name().equals(slot.name());
         };
     }

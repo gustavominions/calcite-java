@@ -1,0 +1,66 @@
+module test.resident_burning
+
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_only,vanilla_jar}
+import registry.builtin.{builtin_entries}
+import registry.components.{ItemCodecs}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.attributes.{attribute_id}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts}
+import world.mob.{Mob,COW,stack_of}
+import world.variants.{MobFacts}
+import worldgen.facts.{Facts}
+
+fn mod(id:str,op:str,amount:f64)->Tag{
+    var v=JavaHashMap<String,Tag>();v.insert(String("id"),Tag.Str(String(id)));v.insert(String("operation"),Tag.Str(String(op)))
+    v.insert(String("amount"),Tag.double(amount));return Tag.Compound(v)
+}
+fn stack(kit:i32)->Tag{
+    let Tag.Compound(s)=stack_of(String("minecraft:iron_helmet")) else panic("stack")
+    var root=s;var c=JavaHashMap<String,Tag>()
+    if kit!=0 {
+        var e=JavaHashMap<String,Tag>();e.insert(String("minecraft:fire_protection"),Tag.Int(if kit==2{255}else{3}));c.insert(String("minecraft:enchantments"),Tag.Compound(e))
+    }
+    if kit==3 or kit==4{c.insert(String("minecraft:damage"),Tag.Int(999))}
+    if kit==4{c.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+    if kit==5 or kit==6 {
+        let Tag.Compound(m)=mod(if kit==5{"rig:scale"}else{"minecraft:enchantment.fire_protection/body"},"add_value",2.25) else panic("modifier")
+        var item=m;item.insert(String("type"),Tag.Str(String("minecraft:burning_time")));item.insert(String("slot"),Tag.Str(String("armor")))
+        c.insert(String("minecraft:attribute_modifiers"),Tag.List([Tag.Compound(item)]))
+    }
+    root.insert(String("components"),Tag.Compound(c));return Tag.Compound(root)
+}
+pub fn main(){
+    var logs=List<Entry>();let regs=Shared(load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!)
+    var items=ItemCodecs.new(regs.copy());items.bind_defaults()
+    let f=Facts.new(regs.value.builtin[regs.value.find_builtin(String("block"))!].copy(),regs.value.builtin[regs.value.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(1,[],[])
+    let kinds=builtin_entries(7);var who=0u32;for i in 0..kinds.len(){if kinds[i]=="cow"{who=u32.wrap(i)}}
+    let initial=Mob.made(lf,mf,COW,who,1,155,0.5,65.0,0.5);let attr=attribute_id(String("burning_time"))!
+    var n=0
+    for preset in 0..4 {
+        var supplied=initial.copy()
+        if preset!=0 {
+            var a=JavaHashMap<String,Tag>();a.insert(String("id"),Tag.Str(String("minecraft:burning_time")))
+            a.insert(String("base"),Tag.double(if preset==1{0.455}else if preset==2{1.375}else{2048.0}))
+            a.insert(String("modifiers"),Tag.List([mod("rig:base","add_multiplied_base",0.125),mod("rig:total","add_multiplied_total",0.375),
+                mod("minecraft:enchantment.fire_protection/body","add_value",0.5)]));supplied.living.attributes.apply(Tag.List([Tag.Compound(a)]))
+        }
+        for slot in 0..9 {for kit in 0..7 {
+            var geared=supplied.copy();for i in 0..8{if i==slot or slot==8{geared.living.equipment[usize.wrap(i)]=some(stack(kit))}}
+            for ready in [false,true] {
+                var s=geared.copy();if ready{s.living.detect_equipment(items,0)}
+                for prior in [0,90]{
+                  for ticks in [80,100,160]{
+                    var m=s.copy();m.living.body.fire=prior
+                    if ticks==100{m.living.ignite_for_ticks(ticks)}
+                    else{let burning=m.living.attributes.value(attr);m.living.ignite_for_ticks(i32.saturate((f64(ticks)*burning).ceil()))}
+                    println("{n} {s.living.attributes.value(attr).to_bits()} {m.living.body.fire}");n+=1
+                  }
+                }
+            }
+        }}
+    }
+}

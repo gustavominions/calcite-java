@@ -57,9 +57,34 @@ public final class LiveChunkEditor {
         String text=VanillaWorldRegistries.v26_4_1().commandText(state);
         return text.equals("minecraft:hopper")||text.startsWith("minecraft:hopper[");
     }
+    private static boolean banner(int state) {
+        var registry=VanillaWorldRegistries.v26_4_1();
+        return registry.blockName(registry.blockType(state)).endsWith("_banner");
+    }
+
+    /** Only admitted passive banners may use this dedicated removal path. */
+    public static boolean canRemoveBanner(LoadedChunk middle, BlockPos pos) {
+        if(middle==null || !middle.position().equals(pos.chunk()) || pos.y()<middle.world().minY()
+                || pos.y()>=middle.world().maxYExclusive() || !middle.entityPositions().contains(pos))return false;
+        if(!banner(middle.world().block(pos.x()&15,pos.y(),pos.z()&15)))return false;
+        if(!(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag list))return false;
+        int matches=0;
+        for(Tag tag:list.elements())if(tag instanceof CompoundTag e && at(e,pos)) {
+            if(!new StringTag("minecraft:banner").equals(e.children().get("id")))return false;
+            if(++matches!=1)return false;
+        }
+        return matches==1;
+    }
+
+    private static boolean at(CompoundTag e,BlockPos pos) {
+        return new IntTag(pos.x()).equals(e.children().get("x"))
+                &&new IntTag(pos.y()).equals(e.children().get("y"))
+                &&new IntTag(pos.z()).equals(e.children().get("z"));
+    }
+
     /** Apply the comparator entity lifecycle to a projected edit. */
     public static Change projectEntityTransition(Change change, LoadedChunk prior, BlockPos pos, int old, int state) {
-        if(comparator(old)==comparator(state)&&hopper(old)==hopper(state))return change;
+        if(comparator(old)==comparator(state)&&hopper(old)==hopper(state)&&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old)))return change;
         var doc=change.document();
         var entities=new ArrayList<Tag>();
         if(doc.tag().children().get("block_entities") instanceof ListTag list)

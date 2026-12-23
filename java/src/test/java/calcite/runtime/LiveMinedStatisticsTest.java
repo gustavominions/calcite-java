@@ -37,6 +37,7 @@ import java.util.function.Predicate;
 public final class LiveMinedStatisticsTest {
     private static final BlockPos GOOD=new BlockPos(3,64,3), WRONG=new BlockPos(4,64,3),
             VETO=new BlockPos(3,64,4), CREATIVE=new BlockPos(4,64,4), LAST_USE=new BlockPos(5,64,3), SNOW=new BlockPos(5,64,4);
+    private static final BlockPos BANNER=new BlockPos(2,64,4), BAD_BANNER=new BlockPos(2,64,3);
     private static final ChunkPos CENTER=new ChunkPos(0,0), LATE=new ChunkPos(1,1);
     private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
     private static final int STONE=state("minecraft:stone");
@@ -80,9 +81,12 @@ public final class LiveMinedStatisticsTest {
                     p->true,p->false,box->true,hand->{},null,false,shapes,new UUID(0,1));
             var ingress=new LiveDiggingIngress(world,inventory,use,()->motion(mode[0]),p->true,1,256,tools,loot,null,null);
             var seenDrops=new java.util.ArrayList<ScalarItemStacks.Stack>();
+            var bannerDrops=new java.util.ArrayList<ScalarItemStacks.Stack>();
+            var vetoBanner=new AtomicBoolean(true);
             ingress.withBreak((pos,s,drops)->{
                 if(pos.equals(SNOW))seenDrops.addAll(drops);
-                return new PreparedCohortService.BreakDecision(pos.equals(VETO),true);
+                if(pos.equals(BANNER))bannerDrops.addAll(drops);
+                return new PreparedCohortService.BreakDecision(pos.equals(VETO)||pos.equals(BANNER)&&vetoBanner.get(),true);
             });
             mine(ingress,new BlockPos(19,64,19));
             require(world.state(GOOD).orElseThrow()==STONE&&inventory.held().equals(pick)&&statistics.takeDirty().isEmpty(),
@@ -135,8 +139,41 @@ public final class LiveMinedStatisticsTest {
             require(world.state(SNOW).orElseThrow()==0,"player mined the snow");
             require(seenDrops.size()==1&&seenDrops.getFirst().item()==StockItemData.id("minecraft:snowball")&&seenDrops.getFirst().count()==1,
                     "actual player breaker reaches the entity-presence loot predicate");
+            inventory.inventory().setMenuSlot(36,null);
+            var saved=world.blockEntity(BANNER).orElseThrow();
+            require(world.canMineBanner(BANNER)&&!world.canMineBanner(BAD_BANNER),"only correctly typed banner admitted");
+            int before=storage.updates;
+            mine(ingress,BAD_BANNER);
+            require(storage.updates==before&&world.blockEntity(BAD_BANNER).isPresent(),"wrong entity is untouched");
+            mine(ingress,BANNER);
+            require(storage.updates==before&&world.blockEntity(BANNER).orElseThrow().equals(saved),"veto preserves banner and NBT");
+            vetoBanner.set(false);
+            mine(ingress,BANNER);
+            require(world.state(BANNER).orElseThrow()==0&&world.blockEntity(BANNER).isEmpty()&&storage.updates==before+1,
+                    "banner state and entity removed in the same save");
+            var persisted=calcite.world.SavedChunkFeed.decodeStock(storage.docs.get(CENTER),
+                    new calcite.world.SavedChunkFeed.Dimension(0,16,false));
+            require(persisted.world().block(BANNER.x(),BANNER.y(),BANNER.z())==0
+                    &&persisted.entityPositions().equals(Set.of(new calcite.world.BlockPos(BAD_BANNER.x(),BAD_BANNER.y(),BAD_BANNER.z()))),
+                    "reload has no banner entity and retains unrelated entity");
+            var wanted=new CompoundTag(java.util.Map.of("components",new CompoundTag(java.util.Map.of(
+                    "minecraft:banner_patterns",bannerPatterns(),"minecraft:custom_name",bannerName())),
+                    "count",new calcite.wire.NbtCodec.IntTag(1),"id",new StringTag("minecraft:white_banner")));
+            require(!bannerDrops.isEmpty(),"actual breaker yields banner");
+            for(var d:bannerDrops)require(StockItemData.toSavedPlay(d).equals(wanted),"exact native banner component fixture");
+            mine(ingress,BANNER);
+            require(storage.updates==before+1,"air retry does not remove another entity");
+
         }
         System.out.println("Live mining statistics: committed survival mined and broken ledgers, including exact last-use objective order.");
+    }
+
+    private static CompoundTag bannerName(){
+        return new CompoundTag(java.util.Map.of("color",new StringTag("gold"),"text",new StringTag("red flag")));
+    }
+    private static calcite.wire.NbtCodec.ListTag bannerPatterns(){
+        return new calcite.wire.NbtCodec.ListTag(10,List.of(new CompoundTag(java.util.Map.of(
+                "color",new StringTag("red"),"pattern",new StringTag("minecraft:creeper")))));
     }
 
     private static int state(String name){return BLOCKS.blockStates().decode(new StringTag(name));}
@@ -181,7 +218,23 @@ public final class LiveMinedStatisticsTest {
                 int snow=state("minecraft:snow");
                 column.setBlock(SNOW.x(),SNOW.y(),SNOW.z(),snow);
                 palette.set(SNOW.x(),SNOW.y()&15,SNOW.z(),snow);
+                int banner=state("minecraft:white_banner");
+                for(var p:List.of(BANNER,BAD_BANNER)){
+                    column.setBlock(p.x(),p.y(),p.z(),banner);
+                    palette.set(p.x(),p.y()&15,p.z(),banner);
+                }
                 doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(palette.kind(),BLOCKS.blockStates(),palette));
+                var bannerFields=new java.util.LinkedHashMap<String,calcite.wire.NbtCodec.Tag>(java.util.Map.of(
+                        "CustomName",bannerName(),"id",new StringTag("minecraft:banner"),"patterns",bannerPatterns()));
+                bannerFields.put("x",new calcite.wire.NbtCodec.IntTag(BANNER.x()));
+                bannerFields.put("y",new calcite.wire.NbtCodec.IntTag(BANNER.y()));
+                bannerFields.put("z",new calcite.wire.NbtCodec.IntTag(BANNER.z()));
+                var invalid=new java.util.LinkedHashMap<>(bannerFields);
+                invalid.put("z",new calcite.wire.NbtCodec.IntTag(BAD_BANNER.z()));
+                invalid.put("id",new StringTag("minecraft:chest"));
+                var root=new java.util.LinkedHashMap<>(doc.tag().children());
+                root.put("block_entities",new calcite.wire.NbtCodec.ListTag(10,List.of(new CompoundTag(bannerFields),new CompoundTag(invalid))));
+                doc=doc.withTag(new CompoundTag(root));
             }
             docs.put(pos,doc);
             return Optional.of(new FreshStockLighting.Full(ChunkPacket.fromWorld(pos,column,

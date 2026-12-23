@@ -143,7 +143,7 @@ final class LiveResidentMobs {
         int damageCooldown,fireTicks;
         final ResidentDamageEffects wards;
         final ResidentProtection protection;
-        double fallDistance;final ResidentAttributes.Fall landing;final double burningTime;
+        double fallDistance;final ResidentAttributes.Fall landing;
         final ResidentCombatAttributes.Defense equippedDefense; ResidentCombatAttributes.Defense defense;
         final double followRange;
         final float attackDamage;
@@ -202,7 +202,6 @@ final class LiveResidentMobs {
             followRange=attributes.follow();attackDamage=(float)attributes.damage();
             equippedDefense=attributes.equipped();defense=attributes.beforeGear();
             landing=ResidentAttributes.fall(original);
-            burningTime=ResidentAttributes.plainBase(fields,"minecraft:burning_time",1,0,1024);
             fallDistance=switch(fields.get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null, default->EntityNumbers.intOr(fields.get("fall_distance"),0);
@@ -1121,7 +1120,8 @@ final class LiveResidentMobs {
     void igniteTarget(UUID target,int ticks) {
         var mob=mobs.get(target);
         if(mob==null||mob.health<=0||mob.blaze!=null||ticks<=0)return;
-        mob.fireTicks=Math.max(mob.fireTicks,Math.min(ticks,Short.MAX_VALUE));
+        // effect_on_living scales the enchantment duration before ignite_for_ticks scales it again.
+        mob.fireTicks=Math.max(mob.fireTicks,mob.defense.burning(mob.defense.burning(ticks)));
         dirty.add(mob.column());
     }
     ResidentCombatAttributes.Absorption absorption(int entity){return byId.get(entity).absorption;}
@@ -1137,7 +1137,6 @@ final class LiveResidentMobs {
                 ||m.protectsFromOrdinaryDamage()&&!kind.creative()
                 ||(kind.fireball()||kind==HitKind.ON_FIRE)&&(m.blaze!=null||m.wards!=null&&m.wards.amplifier(Kind.FIRE_RESISTANCE)>=0)
                 ||kind==HitKind.FALL&&StockLanding.immuneResident(m.name)
-                ||kind.fireball()&&!Double.isFinite(m.burningTime)
                 ||!Float.isFinite(amount)||amount<0||amount==0&&!kind.thrown()&&kind!=HitKind.MAGIC)return null;
         var timing=CombatRules.cooldown(amount,m.lastHurt,m.damageCooldown,false);
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
@@ -1145,7 +1144,7 @@ final class LiveResidentMobs {
         if(!kind.environmental())dealt=CombatRules.afterArmor(dealt,(float)Math.floor(m.defense.armor()),(float)m.defense.toughness());
         if(m.wards!=null)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
         if(m.protection!=null&&dealt>0)dealt=CombatRules.afterProtection(dealt,m.protection.points(kind));
-        int fire=kind.fireball()?Math.max(m.fireTicks,(int)Math.ceil(100.0*m.burningTime)):m.fireTicks;
+        int fire=kind.fireball()?Math.max(m.fireTicks,m.defense.burning(100)):m.fireTicks;
         float healthDamage=dealt,left=0;
         if(m.absorption!=null){
             healthDamage=Math.max(dealt-m.absorption.amount,0F);

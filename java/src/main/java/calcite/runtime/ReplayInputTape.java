@@ -3,6 +3,8 @@ package calcite.runtime;
 import calcite.wire.PacketReader;
 import calcite.wire.PacketWriter;
 import calcite.wire.ProtocolException;
+import calcite.wire.StatusIcon;
+import calcite.wire.WireServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -28,6 +30,7 @@ public final class ReplayInputTape implements AutoCloseable {
     public static final int JAVA_PLAY_PACKET=240;
     public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242, JAVA_PLAY_ADMISSION=243,
             JAVA_PLAY_FINAL_OPTIONS=244;
+    private static final int JAVA_SERVER_LIST=245;
 
     public enum Mode { LIVE, RECORD, REPLAY }
     public record Input(int tag, long connection, long time, String command) {}
@@ -58,7 +61,9 @@ public final class ReplayInputTape implements AutoCloseable {
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
-    private boolean closed;
+    private boolean closed,startupListWritten;
+    private String replayMotd="Calcite Java";
+    private Optional<StatusIcon> replayIcon=Optional.empty();
 
     private ReplayInputTape(Mode mode, OutputStream output, CalciteInputLog.Read read) {
         this.mode=mode; this.output=output;
@@ -83,7 +88,15 @@ public final class ReplayInputTape implements AutoCloseable {
         }
     }
     public static ReplayInputTape replay(Path path)throws IOException{
-        return new ReplayInputTape(Mode.REPLAY,null,CalciteInputLog.decode(Files.readAllBytes(path)));
+        var tape=new ReplayInputTape(Mode.REPLAY,null,CalciteInputLog.decode(Files.readAllBytes(path)));
+        if(!tape.inputs.isEmpty()&&tape.inputs.peek().tag()==JAVA_SERVER_LIST){
+            var fields=new PacketReader(tape.inputs.remove().body());
+            tape.replayMotd=fields.string(4000);
+            if(fields.bool())tape.replayIcon=Optional.of(StatusIcon.fromPng(fields.byteArray(24_576)));
+            fields.finish();
+        }
+        for(var entry:tape.inputs)if(entry.tag()==JAVA_SERVER_LIST)throw new ProtocolException("unexpected server list metadata");
+        return tape;
     }
     public Mode mode(){return mode;}
     public Optional<List<ReplayPluginRoster.Plugin>> startupPlugins(){return plugins;}
@@ -261,6 +274,22 @@ public final class ReplayInputTape implements AutoCloseable {
         if(expected==null||!Arrays.equals(expected.body(),body))difference("different "+what);
     }
     private void difference(String message){differences++;if(first==null)first=new Difference(ticks,message);}
+
+    /** Record the literal description and validated icon inputs, never a captured output packet. */
+    public void startupServerList(WireServer.Status status){
+        if(mode!=Mode.RECORD||closed||owner!=null||startupListWritten)
+            throw new IllegalStateException("invalid startup server list");
+        var icon=status.playServerData().icon();
+        var fields=new PacketWriter().string(status.description(),4000).bool(icon.isPresent());
+        icon.ifPresent(png->fields.byteArray(png,24_576));
+        add(JAVA_SERVER_LIST,fields.toByteArray());startupListWritten=true;
+    }
+
+    /** Older Java recordings always advertised this historical literal and no icon. */
+    public WireServer.Status replayServerList(int capacity){
+        if(mode!=Mode.REPLAY||closed)throw new IllegalStateException("not replaying a server list");
+        return new WireServer.Status(capacity,0,replayMotd,List.of(),replayIcon,false,"");
+    }
 
     /** Flush after a completed owner pass. Metadata is written once before normal records. */
     public void startupPlugins(List<ReplayPluginRoster.Plugin> roster){

@@ -270,12 +270,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
     static Optional<PreparedCohortService.PluginInventoryWriter> pluginInventoryWriterLease(StockPlayInventoryOwner owner,
             java.util.function.BooleanSupplier present,java.util.function.Consumer<List<byte[]>> send){
-        if(!present.getAsBoolean()||owner.tableOpen())return Optional.empty();
+        if(!present.getAsBoolean()||!owner.pluginSlotsReady())return Optional.empty();
         return Optional.of(slots->{
-            if(!present.getAsBoolean()||owner.tableOpen())return;
-            var inventory=owner.inventory();
-            for(var change:slots.entrySet())inventory.setSlot(pluginSlot(change.getKey()),owner.selected(),change.getValue().orElse(null));
-            var packets=new ArrayList<byte[]>();owner.broadcastCommandInventory(packets::add);
+            if(!present.getAsBoolean()||!owner.pluginSlotsReady())return;
+            var inventory=owner.inventory();long mask=0;
+            for(var change:slots.entrySet()){
+                int slot=change.getKey();
+                inventory.setSlot(pluginSlot(slot),owner.selected(),change.getValue().orElse(null));
+                mask|=1L<<slot;
+            }
+            var packets=new ArrayList<byte[]>();owner.syncPluginInventory(mask,packets::add);
             if(!packets.isEmpty())send.accept(packets);
         });
     }

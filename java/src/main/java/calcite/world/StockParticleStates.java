@@ -4,7 +4,6 @@ import calcite.wire.NbtCodec;
 import calcite.wire.PacketReader;
 import calcite.wire.PlayParticlePackets;
 import calcite.wire.ProtocolException;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 interface StockMetadataFields {
@@ -13,38 +12,9 @@ interface StockMetadataFields {
     void particle(PacketReader r)throws ProtocolException;
 }
 
-/** Edit only state VarInts at known wire boundaries, leaving the shared entity/particle packet untouched. */
-final class StockParticleStates implements StockMetadataFields {
-    private final StockChunkBlockView view;
-    private final byte[] input;
-    private final PacketReader r;
-    private ByteArrayOutputStream patched;
-    private int copied;
-    StockParticleStates(StockChunkBlockView view,byte[] input,PacketReader r){this.view=view;this.input=input;this.r=r;}
-    private byte[] result(){
-        if(patched==null)return input;
-        patched.write(input,copied,input.length-copied);
-        return patched.toByteArray();
-    }
-    public void state(PacketReader r,boolean optional)throws ProtocolException {
-        int at=r.position(),id=r.varInt();
-        int mapped=optional&&id==0?0:view.clientState(id);
-        if(id==mapped)return;
-        if(patched==null)patched=new ByteArrayOutputStream(input.length);
-        patched.write(input,copied,at-copied);
-        while((mapped&~127)!=0){patched.write((mapped&127)|128);mapped>>>=7;}
-        patched.write(mapped);copied=r.position();
-    }
-    byte[] particle()throws ProtocolException {particle(r);return result();}
-    public void particle(PacketReader r)throws ProtocolException {
-        var type=PlayParticlePackets.Type.byId(r.varInt()).orElse(null);
-        if(type!=null&&type.layout()==PlayParticlePackets.Layout.BLOCK)state(r,false);
-    }
-    byte[] metadata()throws ProtocolException {
-        walk(r,this);
-        return result();
-    }
-
+/** Native ordered metadata walk. A serializer without a known boundary ends this pass. */
+final class StockParticleStates {
+    private StockParticleStates(){}
     enum End { MARKER,CLOUD,OPAQUE }
     static End walk(PacketReader r,StockMetadataFields fields)throws ProtocolException {
         r.varInt(); // entity ID
@@ -73,13 +43,6 @@ final class StockParticleStates implements StockMetadataFields {
     private static void nbt(PacketReader r)throws ProtocolException {
         try {NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS);}
         catch(IOException malformed){throw new ProtocolException("invalid entity metadata component",malformed);}
-    }
-    public void item(PacketReader r)throws ProtocolException {
-        if(r.varInt()<=0)return;
-        r.varInt();
-        int added=r.count(r.remaining()),removed=r.count(r.remaining());
-        if(added!=0)throw new ProtocolException("metadata item requires registered component codecs");
-        for(int i=0;i<removed;i++)r.varInt();
     }
     private static boolean effectParticles(PacketReader r)throws ProtocolException {
         int n=r.count(r.remaining());

@@ -74,14 +74,22 @@ final class StockStorageMenu {
         return true;
     }
 
+    boolean readable(){
+        if(stillSaved())return true;
+        try{readSlots(null,null);return true;}catch(ProtocolException invalid){return false;}
+    }
     void refresh() throws ProtocolException {
         readCurrent=false;
         java.util.Arrays.fill(slots,null);
+        readSlots(slots,readItems);
+        readCurrent=true;
+    }
+    private void readSlots(Stack[] target,Tag[] fields)throws ProtocolException{
         int width=slots.length/parts.size();
         for(int p=0;p<parts.size();p++) {
             var entity=world.blockEntity(parts.get(p)).orElseThrow(()->new ProtocolException("storage block entity disappeared"));
             var raw=entity.children().get("Items");
-            readItems[p]=raw;
+            if(fields!=null)fields[p]=raw;
             if(raw==null)continue;
             if(!(raw instanceof ListTag list))throw new ProtocolException("invalid storage item list");
             boolean[] seen=new boolean[width];
@@ -94,10 +102,9 @@ final class StockStorageMenu {
                 var decoded=StockItemData.fromSavedPlay(item);
                 if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null)
                     throw new ProtocolException("unsupported storage stack");
-                slots[p*width+n]=decoded.stack();
+                if(target!=null)target[p*width+n]=decoded.stack();
             }
         }
-        readCurrent=true;
     }
     void save() throws IOException {
         int width=slots.length/parts.size();

@@ -91,6 +91,9 @@ public final class SavedPostProcessing {
                 case "minecraft:torch","minecraft:soul_torch" -> mounted(reads,at,state,UP_CENTER);
                 case "minecraft:hanging_roots" -> mounted(reads,at,state,0);
                 case "minecraft:wall_torch","minecraft:soul_wall_torch","minecraft:ladder" -> mounted(reads,at,state,FeaturePredicates.facing(state));
+                case "minecraft:vine" -> FeatureWallAttachments.vine(state,d->reads.neighbor(at,d),(s,face)->{
+                    int mask=attachmentMask(s);return mask<0?-1:(mask>>>face)&1;
+                });
                 case "minecraft:glow_lichen","minecraft:sculk_vein","minecraft:resin_clump" -> multiface(reads,at,state);
                 case "minecraft:brown_mushroom_block","minecraft:red_mushroom_block","minecraft:mushroom_stem" -> mushroom(reads,at,state);
                 default -> {

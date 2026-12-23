@@ -121,7 +121,7 @@ final class LiveDiggingIngress {
             String name=bracket<0?text:text.substring(0,bracket);
             if(name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
                 return new PlayerDigging.Cell(state,type,0,true,false);
-            if(type>=blocks.count()||registry.hasBlockEntity(state)||text.contains("waterlogged=true")
+            if(type>=blocks.count()||registry.hasBlockEntity(state)&&!world.canMineBanner(pos)||text.contains("waterlogged=true")
                     ||RESTRICTED.contains(name)||name.equals("minecraft:water")||name.equals("minecraft:lava")
                     ||name.equals("minecraft:bubble_column"))return null;
             return new PlayerDigging.Cell(state,type,blocks.hardness(type),false,false);
@@ -136,10 +136,12 @@ final class LiveDiggingIngress {
             boolean counts=!target.player().instabuild()&&target.player().mode()!=AuthoritativeMovement.Mode.CREATIVE;
             boolean harvest=counts&&target.correctTool();
             try{
+                var savedEntity=registry.hasBlockEntity(cell.state())?world.blockEntity(pos):
+                        java.util.Optional.<calcite.wire.NbtCodec.CompoundTag>empty();
                 List<calcite.wire.ScalarItemStacks.Stack> drops;
                 try { drops=harvest?loot.drops(cell.state(),held,random,new StockBlockLoot.BlockContext(true,
                         (dx,dy,dz)->world.state(new BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz)),
-                        registry.hasBlockEntity(cell.state())?world.blockEntity(pos):java.util.Optional.empty())):List.of(); }
+                        savedEntity)):List.of(); }
                 catch(UnsupportedOperationException unsupported){return PlayerDigging.BreakOutcome.NOT_BROKEN;}
                 if(!blockDrops.getAsBoolean()) {
                     // popResource chooses a position even when block_drops suppresses the entity.
@@ -148,7 +150,8 @@ final class LiveDiggingIngress {
                 }
                 if(blockBreak!=null) {
                     var decision=blockBreak.decide(pos,cell.state(),drops);
-                    if(decision.cancelled()||!cell.equals(state(0,pos))||!Objects.equals(held,inventory.held())) {
+                    if(decision.cancelled()||!cell.equals(state(0,pos))||!Objects.equals(held,inventory.held())
+                            || savedEntity.isPresent()&&!savedEntity.equals(world.blockEntity(pos))) {
                         if(visible(pos))world.state(pos).ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(pos,s)));
                         return PlayerDigging.BreakOutcome.NOT_BROKEN;
                     }
@@ -160,7 +163,7 @@ final class LiveDiggingIngress {
                     reserved=items.prepareBlockDrops(pos,drops,random).orElse(null);
                     if(reserved==null)return PlayerDigging.BreakOutcome.NOT_BROKEN;
                 }
-                if(world.replace(pos,0).isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
+                if((savedEntity.isPresent()?world.removeBanner(pos,savedEntity.orElseThrow()):world.replace(pos,0)).isEmpty())return PlayerDigging.BreakOutcome.NOT_BROKEN;
                 if(reserved!=null)reserved.commit();
                 var tool=target.equipment().tool();
                 if(counts&&tool!=null&&cell.hardness()!=0)inventory.wearMiningTool(held,tool.damagePerBlock(),true);

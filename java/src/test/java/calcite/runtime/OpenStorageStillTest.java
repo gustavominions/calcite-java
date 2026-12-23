@@ -40,6 +40,19 @@ public final class OpenStorageStillTest {
             var parts=List.of(LEFT,RIGHT);
             require(inv.openStorage(world,parts,StockStorageMenu.Kind.DOUBLE_CHEST,()->true,packets::add),"menu open");
             var storage=new StockStorageMenu(world,parts,StockStorageMenu.Kind.DOUBLE_CHEST,null);
+            var playerFrames=new ArrayList<List<byte[]>>();
+            var writer=PreparedWorldPlay.pluginInventoryWriterLease(inv,()->true,playerFrames::add).orElseThrow();
+            var item=new ScalarItemStacks.Stack(StockItemData.id("minecraft:iron_boots"),1,List.of());
+            var edits=Map.of(36,Optional.of(item),0,Optional.of(item));
+            writer.apply(edits);
+            require(playerFrames.size()==1&&playerFrames.getFirst().size()==2,"double chest: shared, then hidden equipment");
+            var view=PlayContainerPackets.readSlot(playerFrames.getFirst().getFirst(),ScalarItemStacks.builtin().stockMapCodec());
+            require(view.container()==1&&view.slot()==81&&view.stack().equals(item),"double chest hotbar projection");
+            var projected=new calcite.wire.PacketReader(playerFrames.getFirst().getLast());
+            require(projected.varInt()==calcite.wire.PlayStockInventoryReturns.UPDATE&&projected.varInt()==36&&
+                    item.equals(ScalarItemStacks.builtin().stockMapCodec().read(projected)),"hidden boots projection");
+            projected.finish();
+            require(storage.slot(0)==null&&storage.slot(1).count()==3,"player write never edits chest");
             require(storage.stillSaved(),"validated item lists");
             require(packets.size()==2,"open screen and initial content");
             packets.clear();
@@ -59,8 +72,33 @@ public final class OpenStorageStillTest {
             storage.set(0,storage.slot(1));
             require(!storage.stillSaved(),"local edit cannot mask saved state");
             require(world.blockEntityField(RIGHT,"Items",new ListTag(10,List.of(item(2),item(4)))),"duplicate input");
+            var before=inv.inventory().snapshot(0);
+            writer.apply(Map.of(0,Optional.empty()));
+            require(inv.inventory().snapshot(0).equals(before)&&playerFrames.size()==1,"invalidated storage cannot partially edit a player");
+            require(PreparedWorldPlay.pluginInventoryWriterLease(inv,()->true,playerFrames::add).isEmpty(),"no grant over malformed storage");
             try {inv.broadcastTable(packets::add);throw new AssertionError("duplicate slot accepted");}
             catch(ProtocolException expected){require(expected.getMessage().equals("duplicate or invalid storage slot"),"duplicate error");}
+            var bundle=System.getenv("CALCITE_TEST_SERVER_JAR");var registry=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
+            if(bundle!=null&&registry!=null){
+                var stationInv=new StockPlayInventoryOwner(null,0,()->true);stationInv.ingress().attach();
+                var recipes=StockStationRecipes.load(java.nio.file.Path.of(bundle),
+                        calcite.wire.PinnedVanillaRegistrySnapshot.load(java.nio.file.Path.of(registry)));
+                var stations=new LiveStockStations(world,level,null,recipes);
+                require(stationInv.openStation(stations,LEFT,StockStationMenu.Kind.STONECUTTER,()->true,p->{}),"open stonecutter");
+                playerFrames.clear();
+                var station=PreparedWorldPlay.pluginInventoryWriterLease(stationInv,()->true,playerFrames::add).orElseThrow();
+                station.apply(edits);
+                var frames=playerFrames.getFirst();
+                require(frames.size()==2&&PlayContainerPackets.readSlot(frames.getFirst(),ScalarItemStacks.builtin().stockMapCodec()).slot()==29,
+                        "station player hotbar precedes equipment");
+                var boots=new calcite.wire.PacketReader(frames.getLast());
+                require(boots.varInt()==calcite.wire.PlayStockInventoryReturns.UPDATE&&boots.varInt()==36&&
+                        item.equals(ScalarItemStacks.builtin().stockMapCodec().read(boots)),"station hidden boots");
+                boots.finish();
+                stationInv.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(1),p->{});
+                stationInv.broadcastCommandInventory(p->{throw new AssertionError("equipment or shared slot resent on station close");});
+                System.out.println("Stock stonecutter: visible hotbar and physical boots, no duplicate on close");
+            }
         }
         System.out.println("Open storage: 64 quiet owner ticks, double-chest and player deltas, local edits and invalid saves");
     }

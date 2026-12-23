@@ -139,17 +139,21 @@ public final class PlayParticlePackets {
         return new Update(particle, override, always, x, y, z, dx, dy, dz, sx, sy, sz, count, RANDOMIZATION[mode]);
     }
 
-    @FunctionalInterface public interface ItemOptionReader { void read(PacketReader r)throws ProtocolException; }
+    public interface OptionReader {
+        void particleTemplate(PacketReader r)throws ProtocolException;
+        void block(PacketReader r)throws ProtocolException;
+    }
 
     /** The damage/layout owner reads item options; the pinned particle registry determines all other boundaries. */
-    public static void visitItemOption(PacketReader r,ItemOptionReader item)throws ProtocolException {
+    public static void visitOption(PacketReader r,OptionReader fields)throws ProtocolException {
         int id=r.varInt();var type=Type.byId(id).orElseThrow(()->new ProtocolException("unknown particle layout "+id));
-        if(type.layout()==Layout.ITEM_TEMPLATE)item.read(r);
+        if(type.layout()==Layout.ITEM_TEMPLATE)fields.particleTemplate(r);
+        else if(type.layout()==Layout.BLOCK)fields.block(r);
         else readOptions(r,type.layout());
     }
-    public static void visitLevelItem(byte[] bytes,ItemOptionReader item)throws ProtocolException {
+    public static void visitLevelItem(byte[] bytes,OptionReader fields)throws ProtocolException {
         var r=expect(bytes,ID);
-        visitItemOption(r,item);
+        visitOption(r,fields);
         r.bytes(50); // two flags, three doubles and six floats
         r.varInt();r.ordinal(RANDOMIZATION.length);r.finish();
     }

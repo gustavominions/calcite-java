@@ -230,6 +230,27 @@ public final class LoginConfigurationTest {
         for(int i=0;i<packets.size();i++)check(Arrays.equals(group.get(i),packets.get(i)),"immutable shared source");
     }
 
+    public static void checkComposedWire(LoginConfigurationSession.Configuration config,List<ConfigurationPackets.KnownPack> packs,
+            byte[] registry,byte[] tags,calcite.runtime.SavedChunkViewSource.Reader reader,List<byte[]> raw,List<byte[]> middle,List<byte[]> wire)throws Exception {
+        var flow=new LoginConfigurationSession((n,d,peer)->Optional.of(AUTHENTICATED),config,SERVER_SESSION_ID,20,true);
+        try(var f=new Fixture(flow,null,start->new LoginConfigurationSession.PreparedSpawn(){
+            public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.Result r){return PlayJoinBootstrapTest.fixture();}
+            public Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.Result r){return Optional.of(PlayLevelInfoPacketsTest.tail(r.profile()));}
+            public void close(){}
+        },(result,c)->calcite.runtime.StockBlockDeltaViewTest.publishToTransport(reader,result,c,raw,middle))){
+            var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20,packs);
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,packs));
+            check(Arrays.equals(c.receive(),registry)&&Arrays.equals(c.receive(),tags),"combined damage configuration");
+            check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"combined configuration finish");c.send(ConfigurationPackets.acceptedFinish());
+            for(int i=0;i<22;i++)check(c.receive()!=null,"complete mixed-view prelude");
+            byte[] body=c.receive();
+            for(int i=0;i<32&&body!=null&&!Arrays.equals(body,wire.getFirst());i++)body=c.receive();
+            check(Arrays.equals(body,wire.getFirst()),"first mixed registry frame");
+            for(int i=1;i<wire.size();i++)check(Arrays.equals(c.receive(),wire.get(i)),"mixed registry frame "+i);
+            f.result.get(6,TimeUnit.SECONDS);check(c.receive()==null,"partly delivered a refused mixed registry group");
+        }
+    }
+
     public static void checkRecipientConfiguration(LoginConfigurationSession.Configuration config,
             List<ConfigurationPackets.KnownPack> packs,boolean accept,byte[] registry,byte[] tags)throws Exception {
         var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),config,SERVER_SESSION_ID,20,true);

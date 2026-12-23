@@ -4,6 +4,7 @@ import calcite.data.JsonReader;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.StockItemMetadata;
+import calcite.wire.StockItemContents;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -308,6 +309,11 @@ public final class StockBlockLoot {
                 var expansion=new Expansion(true,List.of(new Candidate(weight,x->result)));
                 body=c->expansion;
             }
+            case "minecraft:dynamic" -> {
+                if(!"minecraft:sherds".equals(string(f.get("name"))))throw bad("unsupported dynamic loot");
+                var expansion=new Expansion(true,List.of(new Candidate(weight,StockBlockLoot::dynamicSherds)));
+                body=c->expansion;
+            }
             case "minecraft:empty" -> {
                 var expansion=new Expansion(true,List.of(new Candidate(weight,x->List.of())));
                 body=c->expansion;
@@ -513,27 +519,35 @@ public final class StockBlockLoot {
                             "minecraft:banner_patterns","minecraft:rarity"));
                     boolean shulker=include.equals(List.of("minecraft:custom_name","minecraft:container",
                             "minecraft:lock","minecraft:container_loot"));
+                    boolean skull=include.equals(List.of("minecraft:profile","minecraft:note_block_sound","minecraft:custom_name"));
+                    boolean hive=include.equals(List.of("minecraft:bees"));
+                    boolean pot=include.equals(List.of("minecraft:pot_decorations"));
                     if(!"block_entity".equals(string(f.get("source")))||
-                            (!banner&&!shulker&&!List.of("minecraft:custom_name").equals(include))||
+                            (!banner&&!shulker&&!skull&&!hive&&!pot&&!List.of("minecraft:custom_name").equals(include))||
                             (f.containsKey("exclude")&&!list(f.get("exclude")).isEmpty()))
                         throw bad("unsupported block entity copy components");
-                    yield (in,c)->copyComponents(in,c,include,banner,shulker);
+                    yield (in,c)->copyComponents(in,c,include,banner,shulker,skull,hive,pot);
                 }
                 case "minecraft:copy_state" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","block","properties"));
                     String block=string(f.get("block"));
-                    if(!List.of("copper_golem_pose").equals(list(f.get("properties")))||
-                            !ScalarItemStacks.liveStatueState(block,new StockItemMetadata.Properties(Map.of("copper_golem_pose","standing"))))
-                        throw bad("unsupported block state copy");
+                    String property;
+                    if(List.of("copper_golem_pose").equals(list(f.get("properties")))&&
+                            ScalarItemStacks.liveBlockState(block,new StockItemMetadata.Properties(Map.of("copper_golem_pose","standing"))))
+                        property="copper_golem_pose";
+                    else if(List.of("honey_level").equals(list(f.get("properties")))&&
+                            ScalarItemStacks.liveBlockState(block,new StockItemMetadata.Properties(Map.of("honey_level","0"))))
+                        property="honey_level";
+                    else throw bad("unsupported block state copy");
                     int blockType=blocks.blockTypeId(block),first=firstState(blockType),end=firstState(blockType+1);
                     var values=new StockItemMetadata.Properties[end-first];
                     for(int state=first;state<end;state++){
                         String text=blocks.commandText(state);
-                        int index=text.indexOf("copper_golem_pose=");
-                        if(index<0)throw bad("missing statue pose");
-                        int start=index+"copper_golem_pose=".length(),stop=text.indexOf(',',start);
+                        int index=text.indexOf(property+"=");
+                        if(index<0)throw bad("missing copied stock block property");
+                        int start=index+property.length()+1,stop=text.indexOf(',',start);
                         if(stop<0)stop=text.indexOf(']',start);
-                        values[state-first]=new StockItemMetadata.Properties(Map.of("copper_golem_pose",text.substring(start,stop)));
+                        values[state-first]=new StockItemMetadata.Properties(Map.of(property,text.substring(start,stop)));
                     }
                     yield (in,c)->{
                         if(c.state<0)return in;
@@ -584,7 +598,7 @@ public final class StockBlockLoot {
             "minecraft:barrel","minecraft:shulker_box","minecraft:dispenser","minecraft:dropper","minecraft:crafter",
             "minecraft:hopper","minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand",
             "minecraft:banner","minecraft:beacon","minecraft:enchanting_table","minecraft:command_block");
-    private static List<Loot> copyComponents(List<Loot> in,Context c,List<String> include,boolean banner,boolean shulker) {
+    private static List<Loot> copyComponents(List<Loot> in,Context c,List<String> include,boolean banner,boolean shulker,boolean skull,boolean hive,boolean pot) {
         if(c.block.blockEntity.isEmpty())return in;
         var fields=c.block.blockEntity.orElseThrow().children();
         var id=fields.get("id");
@@ -614,6 +628,23 @@ public final class StockBlockLoot {
                 selected.put("minecraft:container_loot",new CompoundTag(saved));
             }
         }
+        if(skull) {
+            if(!type.value().equals("minecraft:skull"))throw bad("wrong skull block entity");
+            for(String key:List.of("profile","note_block_sound")){
+                Tag value=fields.get(key);if(value==null)selected.remove("minecraft:"+key);else selected.put("minecraft:"+key,value);
+            }
+        }
+        if(hive) {
+            if(!type.value().equals("minecraft:beehive"))throw bad("wrong hive block entity");
+            selected.put("minecraft:bees",fields.getOrDefault("bees",new ListTag(0,List.of())));
+        }
+        if(pot) {
+            if(!type.value().equals("minecraft:decorated_pot"))throw bad("wrong pot block entity");
+            var sherds=potDecorations(fields.get("sherds"));
+            if(sherds.children().isEmpty())selected.remove("minecraft:pot_decorations");
+            else if(sherds.children().size()!=4)throw bad("incomplete live pot decorations");
+            else selected.put("minecraft:pot_decorations",sherds);
+        }
         if(IMPLICIT_NAMES.contains(type.value())||type.value().equals("minecraft:skull")){
             Tag name=fields.get(type.value().equals("minecraft:skull")?"custom_name":"CustomName");
             if(name==null)selected.remove("minecraft:custom_name");else selected.put("minecraft:custom_name",name);
@@ -630,6 +661,34 @@ public final class StockBlockLoot {
             out.add(copied);
         }
         return out;
+    }
+    private static CompoundTag potDecorations(Tag raw) {
+        var out=new java.util.LinkedHashMap<String,Tag>();
+        if(raw==null)return new CompoundTag(out);
+        if(!(raw instanceof CompoundTag fields))throw bad("invalid pot decorations");
+        for(String side:StockItemContents.Pot.SIDES){
+            Tag value=fields.children().get(side);
+            if(value==null)continue;
+            StringTag name;
+            if(value instanceof StringTag n)name=n;
+            else if(value instanceof CompoundTag row&&row.children().size()==1&&row.children().get("id") instanceof StringTag n)name=n;
+            else throw bad("unsupported stock pot sherd template");
+            String key=name.value().contains(":")?name.value():"minecraft:"+name.value();
+            if(!StockItemContents.Pot.stockSherd(key))throw bad("unsupported stock pot sherd");
+            out.put(side,new CompoundTag(Map.of("id",new StringTag(key))));
+        }
+        return new CompoundTag(out);
+    }
+    private static List<Loot> dynamicSherds(Context c) {
+        if(c.block.blockEntity.isEmpty())return List.of();
+        var fields=c.block.blockEntity.orElseThrow().children();
+        if(!new StringTag("minecraft:decorated_pot").equals(fields.get("id")))throw bad("wrong pot block entity");
+        var sides=potDecorations(fields.get("sherds")).children();
+        var out=new ArrayList<Loot>();
+        for(String side:List.of("left","back","front","right"))
+            if(sides.get(side) instanceof CompoundTag row&&row.children().get("id") instanceof StringTag name)
+                out.add(stack(itemId(name.value()),1));
+        return List.copyOf(out);
     }
     private static boolean emptyLock(Tag lock) {
         if(!(lock instanceof CompoundTag fields))throw bad("invalid shulker lock");

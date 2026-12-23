@@ -125,6 +125,13 @@ public final class StockChunkBlockView {
             SECTION_UPDATE=packet("section_blocks_update"),LEVEL_EVENT=packet("level_event"),BLOCK_EVENT=packet("block_event"),ENTITY_DATA=packet("block_entity_data"),CHUNKS_BIOMES=packet("chunks_biomes"),TAGS=packet("update_tags"),STATS=packet("award_stats"),
             PARTICLES=packet("level_particles"),METADATA=packet("set_entity_data"),EXPLODE=packet("explode"),SPAWN=packet("add_entity"),DEBUG_BLOCK=packet("debug/block_value");
 
+    private static final java.util.Set<Integer> STACK_PACKETS=java.util.Set.of(PARTICLES,METADATA,EXPLODE,
+            packet("set_cursor_item"),packet("set_player_inventory"),packet("set_equipment"),packet("container_set_content"),
+            packet("container_set_slot"),packet("place_ghost_recipe"),packet("recipe_book_add"),packet("merchant_offers"),
+            packet("update_advancements"),packet("update_recipes"));
+    int clientType(int id)throws ProtocolException {return types.eventId(id);}
+    boolean dedupTypeSets(){return !fallback.isEmpty();}
+
     private static final int DEBUG_BEE_HIVES=7;
 
     private static int packet(String name) {
@@ -151,11 +158,10 @@ public final class StockChunkBlockView {
             return new PacketWriter(body.length).raw(Arrays.copyOf(body,at)).varInt(client)
                     .raw(in.bytes(in.remaining())).toByteArray();
         }
-        if(id==EXPLODE&&(shown.length!=0||!fallback.isEmpty()))
-            return calcite.wire.PlayExplosionPackets.projectStates(body,this::clientState);
-        if((id==PARTICLES||id==METADATA)&&(shown.length!=0||!fallback.isEmpty())) {
-            var states=new StockParticleStates(this,body,in);
-            return id==PARTICLES?states.particle():states.metadata();
+        if((shown.length!=0||!fallback.isEmpty())&&STACK_PACKETS.contains(id)){
+            try{return RecipientStackPackets.project(body,null,this);}
+            catch(ProtocolException invalid){throw invalid;}
+            catch(java.io.IOException invalid){throw new ProtocolException("invalid registry-bound item packet",invalid);}
         }
         if(id==TAGS) {
             var tags=StockBlockTypes.tags(MinecraftProtocol.State.PLAY,body,shown.length!=0,!fallback.isEmpty());

@@ -36,7 +36,8 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
             if(body!=raw&&mapped==null)mapped=new ArrayList<>(bodies.subList(0,i));
             if(mapped!=null&&body.length>0)mapped.add(body);
         }
-        return mapped==null?bodies:List.copyOf(mapped);
+        if(mapped==null)return bodies;
+        return bodies instanceof calcite.wire.SharedPlayPackets shared?shared.projected(mapped):List.copyOf(mapped);
     }
 
     public enum FailureKind { MISSING, UNSENDABLE }
