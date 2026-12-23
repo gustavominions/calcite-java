@@ -5,6 +5,8 @@ import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockItemLock;
+import calcite.wire.StockEnchantmentRegistry;
+import calcite.wire.StockItemEnchantments;
 import calcite.world.StockItemData;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,8 +25,13 @@ public final class StockItemTest {
     private static final Map<String,Component> COMPONENTS=java.util.Arrays.stream(Component.values())
             .collect(java.util.stream.Collectors.toUnmodifiableMap(Component::key,c->c));
     private static final String COUNT="minecraft:count";
+    private static final StockEnchantmentRegistry ENCHANTMENTS=StockEnchantmentRegistry.builtin();
     private StockItemTest(){}
     public static Predicate<Stack> compile(String text,Function<String,Set<Integer>> itemTags){
+        return compile(text,itemTags,name->{throw bad();});
+    }
+    public static Predicate<Stack> compile(String text,Function<String,Set<Integer>> itemTags,
+            Function<String,Set<Integer>> enchantmentTags){
         if(text.isEmpty()||text.length()>4096)throw bad();
         try{
             // Same native item/term/alternatives/conditions syntax, with a deliberately
@@ -44,7 +51,7 @@ public final class StockItemTest {
                 if(!take(reader,']')){
                     do{
                         var terms=new ArrayList<Predicate<Stack>>();
-                        do{terms.add(term(reader));}while(take(reader,'|'));
+                        do{terms.add(term(reader,enchantmentTags));}while(take(reader,'|'));
                         var alternatives=List.copyOf(terms);
                         clauses.add(stack->{for(var test:alternatives)if(test.test(stack))return true;return false;});
                     }while(take(reader,','));
@@ -61,7 +68,7 @@ public final class StockItemTest {
             };
         }catch(CommandReader.Syntax|CommandParser.UnsupportedArgument invalid){throw bad();}
     }
-    private static Predicate<Stack> term(CommandReader reader){
+    private static Predicate<Stack> term(CommandReader reader,Function<String,Set<Integer>> enchantmentTags){
         boolean negate=take(reader,'!');
         String name=identifier(reader);
         Predicate<Stack> test;
@@ -75,6 +82,8 @@ public final class StockItemTest {
         }else if(take(reader,'~')){
             space(reader);Tag value=reader.snbt(false);
             if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
+            else if(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments"))
+                test=enchantmentTest(COMPONENTS.get(name),value,enchantmentTags);
             else{
                 if(name.equals("minecraft:custom_data"))value=customData(value);
                 validatePartial(name,value,0);
@@ -87,6 +96,71 @@ public final class StockItemTest {
             test=stack->ITEMS.effective(stack,c)!=null;
         }
         return negate?test.negate():test;
+    }
+    /** EnchantmentPredicate.containedIn. Each row independently needs a matching
+     * enchantment; an empty predicate list still needs the component to be present.
+     * Resolve holder sets once, not once per inventory slot or enchantment.
+     */
+    private record EnchantmentRule(long holders,int min,int max){
+        boolean matches(int id,int level){
+            return id>=0&&id<ENCHANTMENTS.size()&&level>0&&(holders&(1L<<id))!=0
+                    &&min<=level&&level<=max;
+        }
+        boolean matches(ScalarItemStacks.Value value){
+            if(value instanceof ScalarItemStacks.EnchantmentValue one)return matches(one.index(),one.level());
+            if(value instanceof StockItemEnchantments.Levels many){
+                for(var entry:many.entries().entrySet())if(matches(entry.getKey(),entry.getValue()))return true;
+            }
+            return false;
+        }
+    }
+    private static Predicate<Stack> enchantmentTest(Component component,Tag value,
+            Function<String,Set<Integer>> tags){
+        if(ENCHANTMENTS.size()>=64)throw bad();
+        var rules=new ArrayList<EnchantmentRule>();
+        for(var rule:list(value)){
+            var fields=compound(rule);
+            if(!Set.of("enchantments","levels").containsAll(fields.keySet()))throw bad();
+            long mask=fields.containsKey("enchantments")?enchantmentHolders(fields.get("enchantments"),tags)
+                    :(1L<<ENCHANTMENTS.size())-1;
+            int low=Integer.MIN_VALUE,high=Integer.MAX_VALUE;
+            if(fields.containsKey("levels")){
+                Tag raw=fields.get("levels");validateRange(raw);
+                var exact=number(raw);
+                if(exact!=null)low=high=exact;
+                else{
+                    var bounds=compound(raw);
+                    if(bounds.containsKey("min"))low=number(bounds.get("min"));
+                    if(bounds.containsKey("max"))high=number(bounds.get("max"));
+                }
+            }
+            rules.add(new EnchantmentRule(mask,low,high));
+        }
+        var compiled=rules.toArray(EnchantmentRule[]::new);
+        return stack->{
+            var actual=ITEMS.effective(stack,component);
+            if(!(actual instanceof ScalarItemStacks.EnchantmentValue||actual instanceof StockItemEnchantments.Levels))return false;
+            for(var rule:compiled)if(!rule.matches(actual))return false;
+            return true;
+        };
+    }
+    private static long enchantmentHolders(Tag raw,Function<String,Set<Integer>> tags){
+        if(raw instanceof StringTag name&&name.value().startsWith("#")){
+            long mask=0;
+            for(int id:tags.apply(qualify(name.value().substring(1)))){
+                if(id<0||id>=ENCHANTMENTS.size())throw bad();
+                mask|=1L<<id;
+            }
+            return mask;
+        }
+        long mask=0;
+        for(var reference:raw instanceof ListTag?list(raw):List.of(raw)){
+            if(!(reference instanceof StringTag name)||name.value().startsWith("#"))throw bad();
+            int id=ENCHANTMENTS.index(qualify(name.value()));
+            if(id<0)throw bad();
+            mask|=1L<<id;
+        }
+        return mask;
     }
     private static Predicate<Stack> lock(Map<String,Tag> fields){
         var test=StockItemLock.fromFields(fields);

@@ -51,6 +51,63 @@ public final class StockExecuteItemTest {
             new Row(NAMED_HEX,"lore=[{text:\"y\",color:\"dark_green\"}]",false),
             new Row(NAMED_BOX,"container~{items:{contains:[{components:{\"minecraft:custom_name\":{text:\"x\",color:\"#FF5555\"}}}]}}",true),
             new Row(NAMED_BOX,"container~{items:{contains:[{components:{\"minecraft:custom_name\":{text:\"x\",color:\"#FF5550\"}}}]}}",false));
+    private static final String AXE="{id:\"minecraft:netherite_axe\",components:{\"minecraft:enchantments\":{\"minecraft:mending\":1,\"minecraft:unbreaking\":3},\"minecraft:damage\":27}}";
+    private static final String BOOK="{id:\"minecraft:enchanted_book\",components:{\"minecraft:stored_enchantments\":{\"minecraft:mending\":1}}}";
+    // The first eleven rows are the enchantment portion of native test/item_predicates.calx.
+    private static final List<Row> ENCHANTMENT_ROWS=List.of(
+            new Row(AXE,"minecraft:enchantments~[{enchantments:\"minecraft:mending\"}]",true),
+            new Row(AXE,"enchantments~[{enchantments:[\"minecraft:sharpness\",\"minecraft:mending\"]}]",true),
+            new Row(AXE,"enchantments~[{enchantments:\"minecraft:unbreaking\",levels:{min:3}}]",true),
+            new Row(AXE,"enchantments~[{enchantments:\"minecraft:unbreaking\",levels:{min:4}}]",false),
+            new Row(AXE,"enchantments~[{enchantments:\"minecraft:sharpness\"}]",false),
+            new Row(AXE,"enchantments~[{enchantments:\"#minecraft:treasure\"}]",true),
+            new Row(AXE,"enchantments~[{enchantments:\"#minecraft:curse\"}]",false),
+            new Row(AXE,"!enchantments~[{enchantments:\"minecraft:mending\"}]",false),
+            new Row(AXE,"enchantments~[{enchantments:\"minecraft:sharpness\"}]|enchantments~[{enchantments:\"minecraft:mending\"}]",true),
+            new Row(BOOK,"stored_enchantments~[{enchantments:\"minecraft:mending\"}]",true),
+            new Row(BOOK,"stored_enchantments~[{enchantments:\"minecraft:sharpness\"}]",false),
+            new Row(AXE,"enchantments~[{levels:1},{levels:{min:3,max:3}}]",true),
+            new Row(AXE,"enchantments~[{enchantments:[mending,unbreaking],levels:2}]",false),
+            new Row(AXE,"enchantments~[{enchantments:mending},{enchantments:mending}]",true),
+            new Row(AXE,"enchantments~[{enchantments:mending},{enchantments:sharpness}]",false),
+            new Row(AXE,"enchantments~[{enchantments:[]}]",false),
+            new Row(AXE,"enchantments~[{}]",true),
+            new Row(AXE,"stored_enchantments~[]",false),
+            new Row(BOOK,"stored_enchantments~[]",true),
+            new Row("{id:stick}","enchantments~[]",true),
+            new Row("{id:stick}","enchantments~[{}]",false),
+            new Row("{id:stick}","enchantments~[{levels:{}}]",false),
+            new Row("{id:stick}","stored_enchantments~[]",false));
+    private static void enchantments(Owner owner)throws Exception{
+        int passed=0;
+        for(var row:ENCHANTMENT_ROWS){
+            Stack held=saved(row.saved());
+            owner.put(owner.tester.id(),0,held);
+            for(String test:List.of(row.test(),row.test().replace("minecraft:",""))){
+                owner.reset();
+                String condition=" items entity @s hotbar.0 *["+test+"]";
+                var terminal=owner.run("execute if"+condition,2,true).orElseThrow(()->new AssertionError(test));
+                if(row.wanted())count(terminal,"commands.execute.conditional.pass_count",1);
+                else response(terminal,"commands.execute.conditional.fail");
+                var negative=owner.run("execute unless"+condition,2,true).orElseThrow();
+                if(row.wanted())count(negative,"commands.execute.conditional.fail_count",1);
+                else response(negative,"commands.execute.conditional.pass");
+                assert owner.run("execute if"+condition+" run say yes",2,true).isPresent();
+                assert owner.trace.equals(row.wanted()?List.of("Tester say yes"):List.of()) : owner.trace;
+                assert owner.inventories.get(owner.tester.id()).held().equals(held)&&owner.reads==3;
+                passed++;
+            }
+        }
+        owner.put(owner.tester.id(),0,saved(AXE));owner.reset();
+        for(String invalid:List.of("enchantments~[{enchantments:nonexistent}]","enchantments~[{enchantments:'#missing'}]",
+                "enchantments~[{enchantments:['#treasure']}]","enchantments~[{levels:{min:3,max:2}}]",
+                "enchantments~[{levels:{unknown:1}}]","enchantments~{}","enchantments~[1]",
+                "enchantments~[{surprise:1}]")){
+            assert owner.run("execute unless items entity @s hotbar.0 *[!"+invalid+"] run say no",2,true).isEmpty():invalid;
+            assert owner.reads==0&&owner.trace.isEmpty();
+        }
+        System.out.println(passed+" enchantment predicate rows (native 11 x 2 namespace forms plus 12 edge rows x 2)");
+    }
     private static PreparedCohortService.Player player(int id,String name){
         var p=new Vec3(id,64,0);var zero=new Vec3(0,0,0);
         var physics=new AuthoritativeMovement.Physics(p,zero,true,false,false,false,null,false);
@@ -186,7 +243,7 @@ public final class StockExecuteItemTest {
                 "*[!container~{items:{count:[{test:{},count:0}]}}]",
                 "*[!written_book_content~{pages:{unknown:1}}]",
                 "*[!custom_name={text:x,color:unavailable}]",
-                "*[!enchantments~[{enchantments:mending}]]",
+                "*[!potion_contents~{potions:swiftness}]",
                 "#minecraft:nonexistent")){
             assert owner.run("execute unless items entity @s hotbar.0 "+unsupported+" run say no",2,true).isEmpty() : unsupported;
             assert owner.reads==0&&owner.trace.isEmpty();
@@ -195,7 +252,7 @@ public final class StockExecuteItemTest {
         response(owner.run("execute unless items entity Nobody hotbar.0 *",2,true).orElseThrow(),"argument.entity.notfound.entity");
         assert owner.reads==0&&owner.trace.isEmpty();
         assert owner.run("execute if items entity @s hotbar.0 *",2,false).orElseThrow().isEmpty();
-        tree();
+        enchantments(owner);tree();
         System.out.println(passed+" native CAL-2783 rows through real read-only slot cuts, numeric query feedback, nested branches, tag/count and refusal guards");
     }
 }

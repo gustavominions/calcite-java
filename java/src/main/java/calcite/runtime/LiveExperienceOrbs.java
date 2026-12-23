@@ -8,6 +8,12 @@ import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.TreeMap;
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.Objects;
+import calcite.world.WorldgenRandom.Legacy;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,7 +26,10 @@ import java.util.function.Supplier;
 final class LiveExperienceOrbs {
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,int value,boolean noGravity) {}
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
-    private record Resident(ExperienceOrb orb,CompoundTag original,float pitch) {
+    private static final class Resident {
+        final ExperienceOrb orb;final CompoundTag original;final float pitch;
+        long admission;
+        Resident(ExperienceOrb orb,CompoundTag original,float pitch){this.orb=orb;this.original=original;this.pitch=pitch;}
         ChunkPos column(){var p=orb.position();return ChunkPos.containing(p.x(),p.z());}
         CompoundTag save(){
             var fields=new LinkedHashMap<String,Tag>(original.children());
@@ -35,6 +44,37 @@ final class LiveExperienceOrbs {
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private final Map<UUID,Resident> orbs=new LinkedHashMap<>();
+    private final Map<ChunkPos,TreeMap<Long,Resident>> byColumn=new HashMap<>();
+    private long admission;
+    private java.util.function.IntToLongFunction bodySeeds;
+    void bindBodySeeds(java.util.function.IntToLongFunction seeds){
+        if(bodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
+        bodySeeds=Objects.requireNonNull(seeds);
+    }
+    Optional<Legacy.State> bodyRandomState(UUID uuid){
+        var r=orbs.get(uuid);return r==null?Optional.empty():r.orb.bodyRandomState();
+    }
+    private void admit(Resident r){r.admission=++admission;orbs.put(r.orb.uuid(),r);enter(r,r.column());}
+    private void enter(Resident r,ChunkPos column){byColumn.computeIfAbsent(column,k->new TreeMap<>()).put(r.admission,r);}
+    private void leave(Resident r,ChunkPos column){
+        var group=byColumn.get(column);if(group==null||group.remove(r.admission)!=r)throw new IllegalStateException("orb column index changed");
+        if(group.isEmpty())byColumn.remove(column);
+    }
+    private void remove(Resident r){leave(r,r.column());orbs.remove(r.orb.uuid(),r);}
+    /** The native query is spatial; preserve the existing whole-owner admission order here. */
+    private Collection<Resident> candidates(Aabb area){
+        int x0=((int)Math.floor(area.minX()-.25))>>4,x1=((int)Math.floor(area.maxX()+.25))>>4;
+        int z0=((int)Math.floor(area.minZ()-.25))>>4,z1=((int)Math.floor(area.maxZ()+.25))>>4;
+        if((long)(x1-x0+1)*(z1-z0+1)>64)return orbs.values();
+        TreeMap<Long,Resident> only=null;ArrayList<Resident> many=null;
+        for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
+            var group=byColumn.get(new ChunkPos(x,z));if(group==null)continue;
+            if(only==null)only=group;
+            else{if(many==null)many=new ArrayList<>(only.values());many.addAll(group.values());}
+        }
+        if(many!=null){many.sort(Comparator.comparingLong(r->r.admission));return many;}
+        return only==null?List.of():only.values();
+    }
     private final ResidentTurns<Resident> turns=new ResidentTurns<>();
     // Shared by the levels on one coordinator, never between servers.
     static final class Roster {
@@ -78,11 +118,12 @@ final class LiveExperienceOrbs {
         if(p==null||v==null||rotation==null||uuid==null||!ChunkPos.containing(p.x(),p.z()).equals(expected))return false;
         int id=ids.getAsInt();if(id<0||orbs.containsKey(uuid))throw new IOException("duplicate or invalid orb identity");
         boolean floating=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
-        var orb=ExperienceOrb.restoreAirborne(id,uuid,rotation.yaw(),p,v,new ExperienceOrb.Saved(
-                EntityNumbers.shortOr(f.get("Health"),5),EntityNumbers.shortOr(f.get("Age"),0),
-                EntityNumbers.shortOr(f.get("Value"),0),EntityNumbers.intOr(f.get("Count"),1)),floating);
+        var saved=new ExperienceOrb.Saved(EntityNumbers.shortOr(f.get("Health"),5),EntityNumbers.shortOr(f.get("Age"),0),
+                EntityNumbers.shortOr(f.get("Value"),0),EntityNumbers.intOr(f.get("Count"),1));
+        var orb=bodySeeds==null?ExperienceOrb.restoreAirborne(id,uuid,rotation.yaw(),p,v,saved,floating):
+                ExperienceOrb.restoreSeeded(id,bodySeeds.applyAsLong(id),uuid,rotation.yaw(),p,v,saved,floating);
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
-        orbs.put(uuid,new Resident(orb,tag,rotation.pitch()));return true;
+        admit(new Resident(orb,tag,rotation.pitch()));return true;
     }
     /** Stage all denominations before changing the player's inventory or life state. */
     Runnable prepareAward(Vec3 position,int amount)throws IOException {
@@ -91,9 +132,10 @@ final class LiveExperienceOrbs {
         var staged=new ArrayList<Resident>();
         var reserved=new java.util.HashSet<UUID>();
         for(int value:ExperienceOrb.split(amount)){
-            int id=ids.getAsInt();UUID seed=uuids.get();
-            if(id<0||seed==null)throw new IOException("invalid orb identity");
-            var orb=new ExperienceOrb(id,seed.getLeastSignificantBits(),position,value);
+            int id=ids.getAsInt();UUID seed=bodySeeds==null?uuids.get():null;
+            if(id<0||bodySeeds==null&&seed==null)throw new IOException("invalid orb identity");
+            var orb=bodySeeds==null?new ExperienceOrb(id,seed.getLeastSignificantBits(),position,value):
+                    ExperienceOrb.seeded(id,bodySeeds.applyAsLong(id),position,value);
             // The constructor owns its UUID; use that identity for the sidecar and tracking.
             UUID uuid=orb.uuid();
             if(orbs.containsKey(uuid)||!reserved.add(uuid))throw new IOException("duplicate orb UUID");
@@ -106,7 +148,7 @@ final class LiveExperienceOrbs {
             initial.put("fall_distance",new DoubleTag(0));
             staged.add(new Resident(orb,new CompoundTag(initial),0));
         }
-        return ()->{for(var r:staged)orbs.put(r.orb.uuid(),r);if(!staged.isEmpty())dirty.add(at);};
+        return ()->{for(var r:staged)admit(r);if(!staged.isEmpty())dirty.add(at);};
     }
     void bindRoster(Roster roster,String realm){this.roster=roster;this.realm=realm;}
     void viewer(ExperienceOrb.Player player){roster.put(realm,player);}
@@ -132,15 +174,18 @@ final class LiveExperienceOrbs {
             var from=r.column();o.tick(world,gameTime,players,roster::retained);var to=r.column();
             if(!from.equals(to)){
                 if(!terrain.available(to))throw new IOException("orb entered unavailable column");
-                activate.at(to);
+                activate.at(to);leave(r,from);enter(r,to);
             }
             dirty.add(from);dirty.add(to);
         }
-        orbs.values().removeIf(r->r.orb.removed());
+        // During an orb's turn, taking one in only marks it removed. Retire after iteration.
+        var retired=orbs.values().iterator();
+        while(retired.hasNext()){var r=retired.next();if(r.orb.removed()){leave(r,r.column());retired.remove();}}
     }
     private void merge(ExperienceOrb into){
-        for(var r:List.copyOf(orbs.values())){
-            var other=r.orb;if(other==into||other.removed()||!into.box().inflate(.5,.5,.5).intersects(other.box()))continue;
+        var area=into.box().inflate(.5,.5,.5);
+        for(var r:candidates(area)){
+            var other=r.orb;if(other==into||other.removed()||!area.intersects(other.box()))continue;
             if(into.takeIn(other)){dirty.add(r.column());var p=into.position();dirty.add(ChunkPos.containing(p.x(),p.z()));}
         }
     }
@@ -152,7 +197,7 @@ final class LiveExperienceOrbs {
         var view=view(r);r.orb.consumeOne();dirty.add(r.column());
         collections.addLast(new Pickup(++serial,view.uuid(),view.entity(),collector));
         if(collections.size()>4096)collections.removeFirst();
-        if(r.orb.removed())orbs.remove(r.orb.uuid());
+        if(r.orb.removed())remove(r);
         return java.util.Optional.of(view);
     }
     List<Pickup> collections(){return List.copyOf(collections);}
@@ -177,7 +222,6 @@ final class LiveExperienceOrbs {
         var o=resident.orb;
         return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),resident.pitch,o.onGround(),o.value(),o.noGravity());
     }
-    List<CompoundTag> save(ChunkPos column){return orbs.values().stream().filter(r->r.column().equals(column))
-            .map(Resident::save).toList();}
-    void unload(ChunkPos pos){orbs.values().removeIf(r->r.column().equals(pos));}
+    List<CompoundTag> save(ChunkPos column){var group=byColumn.get(column);return group==null?List.of():group.values().stream().map(Resident::save).toList();}
+    void unload(ChunkPos pos){var group=byColumn.remove(pos);if(group!=null)for(var r:group.values())orbs.remove(r.orb.uuid(),r);}
 }

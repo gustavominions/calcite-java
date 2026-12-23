@@ -48,6 +48,18 @@ public final class DebugWorldGeneration {
     private static int width(int count) { return (int)Math.ceil((float)Math.sqrt((float)count)); }
     private static int height(int count,int width) { return (int)Math.ceil((float)count/(float)width); }
 
+    /** Native place_debug places the barrier and grid state in x-then-z order, with flags 2.
+     * Use the regular region owner so the displayed blocks leave their POIs, proto entity markers
+     * and postprocessing positions rather than a visual-only terrain approximation. */
+    static void place(FeatureRegion region,ChunkPos pos) {
+        int ox=pos.x()<<4,oz=pos.z()<<4;
+        for(int dx=0;dx<16;dx++)for(int dz=0;dz<16;dz++){
+            int x=ox+dx,z=oz+dz;
+            region.set(new FeatureRegion.Pos(x,BARRIER_Y,z),BARRIER,2);
+            region.set(new FeatureRegion.Pos(x,STATES_Y,z),stateAt(x,z),2);
+        }
+    }
+
     /** The debug generator's base column is empty, including at the display heights. */
     public static NoiseTerrain.Chunk terrain(NoiseTerrain.Level level) {
         return display(new ChunkPos(0,0),level,false);

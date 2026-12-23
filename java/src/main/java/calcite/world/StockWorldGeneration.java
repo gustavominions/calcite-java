@@ -166,7 +166,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case FLAT -> structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
                     :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts,
                             structureAssets==null?null:structureAssets.templates());
-            case DEBUG -> new DebugCohort(pos,seed,level);
+            case DEBUG -> new DebugCohort(pos,seed,level,FeatureFacts.open(facts),surfaces);
         };
     }
 
@@ -174,11 +174,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         private final List<ChunkPos> positions;
         private final long seed;
         private final NoiseTerrain.Level level;
+        private final FeatureFacts facts;
+        private final SurfaceAssets surfaces;
+        private final NoiseTerrain.Chunk empty;
+        private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new java.util.HashMap<>();
         private int next;
         private boolean closed;
 
-        DebugCohort(ChunkPos center,long seed,NoiseTerrain.Level level) {
+        DebugCohort(ChunkPos center,long seed,NoiseTerrain.Level level,FeatureFacts facts,SurfaceAssets surfaces) {
             positions=FeatureDependencyPlan.window(center,1); this.seed=seed; this.level=level;
+            this.facts=facts;this.surfaces=surfaces;empty=DebugWorldGeneration.terrain(level);
             int limit=30_000_000>>4;
             for(var p:positions) {
                 if(p.x() < -limit || p.x() >= limit || p.z() < -limit || p.z() >= limit)
@@ -187,10 +192,19 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     throw new UnsupportedOperationException("debug entity grid requires entity generation");
             }
         }
+        @Override public ChunkPos nextDecoration(){return closed||next==positions.size()?null:positions.get(next);}
         @Override public boolean advance() {
             if(closed||next==positions.size()) return false;
-            next++;
-            return true;
+            var pos=positions.get(next);
+            try{
+                var local=FeatureDependencyPlan.window(pos,1).stream()
+                        .map(p->chunks.computeIfAbsent(p,ignored->new FeatureRegion.Chunk(empty))).toList();
+                var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,
+                        (x,y,z)->"minecraft:plains",surfaces,-63,384);
+                DebugWorldGeneration.place(region,pos);
+                next++;
+                return true;
+            }catch(RuntimeException error){closed=true;chunks.clear();throw error;}
         }
         @Override public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take() {
             if(closed||next!=positions.size()) return Optional.empty();
@@ -203,10 +217,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             for(var p:positions) {
                 var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
                 for(var n:FeatureDependencyPlan.window(p,1)) neighbors.put(n,quarts);
-                result.put(p,new FreshStockDecoration.Column(
-                        TerrainHandoff.assemble(p,DebugWorldGeneration.decorate(p,level),seed,neighbors),
-                        new SavedChunkTicks.Queues(List.of(),List.of())));
+                result.put(p,FeatureRegion.debugHandoff(p,chunks.get(p),seed,neighbors));
             }
+            chunks.clear();
             return Optional.of(Map.copyOf(result));
         }
     }

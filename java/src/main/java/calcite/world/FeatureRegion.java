@@ -680,6 +680,38 @@ final class FeatureRegion {
                                      Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
         entityTags(pos,chunk);
         blockEntityTags(chunk);
+        return handoffTerrain(pos,chunk,seed,quartNeighborhood);
+    }
+
+    /** Debug displays do not materialize real block entities during decoration. Native
+     * saved_block_entities keeps the pending DUMMY markers in Java HashSet order. Do
+     * not relax the existing generated-entity validation for other feature cohorts. */
+    static FreshStockDecoration.Column debugHandoff(ChunkPos pos,Chunk chunk,long seed,
+                                     Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
+        if(!chunk.entities.isEmpty())throw new IllegalStateException("unexpected debug worldgen entity");
+        var waiting=HashMap.<Pos,Boolean>newHashMap(chunk.blockEntities.size());
+        for(var entry:chunk.blockEntities.entrySet()){
+            if(entry.getValue().real||!(entry.getValue().data instanceof CompoundTag marker)
+                    ||!(marker.children().get("id") instanceof StringTag name)||!name.value().equals("DUMMY"))
+                throw new IllegalStateException("unexpected debug block entity");
+            waiting.put(entry.getKey(),true);
+        }
+        var set=java.util.HashSet.<Pos>newHashSet(Math.max(12,waiting.size()));set.addAll(waiting.keySet());
+        var markers=new ArrayList<CompoundTag>();
+        for(var at:set) {
+            // No real entities are instantiated by this generator. Pending owners keep
+            // their markers, including their own position, until the chunk enters play.
+            var fields=new LinkedHashMap<>(((CompoundTag)chunk.blockEntities.get(at).data).children());
+            fields.put("keepPacked",new ByteTag((byte)1));markers.add(new CompoundTag(fields));
+        }
+        var decorated=handoffTerrain(pos,chunk,seed,quartNeighborhood);
+        var empty=new CompoundTag(Map.of());
+        return new FreshStockDecoration.Column(decorated.terrain(),decorated.ticks(),
+                new CompoundTag(Map.of("starts",empty,"References",empty)),markers,List.of(),chunk.savedPois());
+    }
+
+    private static Decorated handoffTerrain(ChunkPos pos,Chunk chunk,long seed,
+                                     Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
         var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post, chunk.properties, chunk.wide);
         var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);
         if(chunk.savedBiomes!=null)for(int i=0;i<chunk.savedBiomes.size();i++)

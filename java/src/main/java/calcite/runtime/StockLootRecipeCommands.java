@@ -140,6 +140,9 @@ public final class StockLootRecipeCommands {
                 predicate=calcite.command.StockItemTest.compile(operand,name->{
                     try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).itemTagIds(name);}
                     catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
+                },name->{
+                    try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).enchantmentTagIds(name);}
+                    catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
                 });
             }
             int most=-1;

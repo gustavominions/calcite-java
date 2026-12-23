@@ -67,6 +67,10 @@ public final class StockExecuteCommand {
                 if(world==null)throw new IllegalArgumentException();
                 try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).itemTagIds(name);}
                 catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
+            },name->{
+                if(world==null)throw new IllegalArgumentException();
+                try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).enchantmentTagIds(name);}
+                catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
             });
             var context=new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
             var packets=new ArrayList<byte[]>();
@@ -79,7 +83,8 @@ public final class StockExecuteCommand {
     private static final class UnsupportedSelector extends RuntimeException {}
     private static final class Limit extends RuntimeException {}
 
-    private static Plan parse(Words input,int depth,Function<String,Set<Integer>> itemTags) {
+    private static Plan parse(Words input,int depth,Function<String,Set<Integer>> itemTags,
+            Function<String,Set<Integer>> enchantmentTags) {
         if(depth>MAX_NESTING)throw new IllegalArgumentException();
         if(!input.take().equals("execute"))throw new IllegalArgumentException();
         var ops=new ArrayList<Op>();
@@ -89,7 +94,7 @@ public final class StockExecuteCommand {
             if(kind.equals("run")) {
                 if(!input.more())throw new IllegalArgumentException();
                 if(input.text.startsWith("execute ",input.at))
-                    return new Plan(List.copyOf(ops),null,parse(input,depth+1,itemTags));
+                    return new Plan(List.copyOf(ops),null,parse(input,depth+1,itemTags,enchantmentTags));
                 return new Plan(List.copyOf(ops),input.rest(),null);
             }
             var args=new ArrayList<String>();
@@ -134,7 +139,7 @@ public final class StockExecuteCommand {
                         if(!input.take().equals("entity"))throw new IllegalArgumentException();
                         selector(input,args);
                         int[] slots=querySlots(input.take());
-                        var predicate=StockItemTest.compile(input.take(),itemTags);
+                        var predicate=StockItemTest.compile(input.take(),itemTags,enchantmentTags);
                         ops.add(new Op(kind,List.copyOf(args),new ItemQuery(slots,predicate)));
                         if(!input.more())return new Plan(List.copyOf(ops),null,null);
                         continue;

@@ -912,7 +912,7 @@ final class LiveResidentMobs {
         if(!mob.baby()){mob.parent=null;return false;}
         if(!runsOrdinaryGoals(mob))return mob.parent!=null;
         Mob adult=mobs.get(mob.parent);
-        if(adult==null||adult.health<=0||adult.baby()||!ticking.contains(adult.column())
+        if(adult==null||adult.health<=0||adult.baby()
                 ||distanceSquared(mob.pos,adult.pos)>256){
             mob.parent=null;adult=null;double closest=64;
             for(var candidate:mobs.values()){
@@ -974,13 +974,13 @@ final class LiveResidentMobs {
         if(!mob.canBreed()){if(mob.mate!=null)clearMate(mob);return false;}
         if(!runsOrdinaryGoals(mob))return mob.mate!=null;
         Mob other=mobs.get(mob.mate);
-        if(other==null||!other.canBreed()||!ticking.contains(other.column())
-                ||!mob.box().inflate(16,16,16).intersects(other.box())||mob.mateTicks>=60){
+        // A selected partner is retained by identity, even after leaving the acquisition box.
+        if(other==null||!other.canBreed()||other.panicTicks>0||mob.mateTicks>=60){
             if(mob.mate!=null)clearMate(mob);
             other=null;double best=Double.POSITIVE_INFINITY;
             var search=mob.box().inflate(8,8,8);
             for(var candidate:mobs.values()){
-                if(candidate==mob||!candidate.canBreed()
+                if(candidate==mob||!candidate.canBreed()||candidate.panicTicks>0
                         ||!candidate.name.equals(mob.name)||!ticking.contains(candidate.column())
                         ||!search.intersects(candidate.box()))continue;
                 double d=distanceSquared(mob.pos,candidate.pos);

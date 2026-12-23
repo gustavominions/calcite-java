@@ -287,6 +287,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
                 try(world){save.checkpointStockPois();}
+                // A previously admitted halo read can discover a repair while the
+                // generator is draining. Fence the remaining POI plans only after
+                // every dimension's workers and resident/chunk stores have stopped.
+                save.checkpointStockPois();
                 scheduleSave.checkpoint();
                 sequenceSave.checkpoint();
                 clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty,finalWeather,finalBorders);

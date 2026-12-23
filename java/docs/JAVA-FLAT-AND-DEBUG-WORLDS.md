@@ -15,9 +15,19 @@ The caller supplies the pinned surface and feature facts exports used by the
 existing stock feature implementation. A failed pass closes the cohort.
 
 `DebugWorldGeneration` supplies empty base terrain, the barrier and block-state
-display, and the entity registry grid lookup. The lookup returns the registry
-index for a display position. Entity creation, age-locked babies and their save
-handoff remain unimplemented. The debug biome is fixed plains.
+display, and the entity registry grid lookup. The live stock debug cohort now
+places the displayed blocks through the native x-then-z feature-region write
+path with flags 2. Its FULL terrain handoff retains ordered pending block-entity
+markers, generated POI sections and postprocessing positions. Entity creation,
+age-locked babies and their save handoff remain unimplemented: neighborhoods
+that could require the negative-coordinate entity display still fail closed.
+The debug biome is fixed plains. Only the existing stock pending-entity
+materialization subset is supported at runtime; this change does not add every
+displayed block's ticker or block-entity codec.
+
+`DebugBlockDisplayTest` runs the saved world generation factory and publishes
+three actual debug columns to Anvil, checking the block display, final and
+generation heightmaps, marker order, POI sidecar contents and postprocessing.
 
 These entry points are detached generation components. Flat structure placement,
 lighting, persistence, live scheduling, and server integration remain separate.

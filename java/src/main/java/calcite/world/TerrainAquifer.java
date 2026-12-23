@@ -38,7 +38,9 @@ final class TerrainAquifer {
     private final int surfaceX,surfaceZ,surfaceWidth,surfaceDepth;
     private final int[] bulkSurfaces;
     private final Cell[] nearby=new Cell[12], top=new Cell[4];
-    private final int[] keys=new int[4];
+    private final int[] keys=new int[4], horizontalSquared=new int[12];
+    private int cachedX,cachedZ;
+    private boolean horizontalValid;
     private int gridX=Integer.MIN_VALUE,gridY,gridZ;
     private double barrier;
     private boolean marked;
@@ -99,11 +101,19 @@ final class TerrainAquifer {
 
         int gx=(x-5)>>4, gy=Math.floorDiv(y+1,12), gz=(z-5)>>4;
         if (gx!=gridX||gy!=gridY||gz!=gridZ) ensureNearby(gx,gy,gz);
+        if(!horizontalValid||cachedX!=x||cachedZ!=z){
+            for(int i=0;i<nearby.length;i++){
+                Cell cell=nearby[i];
+                int dx=cell.x-x,dz=cell.z-z;
+                horizontalSquared[i]=dx*dx+dz*dz;
+            }
+            cachedX=x;cachedZ=z;horizontalValid=true;
+        }
         Arrays.fill(keys,Integer.MAX_VALUE);
         for (int i=0;i<nearby.length;i++) {
             Cell cell=nearby[i];
-            int dx=cell.x-x,dy=cell.y-y,dz=cell.z-z;
-            int key=((dx*dx+dy*dy+dz*dz)<<4)|(15-i);
+            int dy=cell.y-y;
+            int key=((horizontalSquared[i]+dy*dy)<<4)|(15-i);
             for(int slot=0;slot<4;slot++) {
                 if (key>=keys[slot]) continue;
                 for(int j=3;j>slot;j--) { keys[j]=keys[j-1]; top[j]=top[j-1]; }
@@ -178,7 +188,7 @@ final class TerrainAquifer {
             }
             nearby[i++]=cell;
         }
-        gridX=gx; gridY=gy; gridZ=gz;
+        gridX=gx; gridY=gy; gridZ=gz;horizontalValid=false;
     }
 
     private Status learn(Cell p) {

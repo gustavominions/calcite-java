@@ -250,7 +250,11 @@ public final class ResidentDeathLifecycleTest {
         for(int tick=2;tick<=7;tick++)residents.tick(List.of(COLUMN),tick,2);
         equal(residents.mobViews().getFirst().yaw(),-90F); // the nearer cow does not replace a held mate
         world.partnerY=82;
-        for(int tick=8;tick<=70;tick++)residents.tick(List.of(COLUMN),tick,2);
+        for(int tick=8;tick<=119;tick++)residents.tick(List.of(COLUMN),tick,2);
+        // A held partner beyond the acquisition range remains the target until timeout.
+        if(Math.abs(residents.mobViews().getFirst().headYaw()+90F)>0.0001F)
+            throw new AssertionError("held partner was dropped before its goal timeout");
+        for(int tick=120;tick<=180;tick++)residents.tick(List.of(COLUMN),tick,2);
         // BreedGoal looks at the replacement; this air-only fixture has no navigation path,
         // so the body's last movement yaw stays unchanged while its head turns west.
         var redirected=residents.mobViews().getFirst();
@@ -259,8 +263,8 @@ public final class ResidentDeathLifecycleTest {
             throw new AssertionError("replacement partner head target: "+redirected.headYaw());
         equal(residents.mobViews().size(),3); // exactly 3 blocks away is not close enough
         world.approach=true;
-        int born=70;
-        while(born<76&&residents.mobViews().size()==3)residents.tick(List.of(COLUMN),++born,2);
+        int born=180;
+        while(born<186&&residents.mobViews().size()==3)residents.tick(List.of(COLUMN),++born,2);
         equal(residents.mobViews().size(),4);
         var calf=residents.mobViews().getLast();
         equal(calf.baby(),true);

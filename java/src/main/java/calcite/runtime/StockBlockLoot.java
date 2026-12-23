@@ -241,6 +241,7 @@ public final class StockBlockLoot {
 
     /** Exact item holder membership from the verified stock registry, reused by command tests. */
     Set<Integer> itemTagIds(String name){return tag(itemTags,name);}
+    Set<Integer> enchantmentTagIds(String name){return tag(enchantTags,name);}
 
     /** Roll a named stock table using the context supplied by a loot command. */
     public List<Stack> namedDrops(String name,Stack tool,RandomGenerator random) {

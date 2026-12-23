@@ -1,6 +1,7 @@
 package calcite.game;
 
 import calcite.wire.NbtCodec.*;
+import calcite.world.WorldgenRandom.Legacy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,7 @@ public final class ExperienceOrb {
     private final int id;
     private final UUID uuid;
     private final float spin;
+    private final Legacy bodyRandom;
     private Vec3 position, velocity;
     private int value, age, count = 1, health = 5, ticks;
     private boolean removed, onGround, verticalCollision, groundCollision, blocklessSupport;
@@ -51,11 +53,18 @@ public final class ExperienceOrb {
     /** Verified owner path for the bounded air-only saved orb; no new spawn random is consumed. */
     public static ExperienceOrb restoreAirborne(int id,UUID uuid,float spin,Vec3 position,Vec3 motion,
                                                 Saved ticks,boolean noGravity) {
-        return new ExperienceOrb(id,uuid,spin,position,motion,ticks,noGravity);
+        return new ExperienceOrb(id,uuid,spin,position,motion,ticks,noGravity,null);
     }
 
+    /** Native loaded calls made: consume the constructor UUID, then overlay saved identity/motion. */
+    public static ExperienceOrb restoreSeeded(int id,long seed,UUID uuid,float spin,Vec3 position,Vec3 motion,
+                                               Saved ticks,boolean noGravity){
+        var rng=new Legacy(seed);drawUuid(rng);
+        return new ExperienceOrb(id,uuid,spin,position,motion,ticks,noGravity,rng);
+    }
     private ExperienceOrb(int id,UUID uuid,float spin,Vec3 position,Vec3 motion,Saved ticks,
-                          boolean noGravity) {
+                          boolean noGravity,Legacy bodyRandom) {
+        this.bodyRandom=bodyRandom;
         this.id=id;this.uuid=Objects.requireNonNull(uuid);this.spin=spin;
         this.position=Objects.requireNonNull(position);this.velocity=Objects.requireNonNull(motion);
         this.noGravity=noGravity;this.syncRequired=true;
@@ -67,12 +76,22 @@ public final class ExperienceOrb {
     }
 
     public ExperienceOrb(int id, long seed, Vec3 start, int value, Vec3 rough) {
+        this(id,new Random(seed),start,value,rough);
+    }
+    /** Native owner retaining the entity's stream after the constructor. */
+    public static ExperienceOrb seeded(int id,long seed,Vec3 start,int value){
+        return new ExperienceOrb(id,new Legacy(seed),start,value,new Vec3(0,0,0));
+    }
+    private static UUID drawUuid(java.util.random.RandomGenerator rng){
+        return new UUID(rng.nextLong() & -61441L | 16384L, rng.nextLong() & 4611686018427387903L | Long.MIN_VALUE);
+    }
+    private ExperienceOrb(int id,java.util.random.RandomGenerator rng,Vec3 start,int value,Vec3 rough){
+        this.bodyRandom=rng instanceof Legacy legacy?legacy:null;
         this.id = id;
         this.position = Objects.requireNonNull(start);
         this.value = value;
         this.valueDirty = value != 0;
-        Random rng = new Random(seed);
-        uuid = new UUID(rng.nextLong() & -61441L | 16384L, rng.nextLong() & 4611686018427387903L | Long.MIN_VALUE);
+        uuid = drawUuid(rng);
         spin = rng.nextFloat() * 360F;
         double x = (rng.nextDouble() * .2 - .1) * 2, y = rng.nextDouble() * .2 * 2, z = (rng.nextDouble() * .2 - .1) * 2;
         double rx = rough.x(), ry = rough.y(), rz = rough.z();
@@ -88,6 +107,7 @@ public final class ExperienceOrb {
         velocity = new Vec3(x, y, z);
     }
 
+    public java.util.Optional<Legacy.State> bodyRandomState(){return bodyRandom==null?java.util.Optional.empty():java.util.Optional.of(bodyRandom.snapshot());}
     public int id() { return id; }
     public UUID uuid() { return uuid; }
     public float spin() { return spin; }

@@ -244,6 +244,29 @@ public final class StockClearCommandTest {
         assert owner.calls==0;
     }
 
+    private static void enchantments(StockBlockLoot loot)throws Exception{
+        var owner=new Owner(loot);var inv=owner.first().inventory();var registry=StockEnchantmentRegistry.builtin();
+        int mending=registry.index("minecraft:mending"),unbreaking=registry.index("minecraft:unbreaking");
+        assert mending>=0&&unbreaking>=0;
+        var axe=new Stack(StockItemData.id("minecraft:netherite_axe"),1,List.of(new Change(Component.ENCHANTMENTS,
+                new StockItemEnchantments.Levels(Map.of(mending,1,unbreaking,3)))));
+        var book=new Stack(StockItemData.id("minecraft:enchanted_book"),1,List.of(new Change(Component.STORED_ENCHANTMENTS,
+                new EnchantmentValue(mending,1))));
+        inv.setSlot(0,0,axe);inv.setSlot(1,0,book);inv.setSlot(2,0,stack("stick",2));owner.seed();
+        long epoch=inv.handEpoch();
+        count(owner.execute("clear Tester *[enchantments~[{enchantments:'#treasure'}]] 0"),"commands.clear.test.single",1);
+        count(owner.execute("clear Tester *[stored_enchantments~[{enchantments:mending}]] 0"),"commands.clear.test.single",1);
+        reply(owner.execute("clear Tester *[enchantments~[{enchantments:'#curse'}]] 0"),"clear.failed.single");
+        assert owner.sent.isEmpty()&&inv.handEpoch()==epoch;
+        owner.reset();
+        reply(owner.execute("clear Tester *[!enchantments~[{enchantments:'#missing'}]]"),"command.unknown.argument");
+        assert owner.calls==0&&owner.sent.isEmpty();
+        count(owner.execute("clear Tester *[enchantments~[{levels:{min:3}},{enchantments:mending}]]"),"commands.clear.success.single",1);
+        assert inv.slot(0,0)==null&&inv.slot(1,0).equals(book)&&inv.slot(2,0).equals(stack("stick",2));
+        assert inv.handEpoch()!=epoch&&owner.sent.size()==1;
+        var packet=PlayContainerPackets.readSlot(owner.sent.getFirst().body(),ITEMS.stockMapCodec());
+        assert packet.slot()==36&&packet.stack()==null;
+    }
     private static void tree()throws Exception{
         var tree=CommandTreePacket.read(CommandTreePacket.write(StockCommandTree.player(2)));
         var root=tree.nodes().get(tree.root());
@@ -258,7 +281,7 @@ public final class StockClearCommandTest {
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
-        physical(loot);equipmentAndTable(loot);equipmentOrder(loot);predicates(loot);tree();
+        physical(loot);equipmentAndTable(loot);equipmentOrder(loot);predicates(loot);enchantments(loot);tree();
         System.out.println("native clear: count/no mutation, per-player cap, physical slot/grid/cursor order, open table isolation, raw damage/custom_data predicates and hand epochs");
     }
 }

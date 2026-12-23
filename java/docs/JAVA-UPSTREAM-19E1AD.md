@@ -312,3 +312,44 @@ Fork main advanced to `3184491e` (#1734: physics and ticket behavior).
 The source keeps compiler d41d6e119a66983359184bdde464281da7c4debb and
 the oracle tree is unchanged from c469ddf9. A new receipt-bound reference
 profile pins the new source; this is not a claim of a new successful replay.
+
+Stock owner work: native enchantment/stored-enchantment holder predicates
+through actual execute/clear routes (22 namespace forms and 24 additional
+cases). Debug block-display generation passes through detached FeatureRegion,
+with exact native ordered pending block entities, POIs, marks and heightmaps
+on three actual Anvil columns. Same registered owner scope remains narrow;
+negative entity-display generation is not implemented.
+
+#1671 retained breeding partners are selected by identity even after they
+leave the initial search box; continuation now lasts until the native goal
+timeout or invalidation. Existing Anvil owner regression validates the
+retained direction, later replacement and offspring. Parent continuation
+also no longer depends on the ticking set; native acquisition/section order
+remains a separate task.
+
+The final stock POI checkpoint runs after producer workers finish; the
+original misses a real late repair while the candidate preserved both early
+and late exact POI bytes at cold reopen. The full flush command is not claimed.
+
+Experience orb construction and reload now use the optional shared native
+body source, and column-indexed merge candidates preserve existing
+admission order. 576 creations and 576 reloads across two seed profiles.
+2,000 separated orb turns, six alternating JVM runs and nine warmed samples:
+median CPU 56.722 to 7.067 ms (8.03x), allocation 34,968,280 to 3,299,712
+bytes (90.56% less); 728,000 identical saved bytes, SHA256
+4ea8dc4bb1163d60d2ff340eae70884d8461a94c26af6ef72f895230b7033ea5.
+No full-server TPS or native global seed rollout claim.
+
+#1734 CAL-3045 actual items now collide with live moving piston pieces,
+neighboring extended shulker lids and tall stock geometry, while ordinary
+unheld terrain remains a barrier. 60 physical item landing tests and
+reloads cover 12 heights. Falling blocks and TNT lifecycle remain separate.
+
+The native aquifer horizontal-square reuse is ported with cache invalidation
+whenever the actual nearby grid changes. Direct ordered/interleaved samples
+across four seeds and both RNG kinds compare 1,572,864 state/mark pairs,
+SHA256 ba0797598c1940ab67a9fb90b53b4f577edeca848da9b4cbcddddbbc8c360f3b.
+Ten alternating JDK21 fixed-core forks show high variation and no convincing
+timing improvement; the arithmetic is source-compatible and the optimization
+does not change floating point order, cell ordering or pressure math. The
+benchmark is kept in `java/tools/benchmarks/aquifer_columns`.

@@ -71,14 +71,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public int minimumY(){return minY;}
     @Override public java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){
         var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
-        for(int y=floor(area.minY())-1;y<=floor(area.maxY());y++)for(int z=floor(area.minZ());z<=floor(area.maxZ());z++)
-            for(int x=floor(area.minX());x<=floor(area.maxX());x++){
+        int x0=floor(area.minX()),x1=floor(area.maxX()),y0=floor(area.minY())-1,y1=floor(area.maxY()),
+                z0=floor(area.minZ()),z1=floor(area.maxZ());
+        var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
+        java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
+        for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
+            for(int x=bounds.x0;x<=bounds.x1;x++){
                 if(y<minY||y>=maxY)continue;
-                var pos=new BlockPos(x,y,z);var state=level.block(pos);
-                var shape=state.isPresent()?shapes.byState(state.getAsInt()).move(x,y,z):
-                        ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1));
-                if(ShapeCollision.meetsBlock(shape,pos,area))
-                    out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
+                var pos=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
+                collectColliders(pos,area,aside,bounds.edges(x,y,z),hit);
             }
         return java.util.List.copyOf(out);
     }
@@ -89,6 +90,50 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public float supportFriction(calcite.game.ExperienceOrb orb,BlockPos support){return (float)groundFriction(orb.position());}
     private static Aabb box(Vec3 p){return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
     private static int floor(double n){return (int)Math.floor(n);}
+    private record ColliderBounds(int x0,int y0,int z0,int x1,int y1,int z1){
+        int edges(int x,int y,int z){return (x==x0||x==x1?1:0)+(y==y0||y==y1?1:0)+(z==z0||z==z1?1:0);}
+    }
+    private ColliderBounds colliderBounds(Aabb area,int x0,int y0,int z0,int x1,int y1,int z1){
+        if(grazingEdits==null)return new ColliderBounds(x0,y0,z0,x1,y1,z1);
+        // Vanilla's swept_rows includes the epsilon row: a moved fence can project 2.5 blocks
+        // up from the moving piston. The extended shell below/beside the old bounds admits only
+        // live dynamic shapes, never additional missing-column solid blockers.
+        return new ColliderBounds(Math.min(x0,floor(area.minX()-1e-7)-1),Math.min(y0,floor(area.minY()-1e-7)-1),
+                Math.min(z0,floor(area.minZ()-1e-7)-1),Math.max(x1,floor(area.maxX()+1e-7)+1),
+                Math.max(y1,floor(area.maxY()+1e-7)+1),Math.max(z1,floor(area.maxZ()+1e-7)+1));
+    }
+    private void collectColliders(BlockPos pos,Aabb area,boolean aside,int edges,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
+        if(aside&&edges==3)return;
+        var state=level.block(pos);int x=pos.x(),y=pos.y(),z=pos.z();
+        if(state.isEmpty()){
+            if(!aside)offerCollider(ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1)),pos,area,hit);
+            return;
+        }
+        int id=state.getAsInt();
+        if(grazingEdits!=null&&ResidentPistonShape.moving(id)){
+            if(edges==3)return;
+            var motion=piston(pos);
+            // Native moving_shape absent contributes no collider. Keep each moved piece's voxel grid.
+            if(motion!=null)for(var piece:motion.pieces()){
+                var shape=shapes.byState(piece.state());
+                if(!shape.boxes().isEmpty())offerDynamic(shape.move(piece.x(),piece.y(),piece.z()).move(x,y,z),pos,area,hit);
+            }
+            return;
+        }
+        if(grazingEdits!=null&&ResidentSpawnPosition.lidded(id)){
+            float progress=grazingEdits.lids.progress(pos);
+            if(progress>0){if(edges<2)offerDynamic(ShapeCollision.Shape.of(LiveShulkerLids.box(id,progress).move(x,y,z)),pos,area,hit);return;}
+        }
+        if(aside)return;
+        var shape=shapes.byState(id);
+        if(!shape.boxes().isEmpty())offerCollider(shape.move(x,y,z),pos,area,hit);
+    }
+    private static void offerCollider(ShapeCollision.Shape shape,BlockPos pos,Aabb area,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
+        if(ShapeCollision.meetsBlock(shape,pos,area))hit.accept(pos,shape);
+    }
+    private static void offerDynamic(ShapeCollision.Shape shape,BlockPos pos,Aabb area,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
+        for(var part:shape.boxes())if(ShapeCollision.meets(part,area)){hit.accept(pos,shape);return;}
+    }
     @Override public LiveItemEntities.Move move(Vec3 position,Vec3 velocity){
         return moveBody(position,velocity,.25,.25);
     }
@@ -98,14 +143,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var area=body.sweep(velocity.x(),velocity.y(),velocity.z());
         var search=area.inflate(1,1,1);
         var shapesHere=new ArrayList<ShapeCollision.Shape>();
-        for(int y=floor(search.minY());y<=floor(search.maxY());y++)for(int z=floor(search.minZ());z<=floor(search.maxZ());z++)
-            for(int x=floor(search.minX());x<=floor(search.maxX());x++){
+        int x0=floor(search.minX()),x1=floor(search.maxX()),y0=floor(search.minY()),y1=floor(search.maxY()),z0=floor(search.minZ()),z1=floor(search.maxZ());
+        var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
+        java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->shapesHere.add(shape);
+        for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
+            for(int x=bounds.x0;x<=bounds.x1;x++){
                 if(y<minY||y>=maxY)continue;
-                var at=new BlockPos(x,y,z);
-                var state=level.block(at);
-                var shape=state.isPresent()?shapes.byState(state.getAsInt()).move(x,y,z):
-                        ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1));
-                if(ShapeCollision.meetsBlock(shape,at,area))shapesHere.add(shape);
+                var at=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
+                collectColliders(at,area,aside,bounds.edges(x,y,z),hit);
             }
         Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
         boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
