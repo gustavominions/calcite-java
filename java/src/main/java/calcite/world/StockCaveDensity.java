@@ -19,67 +19,92 @@ final class StockCaveDensity {
         pillarRarity=noise.apply(21);pillarThickness=noise.apply(22);
     }
 
-    float sample(float terrain,int x,int y,int z) {
+    /** Per-router, per-sampling-context layer scratch. Retain no sampled output. */
+    static final class Scratch {
+        private final StockCaveDensity owner;
+        private final TerrainNoise.LastCells[] cells;
+        private Scratch(StockCaveDensity owner) {
+            this.owner=owner;
+            cells=new TerrainNoise.LastCells[]{owner.entrance.newLastCells(),owner.roughMod.newLastCells(),owner.rough.newLastCells(),
+                    owner.rarity.newLastCells(),owner.spaghetti1.newLastCells(),owner.spaghetti2.newLastCells(),owner.thickness3.newLastCells(),
+                    owner.layer.newLastCells(),owner.cheese.newLastCells(),owner.modulator.newLastCells(),owner.spaghetti.newLastCells(),
+                    owner.thickness2.newLastCells(),owner.elevation.newLastCells(),owner.pillar.newLastCells(),owner.pillarRarity.newLastCells(),
+                    owner.pillarThickness.newLastCells()};
+        }
+        void clear(){for(var cell:cells)cell.clear();}
+    }
+
+    Scratch scratch(){return new Scratch(this);}
+
+    float sample(float terrain,int x,int y,int z) {return sample(terrain,x,y,z,null);}
+
+    float sample(float terrain,int x,int y,int z,Scratch scratch) {
+        if(scratch!=null&&scratch.owner!=this)throw new IllegalArgumentException("cave scratch belongs to another router");
         boolean shallow=DensitySelector.inRange(terrain,-1_000_000f,1.5625f);
-        float cheeseLayer=shallow?0f:cheeseLayer(terrain,x,y,z);
-        float entranceValue=(entrance.volumePoint(x,y,z,.75,.5,1f)+.37f)+ENTRANCE_Y.sample(x,y,z);
-        float roughness=roughness(x,y,z);
-        float caveEntrance=Math.min(entranceValue,roughness+spaghetti3d(x,y,z));
+        float cheeseLayer=shallow?0f:cheeseLayer(terrain,x,y,z,scratch);
+        float entranceValue=(noiseAt(entrance,0,scratch,x,y,z,.75,.5)+.37f)+ENTRANCE_Y.sample(x,y,z);
+        float roughness=roughness(x,y,z,scratch);
+        float caveEntrance=Math.min(entranceValue,roughness+spaghetti3d(x,y,z,scratch));
         if(shallow)return Math.min(terrain,mul(caveEntrance,5f));
         float cave=Math.min(cheeseLayer,caveEntrance);
-        cave=Math.min(cave,spaghetti2d(x,y,z)+roughness);
-        return Math.max(cave,pillar(x,y,z));
+        cave=Math.min(cave,spaghetti2d(x,y,z,scratch)+roughness);
+        return Math.max(cave,pillar(x,y,z,scratch));
     }
 
-    private float roughness(int x,int y,int z) {
-        float amplitude=mul(roughMod.volumePoint(x,y,z,1,1,1f),-.05f)+-.05f;
-        return amplitude==0f?0f:amplitude*(Math.abs(rough.volumePoint(x,y,z,1,1,1f))+-.4f);
+    private float roughness(int x,int y,int z,Scratch scratch) {
+        float amplitude=mul(noiseAt(roughMod,1,scratch,x,y,z,1,1),-.05f)+-.05f;
+        return amplitude==0f?0f:amplitude*(Math.abs(noiseAt(rough,2,scratch,x,y,z,1,1))+-.4f);
     }
 
-    private float spaghetti3d(int x,int y,int z) {
-        float selector=rarity.volumePoint(x,y,z,2,1,1f);
+    private float spaghetti3d(int x,int y,int z,Scratch scratch) {
+        float selector=noiseAt(rarity,3,scratch,x,y,z,2,1);
         double scale;float amplitude;
         if(selector<-.5f){scale=1.3333333333333333;amplitude=.75f;}
         else if(selector<0f){scale=1;amplitude=1f;}
         else if(selector<.5f){scale=.6666666666666666;amplitude=1.5f;}
         else {scale=.5;amplitude=2f;}
-        float a=Math.abs(mul(spaghetti1.volumePoint(x,y,z,scale,scale,1f),amplitude));
-        float b=Math.abs(mul(spaghetti2.volumePoint(x,y,z,scale,scale,1f),amplitude));
-        float thickness=mul(thickness3.volumePoint(x,y,z,1,1,1f),-.011500001f)+-.0765f;
+        float a=Math.abs(mul(noiseAt(spaghetti1,4,scratch,x,y,z,scale,scale),amplitude));
+        float b=Math.abs(mul(noiseAt(spaghetti2,5,scratch,x,y,z,scale,scale),amplitude));
+        float thickness=mul(noiseAt(thickness3,6,scratch,x,y,z,1,1),-.011500001f)+-.0765f;
         return Math.clamp(Math.max(a,b)+thickness,-1f,1f);
     }
 
-    private float cheeseLayer(float terrain,int x,int y,int z) {
-        float n=layer.volumePoint(x,y,z,1,8,1f);
+    private float cheeseLayer(float terrain,int x,int y,int z,Scratch scratch) {
+        float n=noiseAt(layer,7,scratch,x,y,z,1,8);
         float layers=mul(n*n,4f);
-        float value=Math.clamp(cheese.volumePoint(x,y,z,1,.6666666666666666,1f)+.27f,-1f,1f);
+        float value=Math.clamp(noiseAt(cheese,8,scratch,x,y,z,1,.6666666666666666)+.27f,-1f,1f);
         return layers+(value+Math.clamp(mul(terrain,-.64f)+1.5f,0f,.5f));
     }
 
-    private float spaghetti2d(int x,int y,int z) {
-        float selector=modulator.volumePoint(x,y,z,2,1,1f);
+    private float spaghetti2d(int x,int y,int z,Scratch scratch) {
+        float selector=noiseAt(modulator,9,scratch,x,y,z,2,1);
         double scale;float amplitude;
         if(selector<-.75f){scale=2;amplitude=.5f;}
         else if(selector<-.5f){scale=1.3333333333333333;amplitude=.75f;}
         else if(selector<.5f){scale=1;amplitude=1f;}
         else if(selector<.75f){scale=.5;amplitude=2f;}
         else {scale=.3333333333333333;amplitude=3f;}
-        float value=Math.abs(mul(spaghetti.volumePoint(x,y,z,scale,scale,1f),amplitude));
-        float thickness=mul(thickness2.volumePoint(x,y,z,2,1,1f),-.34999996f)+-.95f;
+        float value=Math.abs(mul(noiseAt(spaghetti,10,scratch,x,y,z,scale,scale),amplitude));
+        float thickness=mul(noiseAt(thickness2,11,scratch,x,y,z,2,1),-.34999996f)+-.95f;
         float a=value+mul(thickness,.083f);
-        float b=Math.abs(mul(elevation.volumePoint(x,y,z,1,0,1f),8f)+ELEVATION_Y.sample(x,y,z))+thickness;
+        float b=Math.abs(mul(noiseAt(elevation,12,scratch,x,y,z,1,0),8f)+ELEVATION_Y.sample(x,y,z))+thickness;
         return Math.clamp(Math.max(a,b*b*b),-1f,1f);
     }
 
-    private float pillar(int x,int y,int z) {
-        float first=mul(pillar.volumePoint(x,y,z,25,.3,1f),2f)
-                +(mul(pillarRarity.volumePoint(x,y,z,1,1,1f),-1f)+-1f);
+    private float pillar(int x,int y,int z,Scratch scratch) {
+        float first=mul(noiseAt(pillar,13,scratch,x,y,z,25,.3),2f)
+                +(mul(noiseAt(pillarRarity,14,scratch,x,y,z,1,1),-1f)+-1f);
         float value=0f;
         if(first!=0f) {
-            float n=mul(pillarThickness.volumePoint(x,y,z,1,1,1f),.55f)+.55f;
+            float n=mul(noiseAt(pillarThickness,15,scratch,x,y,z,1,1),.55f)+.55f;
             value=first*(n*n*n);
         }
         return DensitySelector.inRange(value,-1_000_000f,.03f)?-1_000_000f:value;
+    }
+
+    private static float noiseAt(TerrainNoise noise,int slot,Scratch scratch,int x,int y,int z,double xz,double ys) {
+        return scratch==null?noise.volumePoint(x,y,z,xz,ys,1f)
+                :noise.volumePointLastCells(x,y,z,xz,ys,1f,scratch.cells[slot]);
     }
 
     private static float mul(float a,float b){return a==0f?0f:a*b;}

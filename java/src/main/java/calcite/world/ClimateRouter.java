@@ -55,6 +55,13 @@ public final class ClimateRouter {
         private StockCorners stockCorners;
         private DensePlanes stockPlanes;
         private ColumnValues columnValues;
+        private StockCaveDensity.Scratch caveScratch;
+
+        private StockCaveDensity.Scratch caveScratch(StockCaveDensity owner) {
+            if(caveScratch==null)caveScratch=owner.scratch();
+            return caveScratch;
+        }
+        private void clearCaveScratch(){if(caveScratch!=null)caveScratch.clear();}
         private EndIslandHeights.Memo endHeights;
         private XzBiomeTargets xzBiomeTargets;
         private boolean reuseCorners;
@@ -730,6 +737,7 @@ public final class ClimateRouter {
         var plan=TerrainTables.OVERWORLD_GRID;
         if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
         if(plan==null||fields[6]!=plan.root())return null;
+        context.clearCaveScratch();
         context.columnValues=new ColumnValues(v);
         try {
             return OverworldDenseGrid.sample(plan,v,(node,x,y,z)->{
@@ -747,6 +755,7 @@ public final class ClimateRouter {
         var plan=TerrainTables.OVERWORLD_GRID;
         if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
         if(plan==null||fields[6]!=plan.root())return null;
+        context.clearCaveScratch();
         context.columnValues=new ColumnValues(new TerrainNoise.Volume(1,1,1,v.x()&~3,0,v.z()&~3,1,1,1));
         try {
             return OverworldDenseGrid.sampleColumn(plan,v,(node,x,y,z)->{
@@ -775,6 +784,7 @@ public final class ClimateRouter {
         var plan=TerrainTables.OVERWORLD_GRID;
         if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
         if(plan==null||fields[6]!=plan.root())return null;
+        context.clearCaveScratch();
         context.columnValues=new ColumnValues(v);
         try {
             OverworldDenseGrid.Corner corners=(node,x,y,z)->{
@@ -919,7 +929,7 @@ public final class ClimateRouter {
                     yield (c,x,y,z)->{
                         float v=c.call(src,x,y,z);
                         if(c.columnValues!=null&&c.mode==Context.VOLUME)
-                            return caves.sample(v,x,y,z);
+                            return caves.sample(v,x,y,z,c.caveScratch(caves));
                         return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);
                     };
                 }

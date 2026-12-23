@@ -43,6 +43,58 @@ final class NoiseLattice {
         return sample(fx, fy, fz, rx, (float) yr, rz, smoothY, volume);
     }
 
+    // Only the sampling owner holds scratch, never the lattice.
+    // An owner allocates one scratch per lattice; switching between layers
+    // does not overwrite another layer, and no output sample is retained.
+    static final class LastCell {
+        private final NoiseLattice lattice;
+        private int x,y,z,gradients;
+        private boolean known;
+        LastCell(NoiseLattice lattice){this.lattice=lattice;}
+        void clear(){known=false;}
+        float perlin(double x,double y,double z,boolean smeared,double fudge,boolean volume){
+            return lattice.perlinLast(x,y,z,smeared,fudge,volume,this);
+        }
+    }
+
+    private float perlinLast(double x,double y,double z,boolean smeared,double fudge,boolean volume,LastCell last) {
+        // Keep scalar wrap, floor, fractions and smear exactly as the original.
+        double px=wrap(x)+dx,py=wrap(y)+dy,pz=wrap(z)+dz;
+        int fx=floor(px),fy=floor(py),fz=floor(pz);
+        float rx=(float)(px-fx),rz=(float)(pz-fz);
+        double yr=py-fy;
+        float smoothY=(float)yr;
+        if(smeared){
+            double limit=y>=0.0&&y<yr?y:yr;
+            yr-=(double)floor(limit/fudge+(double)1.0e-7f)*fudge;
+        }
+        return sampleLast(fx,fy,fz,rx,(float)yr,rz,smoothY,volume,last);
+    }
+
+    private float sampleLast(int x,int y,int z,float rx,float ry,float rz,float smoothY,boolean volume,LastCell last) {
+        int packed;
+        if(last.known&&last.x==x&&last.y==y&&last.z==z)packed=last.gradients;
+        else {
+            int x0=p(x),x1=p(x+1),xy00=p(x0+y),xy01=p(x0+y+1);
+            int xy10=p(x1+y),xy11=p(x1+y+1);
+            packed=(p(xy00+z)&15)|((p(xy10+z)&15)<<4)|((p(xy01+z)&15)<<8)|((p(xy11+z)&15)<<12)
+                    |((p(xy00+z+1)&15)<<16)|((p(xy10+z+1)&15)<<20)|((p(xy01+z+1)&15)<<24)|((p(xy11+z+1)&15)<<28);
+            last.x=x;last.y=y;last.z=z;last.gradients=packed;last.known=true;
+        }
+        float rx1=rx-1.0f,ry1=ry-1.0f,rz1=rz-1.0f;
+        float dx0=dot(packed,rx,ry,rz,volume);
+        float dx1=dot(packed>>>4,rx1,ry,rz,volume);
+        float dx2=dot(packed>>>8,rx,ry1,rz,volume);
+        float dx3=dot(packed>>>12,rx1,ry1,rz,volume);
+        float dx4=dot(packed>>>16,rx,ry,rz1,volume);
+        float dx5=dot(packed>>>20,rx1,ry,rz1,volume);
+        float dx6=dot(packed>>>24,rx,ry1,rz1,volume);
+        float dx7=dot(packed>>>28,rx1,ry1,rz1,volume);
+        float ax=smooth(rx),ay=smooth(smoothY),az=smooth(rz);
+        return lerp(az,lerp(ay,lerp(ax,dx0,dx1),lerp(ax,dx2,dx3)),
+                lerp(ay,lerp(ax,dx4,dx5),lerp(ax,dx6,dx7)));
+    }
+
     private float sample(int x, int y, int z, float rx, float ry, float rz, float smoothY, boolean volume) {
         int x0 = p(x), x1 = p(x + 1), xy00 = p(x0 + y), xy01 = p(x0 + y + 1);
         int xy10 = p(x1 + y), xy11 = p(x1 + y + 1);

@@ -203,6 +203,52 @@ public final class TerrainNoise {
         return direct.simplexExact(x,z);
     }
 
+    /**
+     * A thread-confined sampling owner's last integer cell per ordinary lattice.
+     * The immutable noise graph owns no scratch. Reset when opening a new volume.
+     */
+    static final class LastCells {
+        private final TerrainNoise owner;
+        private final NoiseLattice.LastCell direct;
+        private final NoiseLattice.LastCell[] layers;
+
+        private LastCells(TerrainNoise owner) {
+            this.owner=owner;
+            if(owner.mode==Mode.STACK&&!owner.smeared){
+                direct=null;
+                layers=new NoiseLattice.LastCell[owner.layers.length];
+                for(int i=0;i<layers.length;i++)layers[i]=new NoiseLattice.LastCell(owner.layers[i].lattice);
+            }else{
+                direct=owner.mode==Mode.PERLIN?new NoiseLattice.LastCell(owner.direct):null;
+                layers=null;
+            }
+        }
+
+        void clear(){
+            if(direct!=null)direct.clear();
+            if(layers!=null)for(var layer:layers)layer.clear();
+        }
+    }
+
+    LastCells newLastCells(){return new LastCells(this);}
+
+    /** Exact ordinary volume order; unsupported or mismatched owners keep the original path. */
+    float volumePointLastCells(int bx,int by,int bz,double xz,double ys,float amplitude,LastCells scratch){
+        if(scratch==null||scratch.owner!=this||smeared||mode==Mode.SIMPLEX)
+            return volumePoint(bx,by,bz,xz,ys,amplitude);
+        if(mode!=Mode.STACK){
+            if(scratch.direct==null)return volumePoint(bx,by,bz,xz,ys,amplitude);
+            return amplitude*scratch.direct.perlin(bx*xz,by*ys,bz*xz,false,fudge,true);
+        }
+        float result=0f;
+        for(int i=0;i<layers.length;i++){
+            Layer layer=layers[i];
+            result+=(amplitude*layer.amplitude)*scratch.layers[i].perlin(bx*(xz*layer.frequency),
+                    by*(ys*layer.frequency),bz*(xz*layer.frequency),false,layer.fudge,true);
+        }
+        return result;
+    }
+
     /** Point from a volume; scaling and gradients use the original volume arithmetic. */
     float volumePoint(int bx,int by,int bz,double xz,double ys,float amplitude) {
         return volumePoint(bx,by,bz,xz,ys,amplitude,true);
