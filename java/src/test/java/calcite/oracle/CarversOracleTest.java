@@ -50,6 +50,7 @@ public final class CarversOracleTest {
         String surface=System.getenv("CALCITE_TEST_SURFACE_ASSETS"),carver=System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if(surface==null||surface.isBlank()||carver==null||carver.isBlank()) {
             System.out.println("Carver terrain integration skipped: set CALCITE_TEST_SURFACE_ASSETS and CALCITE_TEST_CARVER_ASSETS");
+            System.out.println("ok");
             return;
         }
         var surfaces=SurfaceAssets.open(Path.of(surface));

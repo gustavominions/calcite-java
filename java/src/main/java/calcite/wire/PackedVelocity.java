@@ -13,7 +13,10 @@ public final class PackedVelocity {
         var r=new PacketReader(bytes); var v=read(r); r.finish(); return v;
     }
     static void write(PacketWriter w,Vec v) {
-        double x=clean(v.x()), y=clean(v.y()), z=clean(v.z());
+        write(w,v.x(),v.y(),v.z());
+    }
+    static void write(PacketWriter w,double rawX,double rawY,double rawZ) {
+        double x=clean(rawX), y=clean(rawY), z=clean(rawZ);
         double most=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
         if(most<ZERO_THRESHOLD) { w.u8(0); return; }
         long scale=(long)Math.ceil(most);

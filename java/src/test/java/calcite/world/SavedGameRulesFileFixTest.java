@@ -48,7 +48,7 @@ public final class SavedGameRulesFileFixTest {
 
     public static void main(String[] args) throws Exception {
         detached();
-        if(args.length==0)return;
+        if(args.length==0){System.out.println("ok");return;}
         if(args.length!=2||!args[0].equals("--sealed-projection"))throw new IllegalArgumentException("expected --sealed-projection FILE");
         var path=Path.of(args[1]);
         if(Files.size(path)>65536)throw new IllegalArgumentException("projection fixture is too large");

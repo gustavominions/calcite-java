@@ -18,6 +18,9 @@ else
   work=$(mktemp -d "$out/.compile.XXXXXX")
 fi
 trap 'rm -rf -- "$work"' EXIT
+if [[ "$mode" == test || "$mode" == tests-only ]]; then
+  "$java" --source 21 tools/StandaloneTestEnds.java src/test/java
+fi
 
 if [[ "$mode" != tests-only ]]; then
   mkdir -p "$work/classes" "$work/test-classes"

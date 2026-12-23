@@ -50,6 +50,7 @@ public final class SurfaceOracleTest {
         String path=System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         if(path==null||path.isBlank()) {
             System.out.println("Surface material integration skipped: set CALCITE_TEST_SURFACE_ASSETS to a verified local export");
+            System.out.println("ok");
             return;
         }
         var assets=SurfaceAssets.open(Path.of(path));

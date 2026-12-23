@@ -38,10 +38,15 @@ public final class PreparedCohortService {
 
     public record Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
                          TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout,
-                         TickLoop.WatchPolicy watchdog) {
+                         TickLoop.WatchPolicy watchdog,Path stallSnapshotFolder) {
         public Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
                       TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout){
-            this(brand,sessionId,compressionThreshold,verifyAddress,rate,spawnRandom,capacity,tickBudget,drainTimeout,null);
+            this(brand,sessionId,compressionThreshold,verifyAddress,rate,spawnRandom,capacity,tickBudget,drainTimeout,null,null);
+        }
+        public Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
+                      TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout,
+                      TickLoop.WatchPolicy watchdog){
+            this(brand,sessionId,compressionThreshold,verifyAddress,rate,spawnRandom,capacity,tickBudget,drainTimeout,watchdog,null);
         }
         public Policy {
             Objects.requireNonNull(brand);Objects.requireNonNull(sessionId);Objects.requireNonNull(rate);
@@ -562,6 +567,9 @@ public final class PreparedCohortService {
         var loop=new AtomicReference<TickLoop>();
         var freezeSent=new java.util.concurrent.atomic.AtomicLong(policy.rate().freezeRevision());
         var exits=new ArrayList<Exit>();
+        // Save completions collected during the barrier belong to the next loop
+        // boundary when reported as replay inputs (native #1650).
+        var saveLines=new java.util.ArrayDeque<ReplayInputTape.LogLine>();
         var tracking=new PreparedPeerTracking();
         var locator=new StockLocator();
         // The same owner maintains both the tab projection and the signed-chat audience.
@@ -570,6 +578,8 @@ public final class PreparedCohortService {
         var ticketed=new CompletableFuture<TicketedWorld>();
         var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
         try(listener;var world=openWorld(path,rescue,worldFactory!=null);
+            var stalls=policy.stallSnapshotFolder()==null?null:new TickStallSnapshots(
+                    policy.stallSnapshotFolder(),java.time.Clock.systemDefaultZone(),System.err::println);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
             var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
             if(worldFactory!=null)world.enableTicketedBootstrap();
@@ -948,6 +958,7 @@ public final class PreparedCohortService {
                 public boolean packets(calcite.world.SavedWorldStart unused,long timestamp)throws IOException {
                     now=timestamp;
                     current=loop.get();
+                    publishSaveLines(tape,saveLines);
                     if(tape!=null)tape.tick(TimeUnit.NANOSECONDS.toMillis(now));
                     if(acceptFailure.get()!=null)throw acceptFailure.get();
                     number=current.completedTicks()+1;
@@ -1150,7 +1161,10 @@ public final class PreparedCohortService {
                         }
                         if(slot.checkpoint!=null&&slot.checkpoint.isDone()){
                             try{storageResult(slot.checkpoint);}
-                            catch(IOException failed){slot.failure=failed;slot.ownerFailed=true;slot.closeOwner();}
+                            catch(IOException failed){
+                                saveFailed(slot,saveLines);
+                                slot.failure=failed;slot.ownerFailed=true;slot.closeOwner();
+                            }
                             slot.checkpoint=null;
                         }
                         if(slot.finished){
@@ -1161,7 +1175,7 @@ public final class PreparedCohortService {
                                 slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
                             }
                             if(slot.write.isDone()){
-                                try{collect(slot,exits);}
+                                try{collect(slot,exits,saveLines);}
                                 catch(InterruptedException interrupted){
                                     Thread.currentThread().interrupt();
                                     throw new IOException("cohort storage collection interrupted",interrupted);
@@ -1267,7 +1281,7 @@ public final class PreparedCohortService {
                     return new RegionScheduler.Placement(placed,placement.tickets());
                 }
             }
-            var regions=new WholeRegions<>(world,new CohortTurn());
+            var regions=new WholeRegions<>(world,new CohortTurn(),stalls,System::nanoTime);
             try(var ticks=new TickLoop(policy.rate(),now->{
                 var current=loop.get();
                 try{
@@ -1298,7 +1312,7 @@ public final class PreparedCohortService {
                 if(worldFactory!=null&&!ticketed.isDone())
                     ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
                 try{
-                    drainPlayers(slots,storage,policy.drainTimeout(),exits,publishPlayers);
+                    drainPlayers(slots,storage,policy.drainTimeout(),exits,publishPlayers,saveLines);
                 }catch(InterruptedException interrupted){
                     Thread.currentThread().interrupt();
                     tickFailure.compareAndSet(null,new IOException("cohort player drain interrupted",interrupted));
@@ -1309,6 +1323,9 @@ public final class PreparedCohortService {
                         catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
                                 failure instanceof IOException io?io:new IOException("ticketed world close failed",failure));}
                     }
+                    // The final drain has no next tick. Write its completions before closing.
+                    publishSaveLines(tape,saveLines);
+                    if(tape!=null)tape.flush();
                 }
             },policy.watchdog())){
                 loop.set(ticks);ticks.start();ticks.awaitStopped();
@@ -1486,7 +1503,7 @@ public final class PreparedCohortService {
     }
 
     private static void drainPlayers(List<Slot> slots,ExecutorService storage,Duration timeout,List<Exit> exits,
-                                     boolean publishPlayers)
+                                     boolean publishPlayers,java.util.ArrayDeque<ReplayInputTape.LogLine> saveLines)
             throws InterruptedException,IOException {
         long deadline=System.nanoTime()+timeout.toNanos();
         for(var slot:slots){
@@ -1514,15 +1531,28 @@ public final class PreparedCohortService {
                         (slot.failure==null||slot.failure instanceof IOException||owner.hasVerifiedOwnerShutdownSnapshot());
                 slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
             }
-            collect(slot,exits);
+            collect(slot,exits,saveLines);
         }
         if(unfinished!=null)throw unfinished;
     }
 
-    private static void collect(Slot slot,List<Exit> exits)throws InterruptedException {
+    private static void saveFailed(Slot slot,java.util.ArrayDeque<ReplayInputTape.LogLine> lines){
+        if(slot.owner!=null)lines.add(new ReplayInputTape.LogLine(1,null,
+                "Failed to save player data for "+slot.owner.replayInitialAdmission().profile().name()));
+    }
+
+    private static void publishSaveLines(ReplayInputTape tape,java.util.ArrayDeque<ReplayInputTape.LogLine> lines){
+        for(ReplayInputTape.LogLine line;(line=lines.pollFirst())!=null;){
+            if(tape!=null)tape.savedBetweenTicks(List.of(line));
+            System.err.println(line.message());
+        }
+    }
+
+    private static void collect(Slot slot,List<Exit> exits,
+                                java.util.ArrayDeque<ReplayInputTape.LogLine> saveLines)throws InterruptedException {
         boolean saved=false;
         try{saved=slot.write.get();}
-        catch(ExecutionException failure){slot.failure=failure.getCause();}
+        catch(ExecutionException failure){slot.failure=failure.getCause();saveFailed(slot,saveLines);}
         var state=slot.owner==null?Optional.<UUID>empty():Optional.of(slot.owner.peerId());
         exits.add(new Exit(state,saved,Optional.ofNullable(slot.failure).map(Throwable::getMessage)));
     }

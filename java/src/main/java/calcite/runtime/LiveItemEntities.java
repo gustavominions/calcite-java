@@ -57,8 +57,8 @@ public final class LiveItemEntities {
         check();var detach=mobs.onHeal(listener);
         return ()->{if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign resident heal owner");detach.run();};
     }
-    /** Effective pre-armor increment for an ordinary stock player melee hit. */
-    public record ResidentDamage(int entity,UUID victim,UUID attacker,float amount,double knockback) {}
+    /** Effective pre-armor increment for an admitted melee or owned projectile hit. */
+    public record ResidentDamage(int entity,UUID victim,UUID attacker,int residentAttacker,String damageType,float amount,double knockback) {}
     public record DamageDecision(boolean cancelled,float amount,double knockback) {
         public DamageDecision{
             if(!Float.isFinite(amount)||amount<0||!Double.isFinite(knockback)||knockback<0)
@@ -700,9 +700,7 @@ public final class LiveItemEntities {
         if(strike!=null&&damageListener!=null&&attacker!=null&&(held==null||
                 !StockItemData.name(held.item()).equals("minecraft:mace")&&
                 ScalarItemStacks.builtin().effective(held,Component.DAMAGE_TYPE)==null)){
-            var edit=damageListener.apply(new ResidentDamage(target.entity(),target.uuid(),attacker,strike.offered(),strike.push()));
-            if(edit.cancelled())return null;
-            strike=mobs.editedStrike(strike,edit);
+            strike=askResidentDamage(strike,attacker,-1,"minecraft:player_attack");
         }
         return prepareStrike(strike,source,attacker,attacker!=null,held==null?null:()->held);
     }
@@ -749,8 +747,17 @@ public final class LiveItemEntities {
         if(effect!=null)effect.run();
     }
     private Runnable projectileStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID shooter,ResidentProjectilePlayers.Player player)throws IOException{
-        var attacker=player!=null||mobs.entityId(shooter)>=0?shooter:null;
+        int resident=player==null?mobs.entityId(shooter):-1;
+        var attacker=player!=null||resident>=0?shooter:null;
+        if(strike!=null&&attacker!=null&&damageListener!=null)
+            strike=askResidentDamage(strike,attacker,resident,strike.kind().fireball()?"minecraft:fireball":"minecraft:thrown");
         return prepareStrike(strike,source,attacker,player!=null,player==null?null:player.mainHand());
+    }
+    private LiveResidentMobs.Strike askResidentDamage(LiveResidentMobs.Strike strike,UUID attacker,int resident,String kind){
+        var target=strike.target();
+        var edit=damageListener.apply(new ResidentDamage(target.entity(),target.uuid(),attacker,resident,kind,
+                strike.offered(),strike.push()));
+        return edit.cancelled()?null:mobs.editedStrike(strike,edit);
     }
     private record DeathRewards(BlockDrops drops,Runnable experience,ResidentDeathEquipment.Plan worn) {}
     private DeathRewards reserveDeathRewards(LiveResidentMobs.Strike strike,Vec3 source,boolean player,

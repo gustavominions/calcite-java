@@ -137,6 +137,19 @@ public final class PlayEntityPackets {
         return finish(w);
     }
 
+    /** Hot tracking path: write the same linear Sync frame without building a packet tree. */
+    public static byte[] writeLinearSync(int entity,double x,double y,double z,float yaw,float pitch,float headYaw,boolean onGround) throws ProtocolException {
+        return finish(new PacketWriter(44).varInt(SYNC).varInt(entity).varInt(0).f64(x).f64(y).f64(z)
+                .f32(yaw).f32(pitch).f32(headYaw).bool(onGround));
+    }
+
+    /** As in native write_motion, write LpVec3 into the packet's own writer. */
+    public static byte[] writeMotion(int entity,boolean additive,double x,double y,double z) throws ProtocolException {
+        var w=new PacketWriter(20).varInt(additive?IMPULSE:MOTION).varInt(entity);
+        PackedVelocity.write(w,x,y,z);
+        return finish(w);
+    }
+
     public static Packet read(byte[] body) throws ProtocolException {
         var r=reader(body);
         int id=r.varInt();

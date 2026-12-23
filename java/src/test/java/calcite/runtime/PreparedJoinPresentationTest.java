@@ -68,6 +68,7 @@ public final class PreparedJoinPresentationTest {
         String export=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(export==null) {
             System.out.println("Prepared join: weather bytes and missing-input refusals; set CALCITE_TEST_REGISTRY_SNAPSHOT for composition");
+            System.out.println("ok");
             return;
         }
         Path root=Files.createTempDirectory("calcite-join-presentation");

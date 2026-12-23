@@ -70,6 +70,7 @@ public final class SavedFloorLeverTcpTest {
         String registry=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(registry==null){
             System.out.println("Saved floor lever witnesses matched; TCP skipped without verified local registry.");
+            System.out.println("ok");
             return;
         }
         Path root=Files.createTempDirectory("coherent-saved-floor-lever");

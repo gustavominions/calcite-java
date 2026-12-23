@@ -26,6 +26,9 @@ public final class WholeRegions<C> implements TickLoop.Phases {
 
     private final C live;
     private final Work<C> work;
+    private final TickStallSnapshots stalls;
+    private final java.util.function.LongSupplier nanoTime;
+    private final long[] phaseNanos;
     private final RegionLayout layout=new RegionLayout();
     private volatile View view=new View(layout.snapshot(),List.of(),List.of());
     private enum Phase { IDLE, GLOBAL, WORLD, BARRIER, FINISH, BUSY, FAILED }
@@ -33,8 +36,15 @@ public final class WholeRegions<C> implements TickLoop.Phases {
     private Thread owner;
 
     public WholeRegions(C live,Work<C> work) {
+        this(live,work,null,System::nanoTime);
+    }
+
+    WholeRegions(C live,Work<C> work,TickStallSnapshots stalls,java.util.function.LongSupplier nanoTime) {
         this.live=Objects.requireNonNull(live);
         this.work=Objects.requireNonNull(work);
+        this.stalls=stalls;
+        this.nanoTime=Objects.requireNonNull(nanoTime);
+        this.phaseNanos=stalls==null?null:new long[TickStallSnapshots.PHASES];
     }
 
     /** Published placement from the last completed barrier; live state is only loaned to phases. */
@@ -56,6 +66,7 @@ public final class WholeRegions<C> implements TickLoop.Phases {
         }
         boolean completed=false,accepted=false;
         var profile=TickPhaseEvent.start(name);
+        long started=stalls==null?0:nanoTime.getAsLong();
         try{
             T result=action.run();
             completed=true;
@@ -64,6 +75,7 @@ public final class WholeRegions<C> implements TickLoop.Phases {
         }finally{
             synchronized(this){phase=completed?next:Phase.FAILED;}
             if(profile!=null)profile.complete(accepted);
+            if(stalls!=null)phaseNanos[expected.ordinal()]=nanoTime.getAsLong()-started;
         }
     }
     private boolean runPackets(long now)throws IOException{
@@ -85,11 +97,13 @@ public final class WholeRegions<C> implements TickLoop.Phases {
     }
     /** Execute one accepted whole-owner turn, preserving checked storage failures for the host. */
     public boolean tick(long now) throws IOException {
+        long started=stalls==null?0:nanoTime.getAsLong();
         if(!runPackets(now))return false;
         runGlobal(now);
         runWorld(now);
         runBarrier();
         runFinish(now);
+        if(stalls!=null)stalls.accepted(started,nanoTime.getAsLong()-started,phaseNanos);
         return true;
     }
     @Override public boolean packets(long now){return unchecked(()->runPackets(now));}

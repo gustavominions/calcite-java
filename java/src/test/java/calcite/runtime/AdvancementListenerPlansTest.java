@@ -55,7 +55,11 @@ public final class AdvancementListenerPlansTest {
         System.out.println("Advancement listeners: original reward order, isolated saved claims, component stack limits, placed blocks and restart");
 
         String jar=System.getenv("CALCITE_TEST_SERVER_JAR"),registry=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
-        if(jar==null||registry==null)return;
+        if(jar==null||registry==null){
+            System.out.println("stock advancement integration skipped: local jar and registry export required");
+            System.out.println("ok");
+            return;
+        }
         var stock=StockAdvancementCatalog.load(Path.of(jar),PinnedVanillaRegistrySnapshot.load(Path.of(registry)));
         var stockA=new PlayerAdvancementLedger(stock,null);var stockB=new PlayerAdvancementLedger(stock,null);
         var rewards=stockA.inventory(inv,77);

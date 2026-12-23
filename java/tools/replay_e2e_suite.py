@@ -53,8 +53,14 @@ def tree_hash(paths):
     return digest.hexdigest()
 
 
-def classify(returncode):
-    return "passed" if returncode == 0 else "skipped" if returncode == 77 else "failed"
+def classify(returncode, complete):
+    return "passed" if returncode == 0 and complete else "skipped" if returncode == 77 else "failed"
+
+
+def output_tail(stream):
+    stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, stream.tell() - 16384))
+    return stream.read()
 
 
 def run_case(name, java, classpath, env, timeout):
@@ -63,19 +69,25 @@ def run_case(name, java, classpath, env, timeout):
     if needs_registry and not env.get("CALCITE_TEST_REGISTRY_SNAPSHOT"):
         return dict(result, status="skipped", reason="registry snapshot not configured")
     start = time.monotonic()
-    with tempfile.TemporaryFile() as log:
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         try:
             process = subprocess.run([java, "-ea", "-cp", classpath, cls], env=env,
-                                     stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
-            result.update(status=classify(process.returncode), exit_code=process.returncode)
+                                     stdout=stdout, stderr=stderr, timeout=timeout)
+            body = output_tail(stdout)
+            complete = body.splitlines()[-1:] == [b"ok"]
+            result.update(status=classify(process.returncode, complete), exit_code=process.returncode,
+                          completion_marker=complete)
+            if process.returncode == 0 and not complete:
+                result["reason"] = "fixture ended without final ok on stdout"
         except subprocess.TimeoutExpired:
             result.update(status="timeout", reason=f"exceeded {timeout} seconds")
         except OSError as exc:
             result.update(status="error", reason=str(exc))
-        log.seek(0, os.SEEK_END)
-        size = log.tell()
-        log.seek(max(0, size - 16384))
-        result["output_tail"] = log.read().decode("utf-8", errors="replace")
+        output = output_tail(stdout)
+        diagnostics = output_tail(stderr)
+        if diagnostics:
+            output += b"\n[stderr]\n" + diagnostics
+        result["output_tail"] = output.decode("utf-8", errors="replace")
     result["seconds"] = round(time.monotonic() - start, 3)
     return result
 

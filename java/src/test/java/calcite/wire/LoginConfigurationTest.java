@@ -70,6 +70,7 @@ public final class LoginConfigurationTest {
         rejectsInvalidIntegrity();
         ignoresPrematureFinish();
         System.out.println("LoginConfigurationTest: native configuration and resource pack tasks, encrypted Play prefixes (+/- compression), spawn lifecycle, signed chat/ACK, registry reload, denial and integrity passed");
+        System.out.println("ok");
     }
 
     private static LoginConfigurationSession.Configuration configuration() throws Exception {

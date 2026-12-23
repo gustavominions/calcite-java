@@ -48,6 +48,10 @@ public final class StockBlockLoot {
     private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String TABLES = "data/minecraft/loot_table/";
     private static final String PREDICATES = "data/minecraft/predicate/";
+    private static final String ENCHANTMENTS = "data/minecraft/enchantment/";
+    private static final String RECIPES = "data/minecraft/recipe/";
+    private static final System.Logger LOG=System.getLogger(StockBlockLoot.class.getName());
+    private static final int BOOK=StockItemData.id("minecraft:book"), ENCHANTED_BOOK=StockItemData.id("minecraft:enchanted_book");
     private final Map<String,Table> tables;
     private final String[] blockKeys;
     private final Table[] blockTables;
@@ -56,6 +60,7 @@ public final class StockBlockLoot {
     private final Map<String,String> sequenceNames;
     private final Map<String,Object> documents, predicates;
     private final Map<String,Set<Integer>> itemTags, blockTags, enchantTags;
+    private final StockLootItemFacts itemFunctions;
     private final VanillaWorldRegistries blocks = VanillaWorldRegistries.v26_4_1();
 
     public static final class UnsupportedLoot extends UnsupportedOperationException {
@@ -63,7 +68,13 @@ public final class StockBlockLoot {
     }
     private StockBlockLoot(Map<String,Object> documents,Map<String,Object> predicates,
             Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments) {
+        this(documents,predicates,items,blocks,enchantments,null);
+    }
+    private StockBlockLoot(Map<String,Object> documents,Map<String,Object> predicates,
+            Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments,
+            StockLootItemFacts itemFunctions) {
         this.documents=Map.copyOf(documents);this.predicates=Map.copyOf(predicates);
+        this.itemFunctions=itemFunctions;
         sequences=null;
         var names=new HashMap<String,String>();
         for(var row:documents.entrySet()) {
@@ -109,6 +120,7 @@ public final class StockBlockLoot {
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences) {
         documents=base.documents;predicates=base.predicates;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
+        itemFunctions=base.itemFunctions;
         tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=java.util.Objects.requireNonNull(sequences);
@@ -131,23 +143,36 @@ public final class StockBlockLoot {
         }
         if(server.length>32<<20)throw new IOException("stock server archive exceeds limit");
         var tables=new HashMap<String,Object>();var predicates=new HashMap<String,Object>();
+        var enchantDocs=new HashMap<String,Object>();var smeltingDocs=new HashMap<String,Object>();
         try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
             for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
                 String name=entry.getName();
-                String prefix=name.startsWith(TABLES)?TABLES:name.startsWith(PREDICATES)?PREDICATES:null;
+                String prefix=name.startsWith(TABLES)?TABLES:name.startsWith(PREDICATES)?PREDICATES:
+                        name.startsWith(ENCHANTMENTS)?ENCHANTMENTS:name.startsWith(RECIPES)?RECIPES:null;
                 if(prefix==null||!name.endsWith(".json"))continue;
                 byte[] bytes=zip.readNBytes((1<<20)+1);
                 if(bytes.length>1<<20)throw new IOException("stock loot document exceeds limit");
                 String key=name.substring(prefix.length(),name.length()-5);
                 try{
                     Object doc=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
-                    (prefix.equals(TABLES)?tables:predicates).put(key,doc);
+                    switch(prefix){
+                        case TABLES -> tables.put(key,doc);
+                        case PREDICATES -> predicates.put(key,doc);
+                        case ENCHANTMENTS -> enchantDocs.put("minecraft:"+key,doc);
+                        case RECIPES -> {
+                            if(doc instanceof Map<?,?> fields&&"minecraft:smelting".equals(fields.get("type")))
+                                smeltingDocs.put(key,doc);
+                        }
+                        default -> throw new AssertionError(prefix);
+                    }
                 }catch(IllegalArgumentException malformed){throw new IOException("invalid stock loot document "+name,malformed);}
             }
         }
         if(tables.keySet().stream().noneMatch(k->k.startsWith("blocks/")))throw new IOException("stock block loot missing");
         var items=new HashMap<String,Set<Integer>>();var blocks=new HashMap<String,Set<Integer>>();
         var enchantments=new HashMap<String,Set<Integer>>();
+        var itemLists=new HashMap<String,List<Integer>>();
+        var enchantLists=new HashMap<String,List<Integer>>();
         for(var group:ConfigurationPackets.readTags(registry.tagPacket())){
             var target=switch(group.registry()){
                 case "minecraft:item" -> items;
@@ -155,9 +180,18 @@ public final class StockBlockLoot {
                 case "minecraft:enchantment" -> enchantments;
                 default -> null;
             };
-            if(target!=null)for(var tag:group.tags())target.put(tag.name(),Set.copyOf(tag.ids()));
+            if(target!=null)for(var tag:group.tags()){
+                target.put(tag.name(),Set.copyOf(tag.ids()));
+                if(target==items)itemLists.put(tag.name(),List.copyOf(tag.ids()));
+                if(target==enchantments)enchantLists.put(tag.name(),List.copyOf(tag.ids()));
+            }
         }
-        return new StockBlockLoot(tables,predicates,items,blocks,enchantments);
+        try{
+            var facts=new StockLootItemFacts(enchantDocs,smeltingDocs,itemLists,enchantLists);
+            return new StockBlockLoot(tables,predicates,items,blocks,enchantments,facts);
+        }catch(StockCraftingRecipes.Unsupported|IllegalArgumentException invalid){
+            throw new IOException("invalid stock loot item facts",invalid);
+        }
     }
 
     @FunctionalInterface public interface NeighborState { OptionalInt state(int dx,int dy,int dz); }
@@ -169,6 +203,8 @@ public final class StockBlockLoot {
     private record Context(int state,Stack tool,RandomGenerator random,BlockContext block) {}
     private record Loot(int item,int count,List<ScalarItemStacks.Change> patch) {
         Loot(int item,int count){this(item,count,List.of());}
+        Stack sample(){return new Stack(item,1,patch);}
+        String told(){return (Math.max(0,count))+" "+StockItemData.name(item);}
         Loot withCount(int n){if(n<0||n>4096)throw bad("loot count limit");return new Loot(item,n,patch);}
         Loot set(Component component,ScalarItemStacks.Value value) {
             var next=new java.util.LinkedHashMap<Component,ScalarItemStacks.Value>();
@@ -180,6 +216,7 @@ public final class StockBlockLoot {
     }
     @FunctionalInterface private interface Condition { boolean test(Context c); }
     @FunctionalInterface private interface IntValue { int get(Context c); }
+    @FunctionalInterface private interface FloatValue { float get(Context c); }
     @FunctionalInterface private interface Function { List<Loot> apply(List<Loot> in,Context c); }
     @FunctionalInterface private interface Table { List<Loot> generate(Context c); }
     @FunctionalInterface private interface Entry { Expansion expand(Context c); }
@@ -521,6 +558,27 @@ public final class StockBlockLoot {
                     var n=value(f.get("count"));boolean add=bool(f.getOrDefault("add",Boolean.FALSE));
                     yield (in,c)->in.stream().map(s->s.withCount(add?s.count()+n.get(c):n.get(c))).toList();
                 }
+                case "minecraft:enchant_randomly" -> {
+                    checkKeys(f,Set.of("type","function","conditions","condition","options","only_compatible","include_additional_cost_component"));
+                    if(itemFunctions==null)throw bad("missing enchantment loot facts");
+                    int[] options=itemFunctions.options(f.get("options"));
+                    boolean compatible=bool(f.getOrDefault("only_compatible",Boolean.TRUE));
+                    // Block and ordinary loot-command contexts never supply additional trade cost.
+                    bool(f.getOrDefault("include_additional_cost_component",Boolean.FALSE));
+                    yield (in,c)->in.stream().map(s->enchantRandomly(s,c,options,compatible)).toList();
+                }
+                case "minecraft:set_damage" -> {
+                    checkKeys(f,Set.of("type","function","conditions","condition","damage","add"));
+                    var amount=floatValue(f.getOrDefault("damage",new JsonReader.NumberToken("0")));
+                    boolean add=bool(f.getOrDefault("add",Boolean.FALSE));
+                    yield (in,c)->in.stream().map(s->setDamage(s,c,amount,add)).toList();
+                }
+                case "minecraft:furnace_smelt" -> {
+                    checkKeys(f,Set.of("type","function","conditions","condition","use_input_count"));
+                    if(itemFunctions==null)throw bad("missing smelting loot facts");
+                    boolean each=bool(f.getOrDefault("use_input_count",Boolean.TRUE));
+                    yield (in,c)->in.stream().map(s->smelt(s,each)).toList();
+                }
                 case "minecraft:copy_components" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","source","include","exclude"));
                     var include=list(f.get("include")).stream().map(StockBlockLoot::string).toList();
@@ -602,6 +660,75 @@ public final class StockBlockLoot {
             out.add(operation);
         }
         return List.copyOf(out);
+    }
+    private Loot enchantRandomly(Loot s,Context c,int[] options,boolean compatible){
+        var book=s.item()==BOOK;
+        // Holder-set order is significant. Two passes allocate nothing per stack and use exactly
+        // one selection draw (including a singleton) followed by a level draw when max > 1.
+        int count=0;
+        for(int id:options)if(book||!compatible||itemFunctions.supports(id,s.item()))count++;
+        if(count==0){
+            LOG.log(System.Logger.Level.WARNING,"Couldn't find a compatible enchantment for "+s.told());
+            return s;
+        }
+        int chosen=c.random.nextInt(count),id=-1;
+        for(int e:options)if(book||!compatible||itemFunctions.supports(e,s.item())){
+            if(chosen--==0){id=e;break;}
+        }
+        int most=itemFunctions.maxLevel(id),level=most<=1?1:1+c.random.nextInt(most);
+        if(book)s=new Loot(ENCHANTED_BOOK,1);
+        var component=s.item()==ENCHANTED_BOOK?Component.STORED_ENCHANTMENTS:Component.ENCHANTMENTS;
+        var had=ScalarItemStacks.builtin().effective(s.sample(),component);
+        var levels=new java.util.LinkedHashMap<Integer,Integer>();
+        if(had instanceof ScalarItemStacks.EnchantmentValue one){
+            if(!one.empty())levels.put(one.index(),one.level());
+        }else if(had instanceof StockItemEnchantments.Levels list)levels.putAll(list.entries());
+        else return s;
+        levels.merge(id,level,Math::max);
+        return s.set(component,ScalarItemStacks.enchantments(new StockItemEnchantments.Levels(levels)));
+    }
+    private static Loot setDamage(Loot s,Context c,FloatValue amount,boolean add){
+        var stack=s.sample();var items=ScalarItemStacks.builtin();
+        if(items.effective(stack,Component.MAX_DAMAGE) instanceof ScalarItemStacks.NumberValue maximum
+                &&items.effective(stack,Component.DAMAGE) instanceof ScalarItemStacks.NumberValue damage
+                &&items.effective(stack,Component.UNBREAKABLE)==null){
+            int most=maximum.value();
+            float base=add?1.0f-(float)damage.value()/most:0.0f;
+            float fraction=1.0f-Math.clamp(amount.get(c)+base,0.0f,1.0f);
+            int value=(int)Math.floor(fraction*most);
+            return s.set(Component.DAMAGE,new ScalarItemStacks.NumberValue(Math.clamp(value,0,most)));
+        }
+        LOG.log(System.Logger.Level.WARNING,"Couldn't set damage of loot item "+s.told());
+        return s;
+    }
+    private Loot smelt(Loot s,boolean each){
+        if(s.count()==0)return s;
+        var result=itemFunctions.smelting(s.item());
+        if(result==null){
+            LOG.log(System.Logger.Level.WARNING,"Couldn't smelt "+s.told()+" because there is no smelting recipe");
+            return s;
+        }
+        int maximum=ScalarItemStacks.builtin().effective(result,Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
+        return new Loot(result.item(),Math.min((each?s.count():1)*result.count(),maximum),result.patch());
+    }
+    private FloatValue floatValue(Object raw){
+        if(raw instanceof JsonReader.NumberToken){
+            float value=(float)number(raw);
+            if(!Float.isFinite(value))throw bad("nonfinite float provider");
+            return c->value;
+        }
+        var fields=map(raw);String type=string(fields.get("type"));
+        return switch(type){
+            case "minecraft:constant" -> {
+                checkKeys(fields,Set.of("type","value"));yield floatValue(fields.get("value"));
+            }
+            case "minecraft:uniform" -> {
+                checkKeys(fields,Set.of("type","min","max"));
+                var min=floatValue(fields.get("min"));var max=floatValue(fields.get("max"));
+                yield c->{float a=min.get(c),b=max.get(c);return a>=b?a:c.random.nextFloat()*(b-a)+a;};
+            }
+            default -> throw bad("float provider "+type);
+        };
     }
     private static final Set<String> IMPLICIT_NAMES=Set.of("minecraft:chest","minecraft:trapped_chest",
             "minecraft:barrel","minecraft:shulker_box","minecraft:dispenser","minecraft:dropper","minecraft:crafter",

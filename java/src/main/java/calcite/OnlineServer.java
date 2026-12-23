@@ -285,7 +285,7 @@ final class OnlineServer {
         var dataCommands = new StockDataCommands(opts.world);
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
-                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties));
+                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties),Path.of("."));
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {

@@ -54,7 +54,7 @@ public final class ChicoryResidentDamageFixture {
                 public Optional<LiveItemEntities> liveItems(String name){return name.equals("minecraft:overworld")?Optional.of(items):Optional.empty();}
                 public void tick(){}public void close(){}
             };
-            int damageId=damageId();runtime.bindPluginDamageTypes(name->{check(name.equals("minecraft:player_attack"));return damageId;});
+            int damageId=damageId();runtime.bindPluginDamageTypes(name->name.equals("minecraft:player_attack")?damageId:-1);
             var movement=new AuthoritativeMovement.Snapshot(new AuthoritativeMovement.Physics(FROM,ZERO,true,false,false,false,null,false),
                     new AuthoritativeMovement.Angles(0,0),new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.SURVIVAL,
                     AuthoritativeMovement.Abilities.SURVIVAL,AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER),

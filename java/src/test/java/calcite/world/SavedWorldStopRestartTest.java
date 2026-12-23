@@ -215,6 +215,7 @@ public final class SavedWorldStopRestartTest {
         }finally{
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
+        System.out.println("ok");
     }
 
     private static void cycle(Path root,PinnedVanillaRegistrySnapshot registry,Cycle cycle)throws Exception{

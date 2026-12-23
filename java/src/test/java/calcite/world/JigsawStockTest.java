@@ -29,6 +29,7 @@ public final class JigsawStockTest {
         String archive=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
         if(archive==null||archive.isBlank()) {
             System.out.println("Stock jigsaw archive replay skipped: supply CALCITE_TEST_JIGSAW_BUNDLE and verified structure/surface assets");
+            System.out.println("ok");
             return;
         }
         var pools=JigsawPools.openStock(Path.of(archive));

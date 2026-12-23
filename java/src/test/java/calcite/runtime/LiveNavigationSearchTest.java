@@ -56,6 +56,7 @@ public final class LiveNavigationSearchTest {
                 column.setBlock(localX,next.y()+1,localZ,high);
                 if(!run(navigation,terrain,queries).hash().equals(first.hash()))throw new AssertionError("stale route cache after restore");
                 System.out.println("actual held collision: "+queries.size()+" routes, "+first.nodes()+" ordered steps, "+first.checks()+" stand queries, sha256 "+first.hash());
+                System.out.println("ok");
                 return;
             }
 

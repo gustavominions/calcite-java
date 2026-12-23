@@ -42,10 +42,16 @@ public final class LateProtoDecorationTest {
                 var full=FreshStockLighting.finish(CENTER,columns,generation.sky(),TICKS,0);
                 check(state(full.document(),42,60,1)==OBSIDIAN,"native half of pillar did not reach fresh center");
                 check(Arrays.equals(read(dir,BORDER).bytes(),old.bytes()),"worker published without storage owner");
-                var newer=new LinkedHashMap<>(old.tag().children());newer.put("LastUpdate",new LongTag(101));
-                var stale=old.withTag(new CompoundTag(newer));write(dir,stale);
-                check(storage.publishForTicket(CENTER,full,new AtomicBoolean(true),won->{},late).isEmpty(),"stale border was published");
+                // A detached candidate cannot overwrite blocks consumed by its pass.
+                var changedSection=old.section(0).orElseThrow();
+                var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+                var edited=changedSection.palette(RuntimePalette.Kind.BLOCK_STATES,registry).orElseThrow();
+                edited.set(0,0,0,OBSIDIAN);
+                var stale=old.withSection(changedSection.withPalette(RuntimePalette.Kind.BLOCK_STATES,registry,edited));
+                write(dir,stale);
+                check(storage.publishForTicket(CENTER,full,new AtomicBoolean(true),won->{},late).isEmpty(),"changed border was published");
                 check(Arrays.equals(read(dir,BORDER).bytes(),stale.bytes())&&readOptional(dir,CENTER).isEmpty(),"newer border was overwritten");
+                var newer=new LinkedHashMap<>(old.tag().children());
                 newer.put("status",new StringTag("minecraft:full"));
                 newer.put("isLightOn",new ByteTag((byte)1));
                 var alreadyFull=old.withTag(new CompoundTag(newer));write(dir,alreadyFull);
@@ -60,8 +66,38 @@ public final class LateProtoDecorationTest {
                             List.of(new StockWorldGeneration.LateDecoration(old,after.withTag(new CompoundTag(bad)))));
                     throw new AssertionError("late replacement changed owner metadata");
                 }catch(java.io.IOException expected){check(expected.getMessage().contains("invalid late"),"unexpected validation result");}
+                // Save a newer owner image between real detached decoration and FULL
+                // publication. The terrain itself is unchanged, but its stage and times
+                // are newer, as when a decorated holder saves while a neighbor finishes.
+                var latestFields=new LinkedHashMap<>(old.tag().children());
+                latestFields.put("status",new StringTag("minecraft:initialize_light"));
+                latestFields.put("LastUpdate",new LongTag(101));
+                latestFields.put("InhabitedTime",new LongTag(103));
+                latestFields.put("isLightOn",new ByteTag((byte)0));
+                var latest=old.withTag(new CompoundTag(latestFields));
+                var published=new AtomicBoolean();
+                var gate=new TicketedStockChunks.Storage(){
+                    public Optional<FreshStockLighting.Full> load(ChunkPos p)throws java.io.IOException{
+                        return storage.load(p);
+                    }
+                    public List<ChunkNbtDocument> neighbors(ChunkPos p)throws java.io.IOException{
+                        return storage.neighbors(p);
+                    }
+                    public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated body,
+                            AtomicBoolean permit)throws java.io.IOException{
+                        return storage.publishIfAbsent(p,body,permit);
+                    }
+                    public Optional<FreshStockLighting.Full> publishForTicket(ChunkPos p,FreshStockLighting.Generated body,
+                            AtomicBoolean permit,java.util.function.Consumer<Boolean> outcome,
+                            List<StockWorldGeneration.LateDecoration> changes)throws java.io.IOException{
+                        check(p.equals(CENTER)&&changes.size()==1&&published.compareAndSet(false,true),"unexpected generation publication");
+                        check(Arrays.equals(read(dir,BORDER).bytes(),old.bytes()),"worker changed storage");
+                        write(dir,latest);
+                        return storage.publishForTicket(p,body,permit,outcome,changes);
+                    }
+                };
                 var workers=java.util.concurrent.Executors.newSingleThreadExecutor();
-                try(var tickets=new calcite.runtime.TicketedStockLevel(1,1,storage,generation,workers,generation.sky(),TICKS,
+                try(var tickets=new calcite.runtime.TicketedStockLevel(1,1,gate,generation,workers,generation.sky(),TICKS,
                         ()->0L,new SavedChunkFeed.Dimension(generation.level().minY(),generation.level().height()/16,generation.sky()))){
                     tickets.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new calcite.game.ChunkTickets.Ticket(
                             calcite.game.ChunkTickets.Type.PREGEN,33))));
@@ -75,15 +111,20 @@ public final class LateProtoDecorationTest {
             try(var world=SavedWorldStart.open(root)){
                 var border=read(dir,BORDER);var center=read(dir,CENTER);
                 check(state(border,42,60,-2)==OBSIDIAN&&state(center,42,60,1)==OBSIDIAN,"reopened halves of pillar");
-                for(String key:List.of("status","LastUpdate","InhabitedTime","structures","custom_extension"))
+                for(String key:List.of("structures","custom_extension"))
                     check(Objects.equals(border.tag().children().get(key),old.tag().children().get(key)),"lost "+key);
+                check(border.status().orElseThrow().equals("minecraft:initialize_light")
+                        &&new LongTag(101).equals(border.tag().children().get("LastUpdate"))
+                        &&new LongTag(103).equals(border.tag().children().get("InhabitedTime"))
+                        &&new ByteTag((byte)0).equals(border.tag().children().get("isLightOn")),
+                        "newest server-owned stage or time lost");
                 check(border.section(3).orElseThrow().tag().children().get("extension").equals(new StringTag("retain")),
                         "lost section extension");
             }
         }finally{
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}
         }
-        System.out.println("late feature-stage End border: native pillar halves, stale-save refusal, withdrawal and Anvil reopen");
+        System.out.println("late feature-stage End border: native pillar halves over newer stage/times, conflicting save refusal, withdrawal and Anvil reopen");
     }
 
     private static void configure(Path file)throws Exception{
@@ -119,15 +160,15 @@ public final class LateProtoDecorationTest {
         fields.put("InhabitedTime",new LongTag(93));fields.put("custom_extension",new IntTag(27));
         return doc.withTag(new CompoundTag(fields));
     }
-    private static void write(Path dir,ChunkNbtDocument doc)throws Exception{
+    private static void write(Path dir,ChunkNbtDocument doc)throws java.io.IOException{
         var p=doc.position();
         try(var file=AnvilRegionFile.open(dir,p.regionX(),p.regionZ(),true)){doc.writeTo(file,AnvilCompression.DEFLATE,77);}
     }
-    private static Optional<ChunkNbtDocument> readOptional(Path dir,ChunkPos p)throws Exception{
+    private static Optional<ChunkNbtDocument> readOptional(Path dir,ChunkPos p)throws java.io.IOException{
         try(var file=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(file,p);}
         catch(java.nio.file.NoSuchFileException missing){return Optional.empty();}
     }
-    private static ChunkNbtDocument read(Path dir,ChunkPos p)throws Exception{return readOptional(dir,p).orElseThrow();}
+    private static ChunkNbtDocument read(Path dir,ChunkPos p)throws java.io.IOException{return readOptional(dir,p).orElseThrow();}
     private static int state(ChunkNbtDocument doc,int x,int y,int z){
         return doc.section(y>>4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,VanillaWorldRegistries.v26_4_1().blockStates())
                 .orElseThrow().get(x&15,y&15,z&15);

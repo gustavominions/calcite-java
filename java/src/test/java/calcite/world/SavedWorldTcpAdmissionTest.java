@@ -230,6 +230,7 @@ public final class SavedWorldTcpAdmissionTest {
         }finally{
             try(var all=Files.walk(root)){for(var p:all.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
+        System.out.println("ok");
     }
 
     static record GraphTrace(Vec3 player,SavedDistanceOwner.Levels origin,SavedDistanceOwner.Levels adjacent,

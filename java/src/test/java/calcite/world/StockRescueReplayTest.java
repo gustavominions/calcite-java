@@ -47,6 +47,7 @@ public final class StockRescueReplayTest {
             if (regionParentsOnly) {
                 verifyMissingRegionParents(sandbox, fixture);
                 System.out.println("Stock rescue creates missing region directories only in the private copy");
+                System.out.println("ok");
                 return;
             }
             Path world = seed(sandbox.resolve("world"), fixture);

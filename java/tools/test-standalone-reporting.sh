@@ -9,6 +9,9 @@ mkdir -p "$jdk/bin" "$out/classes" "$out/test-classes/calcite"
 cat > "$jdk/bin/java" <<'JAVA'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $# == 4 && $1 == --source && $2 == 21 && $3 == tools/StandaloneTestEnds.java && $4 == src/test/java ]]; then
+  exit "${TEST_ENDS_STATUS:-0}"
+fi
 [[ $# == 4 && $1 == -ea && $2 == -cp ]] || exit 88
 [[ $3 == "$TEST_OUT/classes:$TEST_OUT/test-classes" ]] || exit 89
 case "$4" in
@@ -42,6 +45,9 @@ line 'Passed 0 standalone Java test classes.' stdout
 line 'Skipped 1 standalone Java test classes.' stdout
 
 add PassTest
+status=0
+TEST_ENDS_STATUS=1 run || status=$?
+[[ $status == 1 && ! -s "$tmp/stdout" ]]
 run
 line 'passed fixture stdout' stdout
 line 'passed fixture stderr' stderr

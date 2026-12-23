@@ -28,6 +28,7 @@ public final class PlacedFeatureTest {
         String a=System.getenv("CALCITE_TEST_FEATURE_FACTS"),s=System.getenv("CALCITE_TEST_SURFACE_ASSETS"),c=System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if(a==null||a.isBlank()||s==null||s.isBlank()||c==null||c.isBlank()) {
             System.out.println("Placed features integration skipped: set CALCITE_TEST_FEATURE_FACTS, CALCITE_TEST_SURFACE_ASSETS, and CALCITE_TEST_CARVER_ASSETS");
+            System.out.println("ok");
             return;
         }
         var feature=Map.of("feature",Map.of("type","minecraft:simple_block","to_place",Map.of("type","minecraft:weighted",

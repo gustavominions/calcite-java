@@ -53,6 +53,9 @@ final class LiveSnowballs {
     private java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate=ignored->true;
     private final ArrayDeque<Burst> bursts=new ArrayDeque<>();
     private long serial;
+    // Immutable owner-thread observations, shared by viewers until the next physical mutation.
+    private List<View> cachedViews;
+    private List<Burst> cachedBursts;
     LiveSnowballs(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty,LiveResidentMobs mobs,ResidentProjectilePlayers players){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.mobs=mobs;this.players=players;
     }
@@ -69,7 +72,7 @@ final class LiveSnowballs {
         int id=ids.getAsInt();if(id<0||balls.containsKey(uuid))throw new IOException("duplicate snowball identity");
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
-        balls.put(uuid,ball);return true;
+        balls.put(uuid,ball);cachedViews=null;return true;
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{
         var p=player.position();var b=player.profile().body();
@@ -94,7 +97,7 @@ final class LiveSnowballs {
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity);
         ball.yaw=ResidentRotation.direction(x,z);ball.pitch=ResidentRotation.direction(y,Math.sqrt(x*x+z*z));
-        balls.put(uuid,ball);dirty.add(column);
+        balls.put(uuid,ball);cachedViews=null;dirty.add(column);
         event(id,p,false,soundPitch);
         return true;
     }
@@ -129,6 +132,7 @@ final class LiveSnowballs {
             if(hit!=null||solid){
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
                 if(impactGate.test(event)){
+                    cachedViews=null;
                     ball.pos=hit==null?block.point():hit.point();
                     if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
                     impact(ball,from);continue;
@@ -137,12 +141,14 @@ final class LiveSnowballs {
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)){impact(ball,from);continue;}
             if(!from.equals(to))activate.at(to);
+            cachedViews=null;
             ball.pos=end;
             ball.velocity=v;
             ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
             ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
             ball.yaw=turn(ball.yaw,ResidentRotation.direction(v.x(),v.z()));
+            cachedViews=null; // fluid lookup may have observed the interim position and old rotation
             if(!ball.leftOwner){
                 var bounds=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
                 ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,v).intersects(bounds));
@@ -152,9 +158,10 @@ final class LiveSnowballs {
         }
     }
     private void impact(Ball ball,ChunkPos from){
-        dirty.add(from);balls.remove(ball.uuid);event(ball.id,ball.pos,true,1);
+        dirty.add(from);balls.remove(ball.uuid);cachedViews=null;event(ball.id,ball.pos,true,1);
     }
     private void event(int id,Vec3 pos,boolean impact,float pitch){
+        cachedBursts=null;
         bursts.addLast(new Burst(++serial,id,pos,impact,pitch));
         while(bursts.size()>4096)bursts.removeFirst();
     }
@@ -181,13 +188,19 @@ final class LiveSnowballs {
         var r=balls.get(expected);
         return r==null||r.id!=id?null:r.save();
     }
-    List<View> views(){return balls.values().stream().map(Ball::view).toList();}
-    List<Burst> bursts(){return List.copyOf(bursts);}
+    List<View> views(){
+        if(cachedViews==null)cachedViews=balls.values().stream().map(Ball::view).toList();
+        return cachedViews;
+    }
+    List<Burst> bursts(){
+        if(cachedBursts==null)cachedBursts=List.copyOf(bursts);
+        return cachedBursts;
+    }
     List<CompoundTag> save(ChunkPos pos)throws IOException{
         var out=new ArrayList<CompoundTag>();
         for(var ball:balls.values())if(ball.column().equals(pos))out.add(ball.save());
         return out;
     }
-    void unload(ChunkPos pos){balls.values().removeIf(b->b.column().equals(pos));}
+    void unload(ChunkPos pos){if(balls.values().removeIf(b->b.column().equals(pos)))cachedViews=null;}
     private static ListTag vector(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
 }

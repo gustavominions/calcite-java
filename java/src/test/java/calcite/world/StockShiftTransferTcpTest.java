@@ -23,6 +23,7 @@ public final class StockShiftTransferTcpTest {
         String path = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (path == null) {
             System.out.println("Stock shift-transfer original/official bytes matched; TCP skipped: verified registry export not supplied.");
+            System.out.println("ok");
             return;
         }
         Path root = Files.createTempDirectory("calcite-stock-shift-transfer");

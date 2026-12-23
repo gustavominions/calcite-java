@@ -54,6 +54,7 @@ public final class StockCursorDropTcpTest {
         String path = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (path == null) {
             System.out.println("Stock cursor-drop original/official bytes matched; TCP skipped: verified registry export not supplied.");
+            System.out.println("ok");
             return;
         }
         Path root = Files.createTempDirectory("calcite-stock-cursor-drop");

@@ -40,6 +40,7 @@ public final class JigsawCampsTest {
         String archive=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
         if(archive==null||archive.isBlank()) {
             System.out.println("Jigsaw bundle integration skipped: set CALCITE_TEST_JIGSAW_BUNDLE and local structure/surface inputs");
+            System.out.println("ok");
             return;
         }
         var poolCatalog=JigsawPools.openAbandonedCamps(Path.of(archive));

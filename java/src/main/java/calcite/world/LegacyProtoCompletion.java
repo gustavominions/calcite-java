@@ -93,7 +93,9 @@ final class LegacyProtoCompletion {
     /** An already decorated unlit stock neighbor can receive later decoration, but not replay its own pass. */
     static boolean lateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim) {
         var fields=doc.tag().children();
-        if(!"features".equals(path(fields.get("status")))||!emptyList(fields.get("block_entities"))
+        String stage=path(fields.get("status"));
+        if(!("features".equals(stage)||"initialize_light".equals(stage))
+                ||!emptyList(fields.get("block_entities"))||!emptyStructures(fields.get("structures"))
                 ||!readyToPromote(doc,true,false,dim))return false;
         if(doc.sections().size()!=dim.sections())return false;
         var registry=VanillaWorldRegistries.v26_4_1();

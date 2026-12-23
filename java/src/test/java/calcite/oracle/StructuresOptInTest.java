@@ -25,7 +25,11 @@ public final class StructuresOptInTest {
             denied("requires both --surface-assets and --vanilla-bundle",List.of("--structure-assets",malformed.toString(),
                     "--vanilla-bundle",malformed.toString()));
             String bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
-            if(bundle==null||bundle.isBlank()) return;
+            if(bundle==null||bundle.isBlank()) {
+                System.out.println("stock structure integration skipped: local vanilla bundle required");
+                System.out.println("ok");
+                return;
+            }
             String surface=System.getenv("CALCITE_TEST_SURFACE_ASSETS");
             String structure=System.getenv("CALCITE_TEST_STRUCTURE_ASSETS");
             var alone=List.of("--vanilla-bundle",bundle,"--surface-assets",surface);

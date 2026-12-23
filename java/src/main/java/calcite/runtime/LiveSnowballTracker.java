@@ -31,15 +31,24 @@ final class LiveSnowballTracker {
                 out.add(PlayItemEntityPackets.metadata(ball.entity(),ball.stack(),ball.noGravity()));
             }else{
                 if(!old.position().equals(p)||old.yaw()!=ball.yaw()||old.pitch()!=ball.pitch())
-                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(ball.entity(),
-                            new PlayEntityPackets.LinearPosition(vec(p)),new PlayEntityPackets.Angles(ball.yaw(),ball.pitch(),0),false)));
-                if(!old.velocity().equals(ball.velocity()))
-                    out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(ball.entity(),false,vec(ball.velocity()))));
+                    out.add(PlayEntityPackets.writeLinearSync(ball.entity(),p.x(),p.y(),p.z(),ball.yaw(),ball.pitch(),0,false));
+                var v=ball.velocity();
+                if(!old.velocity().equals(v))
+                    out.add(PlayEntityPackets.writeMotion(ball.entity(),false,v.x(),v.y(),v.z()));
             }
         }
+        // Many simultaneous impacts used to rescan every known projectile for each event.
+        // Build the ID view only after several impact queries, keeping the previous UUID map's
+        // iteration order unchanged for remove packets and retaining the cheap single-hit path.
+        Set<Integer> knownIds=null;
+        int impactQueries=0;
         for(var burst:bursts){
             if(lastBurst>=0&&burst.serial()>lastBurst){
-                if(burst.impact()&&known.values().stream().anyMatch(b->b.entity()==burst.entity()))
+                if(burst.impact()&&known.size()>32&&++impactQueries==4){
+                    knownIds=HashSet.newHashSet(known.size());
+                    for(var old:known.values())knownIds.add(old.entity());
+                }
+                if(burst.impact()&&(knownIds==null?knows(burst.entity()):knownIds.contains(burst.entity())))
                     out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(burst.entity(),(byte)3)));
                 else if(!burst.impact()){
                     var p=burst.position();double dx=p.x()-viewer.x(),dz=p.z()-viewer.z();
@@ -56,6 +65,10 @@ final class LiveSnowballTracker {
         for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());
         if(!removed.isEmpty())out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
         known.clear();known.putAll(visible);return List.copyOf(out);
+    }
+    private boolean knows(int entity){
+        for(var old:known.values())if(old.entity()==entity)return true;
+        return false;
     }
     private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}
     private static byte angle(float n){return (byte)Math.floor(n*256/360);}

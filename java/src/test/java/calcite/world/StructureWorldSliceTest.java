@@ -27,6 +27,7 @@ public final class StructureWorldSliceTest {
         String catalog=System.getenv("CALCITE_TEST_STRUCTURE_ASSETS"),material=System.getenv("CALCITE_TEST_SURFACE_ASSETS");
         if(catalog==null||catalog.isBlank()||material==null||material.isBlank()) {
             System.out.println("Structure integration skipped: set CALCITE_TEST_STRUCTURE_ASSETS and CALCITE_TEST_SURFACE_ASSETS");
+            System.out.println("ok");
             return;
         }
         var structures=StructureAssets.open(Path.of(catalog));

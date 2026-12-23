@@ -914,5 +914,6 @@ public final class PlayerReconnectTest {
         System.out.println("Two-peer held input: loaded gate, own selected stack, observer-only swings and no stale viewer transfer on reconnect passed");
         System.out.println("Two-peer registry reentry: same encrypted connection, authoritative player/pose/velocity, actual Anvil and inventory resync, independent peer passed");
         System.out.println("Orb registry reentry: suppressed old Play movement, exact fresh pair before post-effects or after resent Anvil, silently retired while configuring");
+        System.out.println("ok");
     }
 }

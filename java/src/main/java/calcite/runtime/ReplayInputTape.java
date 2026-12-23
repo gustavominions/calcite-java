@@ -25,7 +25,7 @@ import java.util.function.LongSupplier;
 /** Owner-thread input and output tape using the Calx version 9 framing. */
 public final class ReplayInputTape implements AutoCloseable {
     public static final int ACCEPTED=1, RECEIVED=2, CLOSED=3, TICK=4, SWEEP=5,
-            CLOCK=6, COMMAND=7, HALT=8, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33;
+            CLOCK=6, COMMAND=7, HALT=8, SAVED=11, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33;
     /** Java extension for a decoded Play body consumed by the world owner. */
     public static final int JAVA_PLAY_PACKET=240;
     public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242, JAVA_PLAY_ADMISSION=243,
@@ -35,6 +35,12 @@ public final class ReplayInputTape implements AutoCloseable {
     public enum Mode { LIVE, RECORD, REPLAY }
     public record Input(int tag, long connection, long time, String command) {}
     public record Difference(long tick, String message) {}
+    public record LogLine(int level,String thread,String message) {
+        public LogLine {
+            if(level<0||level>2)throw new IllegalArgumentException("invalid log level");
+            Objects.requireNonNull(message);
+        }
+    }
     public record PlayEvent(int tag,long connection,java.util.UUID player,byte[] packet,
                             Optional<calcite.wire.LoginConfigurationSession.Result> admission){
         public PlayEvent(int tag,long connection,java.util.UUID player,byte[] packet){
@@ -240,13 +246,48 @@ public final class ReplayInputTape implements AutoCloseable {
     }
     boolean hasNextTick(){
         owner();if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
-        return !inputs.isEmpty()&&inputs.peek().tag()==TICK;
+        for(var record:inputs){
+            if(record.tag()==SAVED)continue;
+            return record.tag()==TICK;
+        }
+        return false;
+    }
+    /** A saver's nonempty completion is handed over between ticks (Calx SAVED=11). */
+    public void savedBetweenTicks(List<LogLine> entries){
+        owner();if(mode==Mode.REPLAY)throw new IllegalStateException("save results come from replay input");
+        if(entries.isEmpty()||mode==Mode.LIVE)return;
+        if(entries.size()>1_048_576)throw new IllegalArgumentException("too many save log lines");
+        var body=new PacketWriter().varInt(entries.size());
+        for(var entry:entries)writeLine(body,entry);
+        add(SAVED,body.toByteArray());
+        for(var entry:entries)logged(entry.level,entry.thread,entry.message);
+    }
+    private void replaySaved()throws ProtocolException{
+        while(!inputs.isEmpty()&&inputs.peek().tag()==SAVED){
+            var reader=new PacketReader(inputs.remove().body());
+            int count=reader.count(1_048_576);
+            if(count==0||count>reader.remaining()/3)throw new ProtocolException("invalid SAVED line count");
+            for(int i=0;i<count;i++){
+                int level=reader.u8();
+                if(level>2)throw new ProtocolException("invalid SAVED log level");
+                String thread=reader.bool()?readText(reader):null;
+                logged(level,thread,readText(reader));
+            }
+            reader.finish();
+        }
+    }
+    private static String readText(PacketReader fields)throws ProtocolException{
+        try{return StandardCharsets.UTF_8.newDecoder().decode(
+                ByteBuffer.wrap(fields.byteArray(fields.remaining()))).toString();}
+        catch(java.nio.charset.CharacterCodingException bad){throw new ProtocolException("invalid SAVED line UTF-8",bad);}
     }
     /** Drive a detached owner. This does not authenticate clients or open a world or listener. */
     public void replayTicks(ReplayOwner target)throws IOException{
         owner();Objects.requireNonNull(target);
         if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
         while(!inputs.isEmpty()){
+            replaySaved();
+            if(inputs.isEmpty())break;
             var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
             target.tick(now,this);
         }
@@ -263,10 +304,14 @@ public final class ReplayInputTape implements AutoCloseable {
     /** Level follows Calx's info=0, warning=1, error=2 encoding. */
     public void logged(int level,String thread,String message){
         owner();if(mode==Mode.LIVE)return;
-        if(level<0||level>2)throw new IllegalArgumentException("invalid log level");
-        var body=new PacketWriter().u8(level).bool(thread!=null);
-        if(thread!=null)text(body,thread);text(body,message);
+        var body=new PacketWriter();
+        writeLine(body,new LogLine(level,thread,message));
         if(mode==Mode.RECORD)add(LOGGED,body.toByteArray());else compare(lines,body.toByteArray(),"log line "+message);
+    }
+    private static void writeLine(PacketWriter out,LogLine line){
+        out.u8(line.level).bool(line.thread!=null);
+        if(line.thread!=null)text(out,line.thread);
+        text(out,line.message);
     }
     private static void text(PacketWriter w,String text){byte[] b=text.getBytes(StandardCharsets.UTF_8);w.varInt(b.length).raw(b);}
     private void compare(ArrayDeque<CalciteInputLog.Record> queue,byte[] body,String what){

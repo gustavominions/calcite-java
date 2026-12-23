@@ -54,6 +54,7 @@ public final class StockQuickCraftTcpTest {
         String path = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (path == null) {
             System.out.println("Stock quick-craft original/official bytes matched; TCP skipped: verified registry export not supplied.");
+            System.out.println("ok");
             return;
         }
         Path root = Files.createTempDirectory("calcite-stock-quick-craft");

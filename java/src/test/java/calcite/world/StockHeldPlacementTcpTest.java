@@ -66,6 +66,7 @@ public final class StockHeldPlacementTcpTest {
         String export = System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if (export == null) {
             System.out.println("Held placement fixtures matched; TCP skipped: verified registry export not supplied.");
+            System.out.println("ok");
             return;
         }
         var root = Files.createTempDirectory("calcite-stock-held-placement");

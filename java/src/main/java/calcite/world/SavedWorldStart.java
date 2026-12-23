@@ -1011,9 +1011,17 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!LateProtoDecoration.retainsMetadata(before,after))
                         throw new IOException("invalid late feature-stage border replacement: "+at);
                     var current=VoidChunkFrontier.read(region,at);
-                    // A newer save, including FULL, wins. Rebuild the center against its new inputs.
-                    if(current.isEmpty()||!Arrays.equals(before.bytes(),current.orElseThrow()))return Optional.empty();
-                    var encoded=AnvilCompression.DEFLATE.compress(after.bytes());
+                    if(current.isEmpty())return Optional.empty();
+                    // A server-owned newer partial save's timestamps and stage survive
+                    // late decoration. A full save or changed generation input wins:
+                    // retry the center against its current neighborhood instead.
+                    ChunkNbtDocument merged=after;
+                    if(!Arrays.equals(before.bytes(),current.orElseThrow())){
+                        var newest=LateProtoDecoration.overNewest(delta,ChunkNbtDocument.read(current.orElseThrow()),realm.bounds());
+                        if(newest.isEmpty())return Optional.empty();
+                        merged=newest.orElseThrow();
+                    }
+                    var encoded=AnvilCompression.DEFLATE.compress(merged.bytes());
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe late decoration region");
                         file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);

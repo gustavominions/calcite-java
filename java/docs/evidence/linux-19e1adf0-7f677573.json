@@ -1,0 +1,3908 @@
+{
+  "axes": {
+    "original_calcite": {
+      "by_probe": {
+        "allow_list": {
+          "match": 379,
+          "platform_excluded": 381
+        },
+        "biomes": {
+          "match": 210
+        },
+        "block_entity": {
+          "match": 348
+        },
+        "block_state": {
+          "match": 104
+        },
+        "carvers": {
+          "match": 227
+        },
+        "chunk": {
+          "match": 13
+        },
+        "chunk_nbt": {
+          "match": 265
+        },
+        "collections": {
+          "match": 420
+        },
+        "command_parse": {
+          "match": 74813
+        },
+        "datafix": {
+          "match": 1701
+        },
+        "density": {
+          "match": 842
+        },
+        "distance": {
+          "match": 102
+        },
+        "entities_poi": {
+          "match": 147
+        },
+        "environment": {
+          "match": 92
+        },
+        "features": {
+          "match": 640
+        },
+        "filefix": {
+          "match": 175
+        },
+        "items": {
+          "match": 1155
+        },
+        "level_data": {
+          "match": 128
+        },
+        "levels": {
+          "match": 270
+        },
+        "light": {
+          "match": 35
+        },
+        "math": {
+          "match": 73
+        },
+        "mth": {
+          "match": 16
+        },
+        "nbt": {
+          "match": 90
+        },
+        "noise": {
+          "match": 1001
+        },
+        "packs": {
+          "match": 225,
+          "platform_excluded": 4
+        },
+        "palette": {
+          "match": 129
+        },
+        "ping": {
+          "match": 5
+        },
+        "region": {
+          "match": 6
+        },
+        "registries": {
+          "match": 167
+        },
+        "rng": {
+          "match": 182
+        },
+        "spawn": {
+          "match": 21
+        },
+        "stats": {
+          "match": 31
+        },
+        "strictmath": {
+          "match": 73
+        },
+        "structures": {
+          "match": 89
+        },
+        "surface": {
+          "match": 246
+        },
+        "terrain": {
+          "match": 83
+        },
+        "text": {
+          "match": 363
+        },
+        "tickets": {
+          "match": 274
+        },
+        "ticks": {
+          "match": 193
+        },
+        "world_folder": {
+          "match": 258
+        }
+      },
+      "full_match": false,
+      "remaining_cases": {
+        "allow_list": {
+          "platform_excluded": [
+            {
+              "case_id": "windows-bad-after-bad-regex",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-bad-after-good",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-bad-before-good",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-blank-lines",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-bracket-in-contents",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-byte-order-mark",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-byte-order-mark-comment",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-comment-after-space",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-cr-only",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-crlf",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-cut-off",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-empty",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-four-byte-utf8",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-backslash-escapes",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-backslash-in-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-bad-range",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-braces",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-dots",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-error-unused",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-nested-braces",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-question",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-range",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-regex-characters",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-relative",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-separator-in-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-star",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-star-star",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-trailing-escape",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-unclosed-brace",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-unclosed-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-unicode-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-leading-space-is-a-prefix",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-no-break-space-is-an-entry",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-no-file",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-no-newline-at-end",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-not-utf8",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-not-utf8-first",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-only-comments",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-overlong",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-past-unicode",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-empty-allows-all",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-forward-slash",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-plain",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-relative",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-typed",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefixes-several",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-0",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-1",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-10",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-100",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-101",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-102",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-103",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-104",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-105",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-106",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-107",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-108",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-109",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-11",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-110",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-111",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-112",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-113",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-114",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-115",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-116",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-117",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-118",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-119",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-12",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-120",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-121",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-122",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-123",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-124",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-125",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-126",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-127",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-128",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-129",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-13",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-130",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-131",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-132",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-133",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-134",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-135",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-136",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-137",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-138",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-139",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-14",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-140",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-141",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-142",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-143",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-144",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-145",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-146",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-147",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-148",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-149",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-15",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-150",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-151",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-152",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-153",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-154",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-155",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-156",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-157",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-158",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-159",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-16",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-160",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-161",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-162",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-163",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-164",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-165",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-166",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-167",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-168",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-169",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-17",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-170",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-171",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-172",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-173",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-174",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-175",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-176",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-177",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-178",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-179",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-18",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-180",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-181",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-182",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-183",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-184",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-185",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-186",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-187",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-188",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-189",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-19",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-190",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-191",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-192",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-193",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-194",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-195",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-196",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-197",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-198",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-199",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-2",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-20",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-200",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-201",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-202",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-203",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-204",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-205",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-206",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-207",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-208",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-209",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-21",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-210",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-211",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-212",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-213",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-214",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-215",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-216",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-217",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-218",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-219",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-22",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-220",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-221",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-222",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-223",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-224",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-225",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-226",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-227",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-228",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-229",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-23",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-230",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-231",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-232",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-233",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-234",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-235",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-236",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-237",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-238",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-239",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-24",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-240",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-241",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-242",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-243",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-244",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-245",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-246",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-247",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-248",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-249",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-25",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-250",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-251",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-252",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-253",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-254",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-255",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-256",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-257",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-258",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-259",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-26",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-260",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-261",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-262",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-263",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-264",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-265",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-266",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-267",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-268",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-269",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-27",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-270",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-271",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-272",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-273",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-274",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-275",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-276",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-277",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-278",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-279",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-28",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-280",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-281",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-282",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-283",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-284",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-285",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-286",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-287",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-288",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-289",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-29",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-290",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-291",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-292",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-293",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-294",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-295",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-296",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-297",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-298",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-299",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-3",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-30",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-31",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-32",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-33",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-34",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-35",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-36",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-37",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-38",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-39",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-4",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-40",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-41",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-42",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-43",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-44",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-45",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-46",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-47",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-48",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-49",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-5",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-50",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-51",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-52",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-53",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-54",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-55",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-56",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-57",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-58",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-59",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-6",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-60",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-61",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-62",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-63",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-64",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-65",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-66",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-67",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-68",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-69",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-7",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-70",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-71",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-72",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-73",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-74",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-75",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-76",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-77",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-78",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-79",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-8",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-80",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-81",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-82",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-83",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-84",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-85",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-86",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-87",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-88",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-89",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-9",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-90",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-91",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-92",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-93",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-94",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-95",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-96",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-97",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-98",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-99",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-alternatives",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-backref",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-bad-escape",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-bad-repetition",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-comments-flag",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-dangling",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-digits",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-dot-star",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-empty",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-error-after-good",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-error-unused",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-inline-flag",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-kelvin",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-lookahead",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-quoted",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-sigma",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-trailing-backslash",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unclosed-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unclosed-group",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unicode-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unknown-group",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-whole",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-roots",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-surrogate",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-empty",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-space",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-then-bracket",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-unknown",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-unterminated",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-unterminated-empty",
+              "reason": "windows"
+            }
+          ]
+        },
+        "packs": {
+          "platform_excluded": [
+            {
+              "case_id": "windows-entries-mixed",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-files-bad-names",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-meta-in-zips",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-meta-several",
+              "reason": "windows"
+            }
+          ]
+        }
+      },
+      "slice_match": false,
+      "totals": {
+        "match": 85591,
+        "platform_excluded": 385
+      }
+    },
+    "vanilla_goldens": {
+      "by_probe": {
+        "allow_list": {
+          "match": 379,
+          "platform_excluded": 381
+        },
+        "biomes": {
+          "match": 210
+        },
+        "block_entity": {
+          "match": 348
+        },
+        "block_state": {
+          "match": 104
+        },
+        "carvers": {
+          "match": 227
+        },
+        "chunk": {
+          "match": 13
+        },
+        "chunk_nbt": {
+          "match": 265
+        },
+        "collections": {
+          "match": 420
+        },
+        "command_parse": {
+          "match": 74813
+        },
+        "datafix": {
+          "match": 1701
+        },
+        "density": {
+          "match": 842
+        },
+        "distance": {
+          "match": 102
+        },
+        "entities_poi": {
+          "match": 147
+        },
+        "environment": {
+          "match": 92
+        },
+        "features": {
+          "match": 640
+        },
+        "filefix": {
+          "match": 175
+        },
+        "items": {
+          "match": 1155
+        },
+        "level_data": {
+          "match": 128
+        },
+        "levels": {
+          "match": 270
+        },
+        "light": {
+          "match": 35
+        },
+        "math": {
+          "match": 73
+        },
+        "mth": {
+          "match": 16
+        },
+        "nbt": {
+          "match": 86,
+          "mismatch": 4
+        },
+        "noise": {
+          "match": 1001
+        },
+        "packs": {
+          "match": 225,
+          "platform_excluded": 4
+        },
+        "palette": {
+          "match": 129
+        },
+        "ping": {
+          "match": 5
+        },
+        "region": {
+          "match": 6
+        },
+        "registries": {
+          "match": 167
+        },
+        "rng": {
+          "match": 182
+        },
+        "spawn": {
+          "match": 21
+        },
+        "stats": {
+          "match": 31
+        },
+        "strictmath": {
+          "match": 73
+        },
+        "structures": {
+          "match": 89
+        },
+        "surface": {
+          "match": 246
+        },
+        "terrain": {
+          "match": 83
+        },
+        "text": {
+          "match": 361,
+          "mismatch": 2
+        },
+        "tickets": {
+          "match": 274
+        },
+        "ticks": {
+          "match": 193
+        },
+        "world_folder": {
+          "match": 258
+        }
+      },
+      "full_match": false,
+      "remaining_cases": {
+        "allow_list": {
+          "platform_excluded": [
+            {
+              "case_id": "windows-bad-after-bad-regex",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-bad-after-good",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-bad-before-good",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-blank-lines",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-bracket-in-contents",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-byte-order-mark",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-byte-order-mark-comment",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-comment-after-space",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-cr-only",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-crlf",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-cut-off",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-empty",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-four-byte-utf8",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-backslash-escapes",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-backslash-in-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-bad-range",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-braces",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-dots",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-error-unused",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-nested-braces",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-question",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-range",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-regex-characters",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-relative",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-separator-in-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-star",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-star-star",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-trailing-escape",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-unclosed-brace",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-unclosed-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-glob-unicode-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-leading-space-is-a-prefix",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-no-break-space-is-an-entry",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-no-file",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-no-newline-at-end",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-not-utf8",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-not-utf8-first",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-only-comments",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-overlong",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-past-unicode",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-empty-allows-all",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-forward-slash",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-plain",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-relative",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefix-typed",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-prefixes-several",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-0",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-1",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-10",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-100",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-101",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-102",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-103",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-104",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-105",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-106",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-107",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-108",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-109",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-11",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-110",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-111",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-112",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-113",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-114",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-115",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-116",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-117",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-118",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-119",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-12",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-120",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-121",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-122",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-123",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-124",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-125",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-126",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-127",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-128",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-129",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-13",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-130",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-131",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-132",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-133",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-134",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-135",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-136",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-137",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-138",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-139",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-14",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-140",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-141",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-142",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-143",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-144",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-145",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-146",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-147",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-148",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-149",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-15",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-150",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-151",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-152",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-153",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-154",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-155",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-156",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-157",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-158",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-159",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-16",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-160",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-161",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-162",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-163",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-164",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-165",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-166",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-167",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-168",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-169",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-17",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-170",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-171",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-172",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-173",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-174",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-175",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-176",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-177",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-178",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-179",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-18",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-180",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-181",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-182",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-183",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-184",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-185",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-186",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-187",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-188",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-189",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-19",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-190",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-191",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-192",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-193",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-194",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-195",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-196",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-197",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-198",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-199",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-2",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-20",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-200",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-201",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-202",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-203",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-204",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-205",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-206",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-207",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-208",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-209",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-21",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-210",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-211",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-212",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-213",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-214",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-215",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-216",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-217",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-218",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-219",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-22",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-220",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-221",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-222",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-223",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-224",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-225",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-226",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-227",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-228",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-229",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-23",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-230",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-231",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-232",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-233",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-234",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-235",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-236",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-237",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-238",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-239",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-24",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-240",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-241",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-242",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-243",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-244",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-245",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-246",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-247",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-248",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-249",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-25",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-250",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-251",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-252",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-253",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-254",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-255",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-256",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-257",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-258",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-259",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-26",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-260",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-261",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-262",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-263",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-264",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-265",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-266",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-267",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-268",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-269",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-27",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-270",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-271",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-272",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-273",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-274",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-275",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-276",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-277",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-278",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-279",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-28",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-280",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-281",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-282",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-283",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-284",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-285",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-286",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-287",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-288",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-289",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-29",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-290",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-291",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-292",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-293",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-294",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-295",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-296",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-297",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-298",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-299",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-3",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-30",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-31",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-32",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-33",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-34",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-35",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-36",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-37",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-38",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-39",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-4",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-40",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-41",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-42",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-43",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-44",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-45",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-46",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-47",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-48",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-49",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-5",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-50",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-51",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-52",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-53",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-54",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-55",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-56",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-57",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-58",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-59",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-6",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-60",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-61",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-62",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-63",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-64",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-65",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-66",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-67",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-68",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-69",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-7",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-70",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-71",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-72",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-73",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-74",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-75",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-76",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-77",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-78",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-79",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-8",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-80",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-81",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-82",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-83",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-84",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-85",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-86",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-87",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-88",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-89",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-9",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-90",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-91",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-92",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-93",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-94",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-95",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-96",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-97",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-98",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-random-99",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-alternatives",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-backref",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-bad-escape",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-bad-repetition",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-comments-flag",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-dangling",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-digits",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-dot-star",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-empty",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-error-after-good",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-error-unused",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-inline-flag",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-kelvin",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-lookahead",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-quoted",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-sigma",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-trailing-backslash",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unclosed-class",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unclosed-group",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unicode-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-unknown-group",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-regex-whole",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-roots",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-surrogate",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-case",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-empty",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-space",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-then-bracket",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-type-unknown",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-unterminated",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-unterminated-empty",
+              "reason": "windows"
+            }
+          ]
+        },
+        "nbt": {
+          "mismatch": [
+            {
+              "case_id": "snbt-compound-depth-513",
+              "expected": "fca7e00e3828cee8bf35738f102f0c9f249b92dada2bb210ac8bfb1fae841a98",
+              "observed": "f6757675e1af9455e9bfd23fe6947a76b4fa874df75e37ef47a813b05997f7c4",
+              "verified_upstream_difference": {
+                "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+                "source": "rig/differences/snbt-depth.md"
+              }
+            },
+            {
+              "case_id": "snbt-compound-depth-514",
+              "expected": "7ee9f8cf3978b41e740cfd56e6c21c3b3cbbbeaa6146e214568e46ac9deeff62",
+              "observed": "f6757675e1af9455e9bfd23fe6947a76b4fa874df75e37ef47a813b05997f7c4",
+              "verified_upstream_difference": {
+                "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+                "source": "rig/differences/snbt-depth.md"
+              }
+            },
+            {
+              "case_id": "snbt-list-depth-513",
+              "expected": "bb49cb56c1f34463ad08032e8b16961fc1d32349ed05cde925a6fcb4a5567e70",
+              "observed": "66a554a4d880b7b7156b93669a8520387a875b963c5bdf50870b8bf44fcc7baa",
+              "verified_upstream_difference": {
+                "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+                "source": "rig/differences/snbt-depth.md"
+              }
+            },
+            {
+              "case_id": "snbt-list-depth-514",
+              "expected": "9656da825eae987eb9408bfb5b121c721f6e60f59f5b5a0774dd3b9973d3e921",
+              "observed": "66a554a4d880b7b7156b93669a8520387a875b963c5bdf50870b8bf44fcc7baa",
+              "verified_upstream_difference": {
+                "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+                "source": "rig/differences/snbt-depth.md"
+              }
+            }
+          ]
+        },
+        "packs": {
+          "platform_excluded": [
+            {
+              "case_id": "windows-entries-mixed",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-files-bad-names",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-meta-in-zips",
+              "reason": "windows"
+            },
+            {
+              "case_id": "windows-meta-several",
+              "reason": "windows"
+            }
+          ]
+        },
+        "text": {
+          "mismatch": [
+            {
+              "case_id": "json-lone-high-surrogate",
+              "expected": "a5a64638dd7b481ef6a0e7cf0c25ae0d1494a3c555d624cd8eacb95b9ba593be",
+              "observed": "761b00b2bf9e9a6fb95596f1f1c501f43b0b6ee1a3fc7b180c434dde0eb4f983",
+              "verified_upstream_difference": {
+                "reason": "Original Calcite decodes an unpaired JSON surrogate to U+FFFD; Vanilla retains the surrogate code unit in modified UTF-8 NBT.",
+                "source": "rig/differences/lone-surrogate.md"
+              }
+            },
+            {
+              "case_id": "json-lone-low-surrogate",
+              "expected": "91dca6823ace577a0f395c27d9c3afd83a58c42e3aca27c502fd7ceab60505e6",
+              "observed": "761b00b2bf9e9a6fb95596f1f1c501f43b0b6ee1a3fc7b180c434dde0eb4f983",
+              "verified_upstream_difference": {
+                "reason": "Original Calcite decodes an unpaired JSON surrogate to U+FFFD; Vanilla retains the surrogate code unit in modified UTF-8 NBT.",
+                "source": "rig/differences/lone-surrogate.md"
+              }
+            }
+          ]
+        }
+      },
+      "slice_match": false,
+      "totals": {
+        "match": 85585,
+        "mismatch": 6,
+        "platform_excluded": 385
+      }
+    }
+  },
+  "axis_semantics": {
+    "original_calcite": "exact ordered blob bytes; never normalized",
+    "vanilla_goldens": "ordered blobs unless pinned Vanilla case declares registry-content normalization"
+  },
+  "cases_per_adapter_session": 8,
+  "experimental_block_entity": true,
+  "experimental_command_parse": true,
+  "experimental_world_folder": true,
+  "explicit_arithmetic_density_slice": true,
+  "explicit_blended_density_slice": true,
+  "explicit_calx_text_utf8": true,
+  "explicit_direct_density_slice": true,
+  "explicit_directory_packs_slice": true,
+  "explicit_extended_density_slice": true,
+  "explicit_flat_worldgen_datafix_slice": true,
+  "explicit_legacy_level_filefix_slice": true,
+  "explicit_legacy_progress_datafix_slice": true,
+  "explicit_legacy_worldgen_datafix_slice": true,
+  "explicit_literal_text_slice": true,
+  "explicit_local_carver_assets": true,
+  "explicit_local_registry_snapshot": true,
+  "explicit_local_structure_assets": true,
+  "explicit_local_surface_assets": true,
+  "explicit_local_vanilla_bundle": true,
+  "explicit_map_datafix_slice": true,
+  "explicit_noise_density_slice": true,
+  "explicit_noise_worldgen_datafix_slice": true,
+  "explicit_post_layout_filefix_slice": true,
+  "explicit_power_density_slice": true,
+  "explicit_progress_datafix_slice": true,
+  "explicit_rounding_density_slice": true,
+  "explicit_saved_datafix_slice": true,
+  "explicit_scoreboard_datafix_slice": true,
+  "explicit_selector_density_slice": true,
+  "explicit_split_level_filefix_slice": true,
+  "explicit_stock_features_slice": true,
+  "explicit_stock_items_slice": true,
+  "explicit_structure_palette_datafix_slice": true,
+  "explicit_unary_density_slice": true,
+  "gates": {
+    "observe": true
+  },
+  "java_adapter": {
+    "about": {
+      "config": "strict-math",
+      "java.vm.version": "21.0.13.1+2-LTS",
+      "os.arch": "amd64",
+      "text_json": "calx-utf8"
+    },
+    "adapter": "calcite-java",
+    "blobs": [],
+    "game_version": "26.4.1",
+    "probes": {
+      "allow_list": 1,
+      "biomes": 1,
+      "block_entity": 2,
+      "block_state": 1,
+      "carvers": 1,
+      "chunk": 1,
+      "chunk_nbt": 1,
+      "collections": 1,
+      "command_parse": 1,
+      "datafix": 2,
+      "density": 1,
+      "distance": 1,
+      "entities_poi": 1,
+      "environment": 1,
+      "features": 10,
+      "filefix": 3,
+      "items": 1,
+      "level_data": 1,
+      "levels": 1,
+      "light": 1,
+      "math": 2,
+      "mth": 2,
+      "nbt": 1,
+      "noise": 1,
+      "packs": 2,
+      "palette": 1,
+      "ping": 1,
+      "region": 1,
+      "registries": 2,
+      "rng": 1,
+      "spawn": 1,
+      "stats": 1,
+      "strictmath": 2,
+      "structures": 2,
+      "surface": 1,
+      "terrain": 1,
+      "text": 1,
+      "tickets": 1,
+      "ticks": 1,
+      "world_folder": 6
+    },
+    "protocol": 1,
+    "type": "hello"
+  },
+  "native_adapter": {
+    "about": {
+      "language": "calx"
+    },
+    "adapter": "calcite",
+    "blobs": [],
+    "game_version": "26.4.1",
+    "probes": {
+      "allow_list": 1,
+      "biomes": 1,
+      "block_entity": 2,
+      "block_state": 1,
+      "carvers": 1,
+      "chunk": 1,
+      "chunk_nbt": 1,
+      "collections": 1,
+      "command_parse": 1,
+      "datafix": 2,
+      "density": 1,
+      "distance": 1,
+      "entities_poi": 1,
+      "environment": 1,
+      "features": 10,
+      "filefix": 3,
+      "items": 1,
+      "level_data": 1,
+      "levels": 1,
+      "light": 1,
+      "math": 2,
+      "mth": 2,
+      "nbt": 1,
+      "noise": 1,
+      "packs": 2,
+      "palette": 1,
+      "ping": 1,
+      "region": 1,
+      "registries": 2,
+      "rng": 1,
+      "spawn": 1,
+      "stats": 1,
+      "strictmath": 2,
+      "structures": 2,
+      "surface": 1,
+      "terrain": 1,
+      "text": 1,
+      "tickets": 1,
+      "ticks": 1,
+      "world_folder": 6
+    },
+    "protocol": 1,
+    "type": "hello"
+  },
+  "native_binary_sha256": "2f04920704357a9f9cbe616e2e5e10be99f1e16262e59f31efbb34f3614d7ad1",
+  "native_build_receipt_verified": true,
+  "native_local_game_data": {
+    "present": true,
+    "sha1": "20079a472e74225dc17f924ae69eb7710b372f58",
+    "sha256": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+  },
+  "native_receipt_sha256": "7c08e2c20d004594e3bd99c557416a4f2cb9dd60995da0f3a0704f4ff0a209a4",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "reference": {
+    "commit": "19e1adf0a81cc417912f7ee7e5d18f5f9ff448d4",
+    "config": "strict-math",
+    "game_version": "26.4.1",
+    "manifest_sha256": "1a7e6a84c0584ebe0bf757e7a67befd1fd4b1f533f363274b69ffca3210bbdd1",
+    "probes": {
+      "allow_list": {
+        "cases": 760,
+        "version": 1
+      },
+      "biomes": {
+        "cases": 210,
+        "version": 1
+      },
+      "block_entity": {
+        "cases": 348,
+        "version": 2
+      },
+      "block_state": {
+        "cases": 104,
+        "version": 1
+      },
+      "carvers": {
+        "cases": 227,
+        "version": 1
+      },
+      "chunk": {
+        "cases": 13,
+        "version": 1
+      },
+      "chunk_nbt": {
+        "cases": 265,
+        "version": 1
+      },
+      "collections": {
+        "cases": 420,
+        "version": 1
+      },
+      "command_parse": {
+        "cases": 74813,
+        "version": 1
+      },
+      "datafix": {
+        "cases": 1701,
+        "version": 2
+      },
+      "density": {
+        "cases": 842,
+        "version": 1
+      },
+      "distance": {
+        "cases": 102,
+        "version": 1
+      },
+      "entities_poi": {
+        "cases": 147,
+        "version": 1
+      },
+      "environment": {
+        "cases": 92,
+        "version": 1
+      },
+      "features": {
+        "cases": 640,
+        "version": 10
+      },
+      "filefix": {
+        "cases": 175,
+        "version": 3
+      },
+      "items": {
+        "cases": 1155,
+        "version": 1
+      },
+      "level_data": {
+        "cases": 128,
+        "version": 1
+      },
+      "levels": {
+        "cases": 270,
+        "version": 1
+      },
+      "light": {
+        "cases": 35,
+        "version": 1
+      },
+      "math": {
+        "cases": 73,
+        "version": 2
+      },
+      "mth": {
+        "cases": 16,
+        "version": 2
+      },
+      "nbt": {
+        "cases": 90,
+        "version": 1
+      },
+      "noise": {
+        "cases": 1001,
+        "version": 1
+      },
+      "packs": {
+        "cases": 229,
+        "version": 2
+      },
+      "palette": {
+        "cases": 129,
+        "version": 1
+      },
+      "ping": {
+        "cases": 5,
+        "version": 1
+      },
+      "region": {
+        "cases": 6,
+        "version": 1
+      },
+      "registries": {
+        "cases": 167,
+        "version": 2
+      },
+      "rng": {
+        "cases": 182,
+        "version": 1
+      },
+      "spawn": {
+        "cases": 21,
+        "version": 1
+      },
+      "stats": {
+        "cases": 31,
+        "version": 1
+      },
+      "strictmath": {
+        "cases": 73,
+        "version": 2
+      },
+      "structures": {
+        "cases": 89,
+        "version": 2
+      },
+      "surface": {
+        "cases": 246,
+        "version": 1
+      },
+      "terrain": {
+        "cases": 83,
+        "version": 1
+      },
+      "text": {
+        "cases": 363,
+        "version": 1
+      },
+      "tickets": {
+        "cases": 274,
+        "version": 1
+      },
+      "ticks": {
+        "cases": 193,
+        "version": 1
+      },
+      "world_folder": {
+        "cases": 258,
+        "version": 6
+      }
+    },
+    "quarantined_cases_not_in_denominator": {
+      "world_folder:player-upgrade-items-100": "strict-math/default: hash differs from expected; Vanilla ExtraDataFixUtils.fixRemovedComponentIds hashes Dynamic<Tag> with NbtOps.INSTANCE identity hash into a HashMap, so map iteration order differs from run to run (CAL-784)"
+    },
+    "recorded_cases": 85976
+  },
+  "replay_inputs": {
+    "java_assets_sha256": {
+      "carver_assets": "8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e",
+      "feature_facts": "7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4",
+      "registry_snapshot": "23269e4e495411686293e79d9365b9b39c0846f425fd1a3cd8384aaf42232dd1",
+      "structure_assets": "216f0bb8545af54ca8d950d7f5c25e674068b326492007ae2030ec2955e73fb1",
+      "surface_assets": "3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b",
+      "vanilla_bundle": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+    },
+    "java_runtime": {
+      "config": "strict-math",
+      "java.vm.version": "21.0.13.1+2-LTS",
+      "launcher_sha256": "caeb8235b7601516df30805b3f8be1345d6420ea6a57a9df0cc5e92b9614a7e8",
+      "options_env_sha256": "7ed5958c5c4e53cf25f55d33f1988c7429fcf9b5ae5bfa846d60be2a1a927d0f",
+      "os.arch": "amd64"
+    },
+    "java_tree_sha256": "217efc00a11b19d227b46e27e72947b56892e2c741739f7c072325e160b22891",
+    "system": "linux",
+    "version": 2
+  },
+  "requested_gate": "observe",
+  "schema_version": 1,
+  "selected_native_probes": [
+    "allow_list",
+    "biomes",
+    "block_entity",
+    "block_state",
+    "carvers",
+    "chunk",
+    "chunk_nbt",
+    "collections",
+    "command_parse",
+    "datafix",
+    "density",
+    "distance",
+    "entities_poi",
+    "environment",
+    "features",
+    "filefix",
+    "items",
+    "level_data",
+    "levels",
+    "light",
+    "math",
+    "mth",
+    "nbt",
+    "noise",
+    "packs",
+    "palette",
+    "ping",
+    "region",
+    "registries",
+    "rng",
+    "spawn",
+    "stats",
+    "strictmath",
+    "structures",
+    "surface",
+    "terrain",
+    "text",
+    "tickets",
+    "ticks",
+    "world_folder"
+  ],
+  "selected_probes": [
+    "allow_list",
+    "biomes",
+    "block_entity",
+    "block_state",
+    "carvers",
+    "chunk",
+    "chunk_nbt",
+    "collections",
+    "command_parse",
+    "datafix",
+    "density",
+    "distance",
+    "entities_poi",
+    "environment",
+    "features",
+    "filefix",
+    "items",
+    "level_data",
+    "levels",
+    "light",
+    "math",
+    "mth",
+    "nbt",
+    "noise",
+    "packs",
+    "palette",
+    "ping",
+    "region",
+    "registries",
+    "rng",
+    "spawn",
+    "stats",
+    "strictmath",
+    "structures",
+    "surface",
+    "terrain",
+    "text",
+    "tickets",
+    "ticks",
+    "world_folder"
+  ],
+  "server_parity_claim": false,
+  "verified_upstream_differences": [
+    {
+      "case_id": "snbt-compound-depth-513",
+      "probe": "nbt",
+      "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+      "source": "rig/differences/snbt-depth.md"
+    },
+    {
+      "case_id": "snbt-list-depth-513",
+      "probe": "nbt",
+      "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+      "source": "rig/differences/snbt-depth.md"
+    },
+    {
+      "case_id": "snbt-compound-depth-514",
+      "probe": "nbt",
+      "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+      "source": "rig/differences/snbt-depth.md"
+    },
+    {
+      "case_id": "snbt-list-depth-514",
+      "probe": "nbt",
+      "reason": "Original Calcite rejects SNBT nesting above 512 deterministically; the recorded Vanilla outcome depends on JVM parser stack state.",
+      "source": "rig/differences/snbt-depth.md"
+    },
+    {
+      "case_id": "json-lone-high-surrogate",
+      "probe": "text",
+      "reason": "Original Calcite decodes an unpaired JSON surrogate to U+FFFD; Vanilla retains the surrogate code unit in modified UTF-8 NBT.",
+      "source": "rig/differences/lone-surrogate.md"
+    },
+    {
+      "case_id": "json-lone-low-surrogate",
+      "probe": "text",
+      "reason": "Original Calcite decodes an unpaired JSON surrogate to U+FFFD; Vanilla retains the surrogate code unit in modified UTF-8 NBT.",
+      "source": "rig/differences/lone-surrogate.md"
+    }
+  ]
+}

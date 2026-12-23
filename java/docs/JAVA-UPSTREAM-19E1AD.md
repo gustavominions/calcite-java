@@ -110,3 +110,30 @@ Windows-specific sharing test exists but has not been executed.
 component semantic equality and ordinary healthy stop leave notices. Other
 new loot-warning/gameplay paths remain to audit. This is not a claim of
 full #1730 parity.
+
+Complete Linux same-build result for Java `7f6775733245675edb96f15c3e88624a9aab77ce`
+against native `19e1adf0`: **85,591/85,591** eligible cases, 385
+platform excluded; Vanilla 85,585 matches and six mismatches. All 640
+features and 89 structures replayed. The merged [exact inventory report](evidence/linux-19e1adf0-7f677573.json)
+uses the verified [release adapter receipt](evidence/native-19e1adf0-receipt.json).
+Report SHA256 ab20ca8e1925170fd9d6aebb9143a0787f0887300583cb1bdc6fba78c2e1007e.
+Windows and later Java/native revisions are not inferred from this result.
+
+Fork main advanced once more to `c469ddf9f1ec0f855f971fd04e095799028a96a3`.
+#1731 changes the native crash-held socket protocol snapshot. Java's
+cold reconnect/same-process reentry is not a crash-held native socket
+handoff, so that lifecycle still needs implementation.
+
+Snowball farm-shaped benchmark (6,900 loaded projectiles, six JVM forks):
+64 snapshot reads median CPU 8.880 to 0.435 ms (20.41x), allocated
+22,980,608 to 359,072 bytes; 12-viewer movement path 79.618 to 51.526 ms
+(1.55x); 4,096 same-turn impact packets 130.155 to 5.223 ms (24.92x).
+30,000 direct movement codecs and 3,694,833 ordered packet/saved-NBT bytes
+exact, SHA256 e00cc8dec87bd8d312e339dcefd04947145f14fc2d830b35e292da4f5c493fb4.
+Not farm/server TPS.
+
+Follow-on #1730 actual loot functions/warnings are implemented for the
+pinned stock facts, but arbitrary modifier command/provider dispatch is
+still separate. #1729 early test-end gate now checks Java standalone
+main returns with the JDK AST, and requires explicit final stdout receipts
+for six real E2E fixtures; exit-77 remains a skip rather than a pass.

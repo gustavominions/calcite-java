@@ -39,7 +39,9 @@ configuration, bounded Play and failure cleanup, reconnect, saved admission,
 liveness and cold restart. Select individual fixtures with repeated
 `--case` arguments. Exit 77 and an absent registry setting are reported as
 skips, and any skip, failure, timeout or launch error makes the suite exit
-nonzero. The report fingerprints the compiled directories and configured
+nonzero. A zero exit status is not enough: the fixture's last stdout line
+must be `ok`, emitted only after its assertions and cleanup. Diagnostic stderr
+is preserved separately in the output tail. The report fingerprints the compiled directories and configured
 registry export. The fixture classes validate the registry export where
 required. The output tail contains each fixture's own diagnostics.
 
@@ -51,3 +53,9 @@ reads against a pinned native adapter, use
 `tools/reference/verify-stop-restart.py` with its required arguments and
 `--reference baseline` or `--reference faf2c24c`. This checks the region
 reader against the Java-written files, without running native Play.
+
+The standalone Java build also checks test entry points with the JDK parser.
+An early return on the default suite path must follow `System.out.println("ok")`
+(or an explicit `StandaloneSkip.missing(...)` exit 77 for an entirely skipped
+fixture). Explicit nonempty argument submodes, nested callbacks, and test fixture
+source in string literals are not default-suite returns.

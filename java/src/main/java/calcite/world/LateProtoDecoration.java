@@ -67,6 +67,47 @@ final class LateProtoDecoration {
         return Optional.of(new StockWorldGeneration.LateDecoration(before,updated.withTag(new CompoundTag(fields))));
     }
 
+    /**
+     * CAL-2884: put the generator's changes over the newest compatible partial
+     * save, not over the old snapshot it decorated. Java's detached cohorts do
+     * not share mutable terrain with storage: if anything the cohort actually
+     * consumed changed, discard the candidate and let the ticket retry.
+     */
+    static Optional<ChunkNbtDocument> overNewest(StockWorldGeneration.LateDecoration change,
+            ChunkNbtDocument newest,SavedChunkFeed.Dimension dimension) {
+        var before=change.before();var after=change.after();
+        if(!before.position().equals(newest.position())||!LegacyProtoCompletion.lateWritable(newest,dimension)
+                ||!retainsMetadata(before,after))return Optional.empty();
+        // A later unloaded decorated save can be INITIALIZE_LIGHT, but never
+        // move a snapshot backwards or overwrite a lit/full body.
+        if(stage(before).equals("initialize_light")&&!stage(newest).equals("initialize_light"))return Optional.empty();
+        var original=new LinkedHashMap<>(before.tag().children());
+        var latest=new LinkedHashMap<>(newest.tag().children());
+        for(String key:List.of("LastUpdate","InhabitedTime")){
+            var tag=latest.get(key);
+            if(tag!=null&&!(tag instanceof LongTag))return Optional.empty();
+        }
+        // The server owns status and times. Both admissible records are unlit,
+        // with no deferred entity/POI/reference ownership changes. A byte-zero
+        // light flag and an absent flag are equivalent at this stage.
+        for(String key:List.of("status","LastUpdate","InhabitedTime","isLightOn")){
+            original.remove(key);latest.remove(key);
+        }
+        if(!original.equals(latest))return Optional.empty();
+        var fields=new LinkedHashMap<>(newest.tag().children());
+        for(String key:List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
+            var old=before.tag().children().get(key);var replacement=after.tag().children().get(key);
+            if(java.util.Objects.equals(old,replacement))continue;
+            if(replacement==null)fields.remove(key);else fields.put(key,replacement);
+        }
+        var rebased=newest.withTag(new CompoundTag(fields));
+        return retainsMetadata(newest,rebased)?Optional.of(rebased):Optional.empty();
+    }
+
+    private static String stage(ChunkNbtDocument doc) {
+        return doc.status().orElse("").replace("minecraft:","");
+    }
+
     /** The storage lease checks that no generator-supplied replacement alters save ownership. */
     static boolean retainsMetadata(ChunkNbtDocument before,ChunkNbtDocument after) {
         var a=new LinkedHashMap<>(before.tag().children());var b=new LinkedHashMap<>(after.tag().children());

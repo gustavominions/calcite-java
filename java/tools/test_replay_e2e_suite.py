@@ -13,8 +13,28 @@ from replay_e2e_suite import SUITE, classify, run_case, tree_hash
 
 class ReplayE2ESuiteTest(unittest.TestCase):
     def test_exit_codes_preserve_skips(self):
-        self.assertEqual([classify(code) for code in (0, 77, 1, -9)],
+        self.assertEqual([classify(code, True) for code in (0, 77, 1, -9)],
                          ["passed", "skipped", "failed", "failed"])
+
+    def test_success_requires_final_stdout_marker(self):
+        self.assertEqual(classify(0, False), "failed")
+        for stdout, stderr, code, status in (
+                (b"early return\n", b"", 0, "failed"),
+                (b"ok\nnot finished\n", b"", 0, "failed"),
+                (b"", b"ok\n", 0, "failed"),
+                (b"summary\nok\n", b"diagnostic\n", 0, "passed"),
+                (b"ok\n", b"", 77, "skipped"),
+                (b"ok\n", b"", 1, "failed")):
+            def launch(*args, **kwargs):
+                kwargs["stdout"].write(stdout)
+                kwargs["stderr"].write(stderr)
+                return subprocess.CompletedProcess(args, code)
+            with self.subTest(stdout=stdout, stderr=stderr, code=code), patch(
+                    "replay_e2e_suite.subprocess.run", side_effect=launch):
+                result = run_case("login_configuration", "java", "classes", {}, 10)
+                self.assertEqual(result["status"], status)
+                if code == 0 and status == "failed":
+                    self.assertIn("final ok", result["reason"])
 
     def test_missing_registry_never_passes_or_launches(self):
         with patch("replay_e2e_suite.subprocess.run") as launch:

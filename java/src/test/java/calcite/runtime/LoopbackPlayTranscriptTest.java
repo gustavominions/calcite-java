@@ -679,5 +679,6 @@ public final class LoopbackPlayTranscriptTest {
         System.out.println("Loopback saved world edit: creative reach check, glowstone removal, scoped light update and ACK, explicit cross-region save and exact reopen passed");
         System.out.println("Loopback ordinary placement: body/occupancy denial, survival consumption, scoped cross-region light and exact saved reopen passed");
         System.out.println("Loopback join effects: two native non-blended effect bodies between cache center and post-effects before the first chunk");
+        System.out.println("ok");
     }
 }
