@@ -34,6 +34,10 @@ final class TerrainAquifer {
     private final Map<Long,Integer> surfaces=new HashMap<>();
     private final Cell[] nearby=new Cell[12], top=new Cell[4];
     private final int[] keys=new int[4];
+    // Native band states: 0 unresolved, 1 mixed/max level, 2 exactly uniform.
+    private final byte[] bandState,bandHits;
+    private final int[] bandLevel,bandFluid;
+    private final int bandX,bandY,bandZ,bandWidth,bandHeight,bandDepth;
     private int gridX=Integer.MIN_VALUE,gridY,gridZ;
     private double barrier;
     private boolean marked;
@@ -58,6 +62,13 @@ final class TerrainAquifer {
         int cells=sx*sy*sz;
         if(cells<0) throw new Limit("NegativeArraySizeException",Integer.toString(cells));
         if(cells>MAX_CELLS) throw new Limit("OutOfMemoryError","Java heap space");
+        bandX=minGX; bandY=Math.floorDiv(minY+1,12)-1; bandZ=minGZ;
+        bandWidth=sx; bandHeight=sy; bandDepth=sz;
+        // Pinned stock density graphs are pure with no external blender. Restrict early
+        // learning to bounded ordinary grids and the ordinary non-lava ocean fluid.
+        int bands=blend==null&&water!=lava&&sx>0&&sx<=16&&sy>0&&sy<=512&&sz>0&&sz<=16&&(long)sx*sy*sz<=8192
+                ?sx*sy*sz:0;
+        bandState=new byte[bands];bandHits=new byte[bands];bandLevel=new int[bands];bandFluid=new int[bands];
         int minQX=(minGX<<4)>>2, maxQX=((maxGX<<4)+9)>>2;
         int minQZ=(minGZ<<4)>>2, maxQZ=((maxGZ<<4)+9)>>2;
         int qx=maxQX-minQX+1, qz=maxQZ-minQZ+1;
@@ -79,6 +90,19 @@ final class TerrainAquifer {
         if (y<Math.min(-54,sea)) return lava;
 
         int gx=(x-5)>>4, gy=Math.floorDiv(y+1,12), gz=(z-5)>>4;
+        int band=bandIndex(gx,gy,gz);
+        if(band>=0){
+            if(bandState[band]==0&&++bandHits[band]==2)checkBand(gx,gy,gz,band);
+            if(bandState[band]==2){
+                int fluid=y<bandLevel[band]?bandFluid[band]:air;
+                // Keep the ordinary nearest/schedule branch at the water/lava boundary.
+                if(!(fluid==water&&global(y-1).at(y-1,air)==lava))return fluid;
+            }else if(bandState[band]==1&&(long)y>=((long)bandLevel[band])+5){
+                // All 12 are air here and each pair's gradient is below -2:
+                // no barrier, pressure > 0 or fluid scheduling is possible.
+                return air;
+            }
+        }
         if (gx!=gridX||gy!=gridY||gz!=gridZ) ensureNearby(gx,gy,gz);
         Arrays.fill(keys,Integer.MAX_VALUE);
         for (int i=0;i<nearby.length;i++) {
@@ -143,6 +167,26 @@ final class TerrainAquifer {
             adjustment=barrier;
         }
         return 2.0*(adjustment+gradient);
+    }
+
+    private int bandIndex(int gx,int gy,int gz) {
+        if(bandState.length==0)return -1;
+        int ix=gx-bandX,iy=gy-bandY,iz=gz-bandZ;
+        if(ix<0||ix>=bandWidth-1||iy<1||iy>=bandHeight-1||iz<0||iz>=bandDepth-1)return -1;
+        return (iy*bandDepth+iz)*bandWidth+ix;
+    }
+
+    private void checkBand(int gx,int gy,int gz,int band) {
+        if(gx!=gridX||gy!=gridY||gz!=gridZ)ensureNearby(gx,gy,gz);
+        Status first=learn(nearby[0]);int max=first.level;boolean uniform=true;
+        for(int i=1;i<nearby.length;i++){
+            Status status=learn(nearby[i]);
+            max=Math.max(max,status.level);
+            if(uniform&&!first.equals(status))uniform=false;
+        }
+        bandState[band]=(byte)(uniform?2:1);
+        bandLevel[band]=max;
+        if(uniform)bandFluid[band]=first.block;
     }
 
     private void ensureNearby(int gx,int gy,int gz) {

@@ -871,7 +871,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty()||file.hasChunk(at))throw new IOException("stock chunk slot is not empty");
                         if(!permitted.get())return Optional.empty();
-                        if(rescue!=null)rescue.generated(folder,at,document,bytes,generated.entities());
+                        byte[] terrainDeflate=AnvilCompression.DEFLATE.compress(bytes);
+                        file.checkEncodedReplacePreflight(at,terrainDeflate.length,AnvilCompression.DEFLATE);
+                        if(!permitted.get())return Optional.empty();
+                        if(rescue!=null)rescue.generatedEncoded(folder,at,document,terrainDeflate,generated.entities());
                         if(!generated.entities().isEmpty()){
                             var sidecar=stockEntityStorage(dimension);
                             if(!sidecar.initializeIfAbsent(at,generated.entities(),(int)timestamp,
@@ -886,7 +889,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 throw new IOException("generated POI slot is not empty");
                         }
                         publication.part=SaveWriteUncertain.Part.TERRAIN;
-                        file.write(at,bytes,AnvilCompression.DEFLATE,(int)timestamp);
+                        file.writePreflightCompressed(at,terrainDeflate,AnvilCompression.DEFLATE,(int)timestamp);
                     }catch(IOException|RuntimeException failure){
                         if(publication.part!=null){
                             var uncertain=new SaveWriteUncertain(publication.part,failure);
@@ -932,7 +935,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Arrays.equals(current,before))throw new IOException("stock save chunk changed after loading: "+at);
                         file.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
                         if(!permitted.get())return;
-                        if(rescue!=null)rescue.terrain(folder+"/region",at,updated.tag(),bytes);
+                        if(rescue!=null)rescue.terrainEncoded(folder+"/region",at,updated.tag(),compressed);
                         writing=true;
                         file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
                         if(poiUpdate.isPresent()){

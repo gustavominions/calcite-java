@@ -93,18 +93,17 @@ final class StockWorldRescue implements AutoCloseable {
         append(records);
     }
 
-    synchronized void terrain(String folder, ChunkPos pos, NbtCodec.CompoundTag root, byte[] bytes) throws IOException {
-        long savedTick = root.children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
-        var payload = compressed(AnvilCompression.DEFLATE.compress(bytes));
-        append(List.of(new RescueJournalFrames.Record(1, savedTick, spatial(folder, pos), payload)));
+    /** Journal the ordinary stock writer's exact preflighted zlib body. */
+    synchronized void terrainEncoded(String folder,ChunkPos pos,NbtCodec.CompoundTag root,byte[] deflate)throws IOException{
+        long savedTick=root.children().get("LastUpdate") instanceof NbtCodec.LongTag t?t.value():tick;
+        append(List.of(new RescueJournalFrames.Record(1,savedTick,spatial(folder,pos),compressed(deflate))));
     }
 
-    synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
-                                List<NbtCodec.CompoundTag> entities) throws IOException {
-        long savedTick = document.tag().children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
-        var records = new ArrayList<RescueJournalFrames.Record>();
-        records.add(new RescueJournalFrames.Record(1, savedTick, spatial(folder+"/region",pos),
-                compressed(AnvilCompression.DEFLATE.compress(bytes))));
+    synchronized void generatedEncoded(String folder,ChunkPos pos,ChunkNbtDocument document,byte[] terrainDeflate,
+                                       List<NbtCodec.CompoundTag> entities)throws IOException{
+        long savedTick=document.tag().children().get("LastUpdate") instanceof NbtCodec.LongTag t?t.value():tick;
+        var records=new ArrayList<RescueJournalFrames.Record>();
+        records.add(new RescueJournalFrames.Record(1,savedTick,spatial(folder+"/region",pos),compressed(terrainDeflate)));
         if (!entities.isEmpty()) {
             var root=EntityChunkData.writeCurrent(pos,entities);
             byte[] nbt=NbtCodec.writeNamed(new NbtCodec.Named("",root));

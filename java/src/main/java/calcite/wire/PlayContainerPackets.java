@@ -46,11 +46,13 @@ public final class PlayContainerPackets {
         }
     }
     public record HashedStack(Integer item, int count, Map<Integer, Integer> added, Set<Integer> removed) {
+        private static final Map<Integer, Integer> NO_ADDED = Collections.unmodifiableMap(new LinkedHashMap<>());
+        private static final Set<Integer> NO_REMOVED = Collections.unmodifiableSet(new LinkedHashSet<>());
         public static final HashedStack EMPTY = new HashedStack(null, 0, Map.of(), Set.of());
         public HashedStack {
             if (added.size() > MAX_COMPONENTS || removed.size() > MAX_COMPONENTS) throw new IllegalArgumentException("too many component hashes");
-            added = Collections.unmodifiableMap(new LinkedHashMap<>(added));
-            removed = Collections.unmodifiableSet(new LinkedHashSet<>(removed));
+            added = added.isEmpty() ? NO_ADDED : Collections.unmodifiableMap(new LinkedHashMap<>(added));
+            removed = removed.isEmpty() ? NO_REMOVED : Collections.unmodifiableSet(new LinkedHashSet<>(removed));
             added.forEach((k, v) -> { Objects.requireNonNull(k); Objects.requireNonNull(v); });
             removed.forEach(Objects::requireNonNull);
             if (item == null && (count != 0 || !added.isEmpty() || !removed.isEmpty())) {

@@ -135,9 +135,22 @@ public final class PlayerCrafting<S> {
         for (int i = 0; i < layout.slotCount(); i++) slots.add(world.slot(i));
         return slots;
     }
+    /** Matching only uses the grid. Keep the full snapshot for the actual result take transaction. */
+    private Match<S> matchGrid() {
+        ArrayList<S> slots = null;
+        for (int i = 1; i <= layout.cells(); i++) {
+            S stack = world.slot(i);
+            if (slots == null && stack != null) {
+                slots = new ArrayList<>(layout.cells() + 1);
+                for (int n = 0; n < i; n++) slots.add(null);
+            }
+            if (slots != null) slots.add(stack);
+        }
+        return slots == null ? null : match(slots);
+    }
     /** Recompute the result after any grid edit and before broadcasting menu contents. */
     public void refresh() {
-        var found = match(snapshot());
+        var found = matchGrid();
         S result = found == null ? null : found.result();
         if (!world.sameStack(world.slot(0), result)) {
             world.setSlot(0, result);

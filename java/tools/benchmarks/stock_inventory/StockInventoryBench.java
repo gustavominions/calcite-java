@@ -47,10 +47,13 @@ public final class StockInventoryBench {
         final StockPlayInventoryOwner stock=new StockPlayInventoryOwner(null,0,()->true);
         final byte[][] pickup=new byte[SLOTS][],put=new byte[SLOTS][];
         final Stack[] initial=new Stack[SLOTS];
-        Owner(int i)throws Exception{
+        final boolean activeGrid;
+        Owner(int i,boolean activeGrid)throws Exception{
+            this.activeGrid=activeGrid;
             for(int n=0;n<SLOTS;n++){
                 var value=seeded(i,n);initial[n]=value;stock.inventory().setMenuSlot(9+n,value);
             }
+            if(activeGrid)stock.inventory().setMenuSlot(1,ordinary("oak_log",2));
             stock.ingress().attach();stock.ingress().repair(ignored->{});
             int state=stock.initialContent().state();
             for(int n=0;n<SLOTS;n++){
@@ -69,6 +72,9 @@ public final class StockInventoryBench {
         void verify() {
             for(int n=0;n<SLOTS;n++)if(!initial[n].equals(stock.inventory().menuSlot(9+n)))throw new AssertionError("inventory slot "+n);
             if(stock.initialContent().cursor()!=null)throw new AssertionError("unexpected final cursor");
+            if(activeGrid && (!ordinary("oak_log",2).equals(stock.inventory().menuSlot(1))
+                    || !ordinary("oak_planks",4).equals(stock.inventory().menuSlot(0))))
+                throw new AssertionError("ordinary crafting preview changed");
         }
     }
     private static Sink workload(Owner[] owners,int iterations,java.io.DataOutputStream trace)throws Exception{
@@ -85,7 +91,9 @@ public final class StockInventoryBench {
     }
     public static void main(String[] args)throws Exception{
         var owners=new Owner[PLAYERS];
-        for(int i=0;i<owners.length;i++)owners[i]=new Owner(i);
+        boolean activeGrid=args.length>0&&args[0].equals("--active-grid");
+        if(activeGrid)args=Arrays.copyOfRange(args,1,args.length);
+        for(int i=0;i<owners.length;i++)owners[i]=new Owner(i,activeGrid);
         if(args.length==2&&args[0].equals("--trace")){
             try(var out=new java.io.DataOutputStream(java.nio.file.Files.newOutputStream(java.nio.file.Path.of(args[1])))){
                 var result=workload(owners,8192,out);
