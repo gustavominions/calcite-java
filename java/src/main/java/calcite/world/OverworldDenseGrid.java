@@ -243,10 +243,53 @@ final class OverworldDenseGrid {
         return Kind.UNKNOWN;
     }
 
+    /**
+     * Stock Overworld main prefix 542 is quarterNegative((gradient7 + XZ
+     * offset527 + XZ jagged533) * XZ factor539) * 4. Gradient7 decreases
+     * with Y; for nonnegative finite factors the prefix is nonincreasing.
+     * The existing pinned table gate is required by the caller.
+     */
+    static int monotoneSkyFloor(TerrainNoise.Volume v,int skyFloor,Corner sample) {
+        int end=v.y()+v.height(),start=Math.max(v.y(),Math.max(skyFloor,-40));
+        if(start>end-8)return Integer.MAX_VALUE;
+        start=(start+7)&~7;
+        if(start>end-8)return Integer.MAX_VALUE;
+        // Upper plane checks the range selector's lower endpoint for every
+        // lower proved plane. Finiteness and the monotonic factor are explicit.
+        for(int dx=0;dx<=16;dx+=4)for(int dz=0;dz<=16;dz+=4) {
+            int x=v.x()+dx,z=v.z()+dz;
+            float factor=sample.sample(539,x,end,z);
+            float prefix=sample.sample(542,x,end,z);
+            if(!Float.isFinite(factor)||factor<0f||!Float.isFinite(prefix)||prefix<=-999997f||prefix>=-2.01f)
+                return Integer.MAX_VALUE;
+        }
+        // Find the first shifted plane for which all 25 corners are below the
+        // conservative old-noise radius; later planes are no greater.
+        boolean first=true;
+        outer:for(int dx=0;dx<=16;dx+=4)for(int dz=0;dz<=16;dz+=4){
+            float value=sample.sample(542,v.x()+dx,start,v.z()+dz);
+            if(!Float.isFinite(value)||value>=-2.01f){first=false;break outer;}
+        }
+        if(first)return start;
+        int lo=(start-v.y())/8+1,hi=v.height()/8;
+        while(lo<hi){
+            int mid=(lo+hi)>>>1,y=v.y()+mid*8;boolean good=true;
+            outer:for(int dx=0;dx<=16;dx+=4)for(int dz=0;dz<=16;dz+=4){
+                float value=sample.sample(542,v.x()+dx,y,v.z()+dz);
+                if(!Float.isFinite(value)||value>=-2.01f){good=false;break outer;}
+            }
+            if(good)hi=mid;else lo=mid+1;
+        }
+        return v.y()+lo*8;
+    }
+
     static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,Corner sample) {
         return materials(plan,v,skyFloor,null,sample);
     }
     static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,TerrainAquifer aquatic,Corner sample) {
+        return materials(plan,v,skyFloor,aquatic,Integer.MAX_VALUE,sample);
+    }
+    static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,TerrainAquifer aquatic,int provedSky,Corner sample) {
         // Both exact pinned graphs share the same range branch; a different
         // graph is never a material proof even if it happens to be a similar shape.
         if(plan.inside()!=64f||plan.min()!=-1_000_000f||plan.max()!=0f)return null;
@@ -261,7 +304,8 @@ final class OverworldDenseGrid {
         int[] resolved=aquatic==null?null:new int[kinds.length*8];
         for(int tx=0;tx<4;tx++)for(int tz=0;tz<4;tz++)for(int ly=0;ly<layers;ly++){
             int i=(tx*4+tz)*layers+ly,p=(tx*5+tz)*main.planes+ly;
-            Kind kind=prove(plan,main,trigger,p,v.y()+ly*8,skyFloor,aquatic,i,v.x()+tx*4,v.z()+tz*4,resolved);
+            int bottom=v.y()+ly*8;
+            Kind kind=bottom>=provedSky?Kind.SKY:prove(plan,main,trigger,p,bottom,skyFloor,aquatic,i,v.x()+tx*4,v.z()+tz*4,resolved);
             kinds[i]=kind;
             if(kind==Kind.UNKNOWN)offsets[i]=unknown++*128;
         }

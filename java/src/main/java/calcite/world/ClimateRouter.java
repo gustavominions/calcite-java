@@ -777,10 +777,13 @@ public final class ClimateRouter {
         if(plan==null||fields[6]!=plan.root())return null;
         context.columnValues=new ColumnValues(v);
         try {
-            return OverworldDenseGrid.materials(plan,v,skyFloor,aquatic,(node,x,y,z)->{
+            OverworldDenseGrid.Corner corners=(node,x,y,z)->{
                 begin(context);
                 return context.asVolume(node,x,y,z);
-            });
+            };
+            int provedSky=plan==TerrainTables.OVERWORLD_GRID
+                    ?OverworldDenseGrid.monotoneSkyFloor(v,skyFloor,corners):Integer.MAX_VALUE;
+            return OverworldDenseGrid.materials(plan,v,skyFloor,aquatic,provedSky,corners);
         } finally {
             context.columnValues=null;
         }
