@@ -93,3 +93,20 @@ snapshots, signed/extreme coordinates and migration. Rebuilding 200 changing
 snapshots costs 31.870 versus 46.019 ms, approximately 71 microseconds more
 per rebuild; measured break-even ~182 point or 106 box queries, so the index
 is for multi-actor snapshots with bounded fallback. Not a whole TPS result.
+
+Natural spawn player grid, 200 separated players, six JVM forks: 120,000
+combined queries 140.646 to 66.969 ms (2.10x); 100 tracked-grid builds
+116.057 to 4.392 ms (26.42x), 4,315,168 to 83,720 bytes allocated per build
+(98.06% less). Same 68,030 brute queries, 98,251 tracked chunks,
+192 seeded real spawn attempts and 432 saved mobs with exact NBT/RNG/cap
+hash f7643b9070b7c42843d18348b647be04c91fbc209c770f89934f9bee6ae3d57a.
+
+Follow-on 5560a62e: #1727 native compiler move-order failure does not occur
+in Java's synchronous close/read/replace lifecycle. The ordered sweep fix
+instead stops on an older unlink failure, so newer journals cannot be
+retired and resurrect old records; Linux actual cold-reopen test passed,
+Windows-specific sharing test exists but has not been executed.
+#1730 includes stock flat settings diagnostics (22 native cases), item
+component semantic equality and ordinary healthy stop leave notices. Other
+new loot-warning/gameplay paths remain to audit. This is not a claim of
+full #1730 parity.

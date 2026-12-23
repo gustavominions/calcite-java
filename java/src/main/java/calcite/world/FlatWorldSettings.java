@@ -3,7 +3,6 @@ package calcite.world;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -11,9 +10,10 @@ import static calcite.world.WorldChunk.Heightmap.*;
 
 /** FlatLevelGeneratorSettings and the layers used before and after decoration adjustment. */
 public final class FlatWorldSettings {
+    static final int MAX_HEIGHT = 4064; // DimensionType.Y_SIZE
     public record Layer(int height, String block) {
         public Layer {
-            if (height < 0 || height > 4096) throw new IllegalArgumentException("invalid flat layer height");
+            if (height < 0 || height > MAX_HEIGHT) throw new IllegalArgumentException("invalid flat layer height");
             Objects.requireNonNull(block);
         }
     }
@@ -38,7 +38,7 @@ public final class FlatWorldSettings {
         int length=0;
         for(var layer:layers) {
             length=Math.addExact(length,layer.height());
-            if(length>4096) throw new IllegalArgumentException("flat layers exceed supported world height");
+            if(length>MAX_HEIGHT) throw new IllegalArgumentException("flat layers exceed supported world height");
         }
         this.layers=new int[length];
         int at=0;
@@ -49,18 +49,14 @@ public final class FlatWorldSettings {
         }
     }
 
-    /** Read the JSON object stored under a flat generator's settings field. */
+    /** Read a new world's JsonOps generator-settings, rejecting a partial result. */
     public static FlatWorldSettings read(Object raw) {
-        var m=SurfaceAssets.map(raw);
-        var layers=new ArrayList<Layer>();
-        for(var row:ClimateRouter.list(m.get("layers"))) {
-            var layer=SurfaceAssets.map(row);
-            layers.add(new Layer(SurfaceAssets.i(layer.get("height")),SurfaceAssets.text(layer.get("block"))));
-        }
-        String biome=m.containsKey("biome")?SurfaceAssets.text(m.get("biome")):"minecraft:plains";
-        boolean features=m.containsKey("features")&&SurfaceAssets.bool(m.get("features"));
-        boolean lakes=m.containsKey("lakes")&&SurfaceAssets.bool(m.get("lakes"));
-        return new FlatWorldSettings(layers,biome,m.get("structure_overrides"),features,lakes);
+        return FlatSettingsCodec.json(raw).requireSettings();
+    }
+
+    /** Read the saved compound without discarding NBT number or array types. */
+    public static FlatWorldSettings readSaved(calcite.wire.NbtCodec.Tag raw) {
+        return FlatSettingsCodec.saved(raw).requireSettings();
     }
 
     public String biome() { return biome; }
@@ -124,6 +120,6 @@ public final class FlatWorldSettings {
     }
 
     private static Object copyHolder(Object value) {
-        return value instanceof List<?> list?List.copyOf(list):value;
+        return value instanceof List<?> list?java.util.Collections.unmodifiableList(new ArrayList<>(list)):value;
     }
 }

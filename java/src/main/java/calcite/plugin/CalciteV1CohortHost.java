@@ -370,6 +370,37 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         }finally{busy=false;}
     }
 
+    public boolean listensForEntityDamage(){
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(25L,0)!=0);
+    }
+
+    public calcite.runtime.LiveItemEntities.DamageDecision entityDamage(CalciteV1AdmissionView.Region region,
+            CalciteV1PlayerView directory,CalciteV1EntitySnapshot victim,long source,long attacker,
+            calcite.runtime.LiveItemEntities.DamageDecision baseline,long tick){
+        checkOwner();
+        var decision=baseline;
+        if(busy||closed||!started)return decision;
+        if(tick<now)throw new IllegalStateException("invalid entity damage phase");
+        busy=true;
+        try{
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(25);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try{
+                    decision=loaded.endpoint().entityDamage(region,directory,victim,source,attacker,route.priority(),
+                            loaded.plan().eventMasks().get(25L),decision,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());loaded.close();
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return decision;
+        }finally{busy=false;}
+    }
+
     public boolean listensForEntityHeal(){
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(27L,0)!=0);
     }

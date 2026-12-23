@@ -55,7 +55,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,Structures structures) throws IOException {
         try { return new StockWorldGeneration(settings,dimension,surfaces,carvers,featureFacts,structures,null); }
-        catch(IllegalArgumentException|NullPointerException invalid) {
+        catch(FlatSettingsCodec.InvalidFlatSettings invalid) {
+            throw new IOException("unsupported stock generation settings for "+dimension+": "+invalid.getMessage(),invalid);
+        } catch(IllegalArgumentException|NullPointerException invalid) {
             throw new IOException("unsupported stock generation settings for "+dimension,invalid);
         }
     }
@@ -64,7 +66,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public static StockWorldGeneration open(CompoundTag settings,String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,Structures structures,SavedChunkFeed.Dimension bounds) throws IOException {
         try { return new StockWorldGeneration(settings,dimension,surfaces,carvers,featureFacts,structures,bounds); }
-        catch(IllegalArgumentException|NullPointerException invalid) {
+        catch(FlatSettingsCodec.InvalidFlatSettings invalid) {
+            throw new IOException("unsupported stock generation settings for "+dimension+": "+invalid.getMessage(),invalid);
+        } catch(IllegalArgumentException|NullPointerException invalid) {
             throw new IOException("unsupported stock generation settings for "+dimension,invalid);
         }
     }
@@ -101,7 +105,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             }
             case "minecraft:flat" -> {
                 kind=Kind.FLAT; noise=null; source=null;
-                flat=FlatWorldSettings.read(tree(generator.get("settings")));
+                flat=FlatWorldSettings.readSaved(generator.get("settings"));
                 if(structures&&structureAssets==null)throw new IllegalArgumentException("stock flat structures require assets");
             }
             case "minecraft:debug" -> { kind=Kind.DEBUG; noise=null; source=null; flat=null; }

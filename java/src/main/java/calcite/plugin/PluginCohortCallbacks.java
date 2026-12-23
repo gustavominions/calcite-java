@@ -196,6 +196,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return next.continuePlaying(tick, players);
     }
 
+    @Override public calcite.runtime.StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players) {
+        return next.shutdownNames(players);
+    }
+
     @Override public void stopped() throws IOException {
         presence.update(List.of());
         next.stopped();

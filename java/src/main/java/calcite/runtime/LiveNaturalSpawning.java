@@ -54,20 +54,14 @@ final class LiveNaturalSpawning {
         if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
         int darkening=levelDarkening(time);
         // The natural-spawn ticket tracker covers eight chunks around each player.
-        var tracked=new HashSet<ChunkPos>();
-        for(var player:players){
-            var center=ChunkPos.containing(player.x(),player.z());
-            for(int x=-8;x<=8;x++)for(int z=-8;z<=8;z++)
-                tracked.add(new ChunkPos(center.x()+x,center.z()+z));
-        }
+        var playerIndex=new SpawnPlayerIndex(players);
+        var tracked=playerIndex.tracked();
         var chunks=new ArrayList<ChunkPos>();
         for(var chunk:ticking){
             if(!tracked.contains(chunk)||!world.available(chunk))continue;
             int bx=chunk.x()*16,bz=chunk.z()*16;
             if(!border.test(new BlockPos(bx,0,bz))||!border.test(new BlockPos(bx+15,0,bz+15)))continue;
-            double x=chunk.x()*16+8,z=chunk.z()*16+8;
-            if(players.stream().anyMatch(p->{double dx=p.x()-x,dz=p.z()-z;return dx*dx+dz*dz<128*128;}))
-                chunks.add(chunk);
+            if(playerIndex.nearChunk(chunk))chunks.add(chunk);
         }
         if(chunks.isEmpty())return;
         charges.clear();
@@ -88,18 +82,21 @@ final class LiveNaturalSpawning {
             int limit=cap*tracked.size()/289;
             int[] local=new int[players.size()];
             for(var mob:population)
-                chargeLocal(local,players,ChunkPos.containing(mob.x(),mob.z()));
+                playerIndex.charge(local,ChunkPos.containing(mob.x(),mob.z()));
             for(var chunk:chunks){
                 if(count>=limit)break;
-                boolean allowed=false;
-                for(int i=0;i<players.size();i++)
-                    if(local[i]<cap&&nearChunk(players.get(i),chunk)){allowed=true;break;}
-                if(allowed)count+=attempt(chunk,category,players,ticking,darkening,difficulty,random,activate,local);
+                if(playerIndex.allowed(chunk,local,cap))
+                    count+=attempt(chunk,category,playerIndex,ticking,darkening,difficulty,random,activate,local);
             }
         }
     }
 
     int attempt(ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
+                        RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
+        return attempt(chunk,category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local);
+    }
+
+    private int attempt(ChunkPos chunk,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,int darkening,int difficulty,
                         RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
         var surface=world.surface(x,z);
@@ -124,10 +121,7 @@ final class LiveNaturalSpawning {
                     double dx=at.x()-respawn.x()-.5,dy=y-respawn.y()-.5,dz=at.z()-respawn.z()-.5;
                     if(dx*dx+dy*dy+dz*dz<24*24)continue;
                 }
-                double nearest=Double.POSITIVE_INFINITY;
-                for(var player:players)
-                    nearest=Math.min(nearest,NaturalMobDistance.squared(player,at.x(),at.y(),at.z()));
-                if(!NaturalMobDistance.canSpawn(nearest))continue;
+                if(!players.canSpawn(at))continue;
                 var column=ChunkPos.containing(at.x(),at.z());
                 if(!ticking.contains(column)||!world.available(column))continue;
                 String biome=world.biome(pos).orElse(null);
@@ -176,7 +170,7 @@ final class LiveNaturalSpawning {
                 activate.at(column);
                 if(mobs.spawn(reserved)){
                     if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
-                    chargeLocal(local,players,column);
+                    players.charge(local,column);
                     made++;if(made>=4)return made;
                 }
             }
@@ -210,14 +204,6 @@ final class LiveNaturalSpawning {
                 return override.entries();
         }
         return settings.entries(biome,category);
-    }
-
-    private static boolean nearChunk(Vec3 player,ChunkPos chunk){
-        double dx=player.x()-(chunk.x()*16+8),dz=player.z()-(chunk.z()*16+8);
-        return dx*dx+dz*dz<128*128;
-    }
-    private static void chargeLocal(int[] counts,List<Vec3> players,ChunkPos chunk){
-        for(int i=0;i<players.size();i++)if(nearChunk(players.get(i),chunk))counts[i]++;
     }
 
     boolean spawnWalkTarget(String type,BlockPos pos,int skyDarken){

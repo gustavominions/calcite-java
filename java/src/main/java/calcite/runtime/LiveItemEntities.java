@@ -57,6 +57,22 @@ public final class LiveItemEntities {
         check();var detach=mobs.onHeal(listener);
         return ()->{if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign resident heal owner");detach.run();};
     }
+    /** Effective pre-armor increment for an ordinary stock player melee hit. */
+    public record ResidentDamage(int entity,UUID victim,UUID attacker,float amount,double knockback) {}
+    public record DamageDecision(boolean cancelled,float amount,double knockback) {
+        public DamageDecision{
+            if(!Float.isFinite(amount)||amount<0||!Double.isFinite(knockback)||knockback<0)
+                throw new IllegalArgumentException("invalid damage edit");
+        }
+    }
+    private java.util.function.Function<ResidentDamage,DamageDecision> damageListener;
+    public Runnable onResidentDamage(java.util.function.Function<ResidentDamage,DamageDecision> listener){
+        check();Objects.requireNonNull(listener);
+        if(damageListener!=null)throw new IllegalStateException("resident damage listener already bound");
+        damageListener=listener;
+        return ()->{if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign resident damage owner");
+            if(damageListener==listener)damageListener=null;};
+    }
     /** A projectile collision has exactly one target, either an entity or a block. */
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
     public enum Fluid { NONE, WATER, LAVA }
@@ -679,8 +695,16 @@ public final class LiveItemEntities {
     }
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker,Stack held)throws IOException{
         check();
-        return prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY),source,attacker,attacker!=null,
-                held==null?null:()->held);
+        var strike=mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY);
+        // Do not invent player_attack for a mace smash or an item with its own damage_type.
+        if(strike!=null&&damageListener!=null&&attacker!=null&&(held==null||
+                !StockItemData.name(held.item()).equals("minecraft:mace")&&
+                ScalarItemStacks.builtin().effective(held,Component.DAMAGE_TYPE)==null)){
+            var edit=damageListener.apply(new ResidentDamage(target.entity(),target.uuid(),attacker,strike.offered(),strike.push()));
+            if(edit.cancelled())return null;
+            strike=mobs.editedStrike(strike,edit);
+        }
+        return prepareStrike(strike,source,attacker,attacker!=null,held==null?null:()->held);
     }
     void mobBurned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);

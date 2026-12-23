@@ -106,7 +106,8 @@ final class LiveResidentMobs {
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
     }
-    record Strike(Target target,float incoming,float dealt,CombatRules.HitResult timing,HitKind kind,boolean recentPlayer,boolean jockey,int nextFire,float absorptionAfter) {boolean burning(){return nextFire>0;}}
+    record Strike(Target target,float incoming,float offered,float accepted,double push,float dealt,CombatRules.HitResult timing,
+                  HitKind kind,boolean recentPlayer,boolean jockey,int nextFire,float absorptionAfter) {boolean burning(){return nextFire>0;}}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
@@ -1147,6 +1148,13 @@ final class LiveResidentMobs {
         }
     }
     Strike planStrike(Target target,float amount,HitKind kind){
+        return planStrike(target,amount,kind,Float.NaN,Double.NaN);
+    }
+    Strike editedStrike(Strike original,LiveItemEntities.DamageDecision edit){
+        if(edit.cancelled()||!original.equals(planStrike(original.target(),original.incoming(),original.kind())))return null;
+        return planStrike(original.target(),original.incoming(),original.kind(),edit.amount(),edit.knockback());
+    }
+    private Strike planStrike(Target target,float amount,HitKind kind,float editedAmount,double editedPush){
         var m=mobs.get(target.uuid());
         if(m==null||m.id!=target.entity()||m.health<=0||m.health!=target.health()
                 ||m.protectsFromOrdinaryDamage()&&!kind.creative()
@@ -1155,7 +1163,10 @@ final class LiveResidentMobs {
                 ||!Float.isFinite(amount)||amount<0||amount==0&&!kind.thrown()&&kind!=HitKind.MAGIC)return null;
         var timing=CombatRules.cooldown(amount,m.lastHurt,m.damageCooldown,false);
         if(timing.hit()==CombatRules.Hit.IGNORE)return null;
-        float dealt=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
+        float offered=timing.hit()==CombatRules.Hit.EXCESS?amount-m.lastHurt:amount;
+        float accepted=Float.isNaN(editedAmount)?offered:editedAmount;
+        double push=Double.isNaN(editedPush)?(timing.hit()==CombatRules.Hit.FULL&&!kind.environmental()?0.4F:0.0):editedPush;
+        float dealt=accepted;
         if(!kind.environmental())dealt=CombatRules.afterArmor(dealt,(float)Math.floor(m.defense.armor()),(float)m.defense.toughness());
         if(m.wards!=null)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
         if(m.protection!=null&&dealt>0)dealt=CombatRules.afterProtection(dealt,m.protection.points(kind));
@@ -1166,7 +1177,9 @@ final class LiveResidentMobs {
             left=m.absorption.clamp(m.absorption.amount-(dealt-healthDamage));
             if(healthDamage!=0)left=m.absorption.clamp(left-healthDamage);
         }
-        return new Strike(target,amount,healthDamage,timing,kind,m.playerMemory>0,m.jockey,fire,left);
+        // The hit's original incoming amount owns cooldown, even when a plugin edits the
+        // increment after cooldown. Only accepted goes through armor/effects/absorption.
+        return new Strike(target,amount,offered,accepted,push,healthDamage,timing,kind,m.playerMemory>0,m.jockey,fire,left);
     }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
         for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
@@ -1220,7 +1233,7 @@ final class LiveResidentMobs {
                 .map(LiveResidentMobs::targetRow).toList();
     }
     float damage(Strike strike,Vec3 source){
-        if(!strike.equals(planStrike(strike.target(),strike.incoming(),strike.kind())))
+        if(!strike.equals(planStrike(strike.target(),strike.incoming(),strike.kind(),strike.accepted(),strike.push())))
             throw new IllegalStateException("resident strike changed");
         var m=mobs.get(strike.target().uuid());
         m.fireTicks=strike.nextFire();
@@ -1230,7 +1243,7 @@ final class LiveResidentMobs {
         dirty.add(m.column());return m.health;
     }
     private static Vec3 knocked(Mob m,Strike strike,Vec3 source,WorldgenRandom.Legacy random){
-        if(!strike.kind().environmental()&&strike.timing().hit()==CombatRules.Hit.FULL){
+        if(!strike.kind().environmental()&&strike.push()>0){
             boolean thrown=strike.kind().thrown();
             double dx=thrown?-source.x():source.x()-m.pos.x(),dz=thrown?-source.z():source.z()-m.pos.z();
             double resistance=m.defense.resistance();
@@ -1241,7 +1254,7 @@ final class LiveResidentMobs {
                 }
             }
             if((thrown&&Double.isFinite(resistance))||(!thrown&&Math.hypot(dx,dz)>1e-5))
-                return CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,.4F,resistance,new Vec3(dx,0,dz)),
+                return CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,strike.push(),resistance,new Vec3(dx,0,dz)),
                         m.velocity,m.ground).orElse(m.velocity);
         }
         return m.velocity;

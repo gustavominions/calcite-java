@@ -174,17 +174,17 @@ final class RescueJournalRotation implements AutoCloseable {
             for (var meta : kept.values()) oldest = lower(oldest, meta.generation);
             compactAt = size >= maxBytes ? saturatedAdd(size, maxBytes) : maxBytes;
             if (retire) {
-                // Keep trying the remaining files, and surface any failure to the owner.
-                IOException problem = null;
-                for (var item : old) {
-                    try { Files.deleteIfExists(item.path); }
-                    catch (IOException failure) {
-                        if (problem == null) problem = failure;
-                        else problem.addSuppressed(failure);
-                    }
+                // As in Journal.sweep, do not remove a newer record after an older
+                // journal could not be unlinked: the newer record may suppress a key
+                // deliberately dropped by this full-save generation.
+                try {
+                    for (var item : old) Files.deleteIfExists(item.path);
+                } catch (IOException failure) {
+                    try { syncDirectory(); }
+                    catch (IOException sync) { failure.addSuppressed(sync); }
+                    throw failure;
                 }
                 syncDirectory();
-                if (problem != null) throw problem;
             }
         } catch (IOException | RuntimeException failure) {
             failed = true;

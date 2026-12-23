@@ -2412,6 +2412,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void sendPluginPayload(calcite.wire.ConfigurationPackets.CustomPayload payload){
         bindOwner();if(entry!=null)play.emitPluginPayload(payload);
     }
+    Optional<PreparedCohortService.Player> shutdownPlayer(){
+        bindOwner();
+        if(entry==null||!play.canReceiveShutdown())return Optional.empty();
+        var tab=entry.tail().self();
+        return Optional.of(new PreparedCohortService.Player(tab.id(),tab.name(),entry.join().entityId(),
+                currentDimension(entry.join().dimension()),entry.motion().snapshot()));
+    }
+
     boolean sendPeer(List<byte[]> packets){bindOwner();return play.emitPreparedPeer(packets);}
     boolean sendSystemChat(List<byte[]> group){bindOwner();return play.emitPreparedSystemChat(group);}
 
@@ -2422,16 +2430,20 @@ public final class PreparedWorldPlay implements AutoCloseable {
     /** Stop and capture the owner snapshot without waiting for or writing on the storage lane. */
     @Override public void close(){close(false);}
 
-    void closeForServerStop(){close(true);}
+    void closeForServerStop(){closeForServerStop(List.of());}
 
-    private void close(boolean serverStop) {
+    void closeForServerStop(List<byte[]> departures){close(true,departures);}
+
+    private void close(boolean serverStop){close(serverStop,List.of());}
+
+    private void close(boolean serverStop,List<byte[]> departures) {
         bindOwner();
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) return;
         stopped = true;
         try { spawn.shutdownOnCoordinator(); }
         finally {
-            try { play.shutdownOnCoordinator(serverStop); }
+            try { play.shutdownOnCoordinator(serverStop,departures); }
             finally {
                 lease.closeAfterPlayShutdown();
                 lease.close();

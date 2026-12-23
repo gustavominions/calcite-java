@@ -57,7 +57,7 @@ c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name 
 991bef8240b0b411e9cb364ba312d6b558e1ca85	native	1	1	2	review	Fail a test when two log records share a number (CAL-2992) (#1628)	-
 5bb79e6f4e5a6f53f4041f9bc60520ddb44ac092	other	0	0	5	review	Keep a rig batch running when vanilla can't make one session's world (CAL-2999) (#1638)	-
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
-81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	actual resident regen/magic heal event 27 cancellable amount, scope/rollback; damage/player-heal paths pending
+81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	actual resident regen/magic heal event 27 and ordinary player-to-resident melee damage event 25; broader sources/player damage pending
 2780d563261e5c4b9e5004a66f979ab50931ab55	native	2	1	3	review	Give a replay the answer a recorded flush had (CAL-3007) (#1637)	-
 0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator and hidden handling; rider/team and custom icons pending
 b7d133086bcd045628c74e8809ab02fa7879714a	native	1	1	2	review	Leave a removed player where they are when sent to another dimension (CAL-2740) (#1641)	-

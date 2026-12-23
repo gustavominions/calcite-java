@@ -211,10 +211,16 @@ public final class PreparedCohortService {
         default void bindPluginMessages(PluginMessages messages) {}
         default void bindPluginPayloads(calcite.plugin.CalciteV1ConnectionPosts.Sink sink) {}
         default void bindPluginPlayers(PluginPlayers players) {}
+        /** Index of the effective saved-world damage registry (not a built-in guess). */
+        default void bindPluginDamageTypes(java.util.function.ToIntFunction<String> ids) {}
         default void worldOpened(TicketedWorld world)throws IOException {}
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
         default void beforeTick(long tick)throws IOException {}
+        /** Resolve stock player display names once for the ordered shutdown list. */
+        default StockSignedMessageCommands.Names shutdownNames(List<Player> players) {
+            return player->Optional.of(plainDisplayName(player));
+        }
         default void stopped()throws IOException {}
         default boolean allowPlayer(UUID id){return true;}
         /** Trusted host operator level for an authenticated UUID. */
@@ -434,12 +440,14 @@ public final class PreparedCohortService {
         }
         void closeOwner(){closeOwner(false);}
 
-        void closeOwner(boolean serverStop){
+        void closeOwner(boolean serverStop){closeOwner(serverStop,List.of());}
+
+        void closeOwner(boolean serverStop,List<byte[]> departures){
             if(closed||owner==null)return;
             closed=true;
             pluginState.close();
             try{
-                if(serverStop)owner.closeForServerStop();else owner.close();
+                if(serverStop)owner.closeForServerStop(departures);else owner.close();
             }catch(RuntimeException error){ownerFailed=true;failure=error;}
         }
     }
@@ -1063,6 +1071,7 @@ public final class PreparedCohortService {
                                     var player=find(id);return player!=null&&player.setPluginAbilities(abilities);
                                 }
                             });
+                            afterTick.bindPluginDamageTypes(name->registries.networkId("minecraft:damage_type",name).orElse(-1));
                             afterTick.worldOpened(ticketed.getNow(null));
                         }
                     }
@@ -1284,8 +1293,8 @@ public final class PreparedCohortService {
                                 failure instanceof IOException io?io:new IOException("transfer callback failed",failure));}
                         slot.landing=null;slot.transfer=null;
                     }
-                    slot.closeOwner(publishPlayers&&!slot.finished&&slot.failure==null);
                 }
+                closeShutdownPeers(slots,afterTick,publishPlayers);
                 if(worldFactory!=null&&!ticketed.isDone())
                     ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
                 try{
@@ -1423,6 +1432,57 @@ public final class PreparedCohortService {
             if(peer!=null&&actions.operatorLevel(peer.tab().id())>0&&actions.allowPlayer(peer.tab().id()))
                 slot.owner.sendSystemChat(List.of(body));
         }
+    }
+
+    private record ShutdownPeer(Slot slot,Player player) {}
+
+    private static calcite.wire.NbtCodec.Tag plainDisplayName(Player player) {
+        return StockChatNames.player(player.id(),player.name(),Optional.empty(),Optional.empty());
+    }
+
+    private static byte[] leftMessage(calcite.wire.NbtCodec.Tag name)throws IOException {
+        var content=new java.util.HashMap<String,calcite.wire.NbtCodec.Tag>();
+        content.put("translate",new calcite.wire.NbtCodec.StringTag("multiplayer.player.left"));
+        content.put("color",new calcite.wire.NbtCodec.StringTag("yellow"));
+        content.put("with",new calcite.wire.TranslatableText("multiplayer.player.left",Optional.empty(),
+                List.of(new calcite.wire.TranslatableText.Text(name))).toNbt().children().get("with"));
+        return new calcite.wire.PlayChatPresentation.SystemMessage(new calcite.wire.NbtCodec.CompoundTag(content),false).encode();
+    }
+
+    /** CAL-3107: each player hears those joined before them, then their own shutdown.
+     * Placement allocates entity IDs on the tick owner in committed join order. Socket
+     * acceptance (and preparation, authentication and Configuration) can be reordered.
+     * Keep the existing independent storage drain and the ordinary egress bounds.
+     */
+    private static void closeShutdownPeers(List<Slot> slots,AfterTick actions,boolean publishPlayers) {
+        if(publishPlayers) {
+            var joined=new ArrayList<ShutdownPeer>();
+            for(var slot:slots)if(slot.owner!=null&&!slot.closed&&!slot.finished&&slot.failure==null)
+                slot.owner.shutdownPlayer().ifPresent(player->joined.add(new ShutdownPeer(slot,player)));
+            joined.sort(java.util.Comparator.comparingInt(peer->peer.player().entity()));
+            var players=joined.stream().map(ShutdownPeer::player).toList();
+            StockSignedMessageCommands.Names names;
+            try{names=actions.shutdownNames(players);}
+            catch(RuntimeException invalidNames){names=player->Optional.empty();}
+            var preceding=new ArrayList<byte[]>(joined.size());
+            for(var peer:joined){
+                peer.slot().closeOwner(true,preceding);
+                // Closing captures this player's save before exposing its terminal write.
+                // Earlier leave bodies are immutable and shared between writer reservations.
+                if(peer.slot().ownerFailed)continue;
+                try{
+                    byte[] packet;
+                    try{packet=leftMessage(names.player(peer.player()).orElseGet(()->plainDisplayName(peer.player())));}
+                    catch(IOException|RuntimeException invalidName){packet=leftMessage(plainDisplayName(peer.player()));}
+                    // Reserve at most 64KiB of departure data per joined player. A badly
+                    // oversized team decoration must not suppress the final disconnect.
+                    if(packet.length>64*1024)packet=leftMessage(plainDisplayName(peer.player()));
+                    preceding.add(packet);
+                }catch(IOException invalidFallback){/* A cosmetic message cannot invalidate the save. */}
+            }
+        }
+        // Pending Configuration and rejected/failed peers still drain as before.
+        for(var slot:slots)slot.closeOwner(publishPlayers&&!slot.finished&&slot.failure==null);
     }
 
     private static void drainPlayers(List<Slot> slots,ExecutorService storage,Duration timeout,List<Exit> exits,

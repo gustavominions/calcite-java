@@ -393,6 +393,10 @@ final class OnlineServer {
                         }
                         return !stopping.get() && tick < opts.ticks;
                     }
+                    public calcite.runtime.StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players) {
+                        return calcite.runtime.StockChatNames.context(
+                                java.util.Objects.requireNonNull(scoreboard.get()).chatData(),players,p->Optional.empty());
+                    }
                     public void stopped() throws IOException {
                         try {
                             lifecycle.stopping();

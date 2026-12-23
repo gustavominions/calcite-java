@@ -122,6 +122,10 @@ public final class CalciteV1ModerationHost {
                 barrier(publisher);
                 return next.continuePlaying(tick, players);
             }
+            @Override public calcite.runtime.StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players) {
+                return next.shutdownNames(players);
+            }
+
             @Override public void stopped() throws IOException {
                 try { barrier(publisher); } finally { next.stopped(); }
             }

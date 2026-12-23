@@ -14,14 +14,18 @@ import java.util.Set;
 public final class StockItemLock implements ScalarItemStacks.Value {
     private static final Limits WIRE=new Limits(24,2048,64<<10,512);
     private final CompoundTag predicate;
+    // The lock/loot predicate is immutable. Resolve its component IDs and text codec once,
+    // then compare the stack's effective values directly on the common match path.
+    private final Map<ScalarItemStacks.Component,Tag> exact;
 
     public StockItemLock(String name) {
         if(name!=null && !ScalarItemStacks.itemLiteralAllowed(name))
             throw new IllegalArgumentException("stock lock name outside bounds");
         predicate=name==null?new CompoundTag(Map.of()):new CompoundTag(Map.of("components",
                 new CompoundTag(Map.of("minecraft:custom_name",new StringTag(name)))));
+        exact=compileExact(predicate);
     }
-    private StockItemLock(CompoundTag predicate,boolean checked) { this.predicate=predicate; }
+    private StockItemLock(CompoundTag predicate,boolean checked) { this.predicate=predicate;exact=compileExact(predicate); }
     public CompoundTag saved() { return predicate; }
     public String name() {
         if(predicate.children().get("components") instanceof CompoundTag components
@@ -31,13 +35,17 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         return null;
     }
 
-    /** Evaluate supported exact predicates. Unknown partial predicates fail closed. */
+    /** Evaluate supported exact, written-page and container predicates. Other partial forms fail closed. */
     public boolean matches(ScalarItemStacks.Stack held) {
+        return matches(held,0);
+    }
+    private boolean matches(ScalarItemStacks.Stack held,int depth){
+        if(depth>16)return false;
         var f=predicate.children();
-        if(f.get("predicates") instanceof CompoundTag partial && !partial.children().isEmpty())return false;
         if(f.containsKey("predicates") && !(f.get("predicates") instanceof CompoundTag))return false;
         if(f.isEmpty())return true;
-        if(held==null)return !f.containsKey("items") && !f.containsKey("components") && !f.containsKey("count");
+        if(held==null)return !f.containsKey("items") && !f.containsKey("components") && !f.containsKey("count")
+                && !f.containsKey("predicates");
         if(f.containsKey("items")) {
             String id=ScalarItemStacks.builtin().item(held.item()).key();
             Tag items=f.get("items");
@@ -47,33 +55,110 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         }
         Tag count=f.get("count");
         if(count!=null && !inRange(held.count(),count))return false;
-        if(f.get("components") instanceof CompoundTag components) {
-            for(var entry:components.children().entrySet()) {
-                ScalarItemStacks.Component component=null;
-                for(var c:ScalarItemStacks.Component.values()) if(c.key().equals(entry.getKey())
-                        || c.key().substring("minecraft:".length()).equals(entry.getKey())) {component=c;break;}
-                if(component==null)return false;
-                var value=ScalarItemStacks.builtin().item(held.item()).defaults().get(component);
-                for(var change:held.patch()) if(change.component()==component)value=change.value();
-                if(value==null)return false;
-                Tag actual=StockItemData.savedComponent(value);
-                Tag expected=entry.getValue();
-                if(component==ScalarItemStacks.Component.CUSTOM_NAME) {
-                    actual=plainText(actual);
-                    expected=plainText(expected);
-                } else if(value instanceof ScalarItemStacks.NumberValue) {
-                    Integer number=integer(expected);
-                    if(number!=null)expected=new IntTag(number);
-                }
-                if(!same(actual,expected))return false;
-            }
+        if(exact==null||!exact(held))return false;
+        if(f.get("predicates") instanceof CompoundTag predicates)for(var entry:predicates.children().entrySet()){
+            if(!partial(entry.getKey(),entry.getValue(),held,depth))return false;
         }
         return true;
     }
-    private static Tag plainText(Tag value) {
-        if(value instanceof CompoundTag c && c.children().size()==1 && c.children().get("text") instanceof StringTag s)
-            return s;
-        return value;
+    private static ScalarItemStacks.Component component(String key){
+        for(var c:ScalarItemStacks.Component.values())
+            if(c.key().equals(key)||c.key().substring("minecraft:".length()).equals(key))return c;
+        return null;
+    }
+    private static Map<ScalarItemStacks.Component,Tag> compileExact(CompoundTag predicate){
+        if(!(predicate.children().get("components") instanceof CompoundTag components))return Map.of();
+        var plan=new java.util.EnumMap<ScalarItemStacks.Component,Tag>(ScalarItemStacks.Component.class);
+        for(var e:components.children().entrySet()){
+            var component=component(e.getKey());
+            if(component==null)return null;
+            Tag value=e.getValue();
+            if(component==ScalarItemStacks.Component.CUSTOM_NAME||component==ScalarItemStacks.Component.ITEM_NAME){
+                value=text(value);if(value==null)return null;
+            }else if(component==ScalarItemStacks.Component.LORE){
+                if(!(value instanceof ListTag list))return null;
+                var lines=new ArrayList<Tag>();
+                for(var line:list.elements()){
+                    Tag parsed=text(calcite.command.BlockSavedText.unwrap(line));if(parsed==null)return null;
+                    lines.add(parsed);
+                }
+                value=calcite.command.BlockSavedText.list(lines);
+            }
+            plan.put(component,value);
+        }
+        return java.util.Collections.unmodifiableMap(plan);
+    }
+    private boolean exact(ScalarItemStacks.Stack held){
+        for(var entry:exact.entrySet()){
+            var component=entry.getKey();
+            var value=ScalarItemStacks.builtin().effective(held,component);
+            if(value==null)return false;
+            Tag actual=StockItemData.savedComponent(value),expected=entry.getValue();
+            if(value instanceof ScalarItemStacks.NumberValue){
+                Integer number=integer(expected);if(number!=null)expected=new IntTag(number);
+            }
+            if(StockComponentEquality.component(component.key(),actual,expected))continue;
+            // Values admitted before this matcher existed may still carry the plain text wrapper.
+            if(component==ScalarItemStacks.Component.CUSTOM_NAME||component==ScalarItemStacks.Component.ITEM_NAME){
+                Tag normalized=text(actual);
+                if(normalized==null||!StockComponentEquality.texts(normalized,expected))return false;
+                continue;
+            }
+            if(component==ScalarItemStacks.Component.LORE){
+                if(!(actual instanceof ListTag a)||!(expected instanceof ListTag b)||a.elements().size()!=b.elements().size())return false;
+                for(int i=0;i<a.elements().size();i++)if(!sameText(calcite.command.BlockSavedText.unwrap(a.elements().get(i)),
+                        calcite.command.BlockSavedText.unwrap(b.elements().get(i))))return false;
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+    private static Tag text(Tag value){
+        try{
+            var parsed=calcite.command.BlockSavedText.read(value);
+            return parsed.error()==null?parsed.tag():null;
+        }catch(IllegalArgumentException|UnsupportedOperationException malformed){return null;}
+    }
+    private static boolean sameText(Tag a,Tag b){
+        Tag x=text(a),y=text(b);
+        return x!=null&&y!=null&&StockComponentEquality.texts(x,y);
+    }
+    private static boolean partial(String name,Tag value,ScalarItemStacks.Stack held,int depth){
+        if(!(value instanceof CompoundTag fields))return false;
+        var f=fields.children();
+        if(name.equals("minecraft:written_book_content")){
+            if(!Set.of("pages").containsAll(f.keySet()))return false;
+            var book=ScalarItemStacks.builtin().effective(held,ScalarItemStacks.Component.WRITTEN_BOOK);
+            if(book==null)return false;
+            var pages=new ArrayList<Tag>();
+            if(book instanceof ScalarItemStacks.WrittenBook plain)
+                plain.pages().forEach(p->pages.add(new StringTag(p.raw())));
+            else if(book instanceof StockBookCodec.StyledBook styled)styled.pages().forEach(p->pages.add(p.raw()));
+            else return false;
+            return !f.containsKey("pages")||collection(f.get("pages"),pages,StockItemLock::sameText);
+        }
+        if(name.equals("minecraft:container")){
+            if(!Set.of("items").containsAll(f.keySet()))return false;
+            var component=ScalarItemStacks.builtin().effective(held,ScalarItemStacks.Component.CONTAINER);
+            if(!(component instanceof ScalarItemStacks.ContainerValue container))return false;
+            return !f.containsKey("items")||collection(f.get("items"),List.copyOf(container.occupied().values()),(p,v)->{
+                if(!(p instanceof CompoundTag item)||!Set.of("items","count","components","predicates").containsAll(item.children().keySet()))return false;
+                var test=fromFields(item.children());return test!=null&&test.matches(v,depth+1);
+            });
+        }
+        return false;
+    }
+    private static <T> boolean collection(Tag raw,List<T> actual,java.util.function.BiPredicate<Tag,T> matches){
+        // Count with a nested predicate needs a fully validated typed test before a zero
+        // result can be trusted. Until those codecs exist, only contains and size are admitted.
+        if(!(raw instanceof CompoundTag fields)||!Set.of("contains","size").containsAll(fields.children().keySet()))return false;
+        var f=fields.children();
+        if(f.containsKey("contains")){
+            if(!(f.get("contains") instanceof ListTag wanted))return false;
+            for(Tag each:wanted.elements())if(actual.stream().noneMatch(v->matches.test(each,v)))return false;
+        }
+        return !f.containsKey("size")||inRange(actual.size(),f.get("size"));
     }
     private static Integer integer(Tag tag) {
         return switch(tag) {
@@ -91,24 +176,10 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         if(exact!=null)return value==exact;
         if(!(range instanceof CompoundTag fields))return false;
         var map=fields.children();
+        if(!Set.of("min","max").containsAll(map.keySet()))return false;
         Integer min=integer(map.get("min")),max=integer(map.get("max"));
         if(map.containsKey("min")&&min==null || map.containsKey("max")&&max==null)return false;
         return (min==null || value>=min) && (max==null || value<=max);
-    }
-    private static boolean same(Tag a,Tag b) {
-        if(a instanceof IntArrayTag x && b instanceof IntArrayTag y)return java.util.Arrays.equals(x.value(),y.value());
-        if(a instanceof ByteArrayTag x && b instanceof ByteArrayTag y)return java.util.Arrays.equals(x.value(),y.value());
-        if(a instanceof LongArrayTag x && b instanceof LongArrayTag y)return java.util.Arrays.equals(x.value(),y.value());
-        if(a instanceof CompoundTag x && b instanceof CompoundTag y) {
-            if(!x.children().keySet().equals(y.children().keySet()))return false;
-            return x.children().keySet().stream().allMatch(k->same(x.children().get(k),y.children().get(k)));
-        }
-        if(a instanceof ListTag x && b instanceof ListTag y) {
-            if(x.elements().size()!=y.elements().size())return false;
-            for(int i=0;i<x.elements().size();i++)if(!same(x.elements().get(i),y.elements().get(i)))return false;
-            return true;
-        }
-        return java.util.Objects.equals(a,b);
     }
     public static StockItemLock fromFields(Map<?,?> fields) {
         try {
@@ -212,6 +283,6 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         try {writer.raw(NbtCodec.writeNetwork(saved()));}
         catch(IOException invalid){throw new ProtocolException("cannot encode stock lock predicate");}
     }
-    @Override public boolean equals(Object other){return other instanceof StockItemLock lock && same(predicate,lock.predicate);}
+    @Override public boolean equals(Object other){return other instanceof StockItemLock lock && StockComponentEquality.raw(predicate,lock.predicate);}
     @Override public int hashCode(){return predicate.children().keySet().hashCode();}
 }

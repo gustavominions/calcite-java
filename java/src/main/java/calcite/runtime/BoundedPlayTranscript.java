@@ -49,7 +49,9 @@ public final class BoundedPlayTranscript {
         List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] data)throws IOException;
     }
     private record Output(List<byte[]> bodies,long bytes) {}
-    private record Terminal(byte[] body,CloseReason reason) {}
+    private record Terminal(byte[] body,CloseReason reason,List<byte[]> preceding) {
+        Terminal(byte[] body,CloseReason reason){this(body,reason,List.of());}
+    }
     private record ChatSetup(AuthenticatedPlayChat adapter,PlaySignedChatAudience audience) {}
     private static final class TickOutput {
         final List<byte[]> bodies=new ArrayList<>();
@@ -592,8 +594,9 @@ public final class BoundedPlayTranscript {
         final java.util.function.Consumer<byte[]> outputObserver;
         java.util.function.Supplier<byte[]> replayInput;
         volatile boolean eof,finished,transportLeft;
-        // Single small owner-selected terminal body; no ordinary traffic can occupy this reservation.
-        // Once installed, the writer drains previously published groups then owns the terminal write.
+        // Owner-selected terminal body, not displaced by ordinary traffic. A clean server stop
+        // may reserve up to 63 earlier leave bodies (64KiB each, bounded cohort capacity).
+        // The writer drains previously published groups before that terminal sequence.
         volatile Terminal terminal;
         Session session;    // owner only
         PlaySignedChatAudience.Member chat;
@@ -995,7 +998,10 @@ public final class BoundedPlayTranscript {
                 finally{e.outboundBytes.addAndGet(-group.bytes);}
             }
             var terminal=e.terminal;
-            if(terminal!=null)e.channel.send(terminal.body());
+            if(terminal!=null){
+                for(byte[] preceding:terminal.preceding())e.channel.send(preceding);
+                e.channel.send(terminal.body());
+            }
         }catch(IOException io){e.stopInput(io);}
         catch(InterruptedException stop){Thread.currentThread().interrupt();}
     }
@@ -1485,13 +1491,21 @@ public final class BoundedPlayTranscript {
     /** Stop admitting connections and drain/cancel disk, view and owner state on the owner thread. */
     public void shutdownOnCoordinator(){shutdownOnCoordinator(false);}
 
-    void shutdownOnCoordinator(boolean serverStop){
+    boolean canReceiveShutdown(){
+        bindOwner();
+        var e=lease.get();return e!=null&&e.session!=null&&e.canTrack();
+    }
+
+    void shutdownOnCoordinator(boolean serverStop){shutdownOnCoordinator(serverStop,List.of());}
+
+    void shutdownOnCoordinator(boolean serverStop,List<byte[]> departures){
         bindOwner();stopped=true;
         var e=lease.get();if(e==null||e.finished)return;
         Terminal farewell=null;
         if(serverStop&&e.session!=null&&e.canTrack()){
             try{
-                farewell=new Terminal(disconnectTranslation("multiplayer.disconnect.server_shutdown"),CloseReason.OWNER_SHUTDOWN);
+                var preceding=e.chatVisibility==ConfigurationPackets.ChatVisibility.HIDDEN?List.<byte[]>of():List.copyOf(departures);
+                farewell=new Terminal(disconnectTranslation("multiplayer.disconnect.server_shutdown"),CloseReason.OWNER_SHUTDOWN,preceding);
             }catch(IOException malformed){e.stopInput(malformed);}
         }
         e.stopInput(null);finish(e,e.terminal!=null?e.terminal.reason():CloseReason.OWNER_SHUTDOWN,farewell);

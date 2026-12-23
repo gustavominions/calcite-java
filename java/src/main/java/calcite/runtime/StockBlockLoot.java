@@ -476,9 +476,18 @@ public final class StockBlockLoot {
     }
     private Condition toolPredicate(Object raw){
         var f=map(raw);checkKeys(f,Set.of("items","predicates","components"));
-        if(f.containsKey("components")&&!map(f.get("components")).isEmpty())throw bad("tool components");
         Set<Integer> allowed=f.containsKey("items")?itemSet(f.get("items")):null;
         var checks=new ArrayList<Condition>();
+        if(f.containsKey("components")&&!map(f.get("components")).isEmpty()){
+            var exact=map(f.get("components"));
+            // Only these exact value shapes have a stock comparator/codec path here.
+            if(!Set.of("minecraft:custom_name","custom_name","minecraft:item_name","item_name",
+                    "minecraft:lore","lore","minecraft:custom_data","custom_data").containsAll(exact.keySet()))
+                throw bad("tool components");
+            var predicate=calcite.wire.StockItemLock.fromFields(Map.of("components",exact));
+            if(predicate==null)throw bad("tool components");
+            checks.add(c->predicate.matches(c.tool));
+        }
         if(f.containsKey("predicates")){
             for(var p:map(f.get("predicates")).entrySet()){
                 if(!p.getKey().equals("minecraft:enchantments"))throw bad("tool predicate "+p.getKey());
