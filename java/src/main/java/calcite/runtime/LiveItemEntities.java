@@ -100,11 +100,14 @@ public final class LiveItemEntities {
     /** A projectile collision has exactly one target, either an entity or a block. */
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
     public enum Fluid { NONE, WATER, LAVA }
-    public record Move(Vec3 position, Vec3 velocity, boolean onGround) {}
+    public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown) {
+        public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
+    }
     public record ItemSurface(float speed,float friction) {}
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
+        default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
         default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
@@ -1062,7 +1065,7 @@ public final class LiveItemEntities {
             if(i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0){
                 i.velocity=v;
             }else{
-                Move moved=escape==null?world.move(old,v):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
+                Move moved=escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }

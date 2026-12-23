@@ -21,6 +21,7 @@ PROFILES = {
     "c469ddf9": HERE / "reference" / "26.4.1-strict-c469ddf9-profile.json",
     "3184491e": HERE / "reference" / "26.4.1-strict-3184491e-profile.json",
     "1ff64c52": HERE / "reference" / "26.4.1-strict-1ff64c52-profile.json",
+    "6dcf75e8": HERE / "reference" / "26.4.1-strict-6dcf75e8-profile.json",
 }
 
 

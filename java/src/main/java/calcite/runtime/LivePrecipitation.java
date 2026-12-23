@@ -8,12 +8,13 @@ import calcite.world.WorldChunk;
 import java.io.IOException;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 import java.util.random.RandomGenerator;
 
 /** Stock water freezing and cauldron precipitation in a currently held column. */
 final class LivePrecipitation {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
-    private static final int WATER=state("water"),ICE=state("ice"),EMPTY=state("cauldron");
+    private static final int WATER=state("water"),ICE=state("ice"),EMPTY=state("cauldron"),SNOW=state("snow");
     private static final int[][] LAYERS={layers("water_cauldron"),layers("powder_snow_cauldron")};
     private static final int[][] SIDES={{-1,0},{1,0},{0,-1},{0,1}};
     private final TicketedStockLevel level;
@@ -22,10 +23,11 @@ final class LivePrecipitation {
     private final StockSpawnSettings climate;
     private final int sea;
     private final BooleanSupplier raining;
+    private final IntSupplier maxSnow;
 
     LivePrecipitation(TicketedStockLevel level,LivePlayWorld world,LiveFluidWorld fluids,
-                      StockSpawnSettings climate,int sea,BooleanSupplier raining){
-        this.level=level;this.world=world;this.fluids=fluids;this.climate=climate;this.sea=sea;this.raining=raining;
+                      StockSpawnSettings climate,int sea,BooleanSupplier raining,IntSupplier maxSnow){
+        this.level=level;this.world=world;this.fluids=fluids;this.climate=climate;this.sea=sea;this.raining=raining;this.maxSnow=maxSnow;
     }
 
     private static int state(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
@@ -53,7 +55,17 @@ final class LivePrecipitation {
         if(cold&&before.getAsInt()==WATER&&level.light(below,false)<10&&exposedWater(below))
             world.replace(below,ICE,3);
         if(!raining.getAsBoolean()||!climate.hasPrecipitation(biome.orElseThrow()))return;
-        // Snow cover and dynamic entity displacement are a separate owner.
+        // First snow layer has no collision push. Higher layers need the native
+        // slab-displacement owner and are deliberately not admitted here.
+        if(maxSnow.getAsInt()>0&&top<column.maxYExclusive()){
+            var at=new BlockPos(x,top,z);
+            var above=world.state(at);
+            var support=world.state(below);
+            var aboveTemp=climate.precipitationTemperature(biome.orElseThrow(),x,top,z,sea);
+            if(above.isPresent()&&fluids.air(above.getAsInt())&&support.isPresent()
+                    &&aboveTemp.isPresent()&&aboveTemp.orElseThrow()<.15f&&level.light(at,false)<10
+                    &&fluids.snowSupport(below,support.getAsInt()))world.replace(at,SNOW,3);
+        }
         int state=world.state(below).orElse(0),kind=cold?1:0;
         if(state==EMPTY){
             if(random.nextFloat()<(cold?.1f:.05f))world.replace(below,LAYERS[kind][0],3);

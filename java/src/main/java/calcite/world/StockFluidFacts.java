@@ -50,6 +50,7 @@ public final class StockFluidFacts {
     public boolean source(int state) { return facts.fluidSource(state); }
     public boolean solid(int state) { return facts.solid(state); }
     public boolean sturdy(int state,int face) { return facts.sturdy(state,face); }
+    public boolean collisionFace(int state,int face){return facts.collisionFace(state,face);}
     public boolean attachmentFace(int state,int face){return facts.sturdy(state,face)||facts.collisionFace(state,face);}
     public boolean centerSupport(int state,int face){return facts.sturdyCenter(state,face);}
     public boolean blocker(int state) { return blockers[state]; }

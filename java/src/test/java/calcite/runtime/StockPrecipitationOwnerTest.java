@@ -41,6 +41,7 @@ public final class StockPrecipitationOwnerTest {
         blocks.set(4,3,2,WATER);blocks.set(4,3,5,WATER);
         blocks.set(2,3,9,EMPTY);blocks.set(4,3,9,EMPTY);
         blocks.set(10,3,9,EMPTY);blocks.set(12,3,9,EMPTY);
+        blocks.set(2,3,14,state("stone"));blocks.set(4,3,14,state("honey_block"));blocks.set(6,3,14,ICE);blocks.set(8,3,14,state("barrier"));
         blocks.set(2,3,12,W2);blocks.set(4,3,12,P3);
         blocks.set(6,3,12,P1);blocks.set(8,3,12,LAVA);blocks.set(14,3,12,EMPTY);
         int cold=R.biomes().decode(new StringTag("minecraft:snowy_plains"));
@@ -101,6 +102,15 @@ public final class StockPrecipitationOwnerTest {
                         tick(live,10,9,W1,.049f);tick(live,12,9,EMPTY,.05f);
                         tick(live,2,12,W2,0);tick(live,4,12,P3,0);
                         tick(live,6,12,P2,0);tick(live,8,12,LAVA);tick(live,14,12,EMPTY);
+                        owner.stockGameRules().set("max_snow_accumulation_height",0);
+                        tick(live,2,14,state("stone"));equal(live.world().state(pos(2,14).offset(0,1,0)).orElseThrow(),0);
+                        owner.stockGameRules().set("max_snow_accumulation_height",1);
+                        tick(live,2,14,state("stone"));tick(live,4,14,state("honey_block"));
+                        tick(live,6,14,ICE);tick(live,8,14,state("barrier"));
+                        equal(live.world().state(pos(2,14).offset(0,1,0)).orElseThrow(),state("snow"));
+                        equal(live.world().state(pos(4,14).offset(0,1,0)).orElseThrow(),state("snow"));
+                        equal(live.world().state(pos(6,14).offset(0,1,0)).orElseThrow(),0);
+                        equal(live.world().state(pos(8,14).offset(0,1,0)).orElseThrow(),0);
                     }
                 }
             }
@@ -120,8 +130,9 @@ public final class StockPrecipitationOwnerTest {
                 equal(palette.get(2,3,2),ICE);equal(palette.get(4,3,2),ICE);
                 equal(palette.get(7,3,3),WATER);equal(palette.get(4,3,5),WATER);
                 equal(palette.get(2,3,9),P1);equal(palette.get(10,3,9),W1);equal(palette.get(6,3,12),P2);
+                equal(palette.get(2,4,14),state("snow"));equal(palette.get(4,4,14),state("snow"));
             }
         }finally{try(var files=Files.walk(temp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("actual dry freeze and wet cauldron boundaries, exact draws and physical reopen");
+        System.out.println("dry freeze, wet cauldron, first snow layer and accumulation rule with actual weather and physical reopen");
     }
 }

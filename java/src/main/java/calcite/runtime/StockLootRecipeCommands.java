@@ -400,15 +400,16 @@ public final class StockLootRecipeCommands {
         var live=hooks.world();var state=live.state(pos);
         if(state.isEmpty())throw new BlockItemFailure("argument.pos.unloaded");
         String block=BLOCKS.blockName(BLOCKS.blockType(state.getAsInt()));
-        var furnace=switch(block){
+        var station=switch(block){
             case "minecraft:furnace"->StockStationMenu.Kind.FURNACE;
             case "minecraft:blast_furnace"->StockStationMenu.Kind.BLAST_FURNACE;
             case "minecraft:smoker"->StockStationMenu.Kind.SMOKER;
+            case "minecraft:brewing_stand"->StockStationMenu.Kind.BREWING_STAND;
             default->null;
         };
-        if(furnace!=null){
+        if(station!=null){
             var stations=hooks.stations();
-            var menu=stations.commandMenu(pos,furnace).orElseThrow(()->new BlockItemFailure("commands.generic.failed"));
+            var menu=stations.commandMenu(pos,station).orElseThrow(()->new BlockItemFailure("commands.generic.failed"));
             return new CommandBlockStorage(){
                 public int size(){return menu.size();}
                 public Stack slot(int n){return menu.slot(n);}
@@ -421,7 +422,7 @@ public final class StockLootRecipeCommands {
             case "minecraft:hopper"->StockStorageMenu.Kind.HOPPER;
             case "minecraft:dispenser"->StockStorageMenu.Kind.DISPENSER;
             case "minecraft:dropper"->StockStorageMenu.Kind.DROPPER;
-            default->null;
+            default->block.endsWith("shulker_box")?StockStorageMenu.Kind.SHULKER:null;
         };
         if(kind==null){
             if(live.blockEntity(pos).isPresent())throw new BlockItemFailure("commands.generic.failed");
@@ -430,11 +431,12 @@ public final class StockLootRecipeCommands {
         }
         try{
             var menu=new StockStorageMenu(live,List.of(pos),kind,null,true);
+            if(!menu.admitsCommandItems())throw new BlockItemFailure("commands.generic.failed");
             return new CommandBlockStorage(){
                 public int size(){return menu.size();}
                 public Stack slot(int n){return menu.slot(n);}
                 public boolean write(int n,Stack stack)throws IOException{
-                    menu.set(n,stack);menu.save();
+                    if(!menu.writeCommandItem(n,stack))return false;
                     // Native hopper setItem saves without touching its comparator.
                     if(kind!=StockStorageMenu.Kind.HOPPER)hooks.blocks().analogChanged(pos);
                     return true;

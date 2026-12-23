@@ -81,6 +81,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     /** Bind the current weather, sky darkening and entity displacement for random block ticks. */
     public void randomEnvironment(Predicate<BlockPos> rainingAt, IntSupplier skyDarken, Consumer<BlockPos> pushUp) {
         randomBlocks.environment(rainingAt, skyDarken, pushUp);
+        blocks.soilPushUp(pushUp);
     }
 
     public void bindNaturalLeafDecay(TicketedStockWorld owner,StockBlockLoot loot){
@@ -94,8 +95,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
                 (pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random),blocks::fluidPlaced));
     }
 
-    void bindPrecipitation(StockSpawnSettings climate,int sea,java.util.function.BooleanSupplier raining){
-        precipitation=new LivePrecipitation(level,world,fluids,climate,sea,raining);
+    void bindPrecipitation(StockSpawnSettings climate,int sea,java.util.function.BooleanSupplier raining,IntSupplier maxSnow){
+        precipitation=new LivePrecipitation(level,world,fluids,climate,sea,raining,maxSnow);
     }
     @Override public void precipitate(int x,int z,RandomGenerator random)throws IOException {
         if(precipitation!=null)precipitation.tick(x,z,random);

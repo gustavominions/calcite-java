@@ -136,7 +136,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public LiveItemEntities.ItemSurface itemSurface(Vec3 previous,LiveItemEntities.Move moved){
         var feet=moved.position();
-        var support=moved.onGround()?calcite.game.BodyKinematics.support(this::blocks,box(feet),feet,feet.x()-previous.x(),feet.z()-previous.z(),false).orElse(null):null;
+        var support=moved.onGround()?(moved.supportKnown()?moved.support():calcite.game.BodyKinematics.support(
+                this::blocks,box(feet),feet,feet.x()-previous.x(),feet.z()-previous.z(),false).orElse(null)):null;
         var below=StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW);
         var belowFactors=moved.onGround()?factors(below):null;
         return new LiveItemEntities.ItemSurface(smallBodySpeed(feet,below,belowFactors),belowFactors==null?.6F:belowFactors.friction());
@@ -222,7 +223,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move move(Vec3 position,Vec3 velocity){
         return moveBody(position,velocity,.25,.25);
     }
+    @Override public LiveItemEntities.Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){
+        return moveBody(position,velocity,.25,.25,true,noGravity?0:.04);
+    }
     @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
+        return moveBody(position,velocity,width,height,false,0);
+    }
+    private LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height,boolean item,double gravity){
         var body=new Aabb(position.x()-width/2,position.y(),position.z()-width/2,
                 position.x()+width/2,position.y()+height,position.z()+width/2);
         var area=body.sweep(velocity.x(),velocity.y(),velocity.z());
@@ -239,14 +246,35 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             }
         Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
         boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
-        double vx=Math.abs(moved.x()-velocity.x())>=1.0e-5F?0:velocity.x();
+        boolean hitX=Math.abs(moved.x()-velocity.x())>=1.0e-5F,
+                hitZ=Math.abs(moved.z()-velocity.z())>=1.0e-5F;
+        double vx=hitX?(item?-velocity.x()*0.0:0):velocity.x();
         double vy=ground?velocity.y():vertical?0:velocity.y();
-        double vz=Math.abs(moved.z()-velocity.z())>=1.0e-5F?0:velocity.z();
+        double vz=hitZ?(item?-velocity.z()*0.0:0):velocity.z();
         double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
         double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
         boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
         var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
-        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground);
+        BlockPos support=null;
+        if(item&&ground){
+            // Body.setOnGroundWithMovement precedes restitution; reuse the exact support
+            // for the later speed/friction lookup instead of repeating the shape query.
+            var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
+            support=calcite.game.BodyKinematics.support(this::blocks,at,next,moved.x(),moved.z(),false).orElse(null);
+            double restitution=0;
+            if(-velocity.y()>gravity){
+                var effect=StockLanding.onBlock(level,next,support);
+                // The stock suppresses_bounce tag is honey_block, whose restitution is zero.
+                restitution=factors(effect).bounceRestitution()*.8F;
+            }
+            // Body.restitute: nonliving block bounce, with the fraction of the tick travelled.
+            // A plain floor stops vertical velocity before ItemEntity's own 0.98 drag.
+            double portion=restitution>0?moved.y()/velocity.y():0;
+            double compensation=portion*gravity;
+            double drag=1+portion*((double).98F-1);
+            vy=(compensation-velocity.y())*drag*restitution;
+        }
+        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,item&&ground);
     }
     private static final double PRECISE_DISTANCE=0.9999900000002526;
     @Override public double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){

@@ -580,7 +580,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         return clock.isEmpty()?0:LiveEyeblossoms.stockIntent(realm.type(),clock.get().totalTicks(),stockClock);
                     });
                     live.bindPrecipitation(biomeWeather,realm.seaLevel(),()->weather.levels(realm.name())
-                            .map(calcite.world.PreparedOverworldEnvironment.Levels::raining).orElse(false));
+                            .map(calcite.world.PreparedOverworldEnvironment.Levels::raining).orElse(false),
+                            ()->timeline.rules==null?1:timeline.rules.value("max_snow_accumulation_height"));
                     live.randomEnvironment(pos->{
                         var levels=weather.levels(realm.name()).orElse(null);
                         if(levels==null||!levels.raining()||world.level.light(pos,true)<15||!world.level.skyExposed(pos))return false;

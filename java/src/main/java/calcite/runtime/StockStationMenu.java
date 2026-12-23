@@ -175,9 +175,19 @@ public final class StockStationMenu {
         if(n!=resultSlot())refresh();
     }
     private static boolean sameItem(Stack a,Stack b) { return a==null?b==null:b!=null&&a.item()==b.item(); }
-    /** Native furnace setItem for an ordinary /item command, not a menu's mayPlace rule. */
+    /** The currently admitted command owners. Brewing admits ordinary stock ingredients, bottles and fuel. */
+    boolean commandAccepts(int n,Stack stack){
+        if(n<0||n>=size())return false;
+        if(kind.furnace())return true;
+        return kind==Kind.BREWING_STAND&&(stack==null||mayPlace(n,stack)&&stack.count()<=maximum(n,stack));
+    }
+    /** Native station setItem; brewing keeps its live reagent identity and clocks until its next tick. */
     boolean commandSetSlot(int n,Stack stack,float savedSpeed)throws ProtocolException {
-        if(!kind.furnace()||n<0||n>=size())throw new IllegalArgumentException("furnace command slot");
+        if(!commandAccepts(n,stack))throw new IllegalArgumentException("station command slot");
+        if(kind==Kind.BREWING_STAND){
+            slots[n]=stack;
+            return true; // Brewing's native set_item_changed always touches the container.
+        }
         boolean touch=n==0&&(stack==null||!sameCommandInput(slots[n],stack));
         slots[n]=stack;
         if(touch){

@@ -227,6 +227,16 @@ public final class LiveFluidWorld implements FlowingFluid.World {
                 ||name.equals("sulfur_spike")||name.endsWith("shulker_box")&&world.lids.active(pos))return -1;
         return fullFace(state,face)?1:facts==null?-1:0;
     }
+    /** Native first-layer snow support for static ordinary held stock blocks. */
+    boolean snowSupport(BlockPos pos,int state){
+        var name=describe(state).name();
+        if(name.equals("ice")||name.equals("barrier"))return false;
+        if(name.equals("honey_block")||name.equals("soul_sand")||name.equals("mud"))return true;
+        if(name.equals("snow")&&"8".equals(describe(state).properties().get("layers")))return true;
+        if(name.equals("moving_piston")||name.equals("bamboo")||name.equals("pointed_dripstone")
+                ||name.equals("sulfur_spike")||name.endsWith("shulker_box")&&world.lids.active(pos))return false;
+        return facts!=null&&facts.collisionFace(state,FlowingFluid.Direction.UP.ordinal());
+    }
     /** Full center support is not the same as a full collision face. */
     int mushroomSupport(BlockPos pos,int state){
         if(state<0)return -1;

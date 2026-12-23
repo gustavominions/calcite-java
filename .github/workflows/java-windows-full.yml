@@ -14,6 +14,7 @@ on:
         description: Sealed native source and compiler profile
         type: choice
         options:
+          - 6dcf75e8
           - 1ff64c52
           - 3184491e
           - 6bfff64a
@@ -21,11 +22,11 @@ on:
           - 1478e4db
           - 1644c95e
           - faf2c24c
-        default: 1ff64c52
+        default: 6dcf75e8
 
 env:
-  REFERENCE_PROFILE: ${{ inputs.reference || '1ff64c52' }}
-  REFERENCE_COMMIT: ${{ inputs.reference == 'faf2c24c' && 'faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1' || inputs.reference == '1644c95e' && '1644c95eee1d00e37f5a1442c961dde3dc5e6620' || inputs.reference == '1478e4db' && '1478e4dbb6fef1f5db5e27b3545eebcbaf9e71ed' || inputs.reference == 'c431579e' && 'c431579e7a4fb4d0783a245deddd982c4297a398' || inputs.reference == '6bfff64a' && '6bfff64aa4dc04927f29af773d36a139e0f3042b' || inputs.reference == '3184491e' && '3184491e0766ede4617a67c5fac9d27176457cb8' || '1ff64c52c8477a3cef2a3d06b8569dd794d58d79' }}
+  REFERENCE_PROFILE: ${{ inputs.reference || '6dcf75e8' }}
+  REFERENCE_COMMIT: ${{ inputs.reference == 'faf2c24c' && 'faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1' || inputs.reference == '1644c95e' && '1644c95eee1d00e37f5a1442c961dde3dc5e6620' || inputs.reference == '1478e4db' && '1478e4dbb6fef1f5db5e27b3545eebcbaf9e71ed' || inputs.reference == 'c431579e' && 'c431579e7a4fb4d0783a245deddd982c4297a398' || inputs.reference == '6bfff64a' && '6bfff64aa4dc04927f29af773d36a139e0f3042b' || inputs.reference == '3184491e' && '3184491e0766ede4617a67c5fac9d27176457cb8' || inputs.reference == '1ff64c52' && '1ff64c52c8477a3cef2a3d06b8569dd794d58d79' || '6dcf75e82372b44e2650dee6a5202024a3050121' }}
   CALX_RELEASE: ${{ inputs.reference == 'faf2c24c' && 'v0.1.0-nightly.202612162121' || 'v0.1.0-nightly.202612220620' }}
 
 permissions:
@@ -89,7 +90,7 @@ jobs:
       # This exact compiler build succeeded on both platforms, though unrelated
       # packaging failures prevented publication of its release tag.
       - name: Install receipt-pinned Windows Calx package
-        if: env.REFERENCE_PROFILE == '3184491e' || env.REFERENCE_PROFILE == '1ff64c52'
+        if: env.REFERENCE_PROFILE == '3184491e' || env.REFERENCE_PROFILE == '1ff64c52' || env.REFERENCE_PROFILE == '6dcf75e8'
         shell: bash
         run: |
           set -euo pipefail
@@ -117,7 +118,7 @@ jobs:
           cygpath -w "$dir/calx/bin" >> "$GITHUB_PATH"
           cygpath -w "$dir/calx/toolchain/bin" >> "$GITHUB_PATH"
       - name: Install the pinned Calx compiler
-        if: env.REFERENCE_PROFILE != '3184491e' && env.REFERENCE_PROFILE != '1ff64c52'
+        if: env.REFERENCE_PROFILE != '3184491e' && env.REFERENCE_PROFILE != '1ff64c52' && env.REFERENCE_PROFILE != '6dcf75e8'
         shell: bash
         run: |
           set -euo pipefail
@@ -129,7 +130,7 @@ jobs:
           7z x "$CALX_ARCHIVE" >/dev/null
           cygpath -w "$dir/calx/bin" >> "$GITHUB_PATH"
       - name: Install the pinned Windows LLVM toolchain
-        if: env.REFERENCE_PROFILE != '3184491e' && env.REFERENCE_PROFILE != '1ff64c52'
+        if: env.REFERENCE_PROFILE != '3184491e' && env.REFERENCE_PROFILE != '1ff64c52' && env.REFERENCE_PROFILE != '6dcf75e8'
         uses: ./.native-reference/.github/actions/windows-calx-toolchain
         with:
           release: ${{ env.CALX_RELEASE }}
@@ -315,7 +316,7 @@ jobs:
           path: .native-reference
           persist-credentials: false
       - name: Install receipt-pinned Linux Calx package
-        if: env.REFERENCE_PROFILE == '3184491e' || env.REFERENCE_PROFILE == '1ff64c52'
+        if: env.REFERENCE_PROFILE == '3184491e' || env.REFERENCE_PROFILE == '1ff64c52' || env.REFERENCE_PROFILE == '6dcf75e8'
         shell: bash
         run: |
           set -euo pipefail
@@ -338,7 +339,7 @@ jobs:
           printf '%s\n' "$dir/calx/bin" "$dir/calx/toolchain/bin" >> "$GITHUB_PATH"
           printf 'CALX_CACHE=%s\n' "$dir/cache" >> "$GITHUB_ENV"
       - name: Install pinned Linux Calx and LLVM
-        if: env.REFERENCE_PROFILE != '3184491e' && env.REFERENCE_PROFILE != '1ff64c52'
+        if: env.REFERENCE_PROFILE != '3184491e' && env.REFERENCE_PROFILE != '1ff64c52' && env.REFERENCE_PROFILE != '6dcf75e8'
         shell: bash
         run: |
           set -euo pipefail

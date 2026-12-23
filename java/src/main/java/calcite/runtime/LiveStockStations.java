@@ -220,18 +220,17 @@ public final class LiveStockStations {
         active.put(pos,entry);
         return Optional.of(entry.menu);
     }
-    /** Use the same resolved cached furnace object as the open menus and ticking owner. */
+    /** Use the same resolved cached station object as the open menus and ticking owner. */
     Optional<StockStationMenu> commandMenu(BlockPos pos,StockStationMenu.Kind kind){
         var saved=world.blockEntity(pos);
         if(saved.isEmpty()||saved.get().children().containsKey("LootTable"))return Optional.empty();
-        return menu(pos).filter(m->m.kind()==kind&&kind.furnace());
+        return menu(pos).filter(m->m.kind()==kind&&(kind.furnace()||kind==StockStationMenu.Kind.BREWING_STAND));
     }
 
-    /** Native save then furnace input_set / touch. Other slots never reset cooking or notify comparators. */
+    /** Native save then the kind's set_item_changed; brewing touches without changing its clocks. */
     boolean commandSet(BlockPos pos,StockStationMenu expected,int slot,Stack stack)throws IOException{
         var entry=active.get(pos);
-        if(entry==null||entry.menu!=expected||!expected.kind().furnace()||slot<0||slot>=expected.size()
-                ||!valid(pos,expected.kind()))return false;
+        if(entry==null||entry.menu!=expected||!expected.commandAccepts(slot,stack)||!valid(pos,expected.kind()))return false;
         var current=world.blockEntity(pos);
         if(current.isEmpty()||!current.get().equals(entry.saved)||current.get().children().containsKey("LootTable"))return false;
         var before=entry.saved;
@@ -247,7 +246,7 @@ public final class LiveStockStations {
             for(int n=0;n<expected.size();n++)if(expected.slot(n)!=null)list.add(slotted(expected.slot(n),n));
             var changes=new LinkedHashMap<String,Tag>();
             changes.put("Items",new ListTag(list.isEmpty()?0:10,list));
-            if(touch){
+            if(touch&&expected.kind().furnace()){
                 var data=expected.data();
                 changes.put("cooking_time_spent",new IntTag(data[2]));
                 changes.put("cooking_total_time",new IntTag(data[3]));

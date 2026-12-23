@@ -770,3 +770,20 @@ before section random ticks; actual dry freezing and warm/cold
 cauldron handling use the shared level climate and RNG. Snow stacking
 and entity push-up geometry are still pending; unheld valid-range
 neighbor reads do not fabricate air.
+
+Additional ordinary stock owners: valid brewing stand command slots
+and actual recipe progression, resolved shulker inventory saves
+(including the native absent Items field when empty), paired pitcher
+crop/cocoa shape survival, and covered farmland/path scheduled
+conversions. Actual dropped-item restitution uses native pre-drag
+contact and nonliving restitution rules; six native falling
+checkpoints and 16 physical contact cases are independently checked.
+First snow-layer placement now uses pinned ordinary static support
+facts and the live accumulation limit; exact higher-layer displacement
+is still a separate owner integration.
+
+The fork main is synchronized to `6dcf75e8` (#1738), which changes
+plugin CPU time accounting; the existing Java instruction-fuel contract
+is not claimed equivalent. No resource budget weakening is implied.
+The oracle corpus paths remain unchanged; its source profile is
+separately pinned for the next hosted gate.

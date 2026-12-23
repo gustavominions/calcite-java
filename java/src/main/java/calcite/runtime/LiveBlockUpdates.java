@@ -35,6 +35,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     private NaturalPlantRemoval naturalPlantRemoval=(p,s,n,r)->false;
     void naturalPlantRemoval(NaturalPlantRemoval removal){naturalPlantRemoval=Objects.requireNonNull(removal);}
+    private java.util.function.Consumer<BlockPos> soilPushUp=pos->{};
+    void soilPushUp(java.util.function.Consumer<BlockPos> pushUp){soilPushUp=Objects.requireNonNull(pushUp);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
@@ -503,9 +505,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 || name(s).endsWith("copper_bulb")||is(s,"note_block");
     }
     @Override public boolean needsShape(int s) {
+        if(LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s);
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)
+                ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
@@ -552,6 +556,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(LiveSoilCover.handles(s)){
+            if(direction==Direction.UP&&!LiveSoilCover.survives(s,neighbor,fluids))
+                world.scheduleBlock(blockKind(s),pos,1,0);
+            return;
+        }
         if(LiveCropSupport.handles(s)){
             int next=LiveCropSupport.updated(s,pos,direction,neighbor,world);
             if(next==0){
@@ -563,6 +572,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(LiveGrowingPlants.handles(s)){
             try{LiveGrowingPlants.shape(s,pos,direction,neighbor,flags,world,fluids,this::blockKind);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LivePairedPlants.handles(s)){
+            if(LivePairedPlants.updated(s,pos,direction,neighbor,world)==0
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
+                fluids.event(pos,2001,s);
             return;
         }
         if(LiveColumnPlants.handles(s)){
@@ -713,6 +728,17 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(LiveSoilCover.handles(s)){
+            // Farmland rechecks survival at execution; a queued path tick always converts.
+            if(!LiveSoilCover.path(s)){
+                var above=state(pos.offset(0,1,0));
+                if(above.isEmpty()||LiveSoilCover.survives(s,above.getAsInt(),fluids))return;
+            }
+            soilPushUp.accept(pos);
+            try{world.replace(pos,LiveSoilCover.DIRT,3);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
         if(LiveGrowingPlants.handles(s)){
             if(LiveGrowingPlants.survives(s,pos,world,fluids)==0){
                 int replacement=LiveGrowingPlants.water(s)?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
