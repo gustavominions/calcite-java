@@ -119,7 +119,7 @@ public final class PlayerStatus {
     /** Player.giveExperienceLevels, without the owner's level-up sound. */
     public void giveExperienceLevels(int levels) {
         if (levels == 0) return;
-        xpLevel = (int) Math.clamp((long) xpLevel + levels, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        xpLevel = Math.clamp((long) xpLevel + levels, Integer.MIN_VALUE, Integer.MAX_VALUE);
         if (xpLevel < 0) {
             xpLevel = 0;
             xpProgress = 0F;
@@ -165,16 +165,30 @@ public final class PlayerStatus {
     }
 
     public void tickRegeneration(int tick, boolean peaceful, boolean regenerates, float maxHealth) {
-        if (!peaceful || !regenerates) return;
-        if (tick % 20 == 0) {
-            if (health < maxHealth) heal(1F, maxHealth);
-            if (saturation < 20F) saturation += 1F;
+        if(regenerationStep(tick,peaceful,regenerates,maxHealth))heal(1F,maxHealth);
+    }
+
+    /** Native peaceful step updates food/saturation before offering the heal to its owner. */
+    public boolean regenerationStep(int tick,boolean peaceful,boolean regenerates,float maxHealth){
+        if(!peaceful||!regenerates)return false;
+        boolean healing=false;
+        if(tick%20==0){
+            healing=health<maxHealth;
+            if(saturation<20F)saturation+=1F;
         }
-        if (tick % 10 == 0 && food < 20) food++;
+        if(tick%10==0&&food<20)food++;
+        return healing;
     }
 
     /** A true result requests one point of starvation damage from the combat owner. */
     public boolean tickFood(int difficulty, boolean regenerates, float maxHealth) {
+        float fed=foodStep(difficulty,regenerates,maxHealth);
+        if(fed>0)heal(fed,maxHealth);
+        return fed<0;
+    }
+
+    /** Completes the food step; positive offers a heal, -1 requests starvation, zero does neither. */
+    public float foodStep(int difficulty,boolean regenerates,float maxHealth) {
         if (exhaustion > 4F) {
             exhaustion -= 4F;
             if (saturation > 0F) saturation = Math.max(saturation - 1F, 0F);
@@ -184,25 +198,25 @@ public final class PlayerStatus {
         if (regenerates && saturation > 0F && hurt && food >= 20) {
             if (++foodTimer >= 10) {
                 float spent = Math.min(saturation, 6F);
-                heal(spent / 6F, maxHealth);
                 exhaust(spent);
                 foodTimer = 0;
+                return spent/6F;
             }
         } else if (regenerates && food >= 18 && hurt) {
             if (++foodTimer >= 80) {
-                heal(1F, maxHealth);
                 exhaust(6F);
                 foodTimer = 0;
+                return 1F;
             }
         } else if (food <= 0) {
             if (++foodTimer >= 80) {
                 foodTimer = 0;
-                return health > 10F || difficulty == 3 || (health > 1F && difficulty == 2);
+                return health>10F||difficulty==3||health>1F&&difficulty==2?-1F:0F;
             }
         } else {
             foodTimer = 0;
         }
-        return false;
+        return 0F;
     }
 
     /** Saturation magnitude changes are silent unless they cross zero or another value changes. */

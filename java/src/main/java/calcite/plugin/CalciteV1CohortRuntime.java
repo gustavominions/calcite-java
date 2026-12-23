@@ -326,6 +326,28 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return host.entityDamage(region,view(Set.of(),loan),loan.snapshot(),source,by,baseline,tick);
     }
 
+    @Override public boolean listensForPlayerHeal(){
+        return host!=null&&host.listensForEntityHeal()||next.listensForPlayerHeal();
+    }
+
+    @Override public calcite.runtime.LiveItemEntities.HealDecision playerHeal(PreparedCohortService.Player player,float amount,String reason)throws IOException{
+        if(host!=null&&host.listensForEntityHeal()&&ownsSession(player)){
+            var previous=online.get(player.id());
+            if(previous.dimension().equals(player.dimension())){
+                online.put(player.id(),player);
+                long raw=CalciteV1AdmissionView.kindOf(handle(player.id()),2);
+                var loan=entityLoan(raw);
+                if(loan!=null){
+                    var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+                    var decision=host.entityHeal(region,view(Set.of(),loan),loan.snapshot(),reason,amount,tick);
+                    if(decision.cancelled())return decision;
+                    amount=decision.amount();
+                }
+            }
+        }
+        return next.playerHeal(player,amount,reason);
+    }
+
     private calcite.runtime.LiveItemEntities.HealDecision residentHeal(String dimension,calcite.runtime.LiveItemEntities.ResidentHeal heal){
         long raw=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(heal.entity()),1).raw();
         var loan=residentLoan(dimension,heal.entity(),raw);
@@ -714,6 +736,20 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
         return next.suggestions(player,request);
     }
+    @Override public Optional<String> preprocessCommand(PreparedCohortService.Player player,String command)throws IOException{
+        if(host!=null&&host.listensForCommandPreprocess()){
+            // A command just before the plugin's first owner snapshot must not bypass
+            // a registered veto, or borrow an old reconnect generation.
+            if(!ownsSession(player))return Optional.empty();
+            online.put(player.id(),player);
+            var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+            var edited=host.preprocessPlayerCommand(command,handle(player.id()),stockRoots,region,view(Set.of()),tick);
+            if(edited.isEmpty())return Optional.empty();
+            command=edited.orElseThrow();
+        }
+        return next.preprocessCommand(player,command);
+    }
+
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return command(player,command,List.of());
     }

@@ -85,7 +85,7 @@ def verify_native_receipt(path, native, manifest, binary_sha=None):
     return native_receipt_hash(path, native, manifest, binary_sha) is not None
 
 
-def java_launch_inputs(command, cwd):
+def java_launch_inputs(command, cwd, no_perfdata=False):
     if os.path.dirname(command):
         launcher = cwd / command
     else:
@@ -98,7 +98,10 @@ def java_launch_inputs(command, cwd):
     options = [os.environ.get(key) for key in JAVA_OPTION_ENV]
     require(not any(options), "recorded replay requires JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS and _JAVA_OPTIONS unset or empty")
     options = sha(json.dumps(options).encode())
-    return str(launcher), {"launcher_sha256": executable_hash, "options_env_sha256": options}
+    profile = {"launcher_sha256": executable_hash, "options_env_sha256": options}
+    if no_perfdata:
+        profile["perfdata_disabled"] = True
+    return str(launcher), profile
 
 
 def verify_text_profile(hello, calx_text, literal_text, has_bundle):
@@ -395,6 +398,7 @@ def main():
     home = os.environ.get("JAVA_HOME")
     java_executable = "java.exe" if platform.system() == "Windows" else "java"
     parser.add_argument("--java", default=str(Path(home) / "bin" / java_executable) if home else "java")
+    parser.add_argument("--java-no-perfdata", action="store_true", help="Disable JVM perfdata files for isolated concurrent binary adapters; recorded in provenance")
     parser.add_argument("--probe", action="append", help="A probe to run; remaining cases still appear as not selected")
     parser.add_argument("--experimental-command-parse", action="store_true", help="Explicit incomplete syntax-only command grammar")
     parser.add_argument("--experimental-block-entity", action="store_true",
@@ -491,9 +495,12 @@ def main():
         native_verified = receipt_hash is not None
         local_game_data = check_local_game_data(upstream, manifest) if native_binary else None
         inputs = replay_inputs(a) if a.record_replay_inputs else None
-        launch = java_launch_inputs(a.java, upstream) if inputs is not None else None
+        launch = java_launch_inputs(a.java, upstream, a.java_no_perfdata) if inputs is not None else None
         with ExitStack() as stack:
-            java_command = [launch[0] if launch is not None else a.java, "-cp", str(a.classes.resolve()), "calcite.oracle.Main"]
+            java_command = [launch[0] if launch is not None else a.java]
+            if a.java_no_perfdata:
+                java_command.append("-XX:-UsePerfData")
+            java_command.extend(("-cp", str(a.classes.resolve()), "calcite.oracle.Main"))
             if a.registry_snapshot is not None:
                 java_command.extend(("--registry-snapshot", str(a.registry_snapshot.resolve())))
             if a.experimental_command_parse:
@@ -670,7 +677,7 @@ def main():
         if a.filefix_legacy_level_slice:
             result["explicit_legacy_level_filefix_slice"] = True
         if inputs is not None:
-            require(launch == java_launch_inputs(a.java, upstream), "Java launcher or option environment changed")
+            require(launch == java_launch_inputs(a.java, upstream, a.java_no_perfdata), "Java launcher or option environment changed")
             inputs["java_runtime"] = {**java_hello_profile(j_hello), **launch[1]}
             if native_verified:
                 require(native_receipt_hash(a.native_receipt, native_binary, manifest) == receipt_hash,

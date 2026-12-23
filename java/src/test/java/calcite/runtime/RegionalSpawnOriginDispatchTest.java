@@ -1,0 +1,108 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement.*;
+import calcite.game.BlockPos;
+import calcite.game.Vec3;
+import calcite.game.ChunkTickets.Ticket;
+import calcite.game.ChunkTickets.Type;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import calcite.world.*;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Independent regional worker origin cuts, deterministic owner admission; not a production scheduler. */
+public final class RegionalSpawnOriginDispatchTest {
+    private static final List<ChunkPos> CENTERS=List.of(new ChunkPos(0,0),new ChunkPos(64,0));
+    private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
+    private static RegionLayout.Snapshot open(TicketedStockLevel level)throws Exception{
+        var restore=new ArrayList<TicketSavedData.Restored>();int entity=0;
+        for(var center:CENTERS){
+            for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)restore.add(new TicketSavedData.Restored(new ChunkPos(center.x()+x,z),new Ticket(Type.PREGEN,33)));
+            restore.add(new TicketSavedData.Restored(center,new Ticket(Type.ENDER_PEARL,31)));
+            var p=new Vec3(center.x()*16+8,-60,8);var zero=new Vec3(0,0,0);
+            var spectator=new Profile(Mode.SPECTATOR,new Abilities(true,true,.05f),Posture.ON_FOOT,Body.PLAYER);
+            level.enter(++entity,new Snapshot(new Physics(p,zero,false,false,false,false,null,false),new Angles(0,0),spectator,p,p,zero,0,0,0,false,0,true,false));
+        }
+        level.restoreTickets(restore);
+        for(var at:level.fullDemand())TicketedStockReadinessTest.install(level,at);
+        level.promoteWaitingBodies();level.settleBetweenTicks();
+        int stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
+        for(var center:CENTERS){eq(level.entitiesTicking(center),true);var w=level.editable(center).orElseThrow().world();
+            for(int x=0;x<16;x++)for(int z=0;z<16;z++)w.setBlock(x,-60,z,stone);}
+        var place=level.regionPlacement(0);var layout=new RegionLayout();layout.update(place.players(),place.tickets());eq(layout.snapshot().playersApart(0),true);
+        return layout.snapshot();
+    }
+    private static final class Terrain implements LiveItemEntities.World {
+        final TicketedStockLevel level;
+        Terrain(TicketedStockLevel level){this.level=level;}
+        public boolean available(ChunkPos p){return level.available(p);}
+        public LiveItemEntities.Move move(Vec3 p,Vec3 v){return new LiveItemEntities.Move(p,v,true);}
+        public LiveItemEntities.Fluid fluid(Vec3 p){return LiveItemEntities.Fluid.NONE;}
+        public double groundFriction(Vec3 p){return .6;}
+        public int minY(){return -64;}
+        public OptionalInt surface(int x,int z){return level.surface(x,z);}
+        public Optional<String> biome(BlockPos at){return Optional.of("minecraft:savanna");}
+        public boolean spawnOriginOpen(BlockPos at){return level.spawnOriginOpen(at,state->ResidentSpawnPosition.conductor(state,0));}
+        public boolean spawnPosition(String type,BlockPos at){return true;}
+        public boolean canStand(BlockPos at,double width,double height){return true;}
+        public boolean grassBelow(BlockPos at){return true;}
+    }
+    private static Tag canonical(Tag tag){
+        if(tag instanceof CompoundTag c){var map=new TreeMap<String,Tag>();c.children().forEach((k,v)->map.put(k,canonical(v)));return new CompoundTag(map);}
+        if(tag instanceof ListTag l)return new ListTag(l.elementType(),l.elements().stream().map(RegionalSpawnOriginDispatchTest::canonical).toList());
+        return tag;
+    }
+    private static String scenario(TicketedStockLevel level,RegionLayout.Snapshot layout,StockSpawnSettings settings,ExecutorService workers,boolean planned)throws Exception{
+        var world=new Terrain(level);var ids=new AtomicInteger();var dirty=new HashSet<ChunkPos>();
+        var mobs=new LiveResidentMobs(world,ids::incrementAndGet,()->new UUID(1593,ids.get()+1),dirty);
+        var spawn=new LiveNaturalSpawning(world,mobs,settings);
+        var randoms=new RegionalSpawnRandoms(0);var base=new WorldgenRandom.Legacy(12345);
+        var sha=MessageDigest.getInstance("SHA-256");var players=List.of(new Vec3(65,-60,0),new Vec3(1089,-60,0));
+        var ticking=new HashSet<ChunkPos>();for(var c:CENTERS)for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)ticking.add(new ChunkPos(c.x()+x,z));
+        int[] local=new int[2];int total=0;
+        for(int tick=0;tick<64;tick++){
+            randoms.relayout(layout);base.nextInt();var previous=base.snapshot();var loans=new ArrayList<SpawnOriginLoan>();
+            var randomLoans=new ArrayList<RegionalSpawnRandoms.Loan>();var pending=new ArrayList<Future<SpawnOriginLoan.Plan>>();
+            var barrier=new CountDownLatch(2);var workerThreads=ConcurrentHashMap.<Long>newKeySet();
+            try{
+                for(var at:CENTERS){
+                    long region=layout.owner(0,at.x(),at.z());var randomLoan=randoms.lend(region,base);randomLoans.add(randomLoan);
+                    if(planned){
+                        var loan=SpawnOriginLoan.capture(level,layout,0,region,List.of(at)).orElseThrow();loans.add(loan);
+                        var view=loan.view();long raw=randomLoan.initial().seed();
+                        pending.add(workers.submit(()->{workerThreads.add(Thread.currentThread().threadId());barrier.countDown();
+                            if(!barrier.await(10,TimeUnit.SECONDS))throw new AssertionError("workers did not overlap");
+                            return view.plan(at,raw).orElseThrow();}));
+                    }
+                }
+                for(int i=0;i<CENTERS.size();i++){
+                    var randomLoan=randomLoans.get(i);var rng=randomLoan.openRandom();int made;
+                    if(planned){
+                        var plan=pending.get(i).get();
+                        made=spawn.attemptPlanned(loans.get(i),layout,plan,"creature",players,ticking,0,1,rng,ignored->{},local).orElseThrow();
+                    }else made=spawn.attempt(CENTERS.get(i),"creature",players,ticking,0,1,rng,ignored->{},local);
+                    total+=made;randoms.giveBack(randomLoan,rng.snapshot());
+                    sha.update((tick+":"+i+":"+made+":"+rng.snapshot()+"\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                }
+                eq(base.snapshot(),previous);if(planned)eq(workerThreads.size(),2);
+            }finally{for(var loan:loans)loan.close();}
+        }
+        if(total==0)throw new AssertionError("empty actual spawn population");
+        sha.update(Arrays.toString(local).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        for(var at:dirty.stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList())
+            for(var row:mobs.save(at))sha.update(NbtCodec.writeNamed(new Named("",canonical(row))));
+        return total+" mobs "+HexFormat.of().formatHex(sha.digest());
+    }
+    public static void main(String[] args)throws Exception{
+        var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");if(bundle==null){calcite.test.StandaloneSkip.missing("stock server bundle");return;}
+        var settings=StockSpawnSettings.load(Path.of(bundle));
+        try(var level=TicketedStockReadinessTest.level();var workers=Executors.newFixedThreadPool(2)){
+            var layout=open(level);var serial=scenario(level,layout,settings,workers,false);var planned=scenario(level,layout,settings,workers,true);
+            eq(serial,planned);eq(serial,"317 mobs 49d5d13867b8ae02169e510b46a46e7719e73d1dbec16442b67314c334f9254e");System.out.println("64 paired regional cuts with independent workers and owner mob admission: "+planned);
+        }
+    }
+}

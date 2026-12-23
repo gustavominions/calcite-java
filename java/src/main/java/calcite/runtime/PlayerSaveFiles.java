@@ -220,8 +220,12 @@ public final class PlayerSaveFiles {
             requireCheckpointDirectory(true);
             checkCheckpointSource(before,checkpointImage(primary),checkpointImage(previous));
             begins.begin();
-            if(old!=null)old.publish();
+            if(old!=null){
+                old.publish();
+                PlayerProgressFiles.syncDirectory(folder);
+            }
             next.publish();
+            PlayerProgressFiles.syncDirectory(folder);
             return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,before.rootName);
         }
     }

@@ -100,6 +100,11 @@ public final class PlayerProgressFiles {
     @FunctionalInterface public interface BeforePublish { void accept(byte[] bytes)throws IOException; }
 
     public synchronized void saveAdvancementsSnapshot(UUID player,byte[] bytes,BeforePublish witness)throws IOException {
+        prepareAdvancementsSnapshot(player,bytes).publish(witness);
+    }
+
+    /** Verify the authorized snapshot and its current target before a coupled journal batch. */
+    public synchronized PreparedSnapshot prepareAdvancementsSnapshot(UUID player,byte[] bytes)throws IOException {
         var players=world.resolve("players");
         var folder=players.resolve(Kind.ADVANCEMENTS.folder);
         var file=folder.resolve(Objects.requireNonNull(player)+".json");
@@ -123,7 +128,28 @@ public final class PlayerProgressFiles {
             catch(IllegalArgumentException bad){throw new IOException("existing advancements invalid; original retained",bad);}
         }
 
-        publishSnapshot(folder,file,before,bytes,witness);
+        return new PreparedSnapshot(folder,file,before,bytes);
+    }
+
+    /** A detached exact before/after image. Publication still rechecks the target under the world lease. */
+    public static final class PreparedSnapshot {
+        private final Path folder,target;
+        private final Optional<Document> before;
+        private final byte[] bytes;
+        private final boolean changed;
+        private boolean used;
+
+        PreparedSnapshot(Path folder,Path target,Optional<Document> before,byte[] bytes){
+            this.folder=folder;this.target=target;this.before=before;this.bytes=bytes;
+            changed=before.isEmpty()||!Arrays.equals(before.orElseThrow().bytes(),bytes);
+        }
+        public void verify()throws IOException{verifyWritable(target,before);}
+        public byte[] changedBytes(){return changed?bytes.clone():null;}
+        public void publish(BeforePublish witness)throws IOException{
+            if(used)throw new IOException("progress plan already used");
+            used=true;
+            publishSnapshot(folder,target,before,bytes,witness);
+        }
     }
 
     static void prepareFolder(Path world,Path players,Path folder)throws IOException{
@@ -184,7 +210,7 @@ public final class PlayerProgressFiles {
         }
     }
 
-    private static void syncDirectory(Path folder)throws IOException{
+    static void syncDirectory(Path folder)throws IOException{
         try(var channel=FileChannel.open(folder,READ,NOFOLLOW_LINKS)){
             channel.force(true);
         }catch(AccessDeniedException denied){

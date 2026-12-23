@@ -804,6 +804,15 @@ public final class BoundedPlayTranscript {
         }
     }
 
+    private static Optional<String> preprocessCommand(PreparedWorldPlay.PeerCommand owner,String original)throws IOException {
+        var edited=owner.preprocess(original);
+        if(edited.isEmpty())return edited;
+        String text=edited.orElseThrow();
+        if(!text.equals(original)&&(text.trim().isEmpty()||text.length()>32767||
+                text.chars().anyMatch(c->c<32||c==127||c==167)))return Optional.empty();
+        return edited;
+    }
+
     /** Only the current owner may resolve an expressly chosen tracking recipient. */
     public Optional<SwingViewer> swingViewer(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("Play swing viewer is owner only");
@@ -1107,7 +1116,19 @@ public final class BoundedPlayTranscript {
                     if(decision instanceof AuthenticatedPlayChat.Notice notice){
                         outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
                     }else if(decision instanceof AuthenticatedPlayChat.CommandAccepted command){
-                        commandReplies(e,s.peerCommand.executeValidated(command),outputs);
+                        var edited=preprocessCommand(s.peerCommand,command.command());
+                        if(edited.isPresent()){
+                            String text=edited.orElseThrow();
+                            if(text.equals(command.command()))commandReplies(e,s.peerCommand.executeValidated(command),outputs);
+                            else {
+                                var unsigned=e.chat.validateRewrittenCommand(text,s.peerCommand.permission(),name->null);
+                                if(unsigned instanceof AuthenticatedPlayChat.Notice notice)
+                                    outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
+                                else if(unsigned instanceof AuthenticatedPlayChat.CommandAccepted)
+                                    commandReplies(e,s.peerCommand.execute(text),outputs);
+                                else throw new ProtocolException("unexpected rewritten command validation");
+                            }
+                        }
                     }else throw new ProtocolException("unexpected command routing result");
                     if(!e.chat.commandProcessed()){
                         endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
@@ -1125,7 +1146,8 @@ public final class BoundedPlayTranscript {
                     if(command.command().chars().anyMatch(c->c<32||c==127||c==167)){
                         endWithTranslation(e,outputs.bodies,"multiplayer.disconnect.illegal_characters",CloseReason.REJECTED_PACKET);return;
                     }
-                    commandReplies(e,s.peerCommand.execute(command.command()),outputs);
+                    var edited=preprocessCommand(s.peerCommand,command.command());
+                    if(edited.isPresent())commandReplies(e,s.peerCommand.execute(edited.orElseThrow()),outputs);
                     if(e.chat!=null&&!e.chat.commandProcessed()){
                         endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
                     }

@@ -95,6 +95,9 @@ public final class CalciteV1ModerationHost {
                     calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
                 return next.suggestions(player,request);
             }
+            @Override public java.util.Optional<String> preprocessCommand(PreparedCohortService.Player player,String command)throws IOException{
+                return next.preprocessCommand(player,command);
+            }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,
                     String command) throws IOException { return next.command(player, command); }
             @Override public java.util.Optional<java.util.List<byte[]>> command(PreparedCohortService.Player player,

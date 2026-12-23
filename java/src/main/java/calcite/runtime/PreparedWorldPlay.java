@@ -205,6 +205,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean allow(PeerState player,Stack item)throws IOException;
     }
     private Consumption consumption;
+    @FunctionalInterface interface HealCallback {
+        LiveItemEntities.HealDecision offer(PeerState player,float amount,String reason)throws IOException;
+    }
+    private java.util.function.BooleanSupplier listensForPlayerHeal;
+    private HealCallback cohortHeal;
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
@@ -684,6 +689,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")),()->motion.snapshot().profile().mode());
+            if(cohortHeal!=null)vitals.bindGameHeal(listensForPlayerHeal,this::gameHeal);
             stockInventory.bindStationExperience(amount -> {
                 if(amount>0)play.emitPreparedPeer(List.of(vitals.giveExperience(amount)));
             });
@@ -1213,7 +1219,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     /** Capture only a fully owned ticketed survival session at the tick barrier. */
-    Optional<calcite.wire.NbtCodec.CompoundTag> checkpointSnapshot()throws IOException {
+    Optional<SavedWorldStart.PlayerCheckpoint> checkpointSnapshot()throws IOException {
         bindOwner();
         var verified=finalized.get();
         Result checkpointAdmission=verified==null?replayFinal:verified.result();
@@ -1225,8 +1231,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(inventory.isEmpty())return Optional.empty();
         var close=new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,
                 entry.motion().snapshot(),Optional.empty(),realm);
-        return Optional.of(lease.checkpointLiveStock(checkpointAdmission,close,inventory.orElseThrow(),
-                stockInventory.selected(),vitals));
+        String statistics=preparedStatistics!=null&&statisticsWritable?preparedStatistics.saveJson():null;
+        byte[] advancements=advancementLedger==null?null:advancementLedger.snapshot();
+        return Optional.of(lease.checkpointLiveStockSnapshot(checkpointAdmission,close,inventory.orElseThrow(),
+                stockInventory.selected(),vitals,savedRecipeBook,entry.freshBook(),statistics,advancements));
     }
 
     /** Read without a checkpoint write or menu-close simulation. Match both the current body and realm. */
@@ -1265,7 +1273,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     /** Run only on the serialized storage lane. */
-    void writeCheckpoint(calcite.wire.NbtCodec.CompoundTag snapshot)throws IOException {
+    void writeCheckpoint(SavedWorldStart.PlayerCheckpoint snapshot)throws IOException {
         lease.writeCheckpoint(snapshot);
     }
 
@@ -1292,6 +1300,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
     @FunctionalInterface interface PeerCommand {
         Optional<List<byte[]>> execute(String command)throws IOException;
+        default Optional<String> preprocess(String command)throws IOException{return Optional.of(command);}
         default int permission(){return 0;}
         default calcite.wire.PlayCommandSuggestions.Response suggestions(
                 calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
@@ -1337,6 +1346,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortConsumption(Consumption callback){
         if(peerUsed.get()||consumption!=null)throw new IllegalStateException("cohort consumption already bound");
         consumption=Objects.requireNonNull(callback);
+    }
+
+    void withCohortHeal(java.util.function.BooleanSupplier listens,HealCallback callback){
+        if(peerUsed.get()||cohortHeal!=null)throw new IllegalStateException("player heal already bound");
+        listensForPlayerHeal=Objects.requireNonNull(listens);cohortHeal=Objects.requireNonNull(callback);
+    }
+
+    private LiveItemEntities.HealDecision gameHeal(float amount,String reason){
+        bindOwner();
+        var peer=peerState().orElse(null);
+        if(peer==null)return new LiveItemEntities.HealDecision(false,amount);
+        try{return cohortHeal.offer(peer,amount,reason);}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     private boolean allowConsumption(Stack stack){

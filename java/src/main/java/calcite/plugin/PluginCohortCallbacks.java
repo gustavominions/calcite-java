@@ -129,6 +129,9 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
             calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
         return next.suggestions(player,request);
     }
+    @Override public Optional<String> preprocessCommand(PreparedCohortService.Player player,String command)throws IOException{
+        return next.preprocessCommand(player,command);
+    }
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command) throws IOException {
         return next.command(player, command);
     }

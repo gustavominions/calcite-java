@@ -86,7 +86,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
 
     void instant(MobEffects.Active effect) {
         int amp = effect.amplifier();
-        if (effect.kind() == MobEffects.Kind.INSTANT_HEALTH) vitals.status().heal(Math.max(0, 4 << amp), 20);
+        if (effect.kind() == MobEffects.Kind.INSTANT_HEALTH) vitals.gameHeal(Math.max(0,4<<amp),20F,"magic");
         else if (effect.kind() == MobEffects.Kind.INSTANT_DAMAGE) vitals.effectHit(6 << amp, false);
         else if (effect.kind() == MobEffects.Kind.SATURATION) vitals.status().eat(amp + 1, 1);
         else throw new IllegalArgumentException("unsupported instant effect");
@@ -199,6 +199,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     public void addPermanentModifier(int id, String name, double amount, int operation) { attributes.add(id,name,amount,operation); }
     public float health() { return vitals.status().health(); }
     public void setHealth(float health) { vitals.status().setHealth(health, 20); }
+    @Override public void heal(float amount,float most,String reason){vitals.gameHeal(amount,most,reason);}
     public float absorption() { return vitals.status().absorption(); }
     public void setAbsorption(float value) { vitals.status().setAbsorption(value); }
     public void exhaust(float amount) { vitals.status().exhaust(amount); }

@@ -39,6 +39,15 @@ public final class StockSlashCommandsTcpTest {
 
     /** The same TCP assertions are used for the optional real Wasm guest. */
     public static void run(CalciteV1PluginRuntime.Factory guest)throws Exception {
+        run(guest,List.of(),false);
+    }
+
+    static void runPreprocess(List<CalciteV1CohortRuntime.Module> extras)throws Exception {
+        run(()->new JavaGuest(),extras,true);
+    }
+
+    private static void run(CalciteV1PluginRuntime.Factory guest,List<CalciteV1CohortRuntime.Module> extras,
+            boolean preprocess)throws Exception {
         String export=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(export==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         Path root=Files.createTempDirectory("calcite-slash-commands");
@@ -47,13 +56,14 @@ public final class StockSlashCommandsTcpTest {
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
             for(var p:List.of(ORDINARY,OP))saves.save(p.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of()),"minecraft:overworld",
                     new SavedPlayerPosition.Position(8.5,64,8.5),new SavedPlayerPosition.Rotation(0,0)));
-            exercise(root,PinnedVanillaRegistrySnapshot.load(Path.of(export)),guest);
+            exercise(root,PinnedVanillaRegistrySnapshot.load(Path.of(export)),guest,extras,preprocess);
         }finally{
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
     }
 
-    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registry,CalciteV1PluginRuntime.Factory guest)throws Exception{
+    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registry,CalciteV1PluginRuntime.Factory guest,
+            List<CalciteV1CohortRuntime.Module> extras,boolean preprocess)throws Exception{
         var rate=new TickRate();
         var tab=new PlayRecipePackets.BookTab(false,false);
         var empty=PlayRecipePackets.RegistryEntries.empty();
@@ -67,9 +77,15 @@ public final class StockSlashCommandsTcpTest {
         var observer=new PreparedCohortService.AfterTick(){
             public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){playing.set(players);return !stop.get();}
             public int operatorLevel(UUID id){return id.equals(OP.id())?4:0;}
+            public Optional<List<byte[]>> command(PreparedCohortService.Player p,String line,
+                    List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws java.io.IOException{
+                return preprocess&&line.equals("fixture stock")?Optional.of(List.of(
+                        new PlayChatPresentation.SystemMessage(str("stock"),false).encode())):Optional.empty();
+            }
         };
-        var runtime=new CalciteV1CohortRuntime(List.of(new CalciteV1CohortRuntime.Module(PLUGIN,2,1,guest)),
-                root.resolve("plugins"),observer);
+        var modules=new ArrayList<CalciteV1CohortRuntime.Module>();
+        modules.add(new CalciteV1CohortRuntime.Module(PLUGIN,2,1,guest));modules.addAll(extras);
+        var runtime=new CalciteV1CohortRuntime(modules,root.resolve("plugins"),observer);
         var current=new WireServer.Status(2,0,"Slash command fixture");
         try(var listener=PreparedCohortListener.bind(new InetSocketAddress("127.0.0.1",0),200,15000,2);
             var service=Executors.newSingleThreadExecutor()) {
@@ -108,6 +124,18 @@ public final class StockSlashCommandsTcpTest {
                 command(a,PLUGIN+":/staff",null);
                 command(b,"/staff","/staff");
                 command(b,PLUGIN+":/staff","/staff");
+                if(preprocess){
+                    command(a,"/edit set original","/edit undo");
+                    quiet(a,"/edit set foreign",1);
+                    quiet(a,"/edit set empty",2);
+                    quiet(a,"/edit set illegal",3);
+                    quiet(a,"/edit set cancelled",4);
+                    command(a,"/edit set rollback","/edit set");
+                    command(a,"/edit set private",null);
+                    command(b,"/edit set private","/staff");
+                    command(a,"/edit set stock","stock");
+                    command(a,"/edit set final","/edit set");
+                }
                 sa.shutdownOutput();sb.shutdownOutput();
                 SavedWorldTcpAdmissionTest.until(()->playing.get().isEmpty());
             }finally{stop.set(true);var result=drive.get(20,TimeUnit.SECONDS);
@@ -154,6 +182,17 @@ public final class StockSlashCommandsTcpTest {
             return;
         }
         throw new AssertionError("no reply for "+line);
+    }
+
+    private static void quiet(Peer peer,String line,int fence)throws Exception{
+        peer.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command(line)));
+        peer.client().send(new PlayCommandSuggestions.Request(fence,"/trigger ").encode());
+        for(int i=0;i<256;i++){
+            var p=peer.client().read();
+            check(!name(p).equals("system_chat"),"cancelled or invalid edit executed: "+line);
+            if(name(p).equals("command_suggestions")){var r=new PacketReader(p);r.varInt();if(r.varInt()==fence)return;}
+        }
+        throw new AssertionError("no command fence");
     }
 
     private static CompoundTag spec(List<String> path,boolean argument,boolean global,String permission){

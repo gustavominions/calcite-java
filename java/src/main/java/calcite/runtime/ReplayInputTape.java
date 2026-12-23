@@ -64,6 +64,7 @@ public final class ReplayInputTape implements AutoCloseable {
     private final Optional<List<ReplayPluginRoster.Plugin>> plugins;
     private final List<CalciteInputLog.PlayerFile> playerFiles;
     private final int torn;
+    private final boolean recordedParallelRegions;
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
@@ -77,6 +78,7 @@ public final class ReplayInputTape implements AutoCloseable {
         plugins=read==null?Optional.empty():read.startupPlugins();
         playerFiles=read==null?List.of():read.playerFiles();
         torn=read==null?0:read.torn();
+        recordedParallelRegions=read!=null&&read.parallelRegions();
         if(read!=null)for(var record:read.records()){
             if(record.tag()==SENT)packets.add(record);
             else if(record.tag()==LOGGED)lines.add(record);
@@ -108,6 +110,18 @@ public final class ReplayInputTape implements AutoCloseable {
     public Optional<List<ReplayPluginRoster.Plugin>> startupPlugins(){return plugins;}
     public List<CalciteInputLog.PlayerFile> playerFiles(){return playerFiles;}
     public int tornBytes(){return torn;}
+    public boolean recordedParallelRegions(){return recordedParallelRegions;}
+    /** Native startup setting codec; does not itself enable regional execution. Replay takes
+     * the recorded setting rather than the caller's current server properties. */
+    public boolean parallelRegions(boolean wanted){
+        if(closed)throw new IllegalStateException("input tape is closed");
+        if(mode==Mode.REPLAY)return recordedParallelRegions;
+        if(recording!=null){
+            if(owner!=null)throw new IllegalStateException("startup regional setting must precede owner activity");
+            recording.startupParallelRegions(wanted);
+        }
+        return wanted;
+    }
     public long ticks(){return ticks;}
     public long compared(){return compared;}
     public long differences(){return differences;}

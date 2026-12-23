@@ -41,21 +41,26 @@ final class SavedTemplateGeometry {
     }
 
     StructureStarts.Box piece(String kind,Map<String,Tag> fields,StructureStarts.Box saved) {
+        var resolved=loadedBox(kind,fields);
+        return resolved==null?saved:resolved;
+    }
+
+    /** Null means this geometry cannot be reconstructed from the supported saved assets. */
+    StructureStarts.Box loadedBox(String kind,Map<String,Tag> fields) {
         if(kind.equals("jigsaw")) {
             int turn=turn(SavedStructureIndex.text(fields,"rotation"));
-            var box=element(fields.get("pool_element"),integer(fields,"PosX"),integer(fields,"PosY"),
+            return element(fields.get("pool_element"),integer(fields,"PosX"),integer(fields,"PosY"),
                     integer(fields,"PosZ"),turn);
-            return box==null?saved:box;
         }
         String name=SavedStructureIndex.text(fields,"Template");
         switch(kind) {
             case "wmp" -> name="minecraft:woodland_mansion/"+name;
             case "ecp" -> name="minecraft:end_city/"+name;
             case "rupo","iglu","shipwreck","nefos","orp" -> {}
-            default -> {return saved;}
+            default -> {return null;}
         }
         var size=size(name);
-        if(size==null)return saved;
+        if(size==null)return null;
         int mirror=mirror(SavedStructureIndex.text(fields,switch(kind){case "wmp"->"Mi";case "rupo"->"Mirror";default->"";}));
         int turn=turn(SavedStructureIndex.text(fields,kind.equals("rupo")?"Rotation":"Rot"));
         int px=0,pz=0;
@@ -160,8 +165,7 @@ final class SavedTemplateGeometry {
     }
 
     private static int integer(Map<String,Tag> fields,String key){
-        var n=BlockEntitySaveOracle.number(fields.get(key));
-        return n==null?0:n.intValue();
+        return SavedTemplateStarts.integer(fields,key);
     }
     private static String id(Tag tag){return tag instanceof StringTag s?BlockEntitySaveOracle.parseId(s.value()).id():null;}
     private static int turn(String name){return switch(name){case "CLOCKWISE_90"->1;case "CLOCKWISE_180"->2;case "COUNTERCLOCKWISE_90"->3;default->0;};}

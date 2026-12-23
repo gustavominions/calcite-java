@@ -198,6 +198,38 @@ public final class WorldChunk {
         return (groups.conduct&bit)!=0?1:(groups.clear&bit)!=0?0:-1;
     }
 
+    /** Dense immutable facts needed to select a natural-spawn origin. No live palette,
+     * heightmap, or block entity reference may cross the owner boundary. */
+    public static final class SpawnTerrain {
+        private final int minY,maxY;
+        private final short[] heights;
+        private final long[] conduct,clear;
+        private SpawnTerrain(int minY,int maxY,short[] heights,long[] conduct,long[] clear){
+            this.minY=minY;this.maxY=maxY;this.heights=heights;this.conduct=conduct;this.clear=clear;
+        }
+        public int minY(){return minY;}
+        public int maxYExclusive(){return maxY;}
+        public int surface(int x,int z){return heights[column(x,z)];}
+        public int knownConductor(int x,int y,int z){
+            column(x,z);if(y<minY||y>=maxY)return 0;
+            int section=(y-minY)>>4;long bit=CellGroups.group(y,z);
+            return (conduct[section]&bit)!=0?1:(clear[section]&bit)!=0?0:-1;
+        }
+    }
+
+    /** Capture on the world owner; #1654 read-side terrain hints retain unknown groups. */
+    public SpawnTerrain spawnTerrain(){
+        var heights=new short[256];var conduct=new long[sections.length];var clear=new long[sections.length];
+        var surface=map(Heightmap.WORLD_SURFACE);
+        for(int i=0;i<256;i++)heights[i]=(short)(minY+surface.get(i));
+        for(int i=0;i<sections.length;i++){
+            var section=sections[i];
+            if(section.nonEmpty==0)clear[i]=~0L;
+            else{var groups=section.groups();conduct[i]=groups.conduct;clear[i]=groups.clear;}
+        }
+        return new SpawnTerrain(minY,maxY,heights,conduct,clear);
+    }
+
     public Counts counts(int section) {
         Section s=sections[section];
         return new Counts(s.nonEmpty,s.ticking,s.fluid,s.tickingFluid);

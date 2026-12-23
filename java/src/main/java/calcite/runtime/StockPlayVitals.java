@@ -89,13 +89,37 @@ public final class StockPlayVitals {
         effects=new LiveConsumableEffects(this,saved);
         environment=new LivePlayerEnvironment(saved);environmentRules=java.util.Objects.requireNonNull(rules);
     }
+    @FunctionalInterface interface GameHeal {
+        LiveItemEntities.HealDecision offer(float amount,String reason);
+    }
+    private java.util.function.BooleanSupplier listensForHeal;
+    private GameHeal healListener;
+    void bindGameHeal(java.util.function.BooleanSupplier listens,GameHeal listener){
+        check();
+        if(healListener!=null)throw new IllegalStateException("player heal listener already bound");
+        listensForHeal=java.util.Objects.requireNonNull(listens);healListener=java.util.Objects.requireNonNull(listener);
+    }
+    void gameHeal(float amount,float most,String reason){
+        check();float cap=Math.min(20F,most);
+        if(status.health()<=0)return;
+        if(amount>0&&status.health()<cap&&healListener!=null&&listensForHeal.getAsBoolean()){
+            var edit=healListener.offer(amount,reason);
+            if(edit.cancelled())return;
+            amount=edit.amount();
+        }
+        status.heal(amount,cap);
+    }
+
     public java.util.Optional<byte[]> tick(int difficulty,boolean regenerates){
         check();if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
         effects.tick();
         flushEffects();
-        status.tickRegeneration(++ticks,difficulty==0,regenerates,20);
-        if(!invulnerable()&&status.tickFood(difficulty,regenerates,20)&&status.health()>1)
-            hurt.apply(1,false,Float.MAX_VALUE,0,amount->amount);
+        if(status.regenerationStep(++ticks,difficulty==0,regenerates,20))gameHeal(1F,20F,"peaceful");
+        if(!invulnerable()){
+            float fed=status.foodStep(difficulty,regenerates,20F);
+            if(fed>0)gameHeal(fed,20F,"eating");
+            else if(fed<0&&status.health()>1)hurt.apply(1,false,Float.MAX_VALUE,0,amount->amount);
+        }
         return status.pollHealth(false).map(PlayRespawnPackets::writeHealth);
     }
     PlayerStatus status(){check();return status;}

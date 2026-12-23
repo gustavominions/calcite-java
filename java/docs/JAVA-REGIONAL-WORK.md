@@ -24,12 +24,15 @@ search, real `TicketedStockLevel` tickets/player moves and transfers, and the JF
    `tick()` from multiple workers would violate those checks and share mutable queues,
    world state, player sends and persistence. `RegionActors` is not a replacement for
    those live owners: it models explicitly split entity actors, which D2575 leaves to tests.
-2. **Native spawn stream lifecycle.** `server/entity_regions.calx` `split_streams` forks
-   from the level seed or retained parent stream with `mix_stafford13(seed ^ (id * GOLDEN))`,
-   resolving forks before retirement and without advancing the level stream. Keep the RNG
-   and spawn seeds only for retained region IDs; release regional terrain and streams when
-   no longer eligible. Java `LiveNaturalSpawning.tick` presently uses `ThreadLocalRandom`.
-   An unrelated RNG seeded per Java worker would not preserve native recordings.
+2. **Native spawn stream lifecycle.** Production `split_spawning`/`lend_random` lazily fork
+   from the current level raw seed with `mix_stafford13(seed ^ (id * GOLDEN))`, without
+   advancing that level stream. Parent-stream `split_streams` is the split-entities test
+   path, not spawn-only production. `RegionalSpawnRandoms` ports the global slot, lazy
+   fork, immutable raw+Gaussian loans, retained-ID/retirement rules and inactive reset.
+   Separate native entity seed streams/stride ID admission, recorder line collection and
+   wiring to live `LiveNaturalSpawning.tick` (presently `ThreadLocalRandom`) remain. Two
+   independent regional origin workers and owner spawn continuation have been tested;
+   this is not a production tick dispatch.
 3. **Immutable worker terrain and local spawn ledgers.** Native `lay_out_spawning` and
    `terrain_loan.calx` build a stable ownership/terrain view at the barrier. Java must loan
    held block/biome/light/structure facts and count populations at the cut, admit no worker
@@ -49,5 +52,8 @@ search, real `TicketedStockLevel` tickets/player moves and transfers, and the JF
    config. Add actual apart-ticks based on dispatched world work before relayout, not this
    eligibility metric. Replay D2616's forceload, one player, two separated players, merge,
    transfer, stop/restart and mixed-dimension cases on 1 and 4 workers with the setting off
-   and on, comparing complete output/terrain/entity saves. Verify same-build Linux and
+   and on, comparing complete output/terrain/entity saves. The native empty startup tag
+   77 is now decoded/written by the Java log codec; absent means off. The whole-owner
+   replay driver refuses enabled recordings before copying their world, until the actual
+   regional executor can honor the recorded mode. Verify same-build Linux and
    Windows and profile real tick CPU rather than detached orchestration alone.

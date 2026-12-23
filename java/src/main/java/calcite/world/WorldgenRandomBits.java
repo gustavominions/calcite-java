@@ -7,6 +7,9 @@ abstract class WorldgenRandomBits implements WorldRandomBits {
         if (n < 1 || n > 32) throw new IllegalArgumentException("bit width must be in [1,32]");
     }
     protected final void clearGaussian() { hasGaussian = false; }
+    protected final boolean hasCachedGaussian(){return hasGaussian;}
+    protected final double cachedGaussian(){return savedGaussian;}
+    protected final void restoreGaussian(boolean cached,double value){hasGaussian=cached;savedGaussian=value;}
     public int nextInt() { return nextBits(32); }
     public int nextInt(int bound) {
         if (bound <= 0) throw new IllegalArgumentException("Bound must be positive");

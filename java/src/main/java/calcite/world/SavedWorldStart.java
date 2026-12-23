@@ -859,11 +859,24 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                 });
             }
+            private ChunkNbtDocument canonicalStarts(ChunkNbtDocument document) {
+                if(savedTemplateGeometry==null||!new IntTag(MinecraftProtocol.DATA_VERSION).equals(document.tag().children().get("DataVersion")))
+                    return document;
+                // Existing duplicate-start detection runs on the source, before a
+                // canonical result can hide anything from that check.
+                document.stockStructures();
+                return SavedTemplateStarts.reload(document,savedTemplateGeometry);
+            }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
                 if(raw.isEmpty())return Optional.empty();
-                var document=ChunkNbtDocument.read(raw.orElseThrow());
-                if(!document.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                var original=ChunkNbtDocument.read(raw.orElseThrow());
+                if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                // Rebuild supported template starts as the saved-start loader does,
+                // without starting a generator or writing the read. Keep the exact
+                // original record for the later owner save comparison.
+                var document=canonicalStarts(original);
+                if(document!=original)sourceForPromotion.put(document,original);
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
                 var full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);
@@ -937,7 +950,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
                     if(promotion.isPresent()) {
-                        var promoted=promotion.orElseThrow();
+                        var promoted=canonicalStarts(promotion.orElseThrow());
                         NamedTransfer transfer=null;
                         if(!named.isEmpty()){
                             var prior=stockEntityStorage(dimension).read(at);
@@ -1713,6 +1726,19 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private enum PlayerSessionPhase { RESERVED, PREPARING, PREPARED, LIVE, DRAINED, FLUSHING, FAILED, RELEASED }
 
+    /** All current player documents captured on one owner turn, bound to its exact reservation. */
+    public final class PlayerCheckpoint {
+        private final PlayerSession owner;
+        private final CompoundTag data;
+        private final String statistics;
+        private final byte[] advancements;
+
+        private PlayerCheckpoint(PlayerSession owner,CompoundTag data,String statistics,byte[] advancements){
+            this.owner=owner;this.data=data;this.statistics=statistics;
+            this.advancements=advancements==null?null:advancements.clone();
+        }
+    }
+
     /** Offline storage preparation, owner close snapshot, then explicit storage-lane pose commit. */
     public final class PlayerSession implements AutoCloseable {
         private final Result verified;
@@ -1832,8 +1858,32 @@ public final class SavedWorldStart implements AutoCloseable {
                     Objects.requireNonNull(vitals).snapshot()),null,true).orElseThrow().data;
         }
 
+        /** Capture the active recipe book too, when this owner has one bound. */
+        public PlayerCheckpoint checkpointLiveStockSnapshot(Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                PlayerInventory<Stack> authoritative,int selected,calcite.runtime.StockPlayVitals vitals,
+                PreparedSavedRecipeBook savedBook,calcite.runtime.PreparedFreshRecipeBook freshBook,
+                String statistics,byte[] advancements)throws IOException {
+            if(editing||phase.get()!=PlayerSessionPhase.LIVE||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS
+                    ||(savedBook!=null&&freshBook!=null))
+                throw new IOException("invalid resident player checkpoint");
+            RecipeClose book=savedBook!=null?savedBook::boundPlayerData:freshBook!=null?freshBook::boundPlayerData:null;
+            var data=prepared.capturePose(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),null,selected,
+                    Objects.requireNonNull(vitals).snapshot()),book,true).orElseThrow().data;
+            return new PlayerCheckpoint(this,data,statistics,advancements);
+        }
+
+        public void writeCheckpoint(PlayerCheckpoint snapshot)throws IOException{
+            if(Objects.requireNonNull(snapshot).owner!=this)throw new IOException("checkpoint belongs to another player session");
+            writeCheckpoint(snapshot.data,snapshot.statistics,snapshot.advancements);
+        }
+
         /** Called on the serialized storage lane, including when a later close is already queued. */
-        public void writeCheckpoint(CompoundTag snapshot)throws IOException {
+        public void writeCheckpoint(CompoundTag snapshot)throws IOException{
+            writeCheckpoint(snapshot,null,null);
+        }
+
+        private void writeCheckpoint(CompoundTag snapshot,String statistics,byte[] advancements)throws IOException {
+            if(prepared!=null&&prepared.coordinator.get()==Thread.currentThread())throw new IOException("resident checkpoint requires the storage lane");
             synchronized(SavedWorldStart.this){
                 try{
                     active();requireKnownSave();
@@ -1849,7 +1899,13 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!original.equals(captured.current()))throw new IOException("player data changed before checkpoint");
                         checkpointSource=captured.source();
                     }
-                    publishCheckpoint(writer,snapshot);
+                    UUID id=verified.profile().id();
+                    var stats=statistics==null?null:new PlayerStatisticsFiles(root).prepareSnapshot(id,statistics);
+                    var progress=advancements==null?null:new PlayerProgressFiles(root).prepareAdvancementsSnapshot(id,advancements);
+                    // No player file or journal is published before all admitted progress targets have passed preflight.
+                    if(stats!=null)stats.verify();
+                    if(progress!=null)progress.verify();
+                    publishCheckpoint(writer,snapshot,stats,progress);
                 }catch(IOException|RuntimeException failure){
                     checkpointFailed=true;
                     synchronized(playerSessions){failedPlayerSessions.add(verified.profile().id());}
@@ -1858,14 +1914,25 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
 
-        private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot)throws IOException {
+        private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot)throws IOException{
+            publishCheckpoint(writer,snapshot,null,null);
+        }
+
+        private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot,
+                PlayerProgressFiles.PreparedSnapshot stats,PlayerProgressFiles.PreparedSnapshot progress)throws IOException {
             var ready=PlayerSaveFiles.prepareCheckpoint(checkpointSource,snapshot);
             boolean[] begun={false};
             try{
                 checkpointSource=writer.publishCheckpoint(ready,()->{
-                    rescueFile("players/data/"+verified.profile().id()+".dat",ready.bytes());
+                    if(rescue!=null)rescue.playerCheckpoint(verified.profile().id(),ready.bytes(),
+                            stats==null?null:stats.changedBytes(),progress==null?null:progress.changedBytes());
                     begun[0]=true;
                 });
+                // The family is already journaled before the first player rename. The actual files
+                // still publish in native order; the journal, not a fictional multi-file transaction,
+                // is what permits an interrupted publication to recover all changed documents.
+                if(stats!=null)stats.publish(bytes->{});
+                if(progress!=null)progress.publish(bytes->{});
             }catch(IOException|RuntimeException failure){
                 checkpointFailed=true;
                 if(begun[0])synchronized(playerSessions){failedPlayerSessions.add(verified.profile().id());}

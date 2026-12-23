@@ -1,0 +1,201 @@
+package calcite.world;
+
+import calcite.data.ProgressJson;
+import calcite.game.AuthoritativeMovement;
+import calcite.game.PlayerInventory;
+import calcite.game.Vec3;
+import calcite.runtime.*;
+import calcite.wire.*;
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Clock;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
+
+public final class CompletePlayerCheckpointTest {
+    private static final UUID ID=new UUID(506,202);
+    private static final LoginConfigurationSession.Result VERIFIED=new LoginConfigurationSession.Result(
+            new LoginPackets.Profile(ID,"ResidentCheckpoint",List.of()),ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
+    private static final String NBT="players/data/"+ID+".dat",STATS="players/stats/"+ID+".json",
+            ADV="players/advancements/"+ID+".json";
+    private static final FileTime STAMP=FileTime.fromMillis(1_650_000_000_000L);
+
+    public static void main(String[] args)throws Exception{
+        var scratch=Files.createTempDirectory("complete-player-checkpoint");
+        try{
+            var success=Files.createDirectory(scratch.resolve("success"));
+            completed(success);
+            refusal(Files.createDirectory(scratch.resolve("refusal")));
+            System.out.println("CompletePlayerCheckpointTest: real reserved player recipe, statistics and advancements, grouped journal, cold restore and preflight refusal");
+        }finally{
+            try(var files=Files.walk(scratch)){
+                for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
+            }
+        }
+    }
+
+    private record Fixture(Path world,Path journals,byte[] oldNbt,byte[] oldStats,byte[] oldAdv){}
+    private static Fixture setup(Path folder)throws Exception{
+        var world=Files.createDirectory(folder.resolve("world"));
+        var journals=Files.createDirectory(folder.resolve("rescue"));
+        SavedWorldStartTest.setUp(world);
+        var source=(CompoundTag)NbtCodec.readNetwork(recipeFixture("learned-saved"));
+        var prior=new CompoundTag(Map.of("recipeBook",source.children().get("recipeBook"),"FixtureExtra",new StringTag("keep"),"SelectedItemSlot",new IntTag(0)));
+        new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC()).save(ID,PlayerSaveFiles.withPose(prior,"minecraft:overworld",
+                new SavedPlayerPosition.Position(8.5,64,8.5),new SavedPlayerPosition.Rotation(90,0)));
+        new PlayerStatisticsFiles(world).save(ID,stats(3));
+        new PlayerProgressFiles(world).saveAdvancementsSnapshot(ID,adv("2026-12-23 11:00:00 +0000"),bytes->{});
+        return new Fixture(world,journals,Files.readAllBytes(world.resolve(NBT)),Files.readAllBytes(world.resolve(STATS)),Files.readAllBytes(world.resolve(ADV)));
+    }
+
+    private static void completed(Path folder)throws Exception{
+        var fixture=setup(folder);
+        byte[] savedNbt,savedStats,savedAdv;
+        try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);
+            var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var book=recipeBook(prepared,joined);
+            var vitals=new StockPlayVitals(joined.savedData());
+            byte[] changedAdv=adv("2026-12-23 11:00:01 +0000");
+            String changedStats=stats(9).saveJson();
+            owner.rescueTick(71);
+            var first=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    vitals,book,null,changedStats,changedAdv);
+            // The bound owner must not accidentally perform synchronous storage itself.
+            try{lease.writeCheckpoint(first);throw new AssertionError("owner wrote checkpoint directly");}
+            catch(IOException expected){assert expected.getMessage().contains("storage lane");}
+            storage.submit(()->{lease.writeCheckpoint(first);return null;}).get();
+            byte[] primary=Files.readAllBytes(fixture.world.resolve(NBT));
+            var data=new PlayerSaveFiles(fixture.world.resolve("players/data"),Clock.systemUTC()).load(ID).orElseThrow().data();
+            assert data.children().get("FixtureExtra").equals(new StringTag("keep"));
+            assert Arrays.equals(recipeFixture("seen-saved"),NbtCodec.writeNetwork(
+                    new CompoundTag(Map.of("recipeBook",data.children().get("recipeBook")))));
+            assert new PlayerStatisticsFiles(fixture.world).load(ID,false).orElseThrow().value("minecraft:custom","minecraft:jump")==9;
+            assert Arrays.equals(changedAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
+            var parsed=read(fixture);
+            assert parsed.batches().size()==1;
+            var records=parsed.batches().getFirst().records();
+            assert records.stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT,STATS,ADV));
+            assert records.stream().allMatch(r->r.tick()==71);
+            assert Arrays.equals(records.get(0).payload(),primary);
+            assert Arrays.equals(records.get(1).payload(),Files.readAllBytes(fixture.world.resolve(STATS)));
+            assert Arrays.equals(records.get(2).payload(),Files.readAllBytes(fixture.world.resolve(ADV)));
+            // Second owner checkpoint changes only position. Unchanged progress has no extra
+            // journal frame records, filesystem replacement or time change.
+            Files.setLastModifiedTime(fixture.world.resolve(STATS),STAMP);
+            Files.setLastModifiedTime(fixture.world.resolve(ADV),STAMP);
+            owner.rescueTick(72);
+            var second=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.75),new PlayerInventory<>(),0,
+                    vitals,book,null,changedStats,changedAdv);
+            storage.submit(()->{lease.writeCheckpoint(second);return null;}).get();
+            var latest=read(fixture);
+            assert latest.batches().size()==2;
+            assert latest.batches().getLast().records().stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT));
+            assert Files.getLastModifiedTime(fixture.world.resolve(STATS)).equals(STAMP);
+            assert Files.getLastModifiedTime(fixture.world.resolve(ADV)).equals(STAMP);
+            savedNbt=Files.readAllBytes(fixture.world.resolve(NBT));
+            savedStats=Files.readAllBytes(fixture.world.resolve(STATS));
+            savedAdv=Files.readAllBytes(fixture.world.resolve(ADV));
+            assert Arrays.equals(primary,Files.readAllBytes(fixture.world.resolve(NBT+"_old")));
+            // Do not rely on a later final-close save; checkpoint already holds all these bytes.
+            lease.closeAfterPlayShutdown();
+        }
+        // Simulate an interrupted publication's older durable file images independently of
+        // the fully synced recovery journal; the actual cold startup must restore all three.
+        Files.write(fixture.world.resolve(NBT),fixture.oldNbt);
+        Files.write(fixture.world.resolve(STATS),fixture.oldStats);
+        Files.write(fixture.world.resolve(ADV),fixture.oldAdv);
+        try(var reopened=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20)){
+            assert reopened.metadata().name().equals("Earlier world");
+            assert Arrays.equals(Files.readAllBytes(fixture.world.resolve(NBT)),savedNbt);
+            assert Arrays.equals(Files.readAllBytes(fixture.world.resolve(STATS)),savedStats);
+            assert Arrays.equals(Files.readAllBytes(fixture.world.resolve(ADV)),savedAdv);
+        }
+    }
+
+    private static void refusal(Path folder)throws Exception{
+        var fixture=setup(folder);
+        try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);
+            var anchor=prepared.realmAnchor(VERIFIED,joined);
+            Path target=fixture.world.resolve(STATS);
+            // Real out-of-band storage fault after the player was admitted.
+            Files.delete(target);Files.createDirectory(target);
+            var snapshot=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    new StockPlayVitals(joined.savedData()),null,null,stats(4).saveJson(),adv("2026-12-23 11:00:01 +0000"));
+            try{storage.submit(()->{lease.writeCheckpoint(snapshot);return null;}).get();throw new AssertionError("invalid progress target accepted");}
+            catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+            assert Arrays.equals(Files.readAllBytes(fixture.world.resolve(NBT)),fixture.oldNbt);
+            assert Arrays.equals(Files.readAllBytes(fixture.world.resolve(ADV)),fixture.oldAdv);
+            assert Files.isDirectory(target)&&read(fixture).batches().isEmpty();
+            Files.delete(target);Files.write(target,fixture.oldStats);
+            try{storage.submit(()->{lease.writeCheckpoint(snapshot);return null;}).get();throw new AssertionError("failed session resumed");}
+            catch(ExecutionException expected){assert expected.getCause() instanceof IOException&&expected.getCause().getMessage().contains("unavailable");}
+            lease.closeAfterPlayShutdown();
+        }
+    }
+
+    private static RescueJournalFrames.Read read(Fixture f)throws Exception{
+        var parsed=RescueJournalFrames.read(Files.readAllBytes(f.journals.resolve("journal-1.bin")));
+        assert parsed.problem()==null&&parsed.torn()==0;return parsed;
+    }
+
+    private static PlayerPlacement.Join joined(SavedWorldStart.Prepared prepared)throws Exception{
+        var placement=prepared.begin(VERIFIED,()->17);
+        assert placement.tick()==PlayerPlacement.State.READY;
+        return placement.commit(()->481);
+    }
+
+    private static PreparedSavedRecipeBook recipeBook(SavedWorldStart.Prepared prepared,PlayerPlacement.Join joined)throws Exception{
+        // Reuse the pinned native stick display fixture (1473, group 73), not an
+        // invented whole stock catalog; the actual reservation binding is unchanged.
+        var planks=new PlayRecipeBookPackets.NamedTag("minecraft:planks");
+        var slot=new PlayRecipeBookPackets.IngredientSlot(planks);
+        var shape=new PlayRecipeBookPackets.Shaped(1,2,List.of(slot,slot),
+                new PlayRecipeBookPackets.Stack(StockItemData.id("minecraft:stick"),4),
+                new PlayRecipeBookPackets.Item(StockItemData.id("minecraft:crafting_table")));
+        var entry=new PlayRecipeBookPackets.Entry(1473,shape,OptionalInt.of(73),PlayRecipeBookPackets.Category.CRAFTING_MISC,
+                Optional.of(List.of(planks,planks)),false,false);
+        var catalog=new PlayerRecipeBook.Catalog(List.of(new PlayerRecipeBook.Recipe("minecraft:stick",false,true,List.of(entry))));
+        var book=PlayerRecipeBook.fromSaved(catalog,joined.savedData()).orElseThrow();
+        book.accept(new PlayRecipeBookPackets.ChangeSettings(PlayRecipeBookPackets.Tab.SMOKER,new PlayRecipePackets.BookTab(false,true)));
+        book.accept(new PlayRecipeBookPackets.Seen(1473));
+        var constructor=PreparedSavedRecipeBook.class.getDeclaredConstructor(SavedWorldStart.Prepared.class,
+                LoginConfigurationSession.Result.class,PlayerPlacement.Join.class,PlayerRecipeBook.class);
+        constructor.setAccessible(true);return constructor.newInstance(prepared,VERIFIED,joined,book);
+    }
+
+    private static byte[] recipeFixture(String key)throws IOException{
+        try(var input=Objects.requireNonNull(CompletePlayerCheckpointTest.class.getResourceAsStream(
+                "/calcite/wire/saved-learned-recipe-book-779.tsv"))){
+            for(var row:new String(input.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
+                var pair=row.split("\t",2);
+                if(pair[0].equals(key))return HexFormat.of().parseHex(pair[1]);
+            }
+        }
+        throw new IOException("missing recipe fixture "+key);
+    }
+
+    private static BoundedPlayTranscript.CloseInfo close(PlayerPlacement.Join joined,PlaySavedRealmTransfer.Anchor anchor,double x){
+        var p=new Vec3(x,joined.position().y(),joined.position().z());
+        var facing=new AuthoritativeMovement.Angles(joined.rotation().yaw(),joined.rotation().pitch());
+        var physics=new AuthoritativeMovement.Physics(p,new Vec3(0,0,0),true,false,false,false,null,false);
+        var motion=new AuthoritativeMovement.Snapshot(physics,facing,AuthoritativeMovement.Profile.SURVIVAL,
+                p,p,new Vec3(0,0,0),10,0,0,false,0,true,false);
+        return new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,motion,Optional.empty(),Optional.of(anchor));
+    }
+
+    private static PlayerStatistics stats(int value){var s=new PlayerStatistics(false);s.awardCustom("jump",value);return s;}
+    private static byte[] adv(String time)throws IOException{
+        return ProgressJson.advancements(Map.of("minecraft:story/root",Map.of("criteria",Map.of("done",time),"done",true)),
+                MinecraftProtocol.DATA_VERSION,1<<20);
+    }
+}

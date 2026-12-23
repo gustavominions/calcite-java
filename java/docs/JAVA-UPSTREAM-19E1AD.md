@@ -154,3 +154,27 @@ A fresh release adapter compiled from that exact source has SHA256
 3644805ecbea2446ce115f2cd32d71339ed80abe03d7c60a54fdc5d506346d54.
 Its binary is different from the 19e1adf0 adapter, hence previous results
 do not establish parity for c469ddf9; replay is separate.
+
+First regional worker slice: at most 512 columns, 896 primitive-array
+bytes per 24-section column for immutable held FULL terrain facts. Four
+actual worker threads produced 4,096 stock origin draws; 3,924 known and
+172 mixed fallback, exact owner RNG, 335 mobs across 128 attempts, saved
+NBT/local caps/next-RNG SHA256
+a493086223b2aa3d3fcade62f79ab57c9bf7a9625feafbf1c93445c09d692a08.
+Later two-worker paired origin test produced 317 identical mobs and
+canonical state SHA256 49d5d13867b8ae02169e510b46a46e7719e73d1dbec16442b67314c334f9254e.
+Stale regions, terrain changes and ticket withdrawal are rejected before
+owner draws. Native regional RNG lifecycle and replay settings are modeled;
+the default live server still runs the whole owner. See the separate missing
+production scheduling milestones rather than claiming server parallelism.
+
+Container/exact player checkpoint and additional stock loot/command paths
+continue under the active world owner; unsupported virtual/provider contexts
+are not treated as successfully implemented.
+
+An opt-in `--java-no-perfdata` replay flag avoids JVM shared PID perfdata
+files writing warning text into binary adapter stdout on the cloud runner.
+It records the setting explicitly in runtime provenance and rejects mixtures
+of different settings within a platform. Two parallel native `math` and
+`strictmath` probe replays passed 73/73 each. Older runs retain their
+original fingerprint and default behavior; this does not alter game logic.

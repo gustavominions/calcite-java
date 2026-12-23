@@ -40,8 +40,7 @@ public final class ReplayDriver {
     /** The destination must be new. The original snapshot is never opened for writes. */
     public static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)
             throws IOException {
-        ReplayWorldSnapshot.materialize(ReplayWorldSnapshot.beside(recording),privateWorld);
-        try(var tape=ReplayInputTape.replay(recording);
+        try(var tape=openWholeOwnerReplay(recording,privateWorld);
             var save=SavedWorldStart.openWithPlayerPoseContinuity(privateWorld);
             var env=factory.open(privateWorld,tape)) {
             save.enableTicketedBootstrap();
@@ -178,6 +177,15 @@ public final class ReplayDriver {
                 return new Report(tape.ticks(),tape.compared(),tape.differences(),tape.firstDifference());
             }
         }
+    }
+
+    private static ReplayInputTape openWholeOwnerReplay(Path recording,Path privateWorld)throws IOException{
+        var tape=ReplayInputTape.replay(recording);
+        try{
+            if(tape.recordedParallelRegions())throw new IOException("parallel-regions replay requires the regional world executor");
+            ReplayWorldSnapshot.materialize(ReplayWorldSnapshot.beside(recording),privateWorld);
+            return tape;
+        }catch(IOException|RuntimeException|Error failure){tape.close();throw failure;}
     }
 
     private static void publishWeather(java.util.Map<String,List<byte[]>> updates,List<PreparedWorldPlay> peers){

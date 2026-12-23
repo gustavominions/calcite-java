@@ -744,6 +744,68 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         } finally {busy=false;}
     }
 
+    public boolean listensForCommandPreprocess(){
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(11L,0)!=0);
+    }
+
+    /** CAL-1635: an editable player event runs before parsing the final command, without
+     * granting a console capability or changing the sender's authority. */
+    public Optional<String> preprocessPlayerCommand(String line,long player,Set<String> stockRoots,
+            CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long tick){
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid command preprocess phase");
+        if(!listensForCommandPreprocess())return Optional.of(line);
+        final byte[] frame;
+        try{
+            frame=calcite.wire.NbtCodec.writeNetwork(new calcite.wire.NbtCodec.CompoundTag(Map.of(
+                    "player",new calcite.wire.NbtCodec.LongTag(player),"command",new calcite.wire.NbtCodec.StringTag(line))));
+        }catch(IOException malformed){return Optional.empty();}
+        if(frame.length>65_536)return Optional.empty();
+        busy=true;
+        try{
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var active=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet()));
+            var dispatcher=new CalciteV1LiveEvents((route,scope,input,edits)->{
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)return new CalciteV1LiveEvents.Return(CalciteV1LiveEvents.End.SKIPPED,0);
+                try{
+                    var result=loaded.endpoint().playerCommandPreprocess(region,players,player,route.target(),input,edits,tick);
+                    return new CalciteV1LiveEvents.Return(CalciteV1LiveEvents.End.RETURNED,result.status());
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                    return new CalciteV1LiveEvents.Return(CalciteV1LiveEvents.End.FAULT_DISABLED,-19);
+                }
+            },(event,field,value)->{
+                // The next callback receives the whole edited frame; do not accept
+                // a string that would exceed the endpoint's bounded input.
+                try{
+                    byte[] proposed=calcite.wire.NbtCodec.writeNetwork(new calcite.wire.NbtCodec.CompoundTag(Map.of(
+                            "player",new calcite.wire.NbtCodec.LongTag(player),"command",value)));
+                    if(proposed.length<=65_536)return new CalciteV1LiveEvents.Converted(0,value);
+                }catch(IOException malformed){/* length/layout refused */}
+                return new CalciteV1LiveEvents.Converted(-1,null);
+            },active);
+            var outcome=dispatcher.dispatch(11,CalciteV1.Scope.REGION,frame,false,true,Set.of(),state->state,true);
+            if(outcome.cancelled())return Optional.empty();
+            if(!outcome.touched().contains("command"))return Optional.of(line);
+            if(!(calcite.wire.NbtCodec.readNetwork(outcome.input()) instanceof calcite.wire.NbtCodec.CompoundTag result)
+                    ||!(result.children().get("command") instanceof calcite.wire.NbtCodec.StringTag edited))return Optional.empty();
+            String command=edited.value();
+            if(command.trim().isEmpty()||command.length()>32767||command.chars().anyMatch(c->c<32||c==127||c==167))
+                return Optional.empty();
+            // The supplied slash is part of a registered plugin root, not a second
+            // opportunity to strip the chat slash or bypass the permission projection.
+            if(command.startsWith("/")&&(services.commands()==null||!services.commands().names(command,stockRoots)))
+                return Optional.empty();
+            return Optional.of(command);
+        }catch(IOException malformed){return Optional.empty();}
+        finally{busy=false;}
+    }
+
     /** Resolve against the current registrations and execute exactly one authorized command. */
     public Optional<CommandDelivery> command(String line, CalciteV1Commands.Source source, Set<String> stockRoots,
             CalciteV1AdmissionView.Region region, CalciteV1PlayerView players, long tick) {

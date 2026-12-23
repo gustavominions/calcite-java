@@ -159,6 +159,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public Optional<java.util.function.LongSupplier> pluginSoundRandom(String dimension){
                 var random=levelRandoms.get(dimension);return random==null?Optional.empty():Optional.of(random::nextLong);
             }
+            @Override public Optional<RandomGenerator> commandLootRandom(String dimension){
+                return Optional.ofNullable(levelRandoms.get(dimension));
+            }
             @Override public java.util.OptionalInt commandRandom(String dimension,int bound){
                 var random=levelRandoms.get(dimension);
                 return random==null?java.util.OptionalInt.empty():java.util.OptionalInt.of(random.nextInt(bound));

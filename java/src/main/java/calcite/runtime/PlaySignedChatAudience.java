@@ -145,6 +145,12 @@ public final class PlaySignedChatAudience {
                 return chat.validateCommand(request,permission,snapshotNames,now);
             return decision;
         }
+        AuthenticatedPlayChat.Decision validateRewrittenCommand(String command,int permission,
+                Function<String,Set<String>> snapshotNames)throws IOException {
+            checkOwner();
+            if(members.get(id)!=this||!current.getAsBoolean())throw new ProtocolException("retired signed chat lease");
+            return chat.validateRewrittenUnsigned(command,permission,snapshotNames,wallTime.getAsLong());
+        }
         Step receive(byte[] body)throws IOException{
             checkOwner();
             if(members.get(id)!=this)throw new ProtocolException("retired signed chat lease");

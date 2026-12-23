@@ -222,6 +222,10 @@ public final class PreparedCohortService {
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
         default void beforeTick(long tick)throws IOException {}
+        default boolean listensForPlayerHeal(){return false;}
+        default LiveItemEntities.HealDecision playerHeal(Player player,float amount,String reason)throws IOException {
+            return new LiveItemEntities.HealDecision(false,amount);
+        }
         /** Resolve stock player display names once for the ordered shutdown list. */
         default StockSignedMessageCommands.Names shutdownNames(List<Player> players) {
             return player->Optional.of(plainDisplayName(player));
@@ -286,6 +290,8 @@ public final class PreparedCohortService {
                 calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
             return calcite.wire.PlayCommandSuggestions.empty(request);
         }
+        /** Only an admitted player's already-validated command reaches this owner event. */
+        default Optional<String> preprocessCommand(Player player,String command)throws IOException{return Optional.of(command);}
         /** The live, admitted players at the moment the command is dispatched. */
         default Optional<List<byte[]>> command(Player player,String command,List<Player> players)throws IOException {
             return command(player,command);
@@ -320,6 +326,8 @@ public final class PreparedCohortService {
         default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
         default Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.empty();}
         default java.util.OptionalInt commandRandom(String dimension,int bound){return java.util.OptionalInt.empty();}
+        /** Borrow the current level's gameplay RNG on the world owner for one synchronous loot command. */
+        default Optional<java.util.random.RandomGenerator> commandLootRandom(String dimension){return Optional.empty();}
         default Optional<java.util.function.LongSupplier> pluginSoundRandom(String dimension){return Optional.empty();}
         default calcite.world.StockGameRules stockGameRules() {
             throw new UnsupportedOperationException("game rules are unavailable");
@@ -674,6 +682,8 @@ public final class PreparedCohortService {
                                 if(chatAudience!=null)owner.withCohortChat(chat.authorities(),chatAudience);
                                 owner.withCohortRealmChange((from,peer)->afterTick.changedWorld(player(peer),from));
                                 owner.withCohortConsumption((peer,item)->afterTick.allowConsumption(player(peer),item));
+                                owner.withCohortHeal(afterTick::listensForPlayerHeal,
+                                        (peer,amount,reason)->afterTick.playerHeal(player(peer),amount,reason));
                                 owner.withCohortHeldSelection((peer,oldSlot,requested)->
                                         afterTick.allowHeldSelection(player(peer),oldSlot,requested));
                                 owner.withCohortMovement(new calcite.game.AuthoritativeMovement.MoveGate() {
@@ -783,6 +793,12 @@ public final class PreparedCohortService {
                                           calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
                                     var source=owner.peerState().orElse(null);
                                     return source==null?calcite.wire.PlayCommandSuggestions.empty(request):afterTick.suggestions(player(source),request);
+                                  }
+                                  @Override public Optional<String> preprocess(String command)throws IOException {
+                                    var source=owner.peerState().orElse(null);
+                                    if(source==null)return Optional.empty();
+                                    var edited=afterTick.preprocessCommand(player(source),command);
+                                    return owner.peerState().isEmpty()?Optional.empty():edited;
                                   }
                                   @Override public Optional<List<byte[]>> execute(String command)throws IOException {
                                     return dispatch(command,null);

@@ -47,6 +47,12 @@ public final class PlayerStatisticsFiles {
 
     /** Publish a detached owner snapshot, with an optional recovery journal witness. */
     public synchronized void saveSnapshot(UUID verifiedPlayer,String json,BeforePublish witness)throws IOException {
+        Objects.requireNonNull(witness);
+        prepareSnapshot(verifiedPlayer,json).publish(witness::accept);
+    }
+
+    /** Keep exact formatted bytes and a validated primary before the player's coupled journal write. */
+    public synchronized PlayerProgressFiles.PreparedSnapshot prepareSnapshot(UUID verifiedPlayer,String json)throws IOException {
         Path file = file(verifiedPlayer);
         byte[] data = Objects.requireNonNull(json).getBytes(StandardCharsets.UTF_8);
         Object parsed;
@@ -59,8 +65,7 @@ public final class PlayerStatisticsFiles {
         PlayerProgressFiles.prepareFolder(world,players,stats);
         var before=PlayerProgressFiles.readJson(file);
         if(before.isPresent())validate(file,before.orElseThrow(),false);
-        Objects.requireNonNull(witness);
-        PlayerProgressFiles.publishSnapshot(stats,file,before,data,witness::accept);
+        return new PlayerProgressFiles.PreparedSnapshot(stats,file,before,data);
     }
 
     private Path file(UUID verifiedPlayer) { return stats.resolve(Objects.requireNonNull(verifiedPlayer) + ".json"); }

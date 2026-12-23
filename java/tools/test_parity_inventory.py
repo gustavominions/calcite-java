@@ -313,6 +313,8 @@ class InventoryTest(unittest.TestCase):
                 path, profile = java_launch_inputs("./launcher", root)
                 self.assertEqual(pathlib.Path(path), launcher)
                 self.assertEqual(profile["launcher_sha256"], sha(b"launch stable"))
+                _, isolated = java_launch_inputs("./launcher", root, True)
+                self.assertEqual(isolated, {**profile, "perfdata_disabled": True})
                 os.environ["UNRELATED"] = "not-fingerprinted"
                 self.assertEqual(java_launch_inputs("./launcher", root), (path, profile))
                 os.environ["JAVA_TOOL_OPTIONS"] = ""

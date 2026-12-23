@@ -51,6 +51,14 @@ public final class WorldgenRandom extends WorldgenRandomBits {
             source.seed = seed;
             return source;
         }
+        /** Detached raw state, including the second cached Gaussian as in native TapedRandom.Lent. */
+        public record State(long seed,boolean hasGaussian,double gaussian){
+            public State{if((seed&~MASK)!=0)throw new IllegalArgumentException("raw legacy seed is not 48 bits");}
+        }
+        public State snapshot(){return new State(seed,hasCachedGaussian(),cachedGaussian());}
+        public static Legacy fromState(State state){
+            var source=fromRaw(state.seed());source.restoreGaussian(state.hasGaussian(),state.gaussian());return source;
+        }
         public long rawSeed() { return seed; }
         @Override public void setSeed(long seed) { this.seed = (seed ^ MULT) & MASK; clearGaussian(); }
         @Override public int nextBits(int bits) {

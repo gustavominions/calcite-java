@@ -126,6 +126,8 @@ def replay(a, expected, manifest):
         got = sha(path)
         require(got == want, f"local pinned asset digest differs: {name} ({got}, expected {want})")
         cmd.extend((flag, str(path.resolve())))
+    if a.java_no_perfdata:
+        cmd.append("--java-no-perfdata")
     if a.shard == "structures":
         cmd.extend(("--cases-per-session", str(STRUCTURE_SESSION_SIZE)))
     if a.shard_index is not None:
@@ -171,6 +173,7 @@ def main():
     p.add_argument("--classes", type=Path)
     p.add_argument("--assets", type=Path)
     p.add_argument("--java", type=Path)
+    p.add_argument("--java-no-perfdata", action="store_true", help="Disable JVM shared perfdata files in concurrent binary adapters")
     p.add_argument("--java-build", type=Path)
     p.add_argument("--native-adapter", type=Path)
     p.add_argument("--native-receipt", type=Path)

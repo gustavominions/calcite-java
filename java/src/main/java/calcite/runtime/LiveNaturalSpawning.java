@@ -105,6 +105,27 @@ final class LiveNaturalSpawning {
         // getRandomPosWithin samples from the dimension floor through the surface.
         int y=min+random.nextInt(surface.getAsInt()-min+1);
         if(y<=min||!world.spawnOriginOpen(new BlockPos(x,y,z)))return 0;
+        return attemptFrom(x,y,z,category,players,ticking,darkening,difficulty,random,activate,local);
+    }
+
+    /** Consume a worker origin only after the owning level revalidates its read loan and random stream.
+     * Empty means stale: the caller may use the ordinary attempt with the original RNG unchanged. */
+    OptionalInt attemptPlanned(SpawnOriginLoan loan,RegionLayout.Snapshot layout,SpawnOriginLoan.Plan plan,
+                        String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
+                        calcite.world.WorldgenRandom.Legacy random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
+        if(!ticking.contains(plan.column())||world.minY()!=plan.minY())return OptionalInt.empty();
+        var at=plan.position();var surface=world.surface(at.x(),at.z());
+        if(surface.isEmpty()||surface.getAsInt()!=plan.surface())return OptionalInt.empty();
+        var origin=loan.accept(layout,plan,random);
+        if(origin.isEmpty())return OptionalInt.empty();
+        var p=origin.get();
+        // The ordinary mutable world check is retained, including dynamic block entity/lid facts.
+        if(p.y()<=plan.minY()||!world.spawnOriginOpen(p))return OptionalInt.of(0);
+        return OptionalInt.of(attemptFrom(p.x(),p.y(),p.z(),category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local));
+    }
+
+    private int attemptFrom(int x,int y,int z,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,
+                        int darkening,int difficulty,RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
         int made=0;
         for(int pack=0;pack<3;pack++){
             int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);

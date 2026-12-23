@@ -315,6 +315,28 @@ public final class TicketedStockLevel implements AutoCloseable {
         return chunks.lighting().snapshot(at).or(() -> chunks.full(at).map(calcite.world.FreshStockLighting.Full::document));
     }
 
+    // A loan of origin facts only. FULL and entity-list receipts must both still be current:
+    // a ticking withdrawal can keep a FULL body held by a view or pregen ticket.
+    record SpawnStamp(long full,long listed) {}
+    record SpawnTerrain(SpawnStamp stamp,calcite.world.WorldChunk.SpawnTerrain read) {}
+    record SpawnWitness(SpawnStamp stamp,int minY,int maxY,int surface,int conductor) {}
+    private SpawnStamp spawnStamp(ChunkPos at){
+        if(!entitiesTicking(at))return null;
+        long full=chunks.readyOrder(at);
+        Long listed=entityList.get(at.pack());
+        return full==0||listed==null?null:new SpawnStamp(full,listed);
+    }
+    Optional<SpawnTerrain> spawnTerrain(ChunkPos at)throws IOException{
+        check();var stamp=spawnStamp(at);if(stamp==null)return Optional.empty();
+        return chunks.editable(at).map(c->new SpawnTerrain(stamp,c.world().spawnTerrain()));
+    }
+    Optional<SpawnWitness> spawnWitness(ChunkPos at,int x,int y,int z)throws IOException{
+        check();var stamp=spawnStamp(at);if(stamp==null)return Optional.empty();
+        if(x>>4!=at.x()||z>>4!=at.z())return Optional.empty();
+        return chunks.editable(at).map(c->{var w=c.world();return new SpawnWitness(stamp,w.minY(),w.maxYExclusive(),
+                w.height(calcite.world.WorldChunk.Heightmap.WORLD_SURFACE,x&15,z&15),w.knownConductor(x&15,y,z&15));});
+    }
+
     /** A null generated flag marks physical eviction; the snapshot may only be used inside this callback. */
     @FunctionalInterface public interface ChunkEvents {
         void changed(ChunkPos at,Boolean generated,java.util.function.Supplier<calcite.world.ChunkNbtDocument> snapshot);

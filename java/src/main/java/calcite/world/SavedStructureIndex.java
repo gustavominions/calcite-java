@@ -94,10 +94,17 @@ public final class SavedStructureIndex {
         return map.entrySet();
     }
 
-    private static String stock(String key) {
+    static String stock(String key) {
         String id=BlockEntitySaveOracle.parseId(key).id();
         return id!=null && id.startsWith("minecraft:") && STOCK.contains(id.substring(10))?id:null;
     }
+    static String pieceKind(String id) {
+        String name=BlockEntitySaveOracle.parseId(id.toLowerCase(Locale.ROOT)).id();
+        if(name==null||!name.startsWith("minecraft:"))return null;
+        String kind=name.substring(10);
+        return JIGSAW_RENAMES.contains(kind)?"jigsaw":kind;
+    }
+
     private static Start readStart(String structure,CompoundTag data,SavedTemplateGeometry templates) {
         if(!(data.children().get("Children") instanceof ListTag list))return null;
         var boxes=new ArrayList<StructureStarts.Box>();
@@ -128,7 +135,7 @@ public final class SavedStructureIndex {
         return new Start(whole,List.copyOf(boxes));
     }
 
-    private static boolean fieldsLoad(String kind,Map<String,Tag> m) {
+    static boolean fieldsLoad(String kind,Map<String,Tag> m) {
         if(kind.startsWith("sh")&&!kind.equals("shipwreck"))return DOORS.contains(text(m,"EntryDoor"));
         if(kind.equals("jigsaw"))return ROTATIONS.contains(text(m,"rotation"))&&SavedPoolElement.box(m.get("pool_element"))==SavedPoolElement.Box.PRESENT;
         if(!TEMPLATES.contains(kind))return true;

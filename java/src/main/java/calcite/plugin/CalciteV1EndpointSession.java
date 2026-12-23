@@ -197,6 +197,18 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return run(Phase.CALL, 0, target, input, hooks.call(), null, tick, new RegionBinding(null, null, observation, true));
     }
 
+    /** Editable command-preprocess event, lent only for a verified player in its owner region. */
+    Result playerCommandPreprocess(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+            long player,long target,byte[] input,CalciteV1Core.EventState edits,long tick) {
+        require(State.LOADED);
+        var subject=Objects.requireNonNull(players).session(CalciteV1.Scope.REGION.code(),player);
+        if(subject==null||subject.departing()||!Objects.requireNonNull(region).owns(subject)
+                ||edits.eventId()!=11||(int)target!=11||input.length>MAX_INPUT)
+            throw new IllegalArgumentException("command preprocess outside owning region");
+        return run(Phase.CALL,0,target,input,hooks.call(),null,tick,
+                new RegionBinding(players,new CalciteV1AdmissionView(region,null),edits));
+    }
+
     /** Invoke a committed command for a live player on that player's owning region. */
     public Result playerCommand(CalciteV1AdmissionView.Region region, CalciteV1PlayerView players,
                                 long player, long target, byte[] input, long tick) {

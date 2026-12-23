@@ -114,7 +114,9 @@ def java_runtime_profile(report):
     hello = java_hello_profile(report["java_adapter"])
     runtime = inputs["java_runtime"]
     hashes = {"launcher_sha256", "options_env_sha256"}
-    require(isinstance(runtime, dict) and runtime.keys() == hello.keys() | hashes
+    require(isinstance(runtime, dict) and runtime.keys() in
+            (hello.keys() | hashes, hello.keys() | hashes | {"perfdata_disabled"})
+            and ("perfdata_disabled" not in runtime or runtime["perfdata_disabled"] is True)
             and all(digest(runtime[key]) for key in hashes)
             and all(runtime[key] == value for key, value in hello.items()), "invalid Java runtime fingerprint")
     return runtime

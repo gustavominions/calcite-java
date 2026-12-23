@@ -73,6 +73,15 @@ final class StockWorldRescue implements AutoCloseable {
         append(List.of(new RescueJournalFrames.Record(1, tick, key, bytes)));
     }
 
+    /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
+    synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements)throws IOException{
+        var records=new ArrayList<RescueJournalFrames.Record>(3);
+        records.add(new RescueJournalFrames.Record(1,tick,"players/data/"+id+".dat",nbt));
+        if(statistics!=null)records.add(new RescueJournalFrames.Record(1,tick,"players/stats/"+id+".json",statistics));
+        if(advancements!=null)records.add(new RescueJournalFrames.Record(1,tick,"players/advancements/"+id+".json",advancements));
+        append(records);
+    }
+
     synchronized void files(List<WorldTimeFiles.Staged> staged) throws IOException {
         var records=new ArrayList<RescueJournalFrames.Record>();
         for(var file:staged) {

@@ -17,6 +17,7 @@ public final class CalciteInputLog {
     private static final byte[] MAGIC = "Calcite input log".getBytes(StandardCharsets.US_ASCII);
     public static final int VERSION = 9;
     public static final int PLUGIN_PLAYER_FILE = 69;
+    public static final int STARTUP_PARALLEL_REGIONS = 77;
 
     private CalciteInputLog() {}
 
@@ -38,7 +39,10 @@ public final class CalciteInputLog {
     }
 
     public record Read(List<Record> records, Optional<List<ReplayPluginRoster.Plugin>> startupPlugins,
-                       List<PlayerFile> playerFiles, int torn) {
+                       List<PlayerFile> playerFiles, boolean parallelRegions, int torn) {
+        public Read(List<Record> records,Optional<List<ReplayPluginRoster.Plugin>> startupPlugins,List<PlayerFile> playerFiles,int torn){
+            this(records,startupPlugins,playerFiles,false,torn);
+        }
         public Read {
             records = List.copyOf(records);
             startupPlugins = startupPlugins.map(List::copyOf);
@@ -66,6 +70,7 @@ public final class CalciteInputLog {
         var playerFiles = new ArrayList<PlayerFile>();
         List<ReplayPluginRoster.Plugin> roster = null;
         int torn = 0;
+        boolean parallelRegions=false;
         while (input.remaining() > 0) {
             int left = input.remaining();
             int tag;
@@ -80,23 +85,28 @@ public final class CalciteInputLog {
             if (tag == ReplayPluginRoster.TAG) {
                 if (roster != null) throw new ProtocolException("more than one startup plugin roster");
                 roster = ReplayPluginRoster.decode(body);
+            } else if(tag==STARTUP_PARALLEL_REGIONS){
+                if(body.length!=0)throw new ProtocolException("invalid parallel regions record");
+                parallelRegions=true;
             } else if (tag == PLUGIN_PLAYER_FILE) {
                 var file = new PacketReader(body);
                 String key = file.string(1024);
                 playerFiles.add(new PlayerFile(key, file.bytes(file.remaining())));
             } else records.add(new Record(tag, body));
         }
-        return new Read(records, Optional.ofNullable(roster), playerFiles, torn);
+        return new Read(records, Optional.ofNullable(roster), playerFiles, parallelRegions, torn);
     }
 
     public static final class Recording {
         private PacketWriter output = new PacketWriter().raw(MAGIC).varInt(VERSION)
                 .byteArray(MinecraftProtocol.VERSION_NAME.getBytes(StandardCharsets.UTF_8), 256);
-        private boolean hasRoster;
+        private boolean hasRoster,hasRegionsSetting;
 
         public void add(Record record) {
             if (record.tag == ReplayPluginRoster.TAG)
                 throw new IllegalArgumentException("use startupPlugins for a roster record");
+            if(record.tag==STARTUP_PARALLEL_REGIONS)
+                throw new IllegalArgumentException("use startupParallelRegions for regional setting");
             if (record.tag == PLUGIN_PLAYER_FILE)
                 throw new IllegalArgumentException("use playerFile for a plugin player-file record");
             write(record.tag, record.body);
@@ -106,6 +116,13 @@ public final class CalciteInputLog {
             if (hasRoster) throw new IllegalStateException("startup plugin roster already recorded");
             write(ReplayPluginRoster.TAG, ReplayPluginRoster.encode(roster));
             hasRoster = true;
+        }
+
+        /** Native tag 77 has no payload and is written only when enabled. */
+        public void startupParallelRegions(boolean enabled){
+            if(hasRegionsSetting)throw new IllegalStateException("startup regional setting already recorded");
+            if(enabled)write(STARTUP_PARALLEL_REGIONS,new byte[0]);
+            hasRegionsSetting=true;
         }
 
         public void playerFile(PlayerFile file) {

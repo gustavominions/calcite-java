@@ -232,6 +232,14 @@ public final class AuthenticatedPlayChat {
                 .map(s->new SignableArgument(s.name(),s.text())).toList(),nowMs);
     }
 
+    /** Revalidate a plugin rewrite as an unsigned command, never reusing a signature
+     * covering the old bytes or advancing the chat signature chain a second time. */
+    public Decision validateRewrittenUnsigned(String command,int permission,Function<String,Set<String>> snapshotNames,long nowMs) {
+        check();
+        if(illegal(command))return new Notice("chat.disabled.invalid_command_signature");
+        return validateCommand(new RequestRouting(this,command,null,List.of()),permission,snapshotNames,nowMs);
+    }
+
     private static Notice failureNotice(SignedChatValidation.Failure failure) {
         return new Notice(switch(failure) {
             case NO_KEY, MISSING_SIGNATURE -> "chat.disabled.missingProfileKey";

@@ -336,7 +336,8 @@ class MergeInventoryTest(unittest.TestCase):
         windows = self.report("windows")
         self.assertTrue(self.merged(linux, self.report("linux"), windows)["original_calcite"]["full_match"])
         for key, value in (("java.vm.version", "22"), ("config", "intrinsics"), ("os.arch", "aarch64"),
-                           ("launcher_sha256", "4" * 64), ("options_env_sha256", "5" * 64)):
+                           ("launcher_sha256", "4" * 64), ("options_env_sha256", "5" * 64),
+                           ("perfdata_disabled", True)):
             other = self.report("linux")
             other["replay_inputs"]["java_runtime"][key] = value
             if key in other["java_adapter"]["about"]:

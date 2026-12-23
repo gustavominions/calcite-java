@@ -24,6 +24,11 @@ public final class PlayerEffects<S> {
         void addPermanentModifier(int id, String name, double amount, int operation);
         float health();
         void setHealth(float health);
+        /** Game-caused effect healing; keep attribute clamping separate from healing. */
+        default void heal(float amount,float most,String reason){
+            float current=health();
+            if(current>0F)setHealth(Math.min(Math.max(current+amount,0F),most));
+        }
         float absorption();
         void setAbsorption(float absorption);
         void exhaust(float amount);
@@ -133,14 +138,14 @@ public final class PlayerEffects<S> {
         float most = (float) state.attribute(MAX_HEALTH), health = state.health();
         return switch (e.kind().tick()) {
             case HEALS -> {
-                if (health < most) heal(state, health, most, 1F);
+                if (health < most) state.heal(1F,most,"regen");
                 yield KEEP;
             }
             case POISONS -> health > 1F ? new Act(true, Hurt.MAGIC, 1F) : KEEP;
             case WITHERS -> new Act(true, Hurt.WITHER, 1F);
             case HEALS_NOW, HARMS_NOW -> {
                 if ((e.kind() == INSTANT_DAMAGE) != inverted) yield new Act(true, Hurt.MAGIC, 6 << amp);
-                heal(state, health, most, Math.max(0, 4 << amp));
+                state.heal(Math.max(0,4<<amp),most,"magic");
                 yield KEEP;
             }
             case ABSORBS -> state.absorption() > 0F ? KEEP : END;
@@ -162,10 +167,6 @@ public final class PlayerEffects<S> {
             }
             case NEVER -> KEEP;
         };
-    }
-
-    private static void heal(State state, float health, float most, float amount) {
-        if (health > 0F) state.setHealth(Math.min(Math.max(health + amount, 0F), most));
     }
 
     /** The caller must skip this step if a damage callback structurally changed the list. */

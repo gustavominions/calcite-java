@@ -157,8 +157,12 @@ public final class StockLootRecipeCommands {
             PreparedCohortService.CommandAccess access)throws IOException {
         String kind=in.take();
         var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("loot unavailable"));
-        var random=ThreadLocalRandom.current();
-        if(kind.equals("loot"))return new Drops(loot.namedDrops(in.take(),null,random),null);
+        if(kind.equals("loot")){
+            if(in.remaining()!=1)return null;
+            var random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("level random unavailable"));
+            return new Drops(loot.commandDrops(in.take(),random),null);
+        }
+        var random=world.commandLootRandom(source.dimension()).orElseGet(ThreadLocalRandom::current);
         if(kind.equals("mine")) {
             var pos=in.position(source);
             Stack tool=tool(in,source,access);

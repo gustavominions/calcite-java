@@ -12,6 +12,7 @@ import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.world.InfestedBlocks;
+import calcite.world.CommandSnbtPrefix;
 import calcite.world.StockItemData;
 import calcite.world.SavedRandomSequences;
 import calcite.world.VanillaWorldRegistries;
@@ -245,11 +246,123 @@ public final class StockBlockLoot {
         return roll(key,table,-1,tool,random,DETACHED);
     }
 
+    /** The resource-or-inline-table operand of a stock loot command.
+     * Inline tables use the command context, never a fictitious loaded block or tool.
+     */
+    List<Stack> commandDrops(String argument,RandomGenerator random) {
+        if(argument.isEmpty()||argument.length()>32767)throw bad("loot argument length");
+        char first=argument.charAt(0);
+        if(first!='{'&&first!='"'&&first!='\''&&first!='[')return namedDrops(argument,null,random);
+        var parsed=CommandSnbtPrefix.read(argument,0).orElseThrow(()->bad("invalid inline loot table"));
+        if(parsed.value()==null||parsed.end()!=argument.length())throw bad("invalid inline loot table");
+        if(parsed.value() instanceof StringTag named)return namedDrops(named.value(),null,random);
+        if(!(parsed.value() instanceof CompoundTag))throw bad("inline loot table must be a compound");
+        var doc=map(commandValue(parsed.value(),null,0));
+        validateCommandTable(doc);
+        String sequence=doc.containsKey("random_sequence")?SavedRandomSequences.canonical(string(doc.get("random_sequence"))):null;
+        if(sequence!=null&&sequences==null)throw bad("inline loot sequence owner unavailable");
+        // Compile fully before lending the RNG; malformed operands cannot consume any randomness.
+        var compiled=compileTable(null,doc,new HashSet<>());
+        return rollSequence(sequence,compiled,-1,null,random,DETACHED);
+    }
+
     private List<Stack> roll(String key,Table table,int state,Stack tool,RandomGenerator fallback,BlockContext context) {
-        String sequence=sequenceNames.get(key);
+        return rollSequence(sequenceNames.get(key),table,state,tool,fallback,context);
+    }
+    private List<Stack> rollSequence(String sequence,Table table,int state,Stack tool,RandomGenerator fallback,BlockContext context) {
         if(sequences!=null&&sequence!=null)
             return sequences.get().withSequence(sequence,random->stacks(table.generate(new Context(state,tool,random,context))));
         return stacks(table.generate(new Context(state,tool,java.util.Objects.requireNonNull(fallback),context)));
+    }
+    // Native inline LootContext with no tool/block entity: admit only operations for which
+    // this owner actually supplies the complete context. Context-dependent modifiers and named
+    // references inside inline data need the native typed validation/pack epoch, not a false match.
+    private static final Set<String> COMMAND_MODIFIERS=Set.of("minecraft:set_count","minecraft:limit_count",
+            "minecraft:set_damage","minecraft:enchant_randomly","minecraft:furnace_smelt");
+    private static void validateCommandTable(Map<String,Object> doc){
+        String type=optionalString(doc.get("type"),"minecraft:generic");
+        if(!Set.of("minecraft:generic","minecraft:command").contains(type))throw bad("unsupported inline loot context "+type);
+        commandModifiers(doc);
+        for(var raw:list(doc.getOrDefault("pools",List.of()))){
+            var p=map(raw);commandModifiers(p);commandConditions(p);
+            for(var entry:list(p.get("entries")))validateCommandEntry(map(entry));
+        }
+    }
+    private static void validateCommandEntry(Map<String,Object> e){
+        String type=string(e.get("type"));
+        switch(type){
+            case "minecraft:item","minecraft:empty" -> {}
+            case "minecraft:tag" -> {
+                // Expanding a holder set produces singleton candidates. Non-expanding groups
+                // require interleaving the enclosing modifiers across multiple outputs.
+                if(!bool(e.getOrDefault("expand",Boolean.FALSE)))throw bad("unexpanded inline loot tag");
+            }
+            case "minecraft:alternatives","minecraft:sequence","minecraft:group" -> {
+                for(var child:list(e.get("children")))validateCommandEntry(map(child));
+            }
+            default -> throw bad("unsupported inline loot entry "+type);
+        }
+        commandModifiers(e);commandConditions(e);
+    }
+    private static void commandModifiers(Map<String,Object> parent){
+        var raw=parent.containsKey("modifier")?parent.get("modifier"):parent.get("functions");
+        if(raw==null)return;
+        for(var value:raw instanceof List<?> l?l:List.of(raw)){
+            var f=map(value);String type=string(f.containsKey("function")?f.get("function"):f.get("type"));
+            if(!COMMAND_MODIFIERS.contains(type))throw bad("unsupported inline loot modifier "+type);
+            commandConditions(f);
+        }
+    }
+    private static void commandConditions(Map<String,Object> parent){
+        if(parent.containsKey("conditions"))for(var raw:list(parent.get("conditions")))validateCommandCondition(map(raw));
+        if(parent.containsKey("condition"))validateCommandCondition(map(parent.get("condition")));
+    }
+    private static void validateCommandCondition(Map<String,Object> f){
+        String type=string(f.containsKey("condition")?f.get("condition"):f.get("type"));
+        switch(type){
+            case "minecraft:random_chance" -> checkKeys(f,Set.of("type","condition","chance"));
+            case "minecraft:inverted" -> {
+                checkKeys(f,Set.of("type","condition","term"));
+                validateCommandCondition(map(f.get("term")));
+            }
+            case "minecraft:all_of","minecraft:any_of" -> {
+                checkKeys(f,Set.of("type","condition","terms"));
+                for(var raw:list(f.get("terms")))validateCommandCondition(map(raw));
+            }
+            default -> throw bad("unsupported inline loot condition "+type);
+        }
+    }
+    private static final Set<String> RESOURCE_TYPE_FIELDS=Set.of("type","condition","function");
+    private static final Set<String> BOOLEAN_FIELDS=Set.of("add","only_compatible","include_additional_cost_component",
+            "use_input_count","expand");
+    private static Object commandValue(Tag tag,String key,int depth){
+        if(depth>32)throw bad("inline loot nesting limit");
+        if(tag instanceof CompoundTag compound){
+            var out=new HashMap<String,Object>();
+            compound.children().forEach((name,value)->out.put(name,commandValue(value,name,depth+1)));
+            return out;
+        }
+        if(tag instanceof ListTag list){
+            var out=new ArrayList<Object>(list.elements().size());
+            for(var value:list.elements()){
+                // NBT encodes heterogeneous lists as anonymous compound wrappers.
+                if(value instanceof CompoundTag c&&c.children().size()==1&&c.children().containsKey(""))value=c.children().get("");
+                out.add(commandValue(value,null,depth+1));
+            }
+            return out;
+        }
+        if(tag instanceof StringTag text){
+            String value=text.value();
+            if(key!=null&&RESOURCE_TYPE_FIELDS.contains(key)&&value.indexOf(':')<0)return "minecraft:"+value;
+            return value;
+        }
+        Number number=switch(tag){
+            case ByteTag n->n.value();case ShortTag n->n.value();case IntTag n->n.value();
+            case LongTag n->n.value();case FloatTag n->n.value();case DoubleTag n->n.value();
+            default -> throw bad("unsupported inline loot NBT value");
+        };
+        if(key!=null&&BOOLEAN_FIELDS.contains(key))return number.doubleValue()!=0;
+        return new JsonReader.NumberToken(number.toString());
     }
     private static List<Stack> stacks(List<Loot> loot) {
         var out=new ArrayList<Stack>();
@@ -277,56 +390,63 @@ public final class StockBlockLoot {
     private Table table(String key,Set<String> visiting){
         if(!visiting.add("table:"+key))throw bad("recursive loot table "+key);
         try{
-            var doc=map(documents.get(key));checkKeys(doc,Set.of("type","pools","functions","modifier","random_sequence"));
-            String type=optionalString(doc.get("type"),"minecraft:block");
-            if(!Set.of("minecraft:block","minecraft:generic","minecraft:chest","minecraft:fishing",
-                    "minecraft:entity","minecraft:gift","minecraft:barter","minecraft:archaeology",
-                    "minecraft:equipment","minecraft:command").contains(type))throw bad("loot context "+type);
-            if(key.startsWith("blocks/infested_")){
-                int state=blocks.blockStates().decode(new StringTag("minecraft:"+key.substring("blocks/".length())));
-                var host=InfestedBlocks.hostOf(state);
-                if(host.isPresent()){
-                    int item=itemId(blocks.blockName(blocks.blockType(host.getAsInt())));
-                    var silk=predicate("minecraft:tool/can_silk_touch",visiting);
-                    return c->silk.test(c)?List.of(stack(item,1)):List.of();
-                }
-            }
-            var pools=new ArrayList<Pool>();
-            for(var raw:list(doc.getOrDefault("pools",List.of()))){
-                var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","condition","entries","functions","modifier"));
-                if(p.containsKey("bonus_rolls")&&number(p.get("bonus_rolls"))!=0)throw bad("nonzero bonus rolls");
-                var entries=new ArrayList<Entry>();
-                for(var e:list(p.get("entries")))entries.add(entry(e,visiting));
-                pools.add(new Pool(value(p.getOrDefault("rolls",new JsonReader.NumberToken("1"))),
-                        combinedConditions(p,visiting),List.copyOf(entries),modifiers(p)));
-            }
-            var functions=modifiers(doc);
-            return c->{
-                var out=new ArrayList<Loot>();
-                for(var p:pools)if(p.condition.test(c)){
-                    int rolls=p.rolls.get(c);if(rolls<0||rolls>1024)throw bad("loot roll limit");
-                    for(int i=0;i<rolls;i++){
-                        var choices=new ArrayList<Candidate>();
-                        for(var e:p.entries)choices.addAll(e.expand(c).choices);
-                        int total=0,positive=0;
-                        Candidate only=null;
-                        for(var choice:choices)if(choice.weight>0){
-                            total=Math.addExact(total,choice.weight);positive++;only=choice;
-                        }
-                        if(positive==0)continue;
-                        if(positive==1)out.addAll(apply(only.output.generate(c),p.functions,c));
-                        else {
-                            int pick=c.random.nextInt(total);
-                            for(var choice:choices)if(choice.weight>0&&(pick-=choice.weight)<0){
-                                out.addAll(apply(choice.output.generate(c),p.functions,c));break;
-                            }
-                        }
-                        if(out.size()>4096)throw bad("loot output limit");
-                    }
-                }
-                return apply(out,functions,c);
-            };
+            return compileTable(key,map(documents.get(key)),visiting);
         }finally{visiting.remove("table:"+key);}
+    }
+    private Table compileTable(String key,Map<String,Object> doc,Set<String> visiting){
+        checkKeys(doc,Set.of("type","pools","functions","modifier","random_sequence"));
+        String type=optionalString(doc.get("type"),"minecraft:block");
+        if(!Set.of("minecraft:block","minecraft:generic","minecraft:chest","minecraft:fishing",
+                "minecraft:entity","minecraft:gift","minecraft:barter","minecraft:archaeology",
+                "minecraft:equipment","minecraft:command").contains(type))throw bad("loot context "+type);
+        if(key!=null&&key.startsWith("blocks/infested_")){
+            int state=blocks.blockStates().decode(new StringTag("minecraft:"+key.substring("blocks/".length())));
+            var host=InfestedBlocks.hostOf(state);
+            if(host.isPresent()){
+                int item=itemId(blocks.blockName(blocks.blockType(host.getAsInt())));
+                var silk=predicate("minecraft:tool/can_silk_touch",visiting);
+                return c->silk.test(c)?List.of(stack(item,1)):List.of();
+            }
+        }
+        var pools=new ArrayList<Pool>();
+        for(var raw:list(doc.getOrDefault("pools",List.of()))){
+            var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","condition","entries","functions","modifier"));
+            if(p.containsKey("bonus_rolls")&&number(p.get("bonus_rolls"))!=0)throw bad("nonzero bonus rolls");
+            var entries=new ArrayList<Entry>();
+            for(var e:list(p.get("entries")))entries.add(entry(e,visiting));
+            pools.add(new Pool(value(p.getOrDefault("rolls",new JsonReader.NumberToken("1"))),
+                    combinedConditions(p,visiting),List.copyOf(entries),modifiers(p)));
+        }
+        var functions=modifiers(doc);
+        return c->{
+            var out=new ArrayList<Loot>();
+            for(var p:pools)if(p.condition.test(c)){
+                int rolls=p.rolls.get(c);if(rolls<0||rolls>1024)throw bad("loot roll limit");
+                for(int i=0;i<rolls;i++){
+                    var choices=new ArrayList<Candidate>();
+                    for(var e:p.entries)choices.addAll(e.expand(c).choices);
+                    int total=0,positive=0;
+                    Candidate only=null;
+                    for(var choice:choices)if(choice.weight>0){
+                        total=Math.addExact(total,choice.weight);positive++;only=choice;
+                    }
+                    if(positive==0)continue;
+                    Candidate selected=only;
+                    if(positive>1) {
+                        int pick=c.random.nextInt(total);
+                        for(var choice:choices)if(choice.weight>0&&(pick-=choice.weight)<0){
+                            selected=choice;break;
+                        }
+                    }
+                    var rolled=apply(selected.output.generate(c),p.functions,c);
+                    // Every admitted inline candidate emits at most one stack. Native adjusts
+                    // its output with the outer table modifier before making the next roll.
+                    out.addAll(key==null?apply(rolled,functions,c):rolled);
+                    if(out.size()>4096)throw bad("loot output limit");
+                }
+            }
+            return key==null?out:apply(out,functions,c);
+        };
     }
 
     private Entry entry(Object raw,Set<String> visiting){
@@ -896,10 +1016,11 @@ public final class StockBlockLoot {
         return Set.copyOf(out);
     }
     private static Set<Integer> tag(Map<String,Set<Integer>> tags,String name){
-        var ids=tags.get(name);if(ids==null)throw bad("unknown tag "+name);return ids;
+        var ids=tags.get(name.indexOf(':')<0?"minecraft:"+name:name);
+        if(ids==null)throw bad("unknown tag "+name);return ids;
     }
     private static int itemId(String name){
-        try{int id=StockItemData.id(name);if(id==0)throw bad("air item");return id;}
+        try{int id=StockItemData.id(name.indexOf(':')<0?"minecraft:"+name:name);if(id==0)throw bad("air item");return id;}
         catch(IllegalArgumentException bad){throw bad("unknown item "+name);}
     }
     private static Loot stack(int id,int count){
