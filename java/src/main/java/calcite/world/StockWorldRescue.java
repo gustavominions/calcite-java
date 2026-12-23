@@ -20,7 +20,7 @@ final class StockWorldRescue implements AutoCloseable {
     private final Path world;
     private final String level;
     private final RescueJournalRotation rotation;
-    private long tick;
+    private volatile long tick;
 
     private StockWorldRescue(Path world, String level, RescueJournalRotation rotation) {
         this.world = world;
@@ -68,18 +68,20 @@ final class StockWorldRescue implements AutoCloseable {
     }
 
     synchronized void tick(long tick) { this.tick = tick; }
+    /** Capture the world owner's turn without waiting for asynchronous journal IO. */
+    long capturedTick() { return tick; }
 
     synchronized void file(String key, byte[] bytes) throws IOException {
         append(List.of(new RescueJournalFrames.Record(1, tick, key, bytes)));
     }
 
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
-    synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements)throws IOException{
+    synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements,long savedTick)throws IOException{
         var records=new ArrayList<RescueJournalFrames.Record>(3);
-        records.add(new RescueJournalFrames.Record(1,tick,"players/data/"+id+".dat",nbt));
-        if(statistics!=null)records.add(new RescueJournalFrames.Record(1,tick,"players/stats/"+id+".json",statistics));
-        if(advancements!=null)records.add(new RescueJournalFrames.Record(1,tick,"players/advancements/"+id+".json",advancements));
-        append(records);
+        records.add(new RescueJournalFrames.Record(1,savedTick,"players/data/"+id+".dat",nbt));
+        if(statistics!=null)records.add(new RescueJournalFrames.Record(1,savedTick,"players/stats/"+id+".json",statistics));
+        if(advancements!=null)records.add(new RescueJournalFrames.Record(1,savedTick,"players/advancements/"+id+".json",advancements));
+        append(savedTick,records);
     }
 
     synchronized void files(List<WorldTimeFiles.Staged> staged) throws IOException {
@@ -147,7 +149,11 @@ final class StockWorldRescue implements AutoCloseable {
     }
 
     private void append(List<RescueJournalFrames.Record> records) throws IOException {
-        rotation.append(tick, records.stream().map(r -> new RescueJournalRotation.Entry(r, 0, false)).toList());
+        append(tick,records);
+    }
+
+    private void append(long savedTick,List<RescueJournalFrames.Record> records)throws IOException{
+        rotation.append(savedTick,records.stream().map(r->new RescueJournalRotation.Entry(r,0,false)).toList());
     }
 
     synchronized boolean finishFullSave(FileLock lease)throws IOException {

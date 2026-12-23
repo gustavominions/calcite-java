@@ -75,6 +75,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         randomBlocks.environment(rainingAt, skyDarken, pushUp);
     }
 
+    public void bindNaturalLeafDecay(TicketedStockWorld owner,StockBlockLoot loot){
+        randomBlocks.leafDecay((pos,before,next,random)->owner.decayLeaf(pos,before,next,loot,random));
+    }
+
     public void randomTick(BlockPos pos, RandomGenerator random) { randomBlocks.tick(pos, random); }
 
     @Override public void beginTick() throws IOException { world.flush(); }

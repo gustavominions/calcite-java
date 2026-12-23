@@ -197,6 +197,8 @@ public final class SavedWorldStart implements AutoCloseable {
         if(rescue!=null)rescue.tick(gameTime);
     }
 
+    private long capturedRescueTick(){return rescue==null?0:rescue.capturedTick();}
+
     /** Called only after the player storage lane and all stock dimension owners have drained successfully. */
     public synchronized boolean checkpointDrainedRescue()throws IOException {
         active();requireKnownSave();
@@ -724,8 +726,10 @@ public final class SavedWorldStart implements AutoCloseable {
         boolean noiseGenerator=identifier(text(generatorSettings.get("type"))).equals("minecraft:noise");
         boolean namedEnd=rescue!=null&&END.equals(dimension)&&END.equals(realm.type())&&noiseGenerator
                 &&new StringTag("minecraft:end").equals(generatorSettings.get("settings"));
-        boolean savedNoise=noiseGenerator
-                &&!flag(expectedSettings.children().getOrDefault("generate_structures",expectedSettings.children().get("generate_features")),true);
+        // A terrain-stage save can carry empty starts/references with structures enabled.
+        // Only the stock owner may prove the no-influence case before decoration.
+        boolean savedNoise=noiseGenerator;
+        boolean savedStructures=flag(expectedSettings.children().getOrDefault("generate_structures",expectedSettings.children().get("generate_features")),true);
         var folder=dimensionPath(dimension);
         var region=ensureStockDirectory(folder+"/region");
         var entities=directory(folder+"/entities",false);
@@ -985,6 +989,9 @@ public final class SavedWorldStart implements AutoCloseable {
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
+                    if(fromTerrain&&savedStructures&&(!(generator instanceof StockWorldGeneration stock)
+                            ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))
+                        throw new IOException("structured saved terrain requires its stock generation owner");
                     if(!fromTerrain&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
                     neighborhood=neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
@@ -1760,10 +1767,12 @@ public final class SavedWorldStart implements AutoCloseable {
         private final CompoundTag data;
         private final String statistics;
         private final byte[] advancements;
+        private final long savedTick;
 
-        private PlayerCheckpoint(PlayerSession owner,CompoundTag data,String statistics,byte[] advancements){
-            this.owner=owner;this.data=data;this.statistics=statistics;
+        private PlayerCheckpoint(PlayerSession owner,PlayerPoseWrite pose,String statistics,byte[] advancements){
+            this.owner=owner;this.data=pose.data;this.statistics=statistics;
             this.advancements=advancements==null?null:advancements.clone();
+            this.savedTick=pose.savedTick;
         }
     }
 
@@ -1902,22 +1911,22 @@ public final class SavedWorldStart implements AutoCloseable {
                     ||(savedBook!=null&&freshBook!=null))
                 throw new IOException("invalid resident player checkpoint");
             RecipeClose book=savedBook!=null?savedBook::boundPlayerData:freshBook!=null?freshBook::boundPlayerData:null;
-            var data=prepared.capturePose(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),null,selected,
-                    Objects.requireNonNull(vitals).snapshot()),book,true).orElseThrow().data;
-            return new PlayerCheckpoint(this,data,statistics,advancements);
+            var pose=prepared.capturePose(authenticated,close,new StockClose(Objects.requireNonNull(authoritative),null,selected,
+                    Objects.requireNonNull(vitals).snapshot()),book,true).orElseThrow();
+            return new PlayerCheckpoint(this,pose,statistics,advancements);
         }
 
         public void writeCheckpoint(PlayerCheckpoint snapshot)throws IOException{
             if(Objects.requireNonNull(snapshot).owner!=this)throw new IOException("checkpoint belongs to another player session");
-            writeCheckpoint(snapshot.data,snapshot.statistics,snapshot.advancements);
+            writeCheckpoint(snapshot.data,snapshot.statistics,snapshot.advancements,snapshot.savedTick);
         }
 
         /** Called on the serialized storage lane, including when a later close is already queued. */
         public void writeCheckpoint(CompoundTag snapshot)throws IOException{
-            writeCheckpoint(snapshot,null,null);
+            writeCheckpoint(snapshot,null,null,capturedRescueTick());
         }
 
-        private void writeCheckpoint(CompoundTag snapshot,String statistics,byte[] advancements)throws IOException {
+        private void writeCheckpoint(CompoundTag snapshot,String statistics,byte[] advancements,long savedTick)throws IOException {
             if(prepared!=null&&prepared.coordinator.get()==Thread.currentThread())throw new IOException("resident checkpoint requires the storage lane");
             synchronized(SavedWorldStart.this){
                 try{
@@ -1940,7 +1949,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     // No player file or journal is published before all admitted progress targets have passed preflight.
                     if(stats!=null)stats.verify();
                     if(progress!=null)progress.verify();
-                    publishCheckpoint(writer,snapshot,stats,progress);
+                    publishCheckpoint(writer,snapshot,stats,progress,savedTick);
                 }catch(IOException|RuntimeException failure){
                     checkpointFailed=true;
                     synchronized(playerSessions){failedPlayerSessions.add(verified.profile().id());}
@@ -1950,13 +1959,13 @@ public final class SavedWorldStart implements AutoCloseable {
         }
 
         private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot,
-                PlayerProgressFiles.PreparedSnapshot stats,PlayerProgressFiles.PreparedSnapshot progress)throws IOException {
+                PlayerProgressFiles.PreparedSnapshot stats,PlayerProgressFiles.PreparedSnapshot progress,long savedTick)throws IOException {
             var ready=PlayerSaveFiles.prepareCheckpoint(checkpointSource,snapshot);
             boolean[] begun={false};
             try{
                 checkpointSource=writer.publishCheckpoint(ready,()->{
                     if(rescue!=null)rescue.playerCheckpoint(verified.profile().id(),ready.bytes(),
-                            stats==null?null:stats.changedBytes(),progress==null?null:progress.changedBytes());
+                            stats==null?null:stats.changedBytes(),progress==null?null:progress.changedBytes(),savedTick);
                     begun[0]=true;
                 });
                 // The family is already journaled before the first player rename. The actual files
@@ -3006,11 +3015,13 @@ public final class SavedWorldStart implements AutoCloseable {
         private final SavedWorldWritePlan terrain;
         private final OrdinaryOrbAnvil.Write entities;
         private final PlayerSession session;
+        private final long savedTick;
         private boolean used;
 
         private PlayerPoseWrite(UUID id,Optional<CompoundTag> before,CompoundTag data,String realm,SavedWorldWritePlan terrain,
                                 OrdinaryOrbAnvil.Write entities,PlayerSession session){
             this.id=id;this.before=before;this.data=data;this.realm=realm;this.terrain=terrain;this.entities=entities;this.session=session;
+            this.savedTick=capturedRescueTick();
         }
         public void write()throws IOException{write(null,null);}
 
@@ -3037,7 +3048,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(progress!=null)progress.verify();
                 if(session!=null&&session.checkpointSource!=null){
                     if(terrain!=null||entities!=null)throw new IOException("resident checkpoint cannot replace coupled player data");
-                    session.publishCheckpoint(new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC()),data,stats,progress);
+                    session.publishCheckpoint(new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC()),data,stats,progress,savedTick);
                     return;
                 }
                 var ready=PlayerSaveFiles.prepare(id,data);
@@ -3055,7 +3066,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                     sharedPublished=publication.part!=null;
                     if(rescue!=null)rescue.playerCheckpoint(id,ready.bytes(),
-                            stats==null?null:stats.changedBytes(),progress==null?null:progress.changedBytes());
+                            stats==null?null:stats.changedBytes(),progress==null?null:progress.changedBytes(),savedTick);
                     publication.part=SaveWriteUncertain.Part.PLAYER;
                     new PlayerSaveFiles(playerFolder,Clock.systemUTC()).savePrepared(ready);
                     if(stats!=null)stats.publish(bytes->{});

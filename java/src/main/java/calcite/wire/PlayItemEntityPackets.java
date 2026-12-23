@@ -25,9 +25,15 @@ public final class PlayItemEntityPackets {
     }
 
     public static byte[] metadata(int entity, Stack stack, boolean noGravity) throws ProtocolException {
+        return metadata(entity,stack,noGravity,0);
+    }
+
+    /** ThrownItem's own nondefault Entity fields precede its separately packed item stack. */
+    public static byte[] metadata(int entity, Stack stack, boolean noGravity,int frozenTicks) throws ProtocolException {
         int packet = PacketRegistry.id(MinecraftProtocol.State.PLAY, PacketRegistry.Direction.CLIENTBOUND, "set_entity_data");
         var writer = new PacketWriter().varInt(packet).varInt(entity);
         if(noGravity)writer.u8(PlayEntityMetadata.NO_GRAVITY_SLOT).varInt(8).bool(true);
+        if(frozenTicks!=0)writer.u8(7).varInt(1).varInt(frozenTicks);
         writer.u8(8).varInt(7);
         ScalarItemStacks.builtin().stockMapCodec().write(writer, stack);
         return writer.u8(255).toByteArray();

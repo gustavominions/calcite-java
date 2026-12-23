@@ -87,7 +87,33 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var p=orb.position();return fluid(new Vec3(p.x(),p.y()+calcite.game.ExperienceOrb.EYES-.125,p.z()))==LiveItemEntities.Fluid.WATER;
     }
     @Override public boolean inLavaBlock(calcite.game.ExperienceOrb orb){return fluid(orb.position())==LiveItemEntities.Fluid.LAVA;}
-    @Override public float supportFriction(calcite.game.ExperienceOrb orb,BlockPos support){return (float)groundFriction(orb.position());}
+    private static final float SMALL_BODY_BELOW=.999999F;
+    private static final int WATER_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:water"),
+            BUBBLE_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:bubble_column");
+    private MovementShapeCatalog.BlockFactors factors(BlockPos at){
+        var state=level.block(at);return state.isPresent()?shapes.factors(registry.blockType(state.getAsInt())):MovementShapeCatalog.BlockFactors.DEFAULT;
+    }
+    private float smallBodySpeed(Vec3 feet,BlockPos below,MovementShapeCatalog.BlockFactors cachedBelow){
+        var here=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));var state=level.block(here);
+        if(state.isPresent()){
+            int type=registry.blockType(state.getAsInt());float speed=shapes.factors(type).speedFactor();
+            if(type==WATER_TYPE||type==BUBBLE_TYPE||speed!=1F)return speed;
+        }
+        return (cachedBelow==null?factors(below):cachedBelow).speedFactor();
+    }
+    @Override public float supportFriction(calcite.game.ExperienceOrb orb,BlockPos support){
+        return factors(StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW)).friction();
+    }
+    @Override public float speedFactor(calcite.game.ExperienceOrb orb,BlockPos support){
+        return smallBodySpeed(orb.position(),StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW),null);
+    }
+    @Override public LiveItemEntities.ItemSurface itemSurface(Vec3 previous,LiveItemEntities.Move moved){
+        var feet=moved.position();
+        var support=moved.onGround()?calcite.game.BodyKinematics.support(this::blocks,box(feet),feet,feet.x()-previous.x(),feet.z()-previous.z(),false).orElse(null):null;
+        var below=StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW);
+        var belowFactors=moved.onGround()?factors(below):null;
+        return new LiveItemEntities.ItemSurface(smallBodySpeed(feet,below,belowFactors),belowFactors==null?.6F:belowFactors.friction());
+    }
     private static Aabb box(Vec3 p){return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
     private static int floor(double n){return (int)Math.floor(n);}
     private record ColliderBounds(int x0,int y0,int z0,int x1,int y1,int z1){

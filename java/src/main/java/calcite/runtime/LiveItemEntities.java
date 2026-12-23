@@ -101,11 +101,13 @@ public final class LiveItemEntities {
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
     public enum Fluid { NONE, WATER, LAVA }
     public record Move(Vec3 position, Vec3 velocity, boolean onGround) {}
+    public record ItemSurface(float speed,float friction) {}
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
+        default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
@@ -1062,11 +1064,13 @@ public final class LiveItemEntities {
                 if (!destination.equals(from)) activate(destination);
                 i.position=moved.position(); i.ground=moved.onGround();
                 if(!from.equals(destination)){leave(i,from);enter(i,destination);}
-                float friction=i.ground?0.98F*(float)world.groundFriction(i.position):0.98F;
+                // Entity.move's speed factor acts on motion before ItemEntity's air/ground drag.
+                var surface=escape==null?world.itemSurface(old,moved):new ItemSurface(1F,i.ground?(float)world.groundFriction(i.position):.6F);
+                float friction=i.ground?0.98F*surface.friction():0.98F;
                 var mv=moved.velocity();
                 double vy=mv.y()*0.98F;
                 if(i.ground&&vy<0)vy*=-0.5;
-                i.velocity=new Vec3(mv.x()*friction,vy,mv.z()*friction);
+                i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
             }
             dirty.add(from); dirty.add(destination);
             if (i.position.y()<world.minY()-64) i.data.discard();

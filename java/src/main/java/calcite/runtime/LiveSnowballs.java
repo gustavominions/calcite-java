@@ -16,11 +16,16 @@ import java.util.function.Supplier;
 
 /** Saved snowballs, advanced by the same dimension turn as loose items. */
 final class LiveSnowballs {
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity) {}
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity,int frozenTicks) {
+        View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity){
+            this(entity,uuid,position,velocity,stack,yaw,pitch,noGravity,0);
+        }
+    }
     record Burst(long serial,int entity,Vec3 position,boolean impact,float pitch) {}
     private static final class Ball {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
         final boolean noGravity;
+        final int frozenTicks;
         final Legacy bodyRandom;
         Vec3 pos,velocity;float yaw,pitch;int age;
         boolean inWater,leftOwner;
@@ -28,10 +33,12 @@ final class LiveSnowballs {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
             noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
+            // ThrownItem.load_onto keeps the synced raw int; Body.load_from saves only positives.
+            frozenTicks=EntityNumbers.intOr(original.children().get("TicksFrozen"),0);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
-        View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity);}
+        View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity,frozenTicks);}
         CompoundTag save()throws IOException{
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("id",new StringTag("minecraft:snowball"));f.put("UUID",LiveItemEntities.uuidTag(uuid));
@@ -41,6 +48,7 @@ final class LiveSnowballs {
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             f.put("Item",StockItemData.toSavedPlay(stack));f.remove("life");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
+            if(frozenTicks>0)f.put("TicksFrozen",new IntTag(frozenTicks));else f.remove("TicksFrozen");
             return new CompoundTag(f);
         }
     }

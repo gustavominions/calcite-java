@@ -21,13 +21,16 @@ final class StockLanding {
     }
     static boolean immuneResident(String type){return type.equals("minecraft:chicken")||type.equals("minecraft:blaze");}
     static BlockPos onBlock(TicketedStockLevel level,Vec3 feet,BlockPos support){
-        int y=(int)Math.floor(feet.y()-(double).2F);
+        return onBlock(level,feet,support,.2F);
+    }
+    static BlockPos onBlock(TicketedStockLevel level,Vec3 feet,BlockPos support,float offset){
+        int y=(int)Math.floor(feet.y()-(double)offset);
         if(support==null)return new BlockPos((int)Math.floor(feet.x()),y,(int)Math.floor(feet.z()));
-        if(support.y()==y)return support;
+        if(!(offset>1e-5F)||support.y()==y)return support;
         var state=level.block(support);
         if(state.isPresent()){
             String name=blockName(VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()));
-            if(name.endsWith("_fence")||name.endsWith("_wall")||name.endsWith("_fence_gate"))return support;
+            if(name.endsWith("_fence")&&offset<=.5F||name.endsWith("_wall")||name.endsWith("_fence_gate"))return support;
         }
         return new BlockPos(support.x(),y,support.z());
     }

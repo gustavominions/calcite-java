@@ -177,6 +177,62 @@ public final class StockExecuteItemTest {
         }
         System.out.println(passed+" potion predicates: 4 native x 2 namespace forms, 15 edge cases x 2, 8 refusals before slot reads");
     }
+    private static final String STAR="{id:firework_star,components:{firework_explosion:{shape:star,has_twinkle:true}}}";
+    private static final String BURST="{id:firework_star,components:{firework_explosion:{shape:burst,has_trail:true,colors:[I;1,2],fade_colors:[I;3]}}}";
+    private static final String ROCKET="{id:firework_rocket,components:{fireworks:{flight_duration:-1b,explosions:[{shape:star,has_twinkle:true},{shape:burst,has_trail:true},{shape:star,has_trail:true}]}}}";
+    private static final List<Row> FIREWORK_ROWS=List.of(
+            // Exact native test/item_predicates.calx FireworkExplosionPredicate rows.
+            new Row(STAR,"firework_explosion~{has_twinkle:1}",true),
+            new Row(STAR,"firework_explosion~{has_twinkle:0}",false),
+            new Row(STAR,"firework_explosion~{shape:star,has_twinkle:0.5f,has_trail:0}",true),
+            new Row(STAR,"firework_explosion~{shape:burst}",false),
+            new Row(STAR,"firework_explosion~{has_trail:1}",false),
+            new Row(BURST,"firework_explosion~{shape:burst,has_trail:1,has_twinkle:0}",true),
+            new Row(BURST,"firework_explosion~{}",true),
+            new Row(STAR,"fireworks~{}",false),
+            new Row("{id:stick}","firework_explosion~{}",false),
+            new Row(ROCKET,"fireworks~{flight_duration:255}",true),
+            new Row(ROCKET,"fireworks~{flight_duration:{min:200,max:255},explosions:{size:3}}",true),
+            new Row(ROCKET,"fireworks~{flight_duration:-1}",false),
+            new Row(ROCKET,"fireworks~{flight_duration:{max:254}}",false),
+            new Row(ROCKET,"fireworks~{explosions:{contains:[{shape:star,has_twinkle:1},{shape:burst,has_trail:1}]}}",true),
+            new Row(ROCKET,"fireworks~{explosions:{contains:[{shape:star,has_twinkle:1,has_trail:1}]}}",false),
+            new Row(ROCKET,"fireworks~{explosions:{contains:[{shape:star,has_twinkle:1},{shape:star,has_twinkle:1}]}}",true),
+            new Row(ROCKET,"fireworks~{explosions:{count:[{test:{shape:star},count:2},{test:{has_trail:1},count:2},{test:{},count:3}]}}",true),
+            new Row(ROCKET,"fireworks~{explosions:{count:[{test:{shape:burst},count:2}]}}",false),
+            new Row(ROCKET,"fireworks~{explosions:{count:[{test:{shape:creeper},count:0}]}}",true),
+            new Row("{id:firework_rocket}","fireworks~{flight_duration:1,explosions:{size:0,count:[{test:{},count:0}]}}",true),
+            new Row("{id:firework_rocket}","fireworks~{explosions:{contains:[{}]}}",false),
+            new Row("{id:stick}","fireworks~{}",false));
+    private static void fireworks(Owner owner)throws Exception{
+        int passed=0;
+        for(var row:FIREWORK_ROWS){
+            Stack held=saved(row.saved());owner.put(owner.tester.id(),0,held);
+            for(String test:List.of(row.test(),"minecraft:"+row.test())){
+                owner.reset();
+                String condition=" items entity @s hotbar.0 *["+test+"]";
+                var terminal=owner.run("execute if"+condition,2,true).orElseThrow(()->new AssertionError(test));
+                if(row.wanted())count(terminal,"commands.execute.conditional.pass_count",1);
+                else response(terminal,"commands.execute.conditional.fail");
+                var negative=owner.run("execute unless"+condition,2,true).orElseThrow();
+                if(row.wanted())count(negative,"commands.execute.conditional.fail_count",1);
+                else response(negative,"commands.execute.conditional.pass");
+                assert owner.run("execute if"+condition+" run say yes",2,true).isPresent();
+                assert owner.trace.equals(row.wanted()?List.of("Tester say yes"):List.of()):test;
+                assert owner.inventories.get(owner.tester.id()).held().equals(held)&&owner.reads==3;
+                passed++;
+            }
+        }
+        owner.put(owner.tester.id(),0,saved(ROCKET));owner.reset();
+        for(String invalid:List.of("firework_explosion~{shape:nope}","firework_explosion~{has_twinkle:x}",
+                "firework_explosion~{colors:[1]}","fireworks~{flight_duration:{min:3,max:2}}",
+                "fireworks~{explosions:{count:[{test:{shape:star}}]}}",
+                "fireworks~{explosions:{contains:[{shape:unknown}]}}","fireworks~{explosions:{size:{surprise:1}}}")){
+            assert owner.run("execute unless items entity @s hotbar.0 *[!"+invalid+"] run say no",2,true).isEmpty():invalid;
+            assert owner.reads==0&&owner.trace.isEmpty();
+        }
+        System.out.println(passed+" firework predicates: 2 native x 2 namespace forms, 20 edge cases x 2, 7 refusals");
+    }
     private static PreparedCohortService.Player player(int id,String name){
         var p=new Vec3(id,64,0);var zero=new Vec3(0,0,0);
         var physics=new AuthoritativeMovement.Physics(p,zero,true,false,false,false,null,false);
@@ -312,7 +368,7 @@ public final class StockExecuteItemTest {
                 "*[!container~{items:{count:[{test:{},count:0}]}}]",
                 "*[!written_book_content~{pages:{unknown:1}}]",
                 "*[!custom_name={text:x,color:unavailable}]",
-                "*[!firework_explosion~{has_twinkle:1}]",
+                "*[!trim~{pattern:coast}]",
                 "#minecraft:nonexistent")){
             assert owner.run("execute unless items entity @s hotbar.0 "+unsupported+" run say no",2,true).isEmpty() : unsupported;
             assert owner.reads==0&&owner.trace.isEmpty();
@@ -321,7 +377,7 @@ public final class StockExecuteItemTest {
         response(owner.run("execute unless items entity Nobody hotbar.0 *",2,true).orElseThrow(),"argument.entity.notfound.entity");
         assert owner.reads==0&&owner.trace.isEmpty();
         assert owner.run("execute if items entity @s hotbar.0 *",2,false).orElseThrow().isEmpty();
-        enchantments(owner);potionFacts();potions(owner);tree();
+        enchantments(owner);potionFacts();potions(owner);fireworks(owner);tree();
         System.out.println(passed+" native CAL-2783 rows through real read-only slot cuts, numeric query feedback, nested branches, tag/count and refusal guards");
     }
 }

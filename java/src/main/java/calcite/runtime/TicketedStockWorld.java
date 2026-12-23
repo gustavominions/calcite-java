@@ -417,6 +417,29 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         } catch(UnsupportedOperationException unsupported){return false;}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
+    /** Natural stock leaf decay: ordinary block loot, then native update and fluid restoration. */
+    void decayLeaf(calcite.game.BlockPos pos,int before,int replacement,StockBlockLoot loot,
+                   java.util.random.RandomGenerator random) {
+        check();
+        if(!(hooks instanceof LiveSimulationHooks live)||items==null)return;
+        var world=live.world();
+        if(world.state(pos).orElse(-1)!=before)return;
+        try{
+            var drops=loot.drops(before,null,random,new StockBlockLoot.BlockContext(false,
+                    (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz))));
+            if(timeline.rules!=null&&!timeline.rules.flag("block_drops")){
+                for(var stack:drops){random.nextDouble();random.nextDouble();random.nextDouble();}
+                drops=List.of();
+            }
+            var reserved=drops.isEmpty()?null:items.prepareBlockDrops(pos,drops,random).orElse(null);
+            if(!drops.isEmpty()&&reserved==null)return;
+            if(world.replace(pos,replacement,3).isEmpty())return;
+            if(reserved!=null)reserved.commit();
+        }catch(UnsupportedOperationException unsupported){
+            // A stock state without an admitted loot rule must remain in place.
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();
         return spec.dimension().equals(dimension)?java.util.Optional.ofNullable(items):java.util.Optional.empty();

@@ -48,9 +48,14 @@ public final class ClimateBiomeSource {
         private final ClimateRouter climate;
         private final ClimateRouter.Context context;
         private Node last;
+        private final boolean cacheHorizontal;
+        private long[] climateKeys;
+        private int[] climateValues;
+
         private Resolver(ClimateRouter climate) {
             this.climate=Objects.requireNonNull(climate,"climate");
             context=climate.context();
+            cacheHorizontal=kind==Kind.MULTI_NOISE&&climate.horizontalClimateRoots();
         }
 
         public String biomeAtQuart(int qx,int qy,int qz) {
@@ -58,8 +63,37 @@ public final class ClimateBiomeSource {
                 case FIXED -> names.getFirst();
                 case CHECKERBOARD -> names.get(Math.floorMod((qx>>shift)+(qz>>shift),names.size()));
                 case END -> end(qx,qy,qz);
-                case MULTI_NOISE -> find(climate.atQuart(context,qx,qy,qz));
+                case MULTI_NOISE -> find(cachedClimateAtQuart(qx,qy,qz));
             };
+        }
+
+        // Native direct-mapped caller-owned climate cache. Only the five horizontal
+        // quantized fields are memoized; depth and the last-leaf search remain per query.
+        ClimateRouter.Target cachedClimateAtQuart(int qx,int qy,int qz) {
+            if(!cacheHorizontal||qx<(Integer.MIN_VALUE>>2)||qx>(Integer.MAX_VALUE>>2)
+                    ||qy<(Integer.MIN_VALUE>>2)||qy>(Integer.MAX_VALUE>>2)
+                    ||qz<(Integer.MIN_VALUE>>2)||qz>(Integer.MAX_VALUE>>2))
+                return climate.atQuart(context,qx,qy,qz);
+            long key=((long)qx<<32)|(qz&0xffff_ffffL);
+            if(key==Long.MIN_VALUE)return climate.atQuart(context,qx,qy,qz);
+            if(climateKeys==null){
+                climateKeys=new long[2048];
+                java.util.Arrays.fill(climateKeys,Long.MIN_VALUE);
+                climateValues=new int[2048*5];
+            }
+            int slot=(qx*73856093^qz*19349663)&2047;
+            int at=slot*5;
+            if(climateKeys[slot]==key)
+                return new ClimateRouter.Target(climateValues[at],climateValues[at+1],climateValues[at+2],
+                        climateValues[at+3],climate.climateDepthAtQuart(context,qx,qy,qz),climateValues[at+4]);
+            var target=climate.atQuart(context,qx,qy,qz);
+            long a=target.temperature(),b=target.humidity(),c=target.continentalness(),d=target.erosion(),e=target.weirdness();
+            if((int)a==a&&(int)b==b&&(int)c==c&&(int)d==d&&(int)e==e){
+                climateKeys[slot]=key;
+                climateValues[at]=(int)a;climateValues[at+1]=(int)b;climateValues[at+2]=(int)c;
+                climateValues[at+3]=(int)d;climateValues[at+4]=(int)e;
+            }
+            return target;
         }
 
         public ClimateRouter.Target climateAtQuart(int x,int y,int z) { return climate.atQuart(context,x,y,z); }

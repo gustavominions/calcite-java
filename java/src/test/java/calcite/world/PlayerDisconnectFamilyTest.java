@@ -78,6 +78,8 @@ public final class PlayerDisconnectFamilyTest {
         lease.drainedLiveStock(VERIFIED,close(joined,anchor,8.75),new PlayerInventory<>(),null,0,vitals);
         lease.stageStatistics(VERIFIED,stats(9).saveJson());
         lease.stageAdvancements(VERIFIED,adv(2));
+        // The owner kept advancing while the detached save waited on the storage lane.
+        owner.rescueTick(90);
         storage.submit(()->{lease.flush();return null;}).get();
         // UUID is really released after all three durable saves, not at NBT alone.
         try(var next=owner.reservePlayer(VERIFIED)){}
@@ -99,6 +101,7 @@ public final class PlayerDisconnectFamilyTest {
         assert parsed.batches().size()==(priorCheckpoint?2:1);
         var records=parsed.batches().getLast().records();
         assert records.stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT,STATS,ADV));
+        assert parsed.batches().getLast().tick()==42:"departing journal used the disk lane tick";
         assert records.stream().allMatch(r->r.tick()==42);
         assert Arrays.equals(records.get(0).payload(),current)&&Arrays.equals(records.get(1).payload(),stats)
                 &&Arrays.equals(records.get(2).payload(),adv);

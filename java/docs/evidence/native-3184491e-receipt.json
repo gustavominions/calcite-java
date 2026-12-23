@@ -1,0 +1,8 @@
+{
+  "binary_sha256": "6d10ad92c08f8ec59f3df437666839a4f727ae07a8bd52e6926af88a83c8e779",
+  "calx_commit": "d41d6e119a66983359184bdde464281da7c4debb",
+  "calx_version": "calx 0.1.0-nightly.202612222226 (d41d6e119a66, 2026-12-22)",
+  "release": true,
+  "source_commit": "3184491e0766ede4617a67c5fac9d27176457cb8",
+  "target": "src/rig/adapter.calx"
+}

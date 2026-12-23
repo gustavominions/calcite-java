@@ -70,6 +70,8 @@ public final class CompletePlayerCheckpointTest {
             // The bound owner must not accidentally perform synchronous storage itself.
             try{lease.writeCheckpoint(first);throw new AssertionError("owner wrote checkpoint directly");}
             catch(IOException expected){assert expected.getMessage().contains("storage lane");}
+            // The storage lane may publish later than the captured owner turn.
+            owner.rescueTick(90);
             storage.submit(()->{lease.writeCheckpoint(first);return null;}).get();
             byte[] primary=Files.readAllBytes(fixture.world.resolve(NBT));
             var data=new PlayerSaveFiles(fixture.world.resolve("players/data"),Clock.systemUTC()).load(ID).orElseThrow().data();
@@ -80,6 +82,7 @@ public final class CompletePlayerCheckpointTest {
             assert Arrays.equals(changedAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
             var parsed=read(fixture);
             assert parsed.batches().size()==1;
+            assert parsed.batches().getFirst().tick()==71:"resident journal used the disk lane tick";
             var records=parsed.batches().getFirst().records();
             assert records.stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT,STATS,ADV));
             assert records.stream().allMatch(r->r.tick()==71);
@@ -90,12 +93,15 @@ public final class CompletePlayerCheckpointTest {
             // journal frame records, filesystem replacement or time change.
             Files.setLastModifiedTime(fixture.world.resolve(STATS),STAMP);
             Files.setLastModifiedTime(fixture.world.resolve(ADV),STAMP);
-            owner.rescueTick(72);
+            owner.rescueTick(91);
             var second=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.75),new PlayerInventory<>(),0,
                     vitals,book,null,changedStats,changedAdv);
+            owner.rescueTick(120);
             storage.submit(()->{lease.writeCheckpoint(second);return null;}).get();
             var latest=read(fixture);
             assert latest.batches().size()==2;
+            assert latest.batches().getLast().tick()==91:"resident journal used the disk lane tick";
+            assert latest.batches().getLast().records().stream().allMatch(r->r.tick()==91);
             assert latest.batches().getLast().records().stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT));
             assert Files.getLastModifiedTime(fixture.world.resolve(STATS)).equals(STAMP);
             assert Files.getLastModifiedTime(fixture.world.resolve(ADV)).equals(STAMP);

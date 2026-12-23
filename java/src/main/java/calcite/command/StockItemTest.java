@@ -9,6 +9,9 @@ import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockPotionContents;
 import calcite.wire.ScalarItemStacks.PotionEffect;
+import calcite.wire.ScalarItemStacks.FireworkExplosion;
+import calcite.wire.ScalarItemStacks.FireworkShape;
+import calcite.wire.ScalarItemStacks.Fireworks;
 import calcite.game.MobEffects;
 import calcite.world.StockItemData;
 import java.util.ArrayList;
@@ -88,6 +91,8 @@ public final class StockItemTest {
             else if(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments"))
                 test=enchantmentTest(COMPONENTS.get(name),value,enchantmentTags);
             else if(name.equals("minecraft:potion_contents"))test=potionTest(value);
+            else if(name.equals("minecraft:firework_explosion"))test=explosionTest(value);
+            else if(name.equals("minecraft:fireworks"))test=fireworksTest(value);
             else{
                 if(name.equals("minecraft:custom_data"))value=customData(value);
                 validatePartial(name,value,0);
@@ -271,6 +276,70 @@ public final class StockItemTest {
             }
             return effects==null||effects.holds(potion);
         };
+    }
+    /** Native FireworkExplosionPredicate only selects shape and the two flags. Colors are not tests. */
+    private record ExplosionRule(FireworkShape shape,Boolean twinkle,Boolean trail){
+        boolean holds(FireworkExplosion explosion){
+            return (shape==null||shape==explosion.shape())&&(twinkle==null||twinkle==explosion.twinkle())
+                    &&(trail==null||trail==explosion.trail());
+        }
+        boolean contains(List<FireworkExplosion> explosions){
+            for(var explosion:explosions)if(holds(explosion))return true;
+            return false;
+        }
+        int count(List<FireworkExplosion> explosions){
+            int n=0;
+            for(var explosion:explosions)if(holds(explosion))n++;
+            return n;
+        }
+    }
+    private static ExplosionRule explosionRule(Tag raw){
+        var fields=compound(raw);
+        if(!Set.of("shape","has_twinkle","has_trail").containsAll(fields.keySet()))throw bad();
+        FireworkShape shape=null;
+        if(fields.containsKey("shape")){
+            if(!(fields.get("shape") instanceof StringTag text))throw bad();
+            shape=FireworkShape.named(text.value());
+        }
+        return new ExplosionRule(shape,fields.containsKey("has_twinkle")?flag(fields.get("has_twinkle")):null,
+                fields.containsKey("has_trail")?flag(fields.get("has_trail")):null);
+    }
+    private static Predicate<Stack> explosionTest(Tag raw){
+        var rule=explosionRule(raw);
+        return stack->ITEMS.effective(stack,Component.FIREWORK_EXPLOSION) instanceof FireworkExplosion explosion
+                &&rule.holds(explosion);
+    }
+    private record ExplosionCount(ExplosionRule rule,IntRange range) {}
+    private record ExplosionCollection(ExplosionRule[] contains,ExplosionCount[] counts,IntRange size){
+        boolean holds(List<FireworkExplosion> explosions){
+            if(!size.holds(explosions.size()))return false;
+            for(var rule:contains)if(!rule.contains(explosions))return false;
+            for(var count:counts)if(!count.range.holds(count.rule.count(explosions)))return false;
+            return true;
+        }
+    }
+    private static ExplosionCollection explosionCollection(Tag raw){
+        var fields=compound(raw);
+        if(!Set.of("contains","count","size").containsAll(fields.keySet()))throw bad();
+        var contains=new ArrayList<ExplosionRule>();
+        if(fields.containsKey("contains"))for(var entry:list(fields.get("contains")))contains.add(explosionRule(entry));
+        var counts=new ArrayList<ExplosionCount>();
+        if(fields.containsKey("count"))for(var entry:list(fields.get("count"))){
+            var row=compound(entry);
+            if(!row.keySet().equals(Set.of("test","count")))throw bad();
+            counts.add(new ExplosionCount(explosionRule(row.get("test")),range(row.get("count"))));
+        }
+        return new ExplosionCollection(contains.toArray(ExplosionRule[]::new),counts.toArray(ExplosionCount[]::new),
+                fields.containsKey("size")?range(fields.get("size")):IntRange.ANY);
+    }
+    private static Predicate<Stack> fireworksTest(Tag raw){
+        var fields=compound(raw);
+        if(!Set.of("explosions","flight_duration").containsAll(fields.keySet()))throw bad();
+        var flight=fields.containsKey("flight_duration")?range(fields.get("flight_duration")):IntRange.ANY;
+        var explosions=fields.containsKey("explosions")?explosionCollection(fields.get("explosions")):null;
+        // The typed stock saved/wire codec has already read flight as its unsigned byte.
+        return stack->ITEMS.effective(stack,Component.FIREWORKS) instanceof Fireworks rocket
+                &&flight.holds(rocket.flight())&&(explosions==null||explosions.holds(rocket.explosions()));
     }
     private static Predicate<Stack> lock(Map<String,Tag> fields){
         var test=StockItemLock.fromFields(fields);

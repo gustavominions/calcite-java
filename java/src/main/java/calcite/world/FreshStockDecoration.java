@@ -151,7 +151,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         }
         lateInputs=java.util.Set.copyOf(writable);
         if(savedTerrain){
-            if(structureCheck!=null)throw new UnsupportedOperationException("saved terrain with structures requires placement handoff");
+            // Native carries the starts/references of the existing terrain, not new ones.
+            // The current Java resume owner has no saved-structure placement handoff. Accept
+            // this path only if the detached region contains no such metadata and the
+            // generator's stock starts/references confirm there is no placement for center.
+            if(structureCheck!=null&&saved.values().stream().anyMatch(doc->
+                    !LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))))
+                throw new UnsupportedOperationException("saved terrain has structure metadata requiring placement handoff");
             for(var pos:required)if(!pos.equals(center)){
                 var doc=saved.get(pos);
                 if(doc==null||!SavedTerrainColumns.full(doc))throw new UnsupportedOperationException("saved terrain needs FULL dependency at "+pos);
@@ -166,13 +172,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(structureCheck!=null) for(var pos:required)
             if(pos.x() < -limit+8 || pos.x() >= limit-8 || pos.z() < -limit+8 || pos.z() >= limit-8)
                 throw new IllegalArgumentException("structure neighborhood crosses the world boundary");
+        if(savedTerrain&&structureCheck!=null&&structureCheck.hasStructureInfluence(center))
+            throw new UnsupportedOperationException("saved terrain needs a structure placement handoff");
         var ordered=new ArrayList<>(required);
         ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
         terrainPlan=List.copyOf(ordered);
     }
 
     private boolean placesStructures() {
-        return structureCheck!=null&&templates!=null;
+        return structureCheck!=null&&templates!=null&&!savedTerrain;
     }
 
     @Override public ChunkPos nextDecoration(){

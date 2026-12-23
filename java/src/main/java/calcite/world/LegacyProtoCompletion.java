@@ -26,7 +26,7 @@ final class LegacyProtoCompletion {
     private static boolean emptyList(Tag tag) {
         return tag==null||tag instanceof ListTag l&&l.elements().isEmpty();
     }
-    private static boolean emptyStructures(Tag tag) {
+    static boolean emptyStructures(Tag tag) {
         if(tag==null)return true;
         if(!(tag instanceof CompoundTag c))return false;
         for(var e:c.children().entrySet()) {

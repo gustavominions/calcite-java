@@ -175,6 +175,24 @@ public final class ClimateRouter {
         return atBlock(context,quartX<<2,quartY<<2,quartZ<<2);
     }
 
+    /** Conservative native XZ eligibility: only literal or proven flat shifted noise roots. */
+    boolean horizontalClimateRoots() {
+        if(fields.length<6)return false;
+        for(int axis:new int[]{0,1,2,3,5}){
+            var n=list(data.nodes.get(fields[axis]));
+            if(n.getFirst().equals("v"))continue;
+            if(!n.getFirst().equals("n"))return false;
+            if(StockShiftedXz.compile(data.nodes,integer(n.get(4)),integer(n.get(5)),
+                    integer(n.get(6)),decimal(n,2),decimal(n,3),(x,z)->0f)==null)return false;
+        }
+        return true;
+    }
+
+    long climateDepthAtQuart(Context context,int qx,int qy,int qz) {
+        begin(context);
+        return quantize(context.call(fields[4],qx<<2,qy<<2,qz<<2));
+    }
+
     public Target atBlock(Context context,int x,int y,int z) {
         begin(context);
         return new Target(quantize(context.call(fields[0],x,y,z)),quantize(context.call(fields[1],x,y,z)),

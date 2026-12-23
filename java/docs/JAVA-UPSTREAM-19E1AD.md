@@ -392,3 +392,52 @@ had exact terrain/heightmap/fluid witness
 The 158.3 to 149.0 ms medians varied across forks; whole-chunk allocation did
 not improve consistently, so neither speed nor memory reduction is claimed
 beyond the cache's algorithmic representation. Benchmark source preserved.
+
+Generated stock dry and waterlogged unsupported leaves naturally decay on
+the actual random-block owner; supported and persistent leaves are untouched.
+Physical terrain/entities survive close, and block-drops suppression follows
+ordinary loot position draws without publishing items. This is the stock
+game mechanic underlying #1564; the native newer plugin guard and unbound
+default body RNG are not claimed.
+
+Stock fireworks predicates now evaluate admitted shape, effects and
+unsigned flight in actual execute/clear. Existing and departing grouped
+player journal families retain the immutable owner capture tick rather
+than the later disk execution time. Interrupted saved player replay stays
+byte-exact. External-to-inline Anvil replacements fence obsolete sidecar
+names in a batch; no added sync on ordinary inline-only replacements.
+Static ordering and physical reopen are tested; no measured syscall claim.
+
+Existing item/orb owner applies the native block movement factors, with
+exact soul-sand/honey/water/bubble and ice landings. The thrown snowball
+now loads signed initial frozen metadata and saves canonical positive
+values only: 18 physical rows. Live powder/fire contact and arrow/boat
+lifecycle still remain separate.
+
+Structure-enabled End terrain resumes only when saved starts/references
+and procedural center influence are proven absent. A physical fixture
+with 225 chunks retains identical 17,707-byte FULL output and every one
+of 224 neighbors. Actual saved-structure placement remains guarded.
+
+Native horizontal climate cache is scoped to eligible proven literal or
+shifted-XZ roots, retaining per-query depth and exact last-leaf order.
+90,426 direct target and biome comparisons over seven settings, two RNG
+kinds and edge coordinates; exact BiomesOracle and 49,152 packed/scalar
+leaf choices, SurfaceOracle and CarversOracle. Six fixed-core alternating
+JDK21 forks, 24 chunks of ordered quart sampling: median 83.211 to
+75.044 ms (~9.81% lower), identical measured scan allocation 3,615,968
+bytes, plus a lazy 56KiB cache per resolver. Same exact biome digest
+efe6f397104e7b144c47cd1f8af913de8f6f35b2a8918e34ff518dc1618f7a99.
+No raw climate probe change, full chunk or TPS claim.
+
+Fork main then fast-forwarded to \`9f1f04c6\` (#1736), which changes only the native stack-depth tooling, not the runtime source or oracle tree. The last runtime replay remains pinned to its actual \`3184491e\` receipt.
+
+Complete Linux same-build result against native `3184491e` on Java
+`f5e2a4f69b51ce752a0c4f598765ad5d0d217cd2`: **85,591/85,591**, 385
+platform excluded; Vanilla 85,585/85,591. All 640 feature cases in eight
+disjoint shards, 89 structures and ordinary inventory passed. JDK21
+strict-math, explicit disabled perfdata for all shards. Merged
+[report](evidence/linux-3184491e-f5e2a4f6.json) SHA256
+62b7ce305ca0bb90066da8708689e7779a897d9fb61b1cb3f45617483f076d03 and
+[native adapter receipt](evidence/native-3184491e-receipt.json). Does not
+attest newer Java builds, Windows replay, or playable-server parity.

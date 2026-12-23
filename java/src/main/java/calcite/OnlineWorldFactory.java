@@ -140,6 +140,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         edit -> publish.accept(dimension, edit));
                 live.bindShulkerFeedback(publications,dimension,levelRandom,soundSeeds);
                 live.bindStations(crafting.stations());
+                live.bindNaturalLeafDecay(owner,liveLoot);
                 return live;
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
                     runsNormally, time -> schedule.runDue(time,runFunction)));

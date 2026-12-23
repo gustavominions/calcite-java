@@ -404,10 +404,15 @@ public final class AnvilRegionFile implements AutoCloseable {
                 timestamps[write.slot()] = timestamp;
             }
             sidecars.publishHeaderAndStreams();
+            boolean removedExternal=false;
             for (var write : writes) {
                 if (write.external()) externalSlots.set(write.slot());
-                else removeSidecar(write.chunk().position(), write.slot());
+                else removedExternal|=removeSidecar(write.chunk().position(),write.slot());
             }
+            // The header is already forced. Persist the obsolete names' removal
+            // together, once per region batch, instead of leaving orphan .mcc files
+            // after a crash or syncing each inline overwrite.
+            syncRemovedNames(removedExternal);
             syncCreatedName();
             allocation = allocated;
             for (var write : writes) release(write.old());
@@ -442,7 +447,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             timestamps[slot] = timestamp;
             sidecars.publishHeaderAndStreams();
             if (external) externalSlots.set(slot);
-            else removeSidecar(pos, slot);
+            else syncRemovedNames(removeSidecar(pos,slot));
             syncCreatedName();
             release(old);
         } catch (IOException failure) {
@@ -556,11 +561,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             timestamps[slot] = timestamp;
             dirty = true;
             writeHeader();
-            if (removeExternal) {
-                boolean hadSidecar=externalSlots.get(slot);
-                removeSidecar(pos,slot);
-                if (durable && hadSidecar) RescueFilesystem.syncDirectory(regionDirectory);
-            }
+            if (removeExternal)syncRemovedNames(removeSidecar(pos,slot));
             release(old);
         } catch (IOException failure) {
             failedWrite = true;
@@ -650,10 +651,17 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
     }
 
-    private void removeSidecar(ChunkPos pos, int slot) throws IOException {
-        if (fixtureDiagnostics == null && !externalSlots.get(slot)) return;
-        Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
+    private boolean removeSidecar(ChunkPos pos,int slot)throws IOException {
+        boolean known=externalSlots.get(slot);
+        if(fixtureDiagnostics==null&&!known)return false;
+        boolean removed=Files.deleteIfExists(regionDirectory.resolve(pos.externalFilename()));
         externalSlots.clear(slot);
+        return known||removed;
+    }
+
+    private void syncRemovedNames(boolean removed)throws IOException{
+        if(durable&&removed&&!newNamePending)RescueFilesystem.syncDirectory(regionDirectory);
+        // For a new region, syncCreatedName() already fences this same directory.
     }
 
     private void writeHeader() throws IOException {

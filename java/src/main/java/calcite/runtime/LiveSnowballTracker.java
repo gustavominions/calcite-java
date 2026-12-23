@@ -28,7 +28,7 @@ final class LiveSnowballTracker {
             if(old==null){
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(ball.entity(),ball.uuid(),type,
                         vec(p),vec(ball.velocity()),angle(ball.pitch()),angle(ball.yaw()),(byte)0,0)));
-                out.add(PlayItemEntityPackets.metadata(ball.entity(),ball.stack(),ball.noGravity()));
+                out.add(PlayItemEntityPackets.metadata(ball.entity(),ball.stack(),ball.noGravity(),ball.frozenTicks()));
             }else{
                 if(!old.position().equals(p)||old.yaw()!=ball.yaw()||old.pitch()!=ball.pitch())
                     out.add(PlayEntityPackets.writeLinearSync(ball.entity(),p.x(),p.y(),p.z(),ball.yaw(),ball.pitch(),0,false));
