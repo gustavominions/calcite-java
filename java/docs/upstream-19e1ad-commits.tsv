@@ -5,8 +5,8 @@ commit	kind	native_paths	native_test_paths	all_paths	java_review	subject	verifie
 8c0e5abba776740848202ec15cb41ed9fe59747a	native	6	1	7	review	Leave trial spawners and vaults alone while they have nothing to do (#1567)	-
 2c8d7b767f426a3316e8d45b72af1f925dcac757	native	1	1	2	review	Keep a treasure map or eye of ender from freezing a generated world (#1568)	-
 b0bc85c654a925fa346336d74ec7a8b04037dc61	native	5	40	70	review	Speed up servers whose players are far apart by ticking mobs in one pass (#1563)	-
-bd21817178f47961d1a00d7ff6bdf581184c664d	native	1	2	3	review	Update a far player's direction on the locator bar on time (#1570)	-
-d0c6860127394faca672c1cb23233a2690eabe80	native	1	2	3	review	Stop players' moves from checking every entity when someone else walks (#1569)	-
+bd21817178f47961d1a00d7ff6bdf581184c664d	native	1	2	3	partial	Update a far player's direction on the locator bar on time (#1570)	stock player locator BLOCK/CHUNK/AZIMUTH transitions, angle and cross-realm lifecycle; custom mobs and region scheduling pending
+d0c6860127394faca672c1cb23233a2690eabe80	native	1	2	3	partial	Stop players' moves from checking every entity when someone else walks (#1569)	Java nearby item tracker indexes columns and uses immutable stack views; native send-ready ring not present
 d77400393fb9da4b16a417ba72fd00d5d994243c	native	2	4	6	review	Keep chests and last changes through a hot restart (CAL-2901, CAL-2916) (#1573)	-
 a3115acee816bea1c52c62a4109a6b108e1a80f7	native	10	3	27	review	Say what the server ran with in a profile (CAL-2869) (#1572)	-
 e7c6a114cb35e2ce04f03dfefc6b47926fc8918f	other	0	0	15	review	Upgrade the store server's compiler, keep its heartbeat route, close staging gaps and alert on failures (CAL-2523) (#1575)	-
@@ -24,7 +24,7 @@ c3d1d5c3e24d3b34a044364acfbeaa2b25ec09fe	test-only	0	1	1	review	Fix a test that 
 64687897b23a6af1b2aae42805d6b3456548f2f5	other	0	0	4	review	Run the CI planner's tests on every pull request that runs tests (CAL-2941) (#1588)	-
 5a49fb3a145413103d693ee23a8e0d4cede2037d	native	6	1	14	review	Say what took the time when the server can't keep up (#1587)	-
 b53d8e8992b79398a224a4eb909cc7a3b595f315	native	8	2	10	review	Keep a snow golem farm with thousands of snowballs from slowing the server down (#1558)	-
-9d5c6a54bb217f4183182017fd20a14481ca72ea	native	3	2	5	review	Stop the locator bar from checking far players whose direction can't have changed (#1580)	-
+9d5c6a54bb217f4183182017fd20a14481ca72ea	native	3	2	5	partial	Stop the locator bar from checking far players whose direction can't have changed (#1580)	change-only stock locator processing and exact packet parity; native far angular index not implemented
 34c0afdaa70c61ecdd8321eb23d948a303429353	native	3	3	23	review	Ask for a port's maintainers in Creator Studio, and replace broken images in link previews (CAL-2782, CAL-2708) (#1586)	-
 3c201c200d3603fa775a23ac01794f219458f4de	native	1	1	2	review	Keep plugins' spawned entities after a reload, and the item codecs (CAL-2924, CAL-2873) (#1581)	-
 cd19350067c887dc40c814d4a1e96a881cf11a15	native	2	1	3	review	Tick dropped items together whoever rides what elsewhere (#1592)	-
@@ -44,7 +44,7 @@ f6cf3181d443f2291c8f7e6cf8a1fff71231f7ee	native	2	1	3	review	Keep a chunk's save
 7720c3e381d330547f2379fe017dc54e405d9bf6	native	6	3	18	review	Skip a plugin release the server doesn't understand instead of refusing the whole store (CAL-2981) (#1606)	-
 f5060e42d48cad9bb5d89c669f56790e65552667	native	9	1	17	review	Save what a long tick did, and the ticks before it (#1609)	-
 f1957274a2ec7a5795bc268b52bd24a64f48408f	native	1	2	3	review	Use the biomes a plugin sets in a superflat world (#1612)	-
-446965ef4364b524a48a93ba5e7d3905b300f69b	native	3	2	13	partial	Recover the rescue journal when a chunk in it is very large (#1610)	external oversized Anvil payload survives failed publication; native journal external-stream recovery still wider
+446965ef4364b524a48a93ba5e7d3905b300f69b	native	3	2	13	partial	Recover the rescue journal when a chunk in it is very large (#1610)	external oversized Anvil payload survives failed publication; external clear and interrupted removal retry; native provider recovery still wider
 ece9fee3170a42e05fb5af7c7fc7326c3c70c32f	native	4	3	8	review	Let a hot restart go through while a plugin's world has half-made chunks (CAL-2985) (#1611)	-
 f787cb81fa7a1440ea41d705e4d2fca79b14e74d	native	2	1	4	review	Keep what's teleported into an unloaded chunk through a crash (#1614)	-
 1aa0310b2f73b8b2bd6a1838f045e4901c488ca0	native	26	13	305	review	Let plugins ask to reach the whole server, use their old folder and take longer over a tick (#1585)	-
@@ -59,7 +59,7 @@ c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name 
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
 81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	review	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	-
 2780d563261e5c4b9e5004a66f979ab50931ab55	native	2	1	3	review	Give a replay the answer a recorded flush had (CAL-3007) (#1637)	-
-0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	review	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	-
+0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator and hidden handling; rider/team and custom icons pending
 b7d133086bcd045628c74e8809ab02fa7879714a	native	1	1	2	review	Leave a removed player where they are when sent to another dimension (CAL-2740) (#1641)	-
 cf16d37323ead38d795ea6e1377b14b6042c2ec1	native	5	3	17	review	Speed up external storage writes by caching region presence and revisions (#1557)	-
 37eb12971980e37bb1fdb34423308f84e82efc48	native	1	1	2	partial	Fix water and air in the wrong place in some data packs' caves (#1642)	legacy aquifer factory and seven stock regression coordinates; arbitrary custom graphs not admitted
@@ -68,7 +68,7 @@ cf16d37323ead38d795ea6e1377b14b6042c2ec1	native	5	3	17	review	Speed up external 
 537e7b8bfd6a1abf2a3e7598c366ac4529951bb9	test-only	0	1	1	review	Test the plugin store's uploads with two JPEGs whose tables are wrong (CAL-3018) (#1645)	-
 bf5f38cc4926c16ee94b69aabb3500e8b2f73a74	native	6	2	9	review	Stop falls into shallow water from hurting, and send mobs in vanilla's order (#1630)	-
 13d22591c66515620d174345aaa3ada6d2767350	native	2	2	4	review	Make every mob's push and path reads cheaper (#1631)	-
-b9609e7f48e73f26715a64ec7a143e0adf731c1f	native	1	1	2	review	Put mob and player heads on note blocks again (#1646)	-
+b9609e7f48e73f26715a64ec7a143e0adf731c1f	native	1	1	2	partial	Put mob and player heads on note blocks again (#1646)	stock floor heads pass note-block interaction and create/remove saved heads; side wall placement and arbitrary components pending
 2791a9a46332827a5dca4cff3251f5eb86274869	native	1	1	2	review	Keep a WebAssembly plugin's registration slots when its reload fails (#1651)	-
 2285c0f9dcd249e0680a52921394219a2dd6af0d	native	2	1	8	review	Check only nearby entities when a ridden group loads, and show its vehicle (#1639)	-
 cea38fb5f6833bc4ce2223347d8fe743c56bee96	native	1	1	2	review	Spawn mobs faster with parallel-regions on (CAL-2993) (#1654)	-
@@ -128,7 +128,7 @@ b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	review	Stop the server fo
 e097264df7abe39c2d806812561a1618e8af49a8	test-only	0	2	6	review	Stop the deep test runs from failing on good code (CAL-3058, CAL-3057, CAL-3025, CAL-3056) (#1690)	-
 9533ec30f9007b7e5da3178b891b7bc8ecefe08a	native	5	4	11	review	Keep a storage plugin's saves until the disk has them (CAL-2951) (#1697)	-
 39aae6ee17a922f56ea06bd66bbe118abaf1cff0	native	3	1	4	covered	Fix worldgen state, fluid predicate and fixed placement parity (#1696)	randomized_int range and RNG; matching_fluids boolean range; nonempty fixed placement
-2d1eeb612f27ccf8a01ee121999dd7c2e5653b1e	native	7	1	8	review	Load a saved world's structures without making its world generator (#1708)	-
+2d1eeb612f27ccf8a01ee121999dd7c2e5653b1e	native	7	1	8	partial	Load a saved world's structures without making its world generator (#1708)	held and unheld saved stock start geometry rebuilt without terrain generation; canonical NBT rewrite and custom registries pending
 b1f3e8eb4ce89993d40f9b3b64914bb26c4cac46	native	11	2	14	review	Draw maps of a saved world with calcite --render (#1705)	-
 917a38beca4dc00899dfaa07834ebb5b567de036	native	2	2	13	review	Read a player's inventory and NBT for a plugin only when it asks for them (CAL-2911) (#1706)	-
 93b7cad18289a399875381ea7c062e373a567fd1	native	4	3	10	partial	Fix experience orb follower reset and leash knot int streams (#1694)	orb live-body identity, removal and cross-dimension follow; leash knot streams not covered
@@ -143,7 +143,7 @@ c16133ba24b1ace989a8d1face5a7f311bcb9082	native	4	3	16	partial	Keep the rescue j
 21999f7580385fc4a672a324dfd794c873cf7ac8	native	6	4	12	review	Bring a chunk back with its last changes in a plugin's world (CAL-3017) (#1713)	-
 e9fa4ca3e5995e9ba4de590f1e757158cc1b5798	test-only	0	1	1	review	Stop a world generator test failing on busy machines (CAL-3113) (#1719)	-
 5b40f786bd5ce512dca0a9068bc83cabf7620ff7	native	3	1	4	partial	Read items' own properties once at startup, so hits on armoured players and gliding cost less (#1712)	shared immutable pinned stock item prototypes; dynamic tag reload and whole-server timing not covered
-99b42e28e9fa3fa9e614a85aece738fc9271b63b	native	1	1	2	partial	Show plugins the mobs and items around a moving piston (#1716)	ABI 48 and 50 owner-scoped reads plus 40 lookup; piston callback not yet wired
+99b42e28e9fa3fa9e614a85aece738fc9271b63b	native	1	1	2	partial	Show plugins the mobs and items around a moving piston (#1716)	ABI 48 and 50 owner-scoped reads, 40 indexed lookup, pre-move piston event 37 and veto; committed and whole_world pending
 06e144a16a177001401702b2a58cf7df07119d68	native	4	1	12	review	Let whole-server plugins reach mobs and other worlds as blocks update (#1718)	-
 22ab4514e725328b2d591d41a19919b879be13f5	native	5	2	17	review	Support plugin uploads of up to 50 MiB over MCP (#1700)	-
 3bc1b853dd0cf3ac16b0819a6a9e9714ced25e6e	native	4	6	17	review	Remember where players joined over a hot restart (#1711)	-

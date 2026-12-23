@@ -335,6 +335,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
         var lids=normal&&hooks instanceof LiveSimulationHooks h&&h.world().lids.present()?h.world().lids:null;
         if(lids!=null)lids.runEvents(simulation.tickingNow());
+        if(normal&&hooks instanceof LiveSimulationHooks h)h.blocks().notes.runEvents(simulation.tickingNow());
         if(items==null){if(lids!=null)lids.animate(simulation.tickingNow());return;}
         var full=level.fullDemand();
         var ticking=level.entityTickingColumns();

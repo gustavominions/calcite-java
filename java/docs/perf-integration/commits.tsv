@@ -1,0 +1,47 @@
+commit	title	files	production files
+e9d5bc3c8	speed up chunks and lighting	9	7
+fc68bbdc7	stop recalculating chunk biomes	7	4
+dcf731aa8	reuse terrain density corners	5	2
+f5119bd07	cut work in rng ticks and chunks	30	16
+553b8e005	speed up terrain packets and saves	18	10
+e03eebc55	speed up world generation and ticks	33	17
+8ac69cff9	reuse terrain and trim flat work	18	12
+d98c7ab42	cut repeat chunk work	33	15
+1567fcb07	trim end generation work	4	2
+77d89ee97	speed up chunk kernels	14	8
+0cb674cc4	expand end density from corners	5	2
+583518fa2	reuse end structure corners	7	4
+528ae522f	fuse end terrain fill	5	3
+9b52d862b	stop at the first solid block	6	3
+b33edc752	trim chunk packet copies	8	3
+5b59c4844	pack end decoration snapshots	12	7
+ea056f580	reuse biome targets and frame buffers	9	3
+fbb83c96a	skip rejected end city columns	6	4
+d27c40d95	skip empty end bands and check parity	10	3
+c64c42ca8	skip empty end column samples	4	2
+8661ded8e	fill overworld density from corners	7	4
+2444c5e93	skip empty end height planes	3	1
+09d9c69f0	reuse biome border slices	6	2
+f0864c536	test shared skylight publication	3	0
+39420d402	decode local chunk palettes in place	10	5
+1e12ad1ea	reuse stock ore corners	4	2
+d81686384	trim hot path allocations and measure parity	12	8
+d80193905	cache feature tags and profile worldgen	16	9
+ac5305c8f	trim resource location validation costs	3	1
+ee15d7951	index surface biome lookups	3	2
+d78e079e9	reuse climate target buffers	2	2
+8652f1d2b	avoid temporary ore positions	2	2
+0c389ecec	record phased performance results	2	0
+5bff5ee26	break down feature benchmark timings	3	1
+a30387e9d	index block state lookups	2	1
+8a97430e5	cache leaf distances by state	2	1
+a25c5374b	record final feature and jit findings	1	0
+12a591d78	record batch noise results	1	0
+8949685a7	reuse the dense grid for amplified	4	3
+9b04f3601	reuse amplified climate columns	2	1
+5e9414c5c	reuse surface height corners	3	2
+63a7c6683	share preset biome trees	2	1
+a85d20054	skip biome zoom for fixed sources	2	1
+44dd7eeba	reuse horizontal terrain splines	1	1
+2d01849c9	specialize stock surface rules	2	1
+e0d639947	reuse ore interpolation planes	1	1

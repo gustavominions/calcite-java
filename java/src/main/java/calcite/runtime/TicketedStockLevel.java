@@ -129,7 +129,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();
         try {
             var column=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
-            return column.isEmpty()?List.of():column.get().originalDocument().stockStructures().referenceNames();
+            return column.isEmpty()?List.of():chunks.structureIndex(column.get().originalDocument()).referenceNames();
         } catch(IOException invalid){throw new IllegalStateException("could not read structure references",invalid);}
     }
 
@@ -139,11 +139,11 @@ public final class TicketedStockLevel implements AutoCloseable {
         try {
             var column=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
             if(column.isEmpty())return false;
-            var index=column.orElseThrow().originalDocument().stockStructures();
+            var index=chunks.structureIndex(column.orElseThrow().originalDocument());
             for(long key:index.references(name)) {
                 var startPos=ChunkPos.unpack(key);
                 var held=chunks.editable(startPos);
-                var starts=held.isPresent()?held.orElseThrow().originalDocument().stockStructures():fetchedStarts.get(startPos);
+                var starts=held.isPresent()?chunks.structureIndex(held.orElseThrow().originalDocument()):fetchedStarts.get(startPos);
                 if(starts==null){
                     starts=chunks.savedStarts(startPos).orElse(null);
                     if(starts!=null){

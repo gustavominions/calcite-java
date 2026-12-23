@@ -119,6 +119,8 @@ public final class StructureAssets {
     List<String> registryOrder() { return order; }
     List<StructurePlacements.Entry> sets() { return sets; }
     record TemplateSize(int x,int y,int z) {}
+    boolean hasTemplate(String name) { return templateSizes.containsKey(name); }
+
     TemplateSize size(String name) {
         var row=ClimateRouter.list(templateSizes.get(name));
         return new TemplateSize(SurfaceAssets.i(row.get(0)),SurfaceAssets.i(row.get(1)),SurfaceAssets.i(row.get(2)));

@@ -27,3 +27,23 @@ Equipment attribute hot path: 250,000 mixed stock lookups per fork, A/B/B/A/A/B,
 four warmups and nine samples. Median 74.473 to 25.728 ms (2.90x);
 884.8 to 19.2 bytes allocated per lookup (97.83% less). Same checksum
 and 540,721 bit-exact numeric/list comparisons. Not a whole-server TPS claim.
+
+Live item tracker benchmark: 2,048 stock items, 32 separated viewers, three
+fresh JVM forks per variant. Median CPU 261.253 to 8.539 ms (30.59x), allocated
+4,259,984 to 23,190.4 bytes per refresh (99.46% less). All six runs produced
+12,480 packets with CRC32C 0ec36594.
+
+Locator benchmark: 128 players, one changes per tick; 600 warmup and 1,200
+timed ticks, eight independent JVM runs. New full scan versus new change-only
+implementation: 1,346.882 to 150.290 ms (8.96x); 1,151,884 to 73,165 bytes/tick.
+29,044 identical packet bodies, SHA256
+923175741a7c0ba6bddc218a1cf523c915e5f88a8deb8a2f3e6e18cf3b0f9e0c.
+
+Resident ID reads: loaded 32 pigs and 32 item drops, 16,384 random lookups
+per fork, 5 JVMs each. Median 16.54 to 0.86 microseconds per query and
+66,564 to 80 bytes allocated (99.88% less); digest 35bfb5f56273e001.
+These benchmarks measure specific hot paths, not server-wide TPS.
+
+[Performance branch integration audit](perf-integration/README.md) covers the
+46 unique perf commits and avoids replacing newer runtime behavior with old
+versions of conflicting files.

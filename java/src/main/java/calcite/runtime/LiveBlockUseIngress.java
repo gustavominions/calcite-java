@@ -82,7 +82,7 @@ public final class LiveBlockUseIngress {
                 "deepslate", "bricks", "stone_bricks", "glass", "glowstone", "respawn_anchor", "sandstone", "red_sandstone",
                 "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
                 "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
-                "crimson_planks", "warped_planks", "bamboo_planks", "crafting_table", "redstone_block", "redstone_lamp")) {
+                "crimson_planks", "warped_planks", "bamboo_planks", "crafting_table", "redstone_block", "redstone_lamp","note_block")) {
             String key = "minecraft:" + name;
             allowed.put(StockItemData.id(key), states.decode(new StringTag(key)));
         }
@@ -220,6 +220,9 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(blocks.name(click.state()).equals("minecraft:note_block")
+                    &&click.hit().face()==PlayerBlockUse.Face.UP&&click.held()!=null
+                    &&LiveNoteBlocks.head(StockItemData.name(click.held().item())))return BlockResult.PASS;
             var charges=PlayerAnchorUse.charges(click.state());
             if(anchorUse!=null&&charges.isPresent()&&charges.getAsInt()<4&&click.held()!=null
                     &&StockItemData.name(click.held().item()).equals("minecraft:glowstone")
@@ -229,6 +232,10 @@ public final class LiveBlockUseIngress {
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
             if(anchorUse!=null&&PlayerAnchorUse.charges(click.state()).isPresent()&&anchorUse.test(click))return BlockResult.DONE;
             if(bedUse!=null&&bedUse.test(click))return BlockResult.DONE;
+            if(blocks.name(click.state()).equals("minecraft:note_block")&&blocks.useNote(click.hit().pos())) {
+                inventory.countCustom("tune_noteblock");
+                return BlockResult.DONE;
+            }
             if (click.state() == craftingTable) {
                 var pos = click.hit().pos();
                 try {
@@ -244,7 +251,7 @@ public final class LiveBlockUseIngress {
         }
         @Override public boolean blockItem(Stack stack) {
             return stack != null && (cubes.containsKey(stack.item()) || ordinaryObserver(stack)
-                    || blocks.redstoneItem(StockItemData.name(stack.item())));
+                    || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
             if (click.hit().hand()==Hand.MAIN && click.held()!=null
@@ -269,10 +276,38 @@ public final class LiveBlockUseIngress {
                     || !visible(at)) return false;
             var state = world.state(at);
             if (state.isEmpty() || !air(state.getAsInt())) return false;
-            var cube = new Aabb(at.x(), at.y(), at.z(), at.x()+1, at.y()+1, at.z()+1);
+            String item=StockItemData.name(click.held().item());
+            boolean head=LiveNoteBlocks.head(item);
+            if(head&&(hit.face()!=PlayerBlockUse.Face.UP||player().mode()==calcite.game.AuthoritativeMovement.Mode.ADVENTURE))return false;
             var currentMotion=motion.get();
-            if (cube.intersects(currentMotion.box()) || !noEntityCollision.test(cube)) return false;
             Integer placed=cubes.get(click.held().item());
+            Map<String,calcite.wire.NbtCodec.Tag> skull=Map.of();
+            if(head){
+                placed=blocks.floorHead(item,at,currentMotion.facing().yaw());
+                var fields=new HashMap<String,calcite.wire.NbtCodec.Tag>();
+                // Do not consume an item whose patched components cannot be represented by this skull owner.
+                try {
+                    var saved=StockItemData.toSavedPlay(click.held());
+                    if(saved==null)return false;
+                    if(saved.children().get("components") instanceof CompoundTag components)
+                        for(var entry:components.children().entrySet()){
+                            String key=entry.getKey();
+                            if(key.equals("minecraft:profile")||key.equals("minecraft:note_block_sound")||key.equals("minecraft:custom_name"))
+                                fields.put(key.substring(10),entry.getValue());
+                            else return false;
+                        }
+                }catch(ProtocolException bad){return false;}
+                skull=Map.copyOf(fields);
+                for(var box:shapes.byState(placed).boxes()){
+                    var moved=new Aabb(box.minX()+at.x(),box.minY()+at.y(),box.minZ()+at.z(),
+                            box.maxX()+at.x(),box.maxY()+at.y(),box.maxZ()+at.z());
+                    if(moved.intersects(currentMotion.box())||!noEntityCollision.test(moved))return false;
+                }
+            }else{
+                var cube = new Aabb(at.x(), at.y(), at.z(), at.x()+1, at.y()+1, at.z()+1);
+                if(cube.intersects(currentMotion.box())||!noEntityCollision.test(cube))return false;
+                if(item.equals("minecraft:note_block"))placed=blocks.noteInstrument(at,placed);
+            }
             if(ordinaryObserver(click.held()))placed=observerState(currentMotion.facing());
             if(placed==null) {
                 var stateForPlacement=blocks.redstonePlacement(StockItemData.name(click.held().item()),at,
@@ -284,7 +319,7 @@ public final class LiveBlockUseIngress {
                 try {
                     var decision=placement.decide(at,p,placed);
                     // Only ordinary known full-cube substitutions can use the already checked collision path.
-                    if(decision.cancelled()||decision.state()!=placed&&!cubes.containsValue(decision.state())) {
+                    if(decision.cancelled()||decision.state()!=placed&&(head||!cubes.containsValue(decision.state()))) {
                         world.state(at).ifPresent(s->output.accept(PlayDiggingBinding.blockUpdate(at,s)));
                         return false;
                     }
@@ -297,7 +332,7 @@ public final class LiveBlockUseIngress {
                 }
             }
             try {
-                if (world.replace(at, placed).isEmpty()) return false;
+                if ((head?world.placeSkull(at,placed,skull):world.replace(at,placed)).isEmpty()) return false;
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             blocks.placed(at,placed);
             if (player().mode() != calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))

@@ -86,6 +86,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     }
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
+        save.bindSavedStructureAssets(structures.assets());
         save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
         var clockSave = save.prepareStockClockSave();
         var rules = save.stockGameRules();

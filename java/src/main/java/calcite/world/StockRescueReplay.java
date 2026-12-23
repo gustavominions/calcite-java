@@ -125,7 +125,7 @@ final class StockRescueReplay implements AutoCloseable {
                 requireRegular(key.path());
                 requireUnshared(key.path());
             }
-            for (var edit : planned.chunks) checkSidecar(key, edit.position, true);
+            for (var edit : planned.chunks) checkSidecar(key, edit.position, true, edit.record==null);
             recordWrites += publishRegion(key,planned,timestamp,witness);
 
         }
@@ -229,7 +229,7 @@ final class StockRescueReplay implements AutoCloseable {
                     if (region != null && !region.diagnostics().isEmpty())
                         throw new IOException("damaged Anvil header: " + key.path());
                     for (var edit : entry.getValue()) {
-                        if (folderExists) checkSidecar(key, edit.position(), privateCopy);
+                        if (folderExists) checkSidecar(key, edit.position(), privateCopy, edit.delete());
                         var before = region == null ? null : region.readJournalRecord(edit.position()).orElse(null);
                         var record = edit.delete() ? null : edit.payload();
                         var codec = record == null ? null : AnvilCompression.fromId(Byte.toUnsignedInt(record[4]));
@@ -242,13 +242,15 @@ final class StockRescueReplay implements AutoCloseable {
         return new Prepared(plan, files, regions);
     }
 
-    private static void checkSidecar(RegionTarget key, ChunkPos position, boolean privateCopy) throws IOException {
+    private static void checkSidecar(RegionTarget key, ChunkPos position, boolean privateCopy, boolean clearing) throws IOException {
         Path sidecar = key.folder.resolve(position.externalFilename());
         if (attributesIfPresent(sidecar) == null) return;
         if (!Files.isRegularFile(sidecar, NOFOLLOW_LINKS) || !Files.isRegularFile(key.path(), NOFOLLOW_LINKS))
             throw new IOException("external Anvil path is not a regular referenced slot at " + position);
         try (var region=AnvilRegionFile.openReadOnly(key.folder,key.x,key.z)) {
-            if(!region.isExternal(position))
+            // Clear publishes its absent header before it removes the stream. If interrupted
+            // there, native clear is a no-op on replay. Leave the unreferenced bytes alone.
+            if(!region.isExternal(position) && !(clearing && !region.hasChunk(position)))
                 throw new IOException("external Anvil path is not a referenced slot at " + position);
         }
         // Sidecars are replaced or unlinked, never written through. Reject shared files

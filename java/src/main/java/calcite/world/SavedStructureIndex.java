@@ -56,9 +56,9 @@ public final class SavedStructureIndex {
                 &&z>=b.minZ()-padding&&z<=b.maxZ()+padding;
     }
 
-    static SavedStructureIndex read(ChunkPos pos,Tag tag) {return read(pos,tag,true);}
-    static SavedStructureIndex readStarts(ChunkPos pos,Tag tag) {return read(pos,tag,false);}
-    private static SavedStructureIndex read(ChunkPos pos,Tag tag,boolean includeReferences) {
+    static SavedStructureIndex read(ChunkPos pos,Tag tag) {return read(pos,tag,true,null);}
+    static SavedStructureIndex readStarts(ChunkPos pos,Tag tag) {return read(pos,tag,false,null);}
+    static SavedStructureIndex read(ChunkPos pos,Tag tag,boolean includeReferences,SavedTemplateGeometry templates) {
         if(!(tag instanceof CompoundTag root)) return EMPTY;
         if(!(root.children().get("starts") instanceof CompoundTag st && !st.children().isEmpty())
                 && !(root.children().get("References") instanceof CompoundTag refs && !refs.children().isEmpty()))return EMPTY;
@@ -66,7 +66,7 @@ public final class SavedStructureIndex {
         if(root.children().get("starts") instanceof CompoundTag held) for(var entry:vanillaEntries(held)) {
             String name=stock(entry.getKey());
             if(name==null || !(entry.getValue() instanceof CompoundTag saved))continue;
-            var start=readStart(saved);
+            var start=readStart(name,saved,templates);
             if(start!=null && starts.putIfAbsent(name,start)!=null)
                 throw new IllegalArgumentException("Multiple entries with same key: "+name);
         }
@@ -98,7 +98,7 @@ public final class SavedStructureIndex {
         String id=BlockEntitySaveOracle.parseId(key).id();
         return id!=null && id.startsWith("minecraft:") && STOCK.contains(id.substring(10))?id:null;
     }
-    private static Start readStart(CompoundTag data) {
+    private static Start readStart(String structure,CompoundTag data,SavedTemplateGeometry templates) {
         if(!(data.children().get("Children") instanceof ListTag list))return null;
         var boxes=new ArrayList<StructureStarts.Box>();
         StructureStarts.Box whole=null;
@@ -116,9 +116,16 @@ public final class SavedStructureIndex {
             if(b==null)continue;
             var box=new StructureStarts.Box(Math.min(b[0],b[3]),Math.min(b[1],b[4]),Math.min(b[2],b[5]),
                     Math.max(b[0],b[3]),Math.max(b[1],b[4]),Math.max(b[2],b[5]));
+            if(templates!=null)box=templates.piece(kind,fields,box);
             boxes.add(box);whole=StructureBeardifier.enclose(whole,box);
         }
-        return whole==null?null:new Start(whole,List.copyOf(boxes));
+        if(whole==null)return null;
+        if(templates!=null&&templates.stockMonument(structure)) {
+            var first=boxes.getFirst();
+            var building=new StructureStarts.Box(first.minX(),39,first.minZ(),first.minX()+57,61,first.minZ()+57);
+            return new Start(building,List.of(building));
+        }
+        return new Start(whole,List.copyOf(boxes));
     }
 
     private static boolean fieldsLoad(String kind,Map<String,Tag> m) {

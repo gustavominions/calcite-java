@@ -493,6 +493,17 @@ public final class AnvilRegionFile implements AutoCloseable {
         clear(pos,timestamp,false);
     }
 
+    /** Remove a verified referenced external stream; never treat an orphan as an entity slot. */
+    synchronized void clearExternalPreflight(ChunkPos pos,byte[] expected,int timestamp)throws IOException {
+        ensureWritable();
+        if(!isExternal(pos)||!Files.isRegularFile(regionDirectory.resolve(pos.externalFilename()),LinkOption.NOFOLLOW_LINKS)
+                ||!Arrays.equals(expected,readJournalRecord(pos).orElse(null)))
+            throw new IOException("external clear source changed at "+pos);
+        scanSidecars();
+        externalSlots.set(checkedSlot(pos));
+        clear(pos,timestamp,true);
+    }
+
     private void clear(ChunkPos pos,int timestamp,boolean removeExternal)throws IOException {
         ensureWritable();
         int slot = checkedSlot(pos);
@@ -504,7 +515,11 @@ public final class AnvilRegionFile implements AutoCloseable {
             timestamps[slot] = timestamp;
             dirty = true;
             writeHeader();
-            if (removeExternal) removeSidecar(pos, slot);
+            if (removeExternal) {
+                boolean hadSidecar=externalSlots.get(slot);
+                removeSidecar(pos,slot);
+                if (durable && hadSidecar) RescueFilesystem.syncDirectory(regionDirectory);
+            }
             release(old);
         } catch (IOException failure) {
             failedWrite = true;

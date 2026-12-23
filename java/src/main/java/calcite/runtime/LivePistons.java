@@ -172,6 +172,17 @@ final class LivePistons {
         for(var at:plan.broken.keySet())blocks.pistonNotify(at);
         for(var at:plan.moving.keySet())blocks.pistonNotify(at);
     }
+    private LivePlayWorld.PistonPlan snapshot(Plan moves,BlockPos p,Direction d,boolean extending) {
+        var affected=new LinkedHashSet<BlockPos>();
+        affected.add(p);affected.add(d.move(p));
+        if(moves!=null){
+            for(var from:moves.moving.keySet()){affected.add(from);affected.add(moves.push.move(from));}
+            affected.addAll(moves.broken.keySet());
+        }
+        return new LivePlayWorld.PistonPlan(p,extending,moves==null?List.of():List.copyOf(moves.moving.keySet()),
+                moves==null?List.of():List.copyOf(moves.broken.keySet()),List.copyOf(affected));
+    }
+
     private int projection(BlockPos p,Direction d) {
         return switch(d) {case EAST->p.x();case WEST->-p.x();case UP->p.y();case DOWN->-p.y();
             case SOUTH->p.z();case NORTH->-p.z();};
@@ -183,16 +194,30 @@ final class LivePistons {
         try {
             if(on) {
                 var plan=resolve(p,d,true,false);if(plan==null||!available(plan,p,d))return;
+                if(world.listensForPistons()){
+                    var ask=snapshot(plan,p,d,true);
+                    if(world.cancelPiston(ask)||read(p)!=s||!powered(p,d))return;
+                    // A handler can edit the level; never push beyond its inspected positions.
+                    plan=resolve(p,d,true,false);
+                    if(plan==null||!available(plan,p,d)||!ask.affected().containsAll(snapshot(plan,p,d,true).affected()))return;
+                }
                 move(plan,p,d,true,sticky);
                 world.replace(p,blocks.with(s,"extended","true"),3);
             } else {
                 var head=d.move(p);
                 if(!available(p)||!available(head))return;
+                LivePlayWorld.PistonPlan ask=null;
+                if(world.listensForPistons()){
+                    var planned=sticky?resolve(p,d,false,true):null;
+                    ask=snapshot(planned,p,d,false);
+                    if(world.cancelPiston(ask)||read(p)!=s||powered(p,d))return;
+                }
                 if(moving(read(head)))finish(head);
                 int base=blocks.with(s,"extended","false");
                 startMoving(p,d,base,false,true,sticky);
                 Plan plan=sticky?resolve(p,d,false,true):null;
-                if(plan!=null&&available(plan,p,d)&&!plan.moving.isEmpty())move(plan,p,d,false,true);
+                if(plan!=null&&available(plan,p,d)&&!plan.moving.isEmpty()&&
+                        (ask==null||ask.affected().containsAll(snapshot(plan,p,d,false).affected())))move(plan,p,d,false,true);
                 else if(head(read(head)))world.replace(head,air,3);
                 blocks.pistonNotify(p);
             }

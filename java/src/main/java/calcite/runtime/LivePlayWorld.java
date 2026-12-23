@@ -24,6 +24,20 @@ import java.util.function.Supplier;
 
 /** Owner-thread block changes shared by Play sessions and scheduled work in one dimension. */
 public final class LivePlayWorld {
+    public record PistonPlan(BlockPos base,boolean extending,List<BlockPos> moved,List<BlockPos> destroyed,List<BlockPos> affected) {
+        public PistonPlan {
+            moved=List.copyOf(moved);destroyed=List.copyOf(destroyed);affected=List.copyOf(affected);
+        }
+    }
+    private java.util.function.Predicate<PistonPlan> pistonListener;
+    public Runnable onPistonMove(java.util.function.Predicate<PistonPlan> listener){
+        check();Objects.requireNonNull(listener);
+        if(pistonListener!=null)throw new IllegalStateException("piston listener already bound");
+        pistonListener=listener;
+        return ()->{check();if(pistonListener==listener)pistonListener=null;};
+    }
+    boolean listensForPistons(){check();return pistonListener!=null;}
+    boolean cancelPiston(PistonPlan plan){check();return pistonListener!=null&&pistonListener.test(plan);}
     private final Thread owner = Thread.currentThread();
     private final TicketedStockLevel level;
     final LiveShulkerLids lids;
@@ -139,6 +153,47 @@ public final class LivePlayWorld {
         if (edit.isEmpty()) return Optional.empty();
         finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
+    }
+
+    /** Place a skull with its copied components in the same column save as the block. */
+    Optional<LiveChunkEditor.Edit> placeSkull(BlockPos pos,int state,Map<String,Tag> data)throws IOException {
+        check();
+        if(!LiveChunkEditor.skull(state)||!java.util.Set.of("profile","note_block_sound","custom_name").containsAll(data.keySet()))
+            return Optional.empty();
+        if(data.isEmpty())return replace(pos,state);
+        flush();
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        int old=level.block(pos).orElse(-1);
+        if(old<0||LiveChunkEditor.hasBlockEntity(old))return Optional.empty();
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return Optional.empty();
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return Optional.empty();
+        var changes=new ArrayList<LiveChunkEditor.Change>();
+        for(var c:edit.get().changes()) {
+            if(!c.position().equals(at)){changes.add(c);continue;}
+            var fields=new LinkedHashMap<>(c.document().tag().children());
+            var entities=new ArrayList<Tag>();
+            CompoundTag skull=null;
+            for(var tag:((ListTag)fields.get("block_entities")).elements()){
+                if(tag instanceof CompoundTag e&&new IntTag(pos.x()).equals(e.children().get("x"))
+                        &&new IntTag(pos.y()).equals(e.children().get("y"))&&new IntTag(pos.z()).equals(e.children().get("z"))){
+                    var values=new LinkedHashMap<>(e.children());values.putAll(data);
+                    skull=new CompoundTag(values);entities.add(skull);
+                }else entities.add(tag);
+            }
+            if(skull==null)throw new IllegalStateException("missing placed skull");
+            fields.put("block_entities",new ListTag(10,entities));
+            var packet=c.packet();
+            var projection=new ArrayList<>(packet.blockEntities());
+            projection.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+            FreshStockLighting.project(at,skull).ifPresent(projection::add);
+            changes.add(new LiveChunkEditor.Change(at,new ChunkPacket(at,packet.heightmaps(),packet.sections(),projection,packet.light()),
+                    c.document().withTag(new CompoundTag(fields))));
+        }
+        var result=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
+        finishReplacement(result,old,3);
+        return Optional.of(result);
     }
 
     /** Banners have no live container or ticker to retire. */

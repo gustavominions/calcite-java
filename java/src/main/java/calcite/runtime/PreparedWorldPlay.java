@@ -1083,7 +1083,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     }
                     ticketWorld.flushItemTransfers(dimension);
                     if(itemTracker!=null){
-                        var packets=itemTracker.refresh(items.views(),items.pickups(),motion.position(),
+                        var packets=itemTracker.refresh(items,motion.position(),
                                 play::preparedViewContains,itemMenuChanges);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
@@ -2277,6 +2277,28 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private String currentDimension(String fallback){
         return play.currentSavedRealm().map(PlaySavedRealmTransfer.Anchor::dimension).orElse(fallback);
+    }
+
+    private StockLocator.Settings locatorSettings;
+    private java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> locatorEquipment;
+    private double locatorTransmit,locatorReceive;
+    StockLocator.Beacon locatorBeacon(){
+        bindOwner();
+        if(entry==null||ticketWorld==null||stockInventory==null||vitals==null||!play.preparedEntityInLevel())return null;
+        var motion=entry.motion().snapshot();var layout=play.locatorView();
+        if(layout==null)return null;
+        if(locatorSettings==null)locatorSettings=StockLocator.Settings.read(entry.join().savedData());
+        var worn=stockInventory.equipment();
+        if(!worn.equals(locatorEquipment)){
+            locatorEquipment=worn;
+            locatorTransmit=locatorSettings.transmit().value(worn,"minecraft:waypoint_transmit_range",false);
+            locatorReceive=locatorSettings.receive().value(worn,"minecraft:waypoint_receive_range",false);
+        }
+        boolean hide=play.residentShift()||vitals.effects().chain().has(calcite.game.MobEffects.Kind.INVISIBILITY);
+        boolean spectator=motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR;
+        return new StockLocator.Beacon(entry.join().entityId(),entry.join().player(),currentDimension(entry.join().dimension()),
+                motion.position(),layout.center(),layout.radius(),spectator,motion.tick()>0,
+                hide?0:locatorTransmit,locatorReceive,locatorSettings.icon());
     }
 
     Optional<PeerState> peerState(){

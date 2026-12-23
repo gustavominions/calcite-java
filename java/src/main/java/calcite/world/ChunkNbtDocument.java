@@ -26,6 +26,17 @@ public final class ChunkNbtDocument {
     private final String name;
     private final CompoundTag root;
     private volatile SavedStructureIndex stockStructures;
+    private record Geometry(SavedTemplateGeometry owner,SavedStructureIndex index) {}
+    private volatile Geometry structureGeometry;
+
+    SavedStructureIndex structureGeometry(SavedTemplateGeometry owner) {
+        var cached=structureGeometry;
+        if(cached==null||cached.owner()!=owner) {
+            cached=new Geometry(owner,SavedStructureIndex.read(position(),root.children().get("structures"),true,owner));
+            structureGeometry=cached;
+        }
+        return cached.index();
+    }
 
     public SavedStructureIndex stockStructures() {
         var cached=stockStructures;

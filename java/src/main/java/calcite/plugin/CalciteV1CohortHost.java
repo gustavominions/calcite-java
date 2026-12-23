@@ -282,6 +282,43 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         return true;
     }
 
+    public boolean listensForPistons(){
+        return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(37L,0)!=0);
+    }
+    private static NbtCodec.IntArrayTag pos(calcite.game.BlockPos p){
+        return new NbtCodec.IntArrayTag(new int[]{p.x(),p.y(),p.z()});
+    }
+    private static NbtCodec.ListTag positions(List<calcite.game.BlockPos> points){
+        return new NbtCodec.ListTag(points.isEmpty()?0:11,points.stream().<NbtCodec.Tag>map(CalciteV1CohortHost::pos).toList());
+    }
+    public boolean pistonMove(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
+                              calcite.runtime.LivePlayWorld.PistonPlan plan,long tick){
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid piston phase");
+        var fields=new java.util.HashMap<String,NbtCodec.Tag>();
+        fields.put("world",new NbtCodec.LongTag(region.world()));fields.put("pos",pos(plan.base()));
+        fields.put("extending",new NbtCodec.ByteTag((byte)(plan.extending()?1:0)));
+        fields.put("blocks",positions(plan.moved()));fields.put("destroyed",positions(plan.destroyed()));
+        fields.put("affected",positions(plan.affected()));var bytes=frame(fields);
+        boolean cancelled=false;busy=true;
+        try{
+            now=tick;
+            var plans=plugins.values().stream().map(Loaded::plan).toList();
+            var routes=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(37);
+            for(var route:routes){
+                var loaded=plugins.get(route.plugin());if(loaded==null)continue;
+                try{
+                    cancelled=loaded.endpoint().pistonMove(region,players,bytes,route.priority(),loaded.plan().eventMasks().get(37L),cancelled,tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());loaded.close();
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);
+                }
+            }
+            return cancelled;
+        }finally{busy=false;}
+    }
+
     public boolean listensForConfigurationStart(){
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(2L,0)!=0);
     }

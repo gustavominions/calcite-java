@@ -76,6 +76,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     public interface Storage {
+        /** Resolve a loaded document in the same template context as unheld starts. */
+        default calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document){return document.stockStructures();}
         /** Read only a saved start index; never promote a proto or publish a generated column. */
         default Optional<calcite.world.SavedStructureIndex> savedStarts(ChunkPos at)throws IOException{return Optional.empty();}
         /** Read-only absence check. Unlike load with a generator this must never finish a saved protochunk. */
@@ -617,6 +619,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return lighting.column(position);
     }
 
+    calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document) {
+        check();return storage.structureIndex(document);
+    }
     Optional<calcite.world.SavedStructureIndex> savedStarts(ChunkPos at)throws IOException {
         check();return storage.savedStarts(at);
     }

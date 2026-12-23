@@ -70,6 +70,7 @@ public final class LiveBlockPublications {
         ChunkPacket.Light light;
         final BitSet skySections = new BitSet(), blockSections = new BitSet();
         final TreeMap<Integer,Section> sections=new TreeMap<>();
+        final LinkedHashMap<BlockPos,byte[]> skullData=new LinkedHashMap<>();
     }
 
     /** Install this sink in the dimension's LiveSimulationHooks factory. */
@@ -97,6 +98,21 @@ public final class LiveBlockPublications {
                 PlaySoundPackets.Position.fromBlocks(at.x()+.5,at.y()+.5,at.z()+.5),.5F,pitch,seed);
         try{effects.add(new Packet(dimension,at.chunk(),false,sound.encode(),center(at),16));}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
+    void note(String dimension,calcite.game.BlockPos pos,int block,String sound,boolean direct,float pitch,long seed){
+        checkOwner();
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        int id=ScalarItemStacks.builtin().stockSoundId(sound);
+        if(!direct&&id<0)throw new IllegalArgumentException("unregistered note instrument "+sound);
+        var packet=new PlaySoundPackets.At(direct?new PlaySoundPackets.Direct(sound,java.util.Optional.empty()):
+                new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.RECORDS,
+                PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),3,pitch,seed);
+        try{
+            effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),center(at),48));
+            effects.add(new Packet(dimension,at.chunk(),false,PlayBlockEventPacket.fromHeard(at,0,0,block).encode(),
+                    new Vec3(at.x(),at.y(),at.z()),64));
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     void itemHoneySound(String dimension,Vec3 at,long seed){
@@ -154,9 +170,17 @@ public final class LiveBlockPublications {
         var block=edit.block();
         if(block!=null) {
             var pos=BlockPos.unpack(block.packedPosition());
-            columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column())
-                    .sections.computeIfAbsent(pos.y()>>4,ignored->new Section())
-                    .put(SectionBlock.index(pos),block.stateId());
+            var column=columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column());
+            column.sections.computeIfAbsent(pos.y()>>4,ignored->new Section()).put(SectionBlock.index(pos),block.stateId());
+            column.skullData.remove(pos);
+            if(calcite.world.LiveChunkEditor.skull(block.stateId()))for(var change:edit.changes()){
+                if(!change.position().equals(pos.chunk()))continue;
+                for(var entity:change.packet().blockEntities())if(entity.x()==(pos.x()&15)&&entity.y()==pos.y()&&entity.z()==(pos.z()&15)
+                        &&entity.data() instanceof calcite.wire.NbtCodec.CompoundTag data){
+                    try{column.skullData.put(pos,new calcite.wire.PlayBlockEntityDataPacket(pos,entity.kind(),data).encode());}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                }
+            }
         }
         for(var change:edit.changes()) {
             var column=columns.get(new ColumnKey(dimension,change.position()));
@@ -190,6 +214,7 @@ public final class LiveBlockPublications {
                 }else wire=PlayWorldPackets.writeSectionBlocks(new SectionUpdate(pos,changes));
                 result.add(new Packet(key.dimension(),key.position(),false,wire));
             }
+            for(byte[] data:column.skullData.values())result.add(new Packet(key.dimension(),key.position(),false,data));
         }
         result.addAll(effects);
         columns.clear(); effects.clear();

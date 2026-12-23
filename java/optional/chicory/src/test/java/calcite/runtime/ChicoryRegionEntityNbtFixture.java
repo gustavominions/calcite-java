@@ -70,10 +70,12 @@ public final class ChicoryRegionEntityNbtFixture {
             var target=items.mobTarget(1).orElseThrow();
             Objects.requireNonNull(items.prepareMobStrike(target,3,new Vec3(3,65,.5),identity.uuid())).run();
             check(host.interactEntity(region,dir,identity.handle(),ENTITY,0,2));
+            check(host.listensForPistons());
+            ChicoryPistonWorldFixture.run(plan->host.pistonMove(region,dir,plan,3));
             var compound=items.pluginEntityNbt(1,ID);
             check(!compound.children().containsKey("id")&&compound.children().get("Health").equals(new FloatTag(7)));
             check(items.pluginEntityNbt(1,new UUID(4,7))==null);
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("Chicory region entity NBT: player then ID-sorted pig/item, inclusive box edges, owner gates, live Anvil NBT and damage");
+        System.out.println("Chicory region entity NBT: player then ID-sorted pig/item, inclusive box edges, owner gates, live Anvil NBT and damage during a cancellable scheduled piston move");
     }
 }

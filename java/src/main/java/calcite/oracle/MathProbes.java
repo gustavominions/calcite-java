@@ -6,14 +6,10 @@ import java.util.List;
 /** Java port of the pinned Calx numerical rig probes, not a Minecraft server integration test. */
 final class MathProbes {
     private static final double SIN_SCALE = 10430.378350470453;
-    private static final double FRAC_BIAS = 0x1.0p44;
     private static final float[] SINE = new float[65536];
-    private static final double[] ARC = new double[257];
-    private static final double[] COS = new double[257];
     static {
         for (int i = 0; i < SINE.length; i++) SINE[i] = (float)StrictMath.sin(i / SIN_SCALE);
         SINE[0] = 0; SINE[16384] = 1; SINE[32768] = 0; SINE[49152] = -1;
-        for (int i = 0; i < ARC.length; i++) COS[i] = StrictMath.cos(ARC[i] = StrictMath.asin(i / 256.0));
     }
     private MathProbes() {}
 
@@ -110,7 +106,7 @@ final class MathProbes {
                     double a = in.getDouble();
                     out.putInt((int)StrictMath.floor(a));
                 }
-                case "fast_inv_sqrt" -> out.putLong(Double.doubleToLongBits(invSqrt(in.getDouble())));
+                case "fast_inv_sqrt" -> out.putLong(Double.doubleToLongBits(calcite.game.TableAtan2.invSqrt(in.getDouble())));
                 case "atan2" -> out.putLong(Double.doubleToLongBits(atan2(in.getDouble(), in.getDouble())));
                 case "wrap_degrees" -> {
                     float a = in.getFloat() % 360f;
@@ -130,30 +126,7 @@ final class MathProbes {
         return (t * t * 42317861L + t * 11L) >> 16;
     }
 
-    private static double atan2(double y, double x) {
-        double d2 = x*x + y*y;
-        if (Double.isNaN(d2)) return Double.NaN;
-        boolean negY = y < 0, negX = x < 0;
-        if (negY) y = -y;
-        if (negX) x = -x;
-        boolean steep = y > x;
-        if (steep) { double t = x; x = y; y = t; }
-        double inv = invSqrt(d2);
-        x *= inv; y *= inv;
-        double yp = FRAC_BIAS + y;
-        int i = (int)Double.doubleToRawLongBits(yp);
-        double s = yp - FRAC_BIAS;
-        double d = y * COS[i] - x * s;
-        double theta = ARC[i] + (6 + d*d)*d*(1.0/6.0);
-        if (steep) theta = StrictMath.PI / 2 - theta;
-        if (negX) theta = StrictMath.PI - theta;
-        return negY ? -theta : theta;
-    }
-
-    private static double invSqrt(double x) {
-        double guess = Double.longBitsToDouble(6910469410427058090L - (Double.doubleToRawLongBits(x) >> 1));
-        return guess * (1.5 - .5 * x * guess * guess);
-    }
+    private static double atan2(double y,double x){return calcite.game.TableAtan2.angle(y,x);}
 
     private static ByteBuffer input(List<byte[]> blobs, int size) {
         if (blobs.size() != 1 || blobs.getFirst().length % size != 0)

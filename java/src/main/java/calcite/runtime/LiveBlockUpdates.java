@@ -38,6 +38,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LiveAnalogOutputs analog;
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
+    final LiveNoteBlocks notes;
     @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
     private PlateCount plateCount = (box,living) -> 0;
 
@@ -63,6 +64,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         comparators = new ComparatorLogic(signalWorld);
         pistons = new LivePistons(world,this,signals);
         hoppers = new LiveHoppers(world,this);
+        notes = new LiveNoteBlocks(this,world);
     }
     private State describe(int state) {
         return descriptions.computeIfAbsent(state, id -> {
@@ -80,6 +82,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     String name(int state) { return describe(state).name(); }
     String prop(int state, String key) { return describe(state).properties().get(key); }
     private boolean is(int state, String name) { return name(state).equals("minecraft:" + name); }
+    boolean isAir(int state) { return is(state,"air")||is(state,"cave_air")||is(state,"void_air"); }
     private boolean flag(int state, String key) { return "true".equals(prop(state, key)); }
     int with(int state, String key, String value) {
         var properties = new HashMap<>(describe(state).properties());
@@ -189,7 +192,25 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         neighbors.around(pos,blockKind(read(pos)),pos,null,null);
     }
     void resumeBlockEntity(calcite.wire.NbtCodec.CompoundTag entity) { pistons.resume(entity); hoppers.resume(entity); }
-    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk); }
+    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk);notes.unload(chunk); }
+    int noteInstrument(BlockPos pos,int state){
+        return calcite.world.StockNoteInstruments.update(state,read(pos.offset(0,1,0)),read(pos.offset(0,-1,0)));
+    }
+    boolean useNote(BlockPos pos){
+        var current=state(pos);
+        if(current.isEmpty()||!is(current.getAsInt(),"note_block"))return false;
+        int tuned=with(current.getAsInt(),"note",Integer.toString((Integer.parseInt(prop(current.getAsInt(),"note"))+1)%25));
+        try{
+            if(world.replace(pos,tuned).isEmpty())return false;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        notes.play(pos,tuned);
+        return true;
+    }
+    int floorHead(String item,BlockPos p,float yaw){
+        int state=registry.blockStates().decode(new StringTag(item));
+        state=with(state,"rotation",Integer.toString(Math.floorMod((int)Math.floor(yaw*16F/360F+.5F),16)));
+        return with(state,"powered",Boolean.toString(signals.hasNeighbor(p,true)));
+    }
     /** Called after the ordinary use gate and reach checks. */
     public boolean useLever(BlockPos pos) {
         var current = state(pos);
@@ -467,11 +488,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsNeighbor(int s) {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
-                || name(s).endsWith("copper_bulb");
+                || name(s).endsWith("copper_bulb")||is(s,"note_block");
     }
     @Override public boolean needsShape(int s) {
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
-                ||snowyGround(s)||hugeMushroom(s)||fenceGate(s);
+                ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block");
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
@@ -518,6 +539,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(is(s,"note_block")){
+            if(direction==Direction.UP||direction==Direction.DOWN){
+                int updated=noteInstrument(pos,s);
+                if(updated!=s)try {world.replace(pos,updated,flags&2);}
+                catch(IOException failure){throw new UncheckedIOException(failure);}
+            }
+            return;
+        }
         if(snowyGround(s)) {
             if(direction==Direction.UP)shapeFlag(pos,s,"snowy",snowCover(neighbor),flags);
             return;
@@ -586,7 +615,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         boolean powered = signals.hasNeighbor(pos, true);
-        if (is(s, "redstone_lamp")) {
+        if(is(s,"note_block")){
+            if(powered!=flag(s,"powered")){
+                if(powered)notes.play(pos,s);
+                set(pos,with(s,"powered",Boolean.toString(powered)));
+            }
+        } else if (is(s, "redstone_lamp")) {
             if (powered && !flag(s,"lit")) set(pos, with(s,"lit","true"));
             else if (!powered && flag(s,"lit")) world.scheduleBlock(blockKind(s), pos, 4, 0);
         } else if (name(s).endsWith("copper_bulb")) {

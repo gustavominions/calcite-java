@@ -62,6 +62,30 @@ public final class LiveChunkEditor {
         return registry.blockName(registry.blockType(state)).endsWith("_banner");
     }
 
+    /** Floor/wall skulls share a passive skull block entity, not a tick owner. */
+    public static boolean skull(int state) {
+        var registry=VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=registry.blockStates().size()||!BlockEntityStates.hasBlockEntity(state))return false;
+        return switch(registry.blockName(registry.blockType(state))) {
+            case "minecraft:skeleton_skull","minecraft:skeleton_wall_skull",
+                 "minecraft:wither_skeleton_skull","minecraft:wither_skeleton_wall_skull",
+                 "minecraft:zombie_head","minecraft:zombie_wall_head","minecraft:player_head","minecraft:player_wall_head",
+                 "minecraft:creeper_head","minecraft:creeper_wall_head","minecraft:dragon_head","minecraft:dragon_wall_head",
+                 "minecraft:piglin_head","minecraft:piglin_wall_head" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean ownsSkull(LoadedChunk middle,BlockPos pos) {
+        if(!middle.entityPositions().contains(pos)
+                || !(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag list))return false;
+        int count=0;
+        for(Tag tag:list.elements())if(tag instanceof CompoundTag e&&at(e,pos)) {
+            if(!new StringTag("minecraft:skull").equals(e.children().get("id"))||++count!=1)return false;
+        }
+        return count==1;
+    }
+
     /** Only admitted passive banners may use this dedicated removal path. */
     public static boolean canRemoveBanner(LoadedChunk middle, BlockPos pos) {
         if(middle==null || !middle.position().equals(pos.chunk()) || pos.y()<middle.world().minY()
@@ -82,9 +106,10 @@ public final class LiveChunkEditor {
                 &&new IntTag(pos.z()).equals(e.children().get("z"));
     }
 
-    /** Apply the comparator entity lifecycle to a projected edit. */
+    /** Apply supported passive and redstone entity lifecycles to a projected edit. */
     public static Change projectEntityTransition(Change change, LoadedChunk prior, BlockPos pos, int old, int state) {
-        if(comparator(old)==comparator(state)&&hopper(old)==hopper(state)&&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old)))return change;
+        if(comparator(old)==comparator(state)&&hopper(old)==hopper(state)&&skull(old)==skull(state)
+                &&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old)))return change;
         var doc=change.document();
         var entities=new ArrayList<Tag>();
         if(doc.tag().children().get("block_entities") instanceof ListTag list)
@@ -100,6 +125,11 @@ public final class LiveChunkEditor {
         if(comparator(state)) {
             var entity=new CompoundTag(Map.of("id",new StringTag("minecraft:comparator"),"x",new IntTag(pos.x()),
                     "y",new IntTag(pos.y()),"z",new IntTag(pos.z()),"OutputSignal",new IntTag(0)));
+            entities.add(entity);
+            FreshStockLighting.project(change.position(),entity).ifPresent(projected::add);
+        } else if(skull(state)) {
+            var entity=new CompoundTag(Map.of("id",new StringTag("minecraft:skull"),"x",new IntTag(pos.x()),
+                    "y",new IntTag(pos.y()),"z",new IntTag(pos.z())));
             entities.add(entity);
             FreshStockLighting.project(change.position(),entity).ifPresent(projected::add);
         } else if(hopper(state)) {
@@ -128,6 +158,9 @@ public final class LiveChunkEditor {
             if (before.substring(0,a < 0 ? before.length() : a).equals(after.substring(0,b < 0 ? after.length() : b)))
                 return true;
         }
+        // Skull placement and removal use the passive entity lifecycle above.
+        if(skull(old)&&!BlockEntityStates.hasBlockEntity(state))return ownsSkull(middle,pos);
+        if(skull(state)&&!BlockEntityStates.hasBlockEntity(old))return !middle.entityPositions().contains(pos);
         // Comparator creation, removal and property changes have a defined entity lifecycle below.
         if (comparator(old) && !BlockEntityStates.hasBlockEntity(state) || comparator(state)
                 && !BlockEntityStates.hasBlockEntity(old) && !middle.entityPositions().contains(pos)

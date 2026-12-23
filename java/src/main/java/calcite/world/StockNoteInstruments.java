@@ -5,19 +5,28 @@ import java.io.DataInputStream;
 import java.io.IOException;
 
 /** The stock instrument selected by note-block neighbor updates. */
-final class StockNoteInstruments {
+public final class StockNoteInstruments {
     private StockNoteInstruments() {}
 
     static int update(FeatureRegion world,Pos pos,int state,int direction) {
         if(direction>=2)return state;
         var data=Table.DATA;
         int above=data.instrument(world.state(pos.move(0,1,0)));
-        int instrument=above;
-        if(!data.playsAbove(above)) {
-            int below=data.instrument(world.state(pos.move(0,-1,0)));
-            instrument=data.playsAbove(below)?0:below;
-        }
-        return FeatureFacts.property(state,"instrument",data.names[instrument]);
+        if(data.playsAbove(above))return FeatureFacts.property(state,"instrument",data.names[above]);
+        return updateBelow(state,data,world.state(pos.move(0,-1,0)));
+    }
+
+    /** Same pinned instrument table for both feature regions and a live level. */
+    public static int update(int state,int aboveState,int belowState) {
+        var data=Table.DATA;
+        int above=data.instrument(aboveState);
+        if(data.playsAbove(above))return FeatureFacts.property(state,"instrument",data.names[above]);
+        return updateBelow(state,data,belowState);
+    }
+
+    private static int updateBelow(int state,Instruments data,int belowState){
+        int below=data.instrument(belowState);
+        return FeatureFacts.property(state,"instrument",data.names[data.playsAbove(below)?0:below]);
     }
 
     private record Instruments(String[] names,byte[] blocks,long above) {

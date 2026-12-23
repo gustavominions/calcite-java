@@ -58,6 +58,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private static final List<String> VANILLA_DIMS=List.of(OVERWORLD,NETHER,END);
     private static final byte[] LOCK_MARKER={(byte)0xe2,(byte)0x98,(byte)0x83};
     private final Path root;
+    private SavedTemplateGeometry savedTemplateGeometry;
     private final FileChannel lockFile;
     private final FileLock lock;
     private volatile LevelData level;
@@ -426,6 +427,14 @@ public final class SavedWorldStart implements AutoCloseable {
         return voidFrontier;
     }
 
+    /** Bind lightweight saved-start assets independently of noise and generation workers. */
+    public synchronized void bindSavedStructureAssets(StructureAssets assets) throws IOException {
+        active();
+        if(savedTemplateGeometry!=null||!stockStorageOpened.isEmpty())
+            throw new IOException("saved structure assets must be bound before opening chunk storage");
+        savedTemplateGeometry=new SavedTemplateGeometry(Objects.requireNonNull(assets),dataPacks,root.resolve("generated"));
+    }
+
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {
@@ -751,6 +760,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
                 return doc;
             }
+            public SavedStructureIndex structureIndex(ChunkNbtDocument document) {
+                return savedTemplateGeometry==null?document.stockStructures():savedTemplateGeometry.index(document);
+            }
             public Optional<SavedStructureIndex> savedStarts(ChunkPos at)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
@@ -758,8 +770,8 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(raw.isEmpty())return Optional.empty();
                     var document=normalizedInput(raw.orElseThrow(),at);
                     if(!LegacyProtoCompletion.hasSavedStarts(document))return Optional.empty();
-                    // relocation keeps the saved piece boxes; this lookup never writes the chunk.
-                    try{return Optional.of(SavedStructureIndex.readStarts(at,document.tag().children().get("structures")));}
+                    // Loading starts does not promote the chunk or write its normalized tags.
+                    try{return Optional.of(SavedStructureIndex.read(at,document.tag().children().get("structures"),false,savedTemplateGeometry));}
                     catch(IllegalArgumentException invalid){return Optional.empty();} // a duplicate start invalidates the read
                 }
             }

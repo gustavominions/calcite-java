@@ -1,0 +1,73 @@
+path	forward hunks	reverse hunks	review hunks	commits
+java/src/main/java/calcite/game/ChunkDistanceManager.java	5	0	2	d98c7ab42
+java/src/main/java/calcite/game/ChunkTickTable.java	1	0	0	f5119bd07
+java/src/main/java/calcite/game/ScheduledBlockTicks.java	4	0	6	f5119bd07 e03eebc55
+java/src/main/java/calcite/oracle/Main.java	2	0	0	5bff5ee26
+java/src/main/java/calcite/runtime/LiveExperienceOrbs.java	1	0	0	d81686384
+java/src/main/java/calcite/runtime/LiveItemEntities.java	1	0	1	d81686384
+java/src/main/java/calcite/runtime/PlayerChunkView.java	4	0	0	d98c7ab42
+java/src/main/java/calcite/runtime/ResidentTurns.java	2	0	1	d81686384
+java/src/main/java/calcite/runtime/SavedChunkViewSource.java	2	0	0	d98c7ab42
+java/src/main/java/calcite/runtime/TicketedStockChunks.java	7	0	3	d98c7ab42
+java/src/main/java/calcite/runtime/TicketedStockLevel.java	2	0	3	d98c7ab42
+java/src/main/java/calcite/wire/NbtCodec.java	7	0	2	553b8e005
+java/src/main/java/calcite/wire/PacketReader.java	3	0	0	553b8e005 d81686384
+java/src/main/java/calcite/wire/TcpFrameCodec.java	2	0	1	ea056f580 d81686384
+java/src/main/java/calcite/world/AnvilCompression.java	0	0	1	e03eebc55
+java/src/main/java/calcite/world/AnvilRegionFile.java	2	0	0	e03eebc55
+java/src/main/java/calcite/world/BiomeZoom.java	1	0	0	fc68bbdc7 d98c7ab42 1567fcb07 09d9c69f0 ee15d7951
+java/src/main/java/calcite/world/BitStorage.java	2	0	1	e9d5bc3c8 f5119bd07 553b8e005 77d89ee97 39420d402 d81686384
+java/src/main/java/calcite/world/BlockLightLayerStore.java	8	0	0	e9d5bc3c8 f5119bd07 e03eebc55
+java/src/main/java/calcite/world/BlockPos.java	1	0	0	f5119bd07
+java/src/main/java/calcite/world/CarverTerrain.java	3	0	0	e03eebc55 8ac69cff9
+java/src/main/java/calcite/world/ChunkNbtDocument.java	2	0	0	f5119bd07 553b8e005
+java/src/main/java/calcite/world/ChunkPacket.java	11	0	0	d98c7ab42 b33edc752
+java/src/main/java/calcite/world/ChunkProperties.java	1	0	0	e9d5bc3c8 77d89ee97 5b59c4844
+java/src/main/java/calcite/world/ChunkSectionNbt.java	1	0	2	b33edc752 39420d402
+java/src/main/java/calcite/world/ChunkSidecarNbt.java	1	0	0	553b8e005
+java/src/main/java/calcite/world/ClimateBiomeSource.java	7	0	2	8ac69cff9 d98c7ab42 5b59c4844 ea056f580 d78e079e9 63a7c6683
+java/src/main/java/calcite/world/ClimateRouter.java	8	0	7	dcf731aa8 553b8e005 d98c7ab42 1567fcb07 77d89ee97 0cb674cc4 583518fa2 528ae522f 9b52d862b ea056f580 fbb83c96a d27c40d95 8661ded8e 2444c5e93 ac5305c8f d78e079e9 8949685a7 9b04f3601 5e9414c5c 44dd7eeba
+java/src/main/java/calcite/world/CohortAnvilReaders.java	1	0	0	d98c7ab42
+java/src/main/java/calcite/world/DensityEndIslands.java	1	0	0	d98c7ab42
+java/src/main/java/calcite/world/EndCityStarts.java	2	0	0	fbb83c96a
+java/src/main/java/calcite/world/EndIslandHeights.java	1	0	0	d98c7ab42 77d89ee97
+java/src/main/java/calcite/world/FeatureFacts.java	2	0	3	d80193905 a30387e9d 8a97430e5
+java/src/main/java/calcite/world/FeaturePredicates.java	1	0	0	d80193905
+java/src/main/java/calcite/world/FeatureRegion.java	3	0	3	e03eebc55 77d89ee97 5b59c4844 8652f1d2b
+java/src/main/java/calcite/world/FixedBlockLight.java	8	0	0	e9d5bc3c8 f5119bd07
+java/src/main/java/calcite/world/FlatStockDecorator.java	1	0	0	8ac69cff9
+java/src/main/java/calcite/world/FreshFlatDecoration.java	5	0	0	e03eebc55 8ac69cff9 d80193905
+java/src/main/java/calcite/world/FreshStockDecoration.java	2	0	2	8ac69cff9 5b59c4844 d80193905
+java/src/main/java/calcite/world/FreshWorldTerrain.java	1	0	0	8ac69cff9
+java/src/main/java/calcite/world/LightSectionTopology.java	1	0	0	e03eebc55
+java/src/main/java/calcite/world/LightWorkQueue.java	1	0	0	f5119bd07
+java/src/main/java/calcite/world/LiveChunkEditor.java	2	0	0	f5119bd07
+java/src/main/java/calcite/world/Lz4RegionBlocks.java	5	0	0	e03eebc55
+java/src/main/java/calcite/world/NibbleLayer.java	2	0	0	b33edc752
+java/src/main/java/calcite/world/NoiseTerrain.java	6	0	1	fc68bbdc7 8ac69cff9 77d89ee97 583518fa2 528ae522f 9b52d862b 5b59c4844 fbb83c96a d27c40d95 c64c42ca8 8661ded8e
+java/src/main/java/calcite/world/OreDensity.java	2	0	0	e03eebc55 1e12ad1ea e0d639947
+java/src/main/java/calcite/world/OreFeatures.java	4	0	1	8652f1d2b
+java/src/main/java/calcite/world/OverworldDenseGrid.java	1	0	0	8661ded8e 8949685a7
+java/src/main/java/calcite/world/PackedPalette.java	1	0	1	fc68bbdc7 e03eebc55 77d89ee97
+java/src/main/java/calcite/world/PersistentBlockLight.java	2	0	0	e9d5bc3c8 f5119bd07 e03eebc55
+java/src/main/java/calcite/world/PersistentSkyLight.java	9	0	0	f5119bd07 e03eebc55 d81686384
+java/src/main/java/calcite/world/PointedCaveDecoration.java	1	0	0	d80193905
+java/src/main/java/calcite/world/RuntimePalette.java	6	0	0	e9d5bc3c8 f5119bd07 553b8e005 e03eebc55 77d89ee97 39420d402
+java/src/main/java/calcite/world/SavedChunkFeed.java	4	0	1	d98c7ab42 39420d402
+java/src/main/java/calcite/world/SavedWorldStart.java	4	0	1	8ac69cff9 d98c7ab42
+java/src/main/java/calcite/world/SavedWorldWritePlan.java	3	0	0	f5119bd07 553b8e005
+java/src/main/java/calcite/world/SkyLightLayerStore.java	2	0	0	f5119bd07 e03eebc55
+java/src/main/java/calcite/world/StockDecorator.java	1	0	0	d80193905
+java/src/main/java/calcite/world/StockInitialBonusChest.java	2	0	0	f5119bd07
+java/src/main/java/calcite/world/StockNoiseMemo.java	1	0	0	8ac69cff9
+java/src/main/java/calcite/world/StockSnowyPostProcess.java	1	0	0	d80193905
+java/src/main/java/calcite/world/StockTerrainMemo.java	1	0	0	8ac69cff9 5b59c4844
+java/src/main/java/calcite/world/StockWorldGeneration.java	4	0	0	8ac69cff9 5b59c4844 d80193905
+java/src/main/java/calcite/world/StructureStarts.java	6	0	1	583518fa2 9b52d862b fbb83c96a
+java/src/main/java/calcite/world/SurfaceTerrain.java	11	0	0	e03eebc55 8ac69cff9 d98c7ab42 1e12ad1ea ee15d7951 5e9414c5c a85d20054 2d01849c9
+java/src/main/java/calcite/world/TerrainDensity.java	0	0	2	dcf731aa8 553b8e005 0cb674cc4 583518fa2 528ae522f d27c40d95 c64c42ca8 8661ded8e 8949685a7
+java/src/main/java/calcite/world/TerrainHandoff.java	4	0	1	fc68bbdc7 e03eebc55 09d9c69f0
+java/src/main/java/calcite/world/TerrainNoise.java	3	0	0	d81686384
+java/src/main/java/calcite/world/TreeDecorators.java	1	0	0	d80193905
+java/src/main/java/calcite/world/WorldChunk.java	5	0	1	e9d5bc3c8 553b8e005 39420d402
+java/src/main/java/calcite/world/WorldgenRandom.java	3	0	0	f5119bd07

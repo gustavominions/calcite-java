@@ -62,12 +62,55 @@ public final class ItemEntityAnvilEmptyTest {
             batchesAroundClear(world.resolve("batch"));
             omittedEntityList(world.resolve("omitted-list"));
             clearPadsWrittenRegion(world.resolve("short-region"));
+            oversizedEntityClear(world.resolve("external"));
             System.out.println("entity sidecar checkpoint: empty-slot preflight and Calx clear-separated region batches");
         }finally{
             try(var files=Files.walk(world)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
         }
+    }
+
+    private static void oversizedEntityClear(Path directory)throws Exception {
+        var first=new ChunkPos(-1,0);
+        var neighbor=new ChunkPos(-2,0);
+        byte[] a=new byte[650_000], b=new byte[650_000];
+        var random=new java.util.Random(2940);
+        random.nextBytes(a); random.nextBytes(b);
+        var pig=new CompoundTag(Map.of("id",new StringTag("minecraft:pig")));
+        // An ordinary modded entity can exceed the 255-sector envelope without exceeding NBT limits.
+        var large=new CompoundTag(Map.of("id",new StringTag("minecraft:pig"),
+                "a",new calcite.wire.NbtCodec.ByteArrayTag(a),"b",new calcite.wire.NbtCodec.ByteArrayTag(b)));
+        var journal=new LinkedHashMap<ChunkPos,byte[]>();
+        var store=new ItemEntityAnvil(directory,records->{journal.clear();journal.putAll(records);});
+        var snapshots=store.write(Map.of(first,store.read(first),neighbor,store.read(neighbor)),
+                Map.of(first,List.of(large),neighbor,List.of(pig)),17,()->{});
+        var side=directory.resolve(first.externalFilename());
+        check(Files.size(side)>255L*AnvilRegionFile.SECTOR_BYTES,"actual external sidecar");
+        byte[] sibling=framed(directory,neighbor), saved=Files.readAllBytes(side);
+
+        // A replacement that appears during the publication callback must not be deleted.
+        rejects(()->store.write(Map.of(first,snapshots.get(first)),Map.of(first,List.of()),18,()->{
+            try { Files.move(side,directory.resolve("stored")); Files.write(side,new byte[]{1,2,3}); }
+            catch(IOException error) { throw new java.io.UncheckedIOException(error); }
+        }),"external clear source changed");
+        check(Arrays.equals(Files.readAllBytes(side),new byte[]{1,2,3}),"replacement untouched");
+        Files.delete(side); Files.move(directory.resolve("stored"),side);
+        check(Arrays.equals(saved,Files.readAllBytes(side)),"original stream restored");
+        check(store.read(first).entities().equals(List.of(large)),"no header mutation before clear proof");
+
+        journal.clear();
+        var cleared=store.write(Map.of(first,store.read(first)),Map.of(first,List.of()),19,()->{});
+        check(journal.containsKey(first) && journal.get(first)==null,"real saver hands journal an entity tombstone");
+        check(cleared.get(first).digest().isEmpty() && Files.notExists(side),"external stream and slot removed");
+        try(var region=AnvilRegionFile.openReadOnly(directory,-1,0)) {
+            check(!region.hasChunk(first)&&region.timestamp(first)==19,"cleared header and time");
+            check(Arrays.equals(region.readInlineRecord(neighbor).orElseThrow(),sibling)
+                    &&region.timestamp(neighbor)==17,"neighbor exact");
+        }
+        var reopened=new ItemEntityAnvil(directory);
+        check(reopened.read(first).digest().isEmpty()&&reopened.read(neighbor).entities().equals(List.of(pig)),
+                "real external entity removal survives reopen");
     }
 
     private static void clearPadsWrittenRegion(Path directory)throws Exception {

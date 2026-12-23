@@ -101,6 +101,11 @@ public final class StockPlayInventoryOwner {
         if(statistics!=null)statistics.award("minecraft:used",StockItemData.name(item),1);
     }
 
+    void countCustom(String name) {
+        check();
+        if(statistics!=null)statistics.awardCustom(name,1);
+    }
+
     private void countDrop(Stack dropped) {
         if(statistics==null)return;
         statistics.award("minecraft:dropped",StockItemData.name(dropped.item()),dropped.count());

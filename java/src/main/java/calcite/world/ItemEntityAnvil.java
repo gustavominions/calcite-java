@@ -27,7 +27,12 @@ public final class ItemEntityAnvil {
             entities = List.copyOf(entities);
         }
     }
-    private record Publication(byte[] payload,byte[] inlineClear) {}
+    private record Clear(boolean external,byte[] record) {
+        boolean matches(Clear actual) {
+            return external==actual.external && Arrays.equals(record,actual.record);
+        }
+    }
+    private record Publication(byte[] payload,Clear clear) {}
     private record Region(int x,int z) {}
     @FunctionalInterface interface Journal {
         void beforeWrite(Map<ChunkPos,byte[]> compressed) throws IOException;
@@ -83,10 +88,16 @@ public final class ItemEntityAnvil {
         }
     }
 
-    private byte[] clearWitness(AnvilRegionFile region,ChunkPos pos)throws IOException {
-        if(!Files.notExists(directory.resolve(pos.externalFilename()),LinkOption.NOFOLLOW_LINKS))
+    private Clear clearWitness(AnvilRegionFile region,ChunkPos pos)throws IOException {
+        boolean external=region.isExternal(pos);
+        var sidecar=directory.resolve(pos.externalFilename());
+        if(external) {
+            if(!Files.isRegularFile(sidecar,LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("entity slot clear requires a regular external stream at "+pos);
+        } else if(!Files.notExists(sidecar,LinkOption.NOFOLLOW_LINKS))
             throw new IOException("entity slot clear refuses an external or orphan sidecar at "+pos);
-        return region.readInlineRecord(pos).orElseThrow(()->new IOException("entity slot disappeared before clear at "+pos));
+        var record=external ? region.readJournalRecord(pos) : region.readInlineRecord(pos);
+        return new Clear(external,record.orElseThrow(()->new IOException("entity slot disappeared before clear at "+pos)));
     }
     /**
      * Compare all inputs and prepare all compressed bodies before writing any member. A failed
@@ -116,7 +127,7 @@ public final class ItemEntityAnvil {
                 if(prior.digest().isPresent()){
                     try(var region=AnvilRegionFile.openReadOnly(directory,pos.regionX(),pos.regionZ())){
                         if(!region.diagnostics().isEmpty())throw new IOException("unsafe entity region at "+pos);
-                        byte[] witness=clearWitness(region,pos);
+                        var witness=clearWitness(region,pos);
                         if(!region.read(pos).map(SavedWorldWritePlan::digest).equals(prior.digest()))
                             throw new IOException("entity sidecar changed before clear at "+pos);
                         edits.put(pos,new Publication(null,witness));
@@ -147,7 +158,7 @@ public final class ItemEntityAnvil {
                     regions.put(key, region);
                     if (!region.diagnostics().isEmpty()) throw new IOException("unsafe writable entity region");
                 }
-                if(edit.inlineClear()!=null)region.checkReplacePreflight(pos);
+                if(edit.clear()!=null)region.checkReplacePreflight(pos);
                 else region.checkEncodedReplacePreflight(pos,edit.payload().length,AnvilCompression.DEFLATE);
                 byRegion.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
             }
@@ -158,8 +169,8 @@ public final class ItemEntityAnvil {
                 var region = regions.get(new Region(pos.regionX(), pos.regionZ()));
                 var actual = region.read(pos).map(SavedWorldWritePlan::digest);
                 if (!actual.equals(before.get(pos).digest())) throw new IOException("entity region changed at " + pos);
-                if(edit.inlineClear()!=null&&!Arrays.equals(edit.inlineClear(),clearWitness(region,pos)))
-                    throw new IOException("inline entity slot changed before clear at "+pos);
+                if(edit.clear()!=null&&!edit.clear().matches(clearWitness(region,pos)))
+                    throw new IOException("entity slot changed before clear at "+pos);
             }
             if (!edits.isEmpty() && journal!=null) {
                 var records=new LinkedHashMap<ChunkPos,byte[]>();
@@ -182,7 +193,7 @@ public final class ItemEntityAnvil {
         var batch = new ArrayList<AnvilRegionFile.EncodedChunk>();
         for (var entry : edits) {
             var edit = entry.getValue();
-            if (edit.inlineClear() == null) {
+            if (edit.clear() == null) {
                 batch.add(new AnvilRegionFile.EncodedChunk(entry.getKey(), edit.payload()));
                 continue;
             }
@@ -191,7 +202,9 @@ public final class ItemEntityAnvil {
                 region.writePreflightBatch(batch, AnvilCompression.DEFLATE, timestamp);
                 batch.clear();
             }
-            region.clearInlinePreflight(entry.getKey(), edit.inlineClear(), timestamp);
+            var clear=edit.clear();
+            if(clear.external())region.clearExternalPreflight(entry.getKey(),clear.record(),timestamp);
+            else region.clearInlinePreflight(entry.getKey(),clear.record(),timestamp);
         }
         if (!batch.isEmpty()) region.writePreflightBatch(batch, AnvilCompression.DEFLATE, timestamp);
     }

@@ -37,6 +37,17 @@ public final class LiveItemTracker {
 
     List<byte[]> refresh(List<LiveItemEntities.View> items,List<LiveItemEntities.Pickup> pickups,
             Vec3 viewer,Predicate<ChunkPos> sent,Map<Long,List<byte[]>> ownMenuChanges)throws IOException{
+        return refresh(items,pickups,viewer,sent,ownMenuChanges,false);
+    }
+
+    List<byte[]> refresh(LiveItemEntities items,Vec3 viewer,Predicate<ChunkPos> sent,
+            Map<Long,List<byte[]>> ownMenuChanges)throws IOException{
+        check();
+        return refresh(items.visibleViews(viewer,range,sent),items.pickups(),viewer,sent,ownMenuChanges,true);
+    }
+
+    private List<byte[]> refresh(List<LiveItemEntities.View> items,List<LiveItemEntities.Pickup> pickups,
+            Vec3 viewer,Predicate<ChunkPos> sent,Map<Long,List<byte[]>> ownMenuChanges,boolean filtered)throws IOException{
         check();
         var out=new ArrayList<byte[]>();
         var visible=new HashMap<UUID,LiveItemEntities.View>();
@@ -58,7 +69,7 @@ public final class LiveItemTracker {
         for(var item:items){
             var p=item.position();
             double dx=p.x()-viewer.x(),dy=p.y()-viewer.y(),dz=p.z()-viewer.z();
-            if(dx*dx+dz*dz>range*range||!sent.test(ChunkPos.containing(p.x(),p.z())))continue;
+            if(!filtered&&(dx*dx+dz*dz>range*range||!sent.test(ChunkPos.containing(p.x(),p.z()))))continue;
             visible.put(item.uuid(),item);
             var old=known.get(item.uuid());
             if(old==null){

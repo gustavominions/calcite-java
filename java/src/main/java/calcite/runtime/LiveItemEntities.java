@@ -118,6 +118,9 @@ public final class LiveItemEntities {
         final CompoundTag original;
         final DroppedItem data;
         CompoundTag trackedStack;
+        CompoundTag actualSource,trackedSource;
+        Stack actualValue,trackedValue;
+        long admission;
         long stackRevision,honeyLandings;
         double fallDistance;
         final boolean noGravity;
@@ -169,6 +172,47 @@ public final class LiveItemEntities {
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private final Map<UUID,Item> items = new LinkedHashMap<>();
+    private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
+    private long itemAdmission;
+
+    private void admit(Item item){
+        var old=items.put(item.uuid,item);
+        if(old==null)item.admission=++itemAdmission;
+        else {leave(old,old.column());item.admission=old.admission;}
+        enter(item,item.column());
+    }
+    private void enter(Item item,ChunkPos at){
+        itemColumns.computeIfAbsent(at,k->new java.util.TreeMap<>()).put(item.admission,item);
+    }
+    private void leave(Item item,ChunkPos at){
+        var group=itemColumns.get(at);
+        group.remove(item.admission);
+        if(group.isEmpty())itemColumns.remove(at);
+    }
+    private void remove(Item item){
+        if(items.remove(item.uuid,item))leave(item,item.column());
+    }
+    private Collection<Item> inColumn(ChunkPos pos){
+        var group=itemColumns.get(pos);
+        return group==null?List.of():group.values();
+    }
+    /** Bounded candidate rectangle, in the same order as the whole owner. */
+    private Collection<Item> inRectangle(double minX,double minZ,double maxX,double maxZ,boolean snapshot){
+        if(!Double.isFinite(minX)||!Double.isFinite(minZ)||!Double.isFinite(maxX)||!Double.isFinite(maxZ))
+            return snapshot?List.copyOf(items.values()):items.values();
+        var lo=ChunkPos.containing(Math.nextDown(minX),Math.nextDown(minZ));
+        var hi=ChunkPos.containing(Math.nextUp(maxX),Math.nextUp(maxZ));
+        long cells=((long)hi.x()-lo.x()+1)*((long)hi.z()-lo.z()+1);
+        if(cells>items.size())return snapshot?List.copyOf(items.values()):items.values();
+        var found=new ArrayList<Item>();
+        int nonempty=0;
+        for(int x=lo.x();x<=hi.x();x++)for(int z=lo.z();z<=hi.z();z++){
+            var group=itemColumns.get(new ChunkPos(x,z));
+            if(group!=null){found.addAll(group.values());nonempty++;}
+        }
+        if(nonempty>1)found.sort(java.util.Comparator.comparingLong(i->i.admission));
+        return found;
+    }
     private final ArrayDeque<Pickup> pickups=new ArrayDeque<>();
     private long pickupSerial;
     private final Set<ChunkPos> dirty = new HashSet<>();
@@ -224,7 +268,7 @@ public final class LiveItemEntities {
             loaded.add(item);
         }
         columns.put(pos,column);
-        for (var item : loaded) items.put(item.uuid,item);
+        for (var item : loaded) admit(item);
     }
     /** Create an ordinary physical item. The caller decrements the source in the same owner turn. */
     public Optional<View> drop(UUID thrower, Stack stack, Vec3 position, Vec3 velocity, int pickupDelay) throws IOException {
@@ -237,7 +281,7 @@ public final class LiveItemEntities {
         if (saved==null) return Optional.empty();
         activate(pos);
         var item=createItem(thrower,saved,position,velocity,pickupDelay);
-        items.put(item.uuid,item); dirty.add(pos); pendingTransfers=true;
+        admit(item); dirty.add(pos); pendingTransfers=true;
         return Optional.of(view(item));
     }
     private Item createItem(UUID thrower,CompoundTag saved,Vec3 position,Vec3 velocity,int pickupDelay)throws IOException {
@@ -265,7 +309,7 @@ public final class LiveItemEntities {
         var egg=createItem(null,saved,at,new Vec3(0,0,0),10);
         var random=new WorldgenRandom.Legacy(egg.uuid.getLeastSignificantBits());
         egg.velocity=new Vec3(random.nextDouble()*.2-.1,.2,random.nextDouble()*.2-.1);
-        items.put(egg.uuid,egg);dirty.add(column);pendingTransfers=true;
+        admit(egg);dirty.add(column);pendingTransfers=true;
         return true;
     }
     /** Reserve all loot before the block edit, then publish it in the same owner turn. */
@@ -279,7 +323,7 @@ public final class LiveItemEntities {
             if(used||!columns.containsKey(column))throw new IllegalStateException("block drops lost their column");
             for(var item:staged)if(items.containsKey(item.uuid))throw new IllegalStateException("duplicate block drop UUID");
             used=true;
-            for(var item:staged)items.put(item.uuid,item);
+            for(var item:staged)admit(item);
             if(!staged.isEmpty()){dirty.add(column);pendingTransfers=true;}
         }
     }
@@ -397,6 +441,19 @@ public final class LiveItemEntities {
     public List<View> views() {
         check();
         return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
+    }
+    List<View> visibleViews(Vec3 viewer,double range,java.util.function.Predicate<ChunkPos> sent) {
+        check();
+        var found=new ArrayList<View>();
+        double x=viewer.x(),z=viewer.z(),limit=range*range;
+        for(var item:inRectangle(x-range,z-range,x+range,z+range,false)){
+            if(item.data.removed())continue;
+            var p=item.position;
+            double dx=p.x()-x,dz=p.z()-z;
+            if(dx*dx+dz*dz>limit||!sent.test(item.column()))continue;
+            found.add(view(item));
+        }
+        return found;
     }
     /** Owner-thread facts for an active entity, including nonliving item entities. */
     public record EntityState(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,
@@ -796,9 +853,17 @@ public final class LiveItemEntities {
     }
     private View view(Item i) {
         var actual=i.data.stack();
-        var stack=decodeResidentStack(actual);
+        if(i.actualSource!=actual){
+            i.actualValue=decodeResidentStack(actual);
+            i.actualSource=actual;
+        }
+        var stack=i.actualValue;
         // a count shrunk by a partial pickup does not replace the tracker's pairing data
-        var tracked=i.trackedStack==actual ? stack : decodeResidentStack(i.trackedStack);
+        if(i.trackedSource!=i.trackedStack){
+            i.trackedValue=i.trackedStack==actual?stack:decodeResidentStack(i.trackedStack);
+            i.trackedSource=i.trackedStack;
+        }
+        var tracked=i.trackedValue;
         return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision,i.noGravity,i.honeyLandings);
     }
     private static Stack decodeResidentStack(CompoundTag tag) {
@@ -856,6 +921,7 @@ public final class LiveItemEntities {
                 }
                 if (!destination.equals(from)) activate(destination);
                 i.position=moved.position(); i.ground=moved.onGround();
+                if(!from.equals(destination)){leave(i,from);enter(i,destination);}
                 float friction=i.ground?0.98F*(float)world.groundFriction(i.position):0.98F;
                 var mv=moved.velocity();
                 double vy=mv.y()*0.98F;
@@ -868,7 +934,7 @@ public final class LiveItemEntities {
             if (!i.data.removed()) i.data.finishTick(()->{});
         }
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
-            dirty.add(i.column()); items.remove(i.uuid);
+            dirty.add(i.column()); remove(i);
         }
         orbs.tick(ticking,relisted,gameTime,this::activate);
         fireworks.tick(ticking,relisted,this::activate);
@@ -887,7 +953,8 @@ public final class LiveItemEntities {
         return count;
     }
     private void merge(Item item) {
-        for (var other : List.copyOf(items.values())) {
+        var at=item.position;
+        for (var other : inRectangle(at.x()-.75,at.z()-.75,at.x()+.75,at.z()+.75,true)) {
             if (other==item || other.data.removed() || !near(item.position,other.position,0.75,0.25)) continue;
             int before=item.data.count();
             var result=item.data.mergeWith(other.data,new DroppedItem.Stacks() {
@@ -922,7 +989,7 @@ public final class LiveItemEntities {
         check(); Objects.requireNonNull(player); Objects.requireNonNull(contact); Objects.requireNonNull(inventory);
         Objects.requireNonNull(dispatch);
         int total=0;
-        for (var item : List.copyOf(items.values())) {
+        for (var item : inRectangle(contact.minX()-.125,contact.minZ()-.125,contact.maxX()+.125,contact.maxZ()+.125,true)) {
             if (!item.data.canPlayerPickUp(player) || !contact.intersects(box(item.position))) continue;
             Stack stack=view(item).stack();
             int remaining=insertPickup(inventory,selected,stack);
@@ -931,7 +998,7 @@ public final class LiveItemEntities {
                 item.data.setCount(remaining); if (remaining==0) item.data.discard();
                 dirty.add(item.column()); pendingTransfers=true;
                 if (item.data.removed()){
-                    items.remove(item.uuid);
+                    remove(item);
                     if(collector>=0){
                         var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,stack.count(),stack.item());
                         pickups.addLast(pickup);
@@ -984,7 +1051,7 @@ public final class LiveItemEntities {
             if (col==null) throw new IOException("dirty item column is not held");
             before.put(pos,col.saved);
             var rows=new ArrayList<>(col.untouched);
-            for (var item : items.values()) if (!item.data.removed() && item.column().equals(pos)) rows.add(item.save());
+            for (var item : inColumn(pos)) if (!item.data.removed()) rows.add(item.save());
             rows.addAll(orbs.save(pos));
             rows.addAll(fireworks.save(pos));
             rows.addAll(snowballs.save(pos));
@@ -1007,7 +1074,9 @@ public final class LiveItemEntities {
         check();
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
         if (columns.remove(pos)!=null) {
-            items.values().removeIf(i->i.column().equals(pos));orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);mobs.unload(pos);
+            var group=itemColumns.remove(pos);
+            if(group!=null)for(var item:group.values())items.remove(item.uuid,item);
+            orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);mobs.unload(pos);
         }
     }
     private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {

@@ -542,6 +542,7 @@ public final class PreparedCohortService {
         var freezeSent=new java.util.concurrent.atomic.AtomicLong(policy.rate().freezeRevision());
         var exits=new ArrayList<Exit>();
         var tracking=new PreparedPeerTracking();
+        var locator=new StockLocator();
         // The same owner maintains both the tab projection and the signed-chat audience.
         var plates=new LivePressurePlates();
         var tickSamples=new TickDebugSamples<Slot>();
@@ -1168,6 +1169,12 @@ public final class PreparedCohortService {
                         sendGroup(live,state);
                     }
                     tracking.update(live);
+                    if(worldFactory!=null) {
+                        boolean enabled;
+                        try { enabled=ticketed.getNow(null).gameRule("locator_bar")!=0; }
+                        catch(UnsupportedOperationException unavailable) { enabled=false; }
+                        locator.update(live,enabled);
+                    }
                     var players=new ArrayList<Player>();
                     for(var owner:live)owner.peerState().ifPresent(p->players.add(player(p)));
                     if(worldFactory!=null)plates.update(ticketed.getNow(null),players);

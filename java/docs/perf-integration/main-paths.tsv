@@ -1,0 +1,73 @@
+patch state	file state	path	perf commits
+needs reconciliation	both changed	java/src/main/java/calcite/game/ChunkDistanceManager.java	d98c7ab42
+clean transferable	both changed	java/src/main/java/calcite/game/ChunkTickTable.java	f5119bd07
+needs reconciliation	both changed	java/src/main/java/calcite/game/ScheduledBlockTicks.java	f5119bd07 e03eebc55
+clean transferable	base W29	java/src/main/java/calcite/oracle/Main.java	5bff5ee26
+clean transferable	changed W30	java/src/main/java/calcite/runtime/LiveExperienceOrbs.java	d81686384
+needs reconciliation	changed W30	java/src/main/java/calcite/runtime/LiveItemEntities.java	d81686384
+clean transferable	base W29	java/src/main/java/calcite/runtime/PlayerChunkView.java	d98c7ab42
+needs reconciliation	both changed	java/src/main/java/calcite/runtime/ResidentTurns.java	d81686384
+clean transferable	both changed	java/src/main/java/calcite/runtime/SavedChunkViewSource.java	d98c7ab42
+needs reconciliation	both changed	java/src/main/java/calcite/runtime/TicketedStockChunks.java	d98c7ab42
+needs reconciliation	both changed	java/src/main/java/calcite/runtime/TicketedStockLevel.java	d98c7ab42
+needs reconciliation	both changed	java/src/main/java/calcite/wire/NbtCodec.java	553b8e005
+clean transferable	both changed	java/src/main/java/calcite/wire/PacketReader.java	553b8e005 d81686384
+needs reconciliation	both changed	java/src/main/java/calcite/wire/TcpFrameCodec.java	ea056f580 d81686384
+needs reconciliation	both changed	java/src/main/java/calcite/world/AnvilCompression.java	e03eebc55
+clean transferable	changed W30	java/src/main/java/calcite/world/AnvilRegionFile.java	e03eebc55
+clean transferable	both changed	java/src/main/java/calcite/world/BiomeZoom.java	fc68bbdc7 d98c7ab42 1567fcb07 09d9c69f0 ee15d7951
+needs reconciliation	both changed	java/src/main/java/calcite/world/BitStorage.java	e9d5bc3c8 f5119bd07 553b8e005 77d89ee97 39420d402 d81686384
+clean transferable	base W29	java/src/main/java/calcite/world/BlockLightLayerStore.java	e9d5bc3c8 f5119bd07 e03eebc55
+clean transferable	base W29	java/src/main/java/calcite/world/BlockPos.java	f5119bd07
+clean transferable	base W29	java/src/main/java/calcite/world/CarverTerrain.java	e03eebc55 8ac69cff9
+clean transferable	both changed	java/src/main/java/calcite/world/ChunkNbtDocument.java	f5119bd07 553b8e005
+clean transferable	base W29	java/src/main/java/calcite/world/ChunkPacket.java	d98c7ab42 b33edc752
+clean transferable	base W29	java/src/main/java/calcite/world/ChunkProperties.java	e9d5bc3c8 77d89ee97 5b59c4844
+needs reconciliation	both changed	java/src/main/java/calcite/world/ChunkSectionNbt.java	b33edc752 39420d402
+clean transferable	base W29	java/src/main/java/calcite/world/ChunkSidecarNbt.java	553b8e005
+needs reconciliation	both changed	java/src/main/java/calcite/world/ClimateBiomeSource.java	8ac69cff9 d98c7ab42 5b59c4844 ea056f580 d78e079e9 63a7c6683
+needs reconciliation	changed W30	java/src/main/java/calcite/world/ClimateRouter.java	dcf731aa8 553b8e005 d98c7ab42 1567fcb07 77d89ee97 0cb674cc4 583518fa2 528ae522f 9b52d862b ea056f580 fbb83c96a d27c40d95 8661ded8e 2444c5e93 ac5305c8f d78e079e9 8949685a7 9b04f3601 5e9414c5c 44dd7eeba
+clean transferable	base W29	java/src/main/java/calcite/world/CohortAnvilReaders.java	d98c7ab42
+clean transferable	base W29	java/src/main/java/calcite/world/DensityEndIslands.java	d98c7ab42
+clean transferable	base W29	java/src/main/java/calcite/world/EndCityStarts.java	fbb83c96a
+clean transferable	base W29	java/src/main/java/calcite/world/EndIslandHeights.java	d98c7ab42 77d89ee97
+needs reconciliation	both changed	java/src/main/java/calcite/world/FeatureFacts.java	d80193905 a30387e9d 8a97430e5
+clean transferable	changed W30	java/src/main/java/calcite/world/FeaturePredicates.java	d80193905
+needs reconciliation	both changed	java/src/main/java/calcite/world/FeatureRegion.java	e03eebc55 77d89ee97 5b59c4844 8652f1d2b
+clean transferable	base W29	java/src/main/java/calcite/world/FixedBlockLight.java	e9d5bc3c8 f5119bd07
+clean transferable	base W29	java/src/main/java/calcite/world/FlatStockDecorator.java	8ac69cff9
+clean transferable	both changed	java/src/main/java/calcite/world/FreshFlatDecoration.java	e03eebc55 8ac69cff9 d80193905
+needs reconciliation	both changed	java/src/main/java/calcite/world/FreshStockDecoration.java	8ac69cff9 5b59c4844 d80193905
+clean transferable	both changed	java/src/main/java/calcite/world/FreshWorldTerrain.java	8ac69cff9
+clean transferable	base W29	java/src/main/java/calcite/world/LightSectionTopology.java	e03eebc55
+clean transferable	base W29	java/src/main/java/calcite/world/LightWorkQueue.java	f5119bd07
+clean transferable	both changed	java/src/main/java/calcite/world/LiveChunkEditor.java	f5119bd07
+clean transferable	base W29	java/src/main/java/calcite/world/Lz4RegionBlocks.java	e03eebc55
+clean transferable	base W29	java/src/main/java/calcite/world/NibbleLayer.java	b33edc752
+needs reconciliation	changed W30	java/src/main/java/calcite/world/NoiseTerrain.java	fc68bbdc7 8ac69cff9 77d89ee97 583518fa2 528ae522f 9b52d862b 5b59c4844 fbb83c96a d27c40d95 c64c42ca8 8661ded8e
+clean transferable	base W29	java/src/main/java/calcite/world/OreDensity.java	e03eebc55 1e12ad1ea e0d639947
+needs reconciliation	both changed	java/src/main/java/calcite/world/OreFeatures.java	8652f1d2b
+clean transferable	base W29	java/src/main/java/calcite/world/OverworldDenseGrid.java	8661ded8e 8949685a7
+needs reconciliation	both changed	java/src/main/java/calcite/world/PackedPalette.java	fc68bbdc7 e03eebc55 77d89ee97
+clean transferable	base W29	java/src/main/java/calcite/world/PersistentBlockLight.java	e9d5bc3c8 f5119bd07 e03eebc55
+clean transferable	base W29	java/src/main/java/calcite/world/PersistentSkyLight.java	f5119bd07 e03eebc55 d81686384
+clean transferable	base W29	java/src/main/java/calcite/world/PointedCaveDecoration.java	d80193905
+clean transferable	base W29	java/src/main/java/calcite/world/RuntimePalette.java	e9d5bc3c8 f5119bd07 553b8e005 e03eebc55 77d89ee97 39420d402
+needs reconciliation	both changed	java/src/main/java/calcite/world/SavedChunkFeed.java	d98c7ab42 39420d402
+needs reconciliation	changed W30	java/src/main/java/calcite/world/SavedWorldStart.java	8ac69cff9 d98c7ab42
+clean transferable	base W29	java/src/main/java/calcite/world/SavedWorldWritePlan.java	f5119bd07 553b8e005
+clean transferable	base W29	java/src/main/java/calcite/world/SkyLightLayerStore.java	f5119bd07 e03eebc55
+clean transferable	base W29	java/src/main/java/calcite/world/StockDecorator.java	d80193905
+clean transferable	base W29	java/src/main/java/calcite/world/StockInitialBonusChest.java	f5119bd07
+clean transferable	base W29	java/src/main/java/calcite/world/StockNoiseMemo.java	8ac69cff9
+clean transferable	base W29	java/src/main/java/calcite/world/StockSnowyPostProcess.java	d80193905
+clean transferable	base W29	java/src/main/java/calcite/world/StockTerrainMemo.java	8ac69cff9 5b59c4844
+clean transferable	both changed	java/src/main/java/calcite/world/StockWorldGeneration.java	8ac69cff9 5b59c4844 d80193905
+needs reconciliation	both changed	java/src/main/java/calcite/world/StructureStarts.java	583518fa2 9b52d862b fbb83c96a
+clean transferable	base W29	java/src/main/java/calcite/world/SurfaceTerrain.java	e03eebc55 8ac69cff9 d98c7ab42 1e12ad1ea ee15d7951 5e9414c5c a85d20054 2d01849c9
+needs reconciliation	changed W30	java/src/main/java/calcite/world/TerrainDensity.java	dcf731aa8 553b8e005 0cb674cc4 583518fa2 528ae522f d27c40d95 c64c42ca8 8661ded8e 8949685a7
+needs reconciliation	both changed	java/src/main/java/calcite/world/TerrainHandoff.java	fc68bbdc7 e03eebc55 09d9c69f0
+clean transferable	base W29	java/src/main/java/calcite/world/TerrainNoise.java	d81686384
+clean transferable	base W29	java/src/main/java/calcite/world/TreeDecorators.java	d80193905
+needs reconciliation	both changed	java/src/main/java/calcite/world/WorldChunk.java	e9d5bc3c8 553b8e005 39420d402
+clean transferable	both changed	java/src/main/java/calcite/world/WorldgenRandom.java	f5119bd07
