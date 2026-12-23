@@ -46,8 +46,11 @@ public final class StockStationMenu {
     public record Receipt(String recipe,List<Stack> inputs,boolean cut,boolean smith) {
         public Receipt { inputs=Collections.unmodifiableList(new ArrayList<>(inputs)); }
     }
-    public record Cooked(Map<String,Integer> recipes,float experience) {
-        public Cooked { recipes=Map.copyOf(recipes); }
+    public record Cooked(Map<String,Integer> recipes,List<Integer> experience) {
+        public Cooked {
+            recipes=Collections.unmodifiableMap(new LinkedHashMap<>(recipes));
+            experience=List.copyOf(experience);
+        }
     }
     public record Fuel(int amount,float speed) {}
     /** Resolves the stock number providers in fuel components in the block's loot context. */
@@ -224,14 +227,22 @@ public final class StockStationMenu {
     }
     /** A successful result transfer can claim accumulated furnace recipes and their experience. */
     public Cooked claimCooked(RandomGenerator random) {
-        float xp=0;
-        for(var e:used.entrySet()) for(var r:recipes.cooks()) if(r.id().equals(e.getKey())) {
-            float exact=e.getValue()*r.experience();
-            int base=(int)Math.floor(exact);
-            xp+=base+(random.nextFloat()<exact-base?1:0);
-            break;
+        var awarded=new LinkedHashMap<String,Integer>();
+        var experience=new ArrayList<Integer>();
+        // CAL-3028: every registered recipe is awarded, including non-cooking ones.
+        // Only a cooking recipe contributes XP, with a draw for a nonzero fraction.
+        for(var e:used.entrySet()) {
+            if(!recipes.registered(e.getKey()))continue;
+            awarded.put(e.getKey(),e.getValue());
+            Float value=recipes.cookingExperience(e.getKey());
+            if(value==null)continue;
+            float exact=(float)e.getValue()*value;
+            int amount=(int)Math.floor(exact);
+            float fraction=exact-(float)amount;
+            if(fraction!=0&&random.nextFloat()<fraction)amount++;
+            if(amount>0)experience.add(amount);
         }
-        var receipt=new Cooked(used,xp);used.clear();return receipt;
+        var receipt=new Cooked(awarded,experience);used.clear();return receipt;
     }
     /** One server tick. Returned stacks are crafting remainders that must be dropped by the world. */
     public List<Stack> tick(FuelResolver resolver) {
@@ -326,5 +337,5 @@ public final class StockStationMenu {
     public int totalBrew() { return totalBrew; }
     public int totalFuel() { return totalFuel; }
     public void brewingTotals(int time,int fuel) { totalBrew=time;totalFuel=fuel; }
-    public Map<String,Integer> recipesUsed() { return Map.copyOf(used); }
+    public Map<String,Integer> recipesUsed() { return Collections.unmodifiableMap(new LinkedHashMap<>(used)); }
 }

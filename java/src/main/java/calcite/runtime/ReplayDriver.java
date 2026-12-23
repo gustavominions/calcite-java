@@ -58,6 +58,7 @@ public final class ReplayDriver {
                     tape.replayTicks((now,input)->{
                         long tick=++ticks[0];
                         var before=List.copyOf(peers.values());
+                        world.handedMillis(now);
                         env.beforeWorld(tick,before);
                         PreparedCohortService.runWorldPhase(world,tick,age->{
                             for(var peer:before)if(peer.peerState().isPresent())peer.sendPeer(age);

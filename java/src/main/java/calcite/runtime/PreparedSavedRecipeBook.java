@@ -71,6 +71,9 @@ public final class PreparedSavedRecipeBook {
     StockRecipeBookEdit.Result edit(boolean give,String key)throws java.io.IOException {
         return StockRecipeBookEdit.apply(book,give,key);
     }
+    StockRecipeBookEdit.Grant grantCooked(java.util.List<String> keys)throws java.io.IOException {
+        return StockRecipeBookEdit.grantCooked(book,keys);
+    }
 
     void receive(int id, byte[] body)throws ProtocolException {
         if (id == SETTINGS) book.accept(PlayRecipeBookPackets.readChange(body));

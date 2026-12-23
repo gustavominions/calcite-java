@@ -50,6 +50,9 @@ public final class PreparedFreshRecipeBook {
     StockRecipeBookEdit.Result edit(boolean give,String key)throws java.io.IOException {
         return StockRecipeBookEdit.apply(book,give,key);
     }
+    StockRecipeBookEdit.Grant grantCooked(java.util.List<String> keys)throws java.io.IOException {
+        return StockRecipeBookEdit.grantCooked(book,keys);
+    }
 
     static Optional<PreparedFreshRecipeBook> fromNoFiles(PinnedStockRecipeUpdate stock, PinnedStockRecipeBook catalog,
             Prepared saved, Result acknowledged, PlayerPlacement.Join placed) throws ProtocolException {

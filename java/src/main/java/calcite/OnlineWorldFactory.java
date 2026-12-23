@@ -93,6 +93,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
         var scheduleSave = save.prepareStockFunctionSchedule();
         var sequenceSave=save.prepareStockRandomSequences();
+        var stopwatchSave=save.prepareStockStopwatches();
         var liveLoot=blockLoot.withSequences(sequenceSave::values);
         var schedule = scheduleSave.events();
         var functionRunner = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld.FunctionRunner>();
@@ -177,6 +178,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return java.util.Optional.of(schedule);
             }
             public long gameTime() { return world.gameTime(); }
+            @Override public void handedMillis(long now)throws IOException{stopwatchSave.handedMillis(now);}
             public java.util.Optional<calcite.pack.ServerFunctions> functions() { return java.util.Optional.of(functions); }
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
@@ -275,6 +277,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(due){
                     scheduleSave.checkpoint();
                     sequenceSave.checkpoint();
+                    stopwatchSave.checkpoint();
                     world.checkpointChunks();
                     world.checkpointEntities();
                     world.checkpointTickets();
@@ -297,6 +300,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 save.checkpointStockPois();
                 scheduleSave.checkpoint();
                 sequenceSave.checkpoint();
+                stopwatchSave.checkpoint();
                 clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty,finalWeather,finalBorders);
             }
         };

@@ -717,3 +717,33 @@ to UUID, retaining exact physical bytes and grouped recovery.
 Carver invariant arrays produced exact native fixture masks and lower
 allocation, but higher measured CPU: not merged.
 [Experiment](../tools/benchmarks/carver_hoist).
+
+Twenty further source rows have explicit review notes. Conservative frozen
+native ledger: 1 covered, 52 partial, 79 review. The 131 unresolved rows
+are a source-audit scope, not a count of missing Java files. No new
+behavioral claim is made merely because a stock analog exists.
+
+For upstream `1ff64c52`, the ordinary furnace output recipe-award owner
+now grants known saved recipes (including non-cooking ones), consumes
+fractional experience RNG only when required and publishes per-recipe
+physical experience orbs. Actual stock station, recipe book, item/orb
+tracking and Anvil reopen fixtures cover the admitted behavior;
+recipe-crafted advancement and furnace destruction remain separate.
+The rest of the new commit is not claimed as ported.
+
+Native natural maturation adjusts the actual stock animal body to free
+space using exact collision geometry and live border, dirtying both
+columns if crossing. Growing plant topology now handles actual stock
+neighbor transitions, tip age, cave-vine berries and kelp water
+restoration. Existing saved stopwatches are attached to the active
+monotonic loop and save/journal owner, excluding stopped downtime;
+command operations are separate. Shared climate math now uses the
+same pinned float temperature calculations for surface generation and
+live rain, correcting frozen-ocean and high-altitude classifications.
+A real rain-fed frozen-ocean farmland fixture distinguishes the two
+adjacent outcomes and verifies persistence.
+
+The same growth-room relocation is also used when sheep mature through
+ordinary grazing before travel; eight additional physical cases cover
+forced age signs, grief-enabled/disabled grass consumption and
+cross-column persistence.

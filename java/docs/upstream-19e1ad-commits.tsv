@@ -7,15 +7,15 @@ commit	kind	native_paths	native_test_paths	all_paths	java_review	subject	verifie
 b0bc85c654a925fa346336d74ec7a8b04037dc61	native	5	40	70	partial	Speed up servers whose players are far apart by ticking mobs in one pass (#1563)	actual whole-owner resident and ordinary item passes; ResidentTurnsTest, no native mixed entity order/RNG or region provider scopes
 bd21817178f47961d1a00d7ff6bdf581184c664d	native	1	2	3	partial	Update a far player's direction on the locator bar on time (#1570)	stock player locator BLOCK/CHUNK/AZIMUTH transitions, angle and cross-realm lifecycle; custom mobs and region scheduling pending
 d0c6860127394faca672c1cb23233a2690eabe80	native	1	2	3	partial	Stop players' moves from checking every entity when someone else walks (#1569)	Java nearby item tracker indexes columns and uses immutable stack views; native send-ready ring not present
-d77400393fb9da4b16a417ba72fd00d5d994243c	native	2	4	6	review	Keep chests and last changes through a hot restart (CAL-2901, CAL-2916) (#1573)	-
-a3115acee816bea1c52c62a4109a6b108e1a80f7	native	10	3	27	review	Say what the server ran with in a profile (CAL-2869) (#1572)	-
+d77400393fb9da4b16a417ba72fd00d5d994243c	native	2	4	6	partial	Keep chests and last changes through a hot restart (CAL-2901, CAL-2916) (#1573)	stock promoted waiting block entities and physical cold restart; native provider preflush plus hot-restart mixed ticking/custom block entity coverage absent
+a3115acee816bea1c52c62a4109a6b108e1a80f7	native	10	3	27	review	Say what the server ran with in a profile (CAL-2869) (#1572)	ThreadBudget, stall reports, bench receipts only; typed live profile facts and profiler rev3 absent
 e7c6a114cb35e2ce04f03dfefc6b47926fc8918f	other	0	0	15	review	Upgrade the store server's compiler, keep its heartbeat route, close staging gaps and alert on failures (CAL-2523) (#1575)	-
 b82e06f9edc545d8950dfe6ca4f7e2c750790ef0	native	2	1	3	review	Keep the server from freezing when the generator only has strongholds left to place (#1574)	no urgent ring-only worker scheduler or save-pressure hook
 8b1c2c175b3755a633ac6ffa3d0958924bdb4de0	native	5	2	15	review	Read entity chunks between the regions of a save, and wait 5 ms for them, not 2 s (CAL-1902) (#1578)	synchronous held Anvil entity load/write; native region 256-read fairness and non-rig 5 ms late-read handling missing
 4bde4605103ca4e25494e85d0d80ec91eafef1d2	native	8	4	45	partial	Add a guarded natural leaf decay request for plugins (#1564)	actual stock random leaf decay, fluid restoration, ordinary block drops and gamerule suppression; native plugin guard and full body RNG binding pending
 623bf3ca689d4af2bc4b351cd49a8b34cb1a2bc0	native	4	3	7	partial	Look for the animals around a mob only when a goal asks for them (#1576)	actual normal stock resident species/section index queried by parent and breed goal, updated on movement and reload; other species, visibility and worker ownership pending
 96480b5b92296a655789268e15194f53554ac4e1	native	7	3	11	partial	Save what later decorations place in a chunk that's already saved (#1577)	late stock End decorations on feature-stage border and compatible newer unlit stage/time rebase; no entities/POI or arbitrary withdrawal handoff
-38fc93cd181166663ed2dfb0f9ebb7d7d0300aff	native	5	0	10	review	Measure how much one overloaded region slows the others (#1579)	-
+38fc93cd181166663ed2dfb0f9ebb7d7d0300aff	native	5	0	10	review	Measure how much one overloaded region slows the others (#1579)	actual whole-owner phase and region topology JFR exists; native wave/per-worker and region CPU attribution absent
 e3c7a0a92800534bf6f2b86b179616a8ce7ca8e7	other	0	0	1	review	Fix the CI planner's fixture test on main (#1582)	-
 a8873d4c7e26e82346b86d70422c5e088393ed19	native	2	3	6	review	Speed up external storage plugins by caching open file handles (#1556)	-
 c3d1d5c3e24d3b34a044364acfbeaa2b25ec09fe	test-only	0	1	1	review	Fix a test that failed on fast machines (CAL-2942) (#1589)	-
@@ -26,7 +26,7 @@ c3d1d5c3e24d3b34a044364acfbeaa2b25ec09fe	test-only	0	1	1	review	Fix a test that 
 b53d8e8992b79398a224a4eb909cc7a3b595f315	native	8	2	10	partial	Keep a snow golem farm with thousands of snowballs from slowing the server down (#1558)	direct snowball packet movement, identity-stable snapshot reads, amortized impact membership; portal/custom redirect, effects and async journal snapshots pending
 9d5c6a54bb217f4183182017fd20a14481ca72ea	native	3	2	5	partial	Stop the locator bar from checking far players whose direction can't have changed (#1580)	change-only stock locator processing and exact packet parity; native far angular index not implemented
 34c0afdaa70c61ecdd8321eb23d948a303429353	native	3	3	23	review	Ask for a port's maintainers in Creator Studio, and replace broken images in link previews (CAL-2782, CAL-2708) (#1586)	-
-3c201c200d3603fa775a23ac01794f219458f4de	native	1	1	2	review	Keep plugins' spawned entities after a reload, and the item codecs (CAL-2924, CAL-2873) (#1581)	-
+3c201c200d3603fa775a23ac01794f219458f4de	native	1	1	2	review	Keep plugins' spawned entities after a reload, and the item codecs (CAL-2924, CAL-2873) (#1581)	static stock item registry and plugin spawn callback only; native dynamic summon/item cache reload lifecycle absent
 cd19350067c887dc40c814d4a1e96a881cf11a15	native	2	1	3	review	Tick dropped items together whoever rides what elsewhere (#1592)	ordinary dropped items separate from mobs; native carrier-aware mixed rider batch and network behavior not established
 dc18eb6554ae27309d04cab57ea48969ab2df70c	native	7	4	11	partial	Read mobs' armor in place and search villages only where there are any (#1594)	typed immutable equipment modifier lookup; retains order and dedup; village search not covered
 bfba4d5217c996ff249fce2fe9eb8399064e7f0c	native	1	2	4	partial	Keep animals already saved where a pregen makes new land (#1596)	stock absent terrain preserves existing saved entity fields and prepends generated rows; exact identity refusal; live provider and resident teleport paths pending
@@ -38,7 +38,7 @@ d35275ada8cb3fdca62e1ca79e6121ef39a70f12	native	9	1	18	partial	Support asking fo
 91c0cd688fbd800274e4da00be3e444858a59da0	native	6	3	48	review	Let operators set how far from the first block a plugin may keep mining (#1601)	-
 1675d8b2cbc35f199daf252d9dddad62f703ab2e	native	2	4	25	review	Show profiles in every language, on the site and on the server (CAL-2517) (#1602)	-
 a4e36f2d3ec52ce6f2c0e88a285b80071899b0cc	native	9	5	14	partial	Speed up ticks with many players spread out (#1590)	64 cell conservative block masks and exact random tick sequence/stock spawn hints; native multi-region scheduler not covered
-ffc30b6e8e7430c725d89ff12efdd3501a01b8c2	native	11	3	31	review	Add /diag, one file with what it takes to look into a problem (#1607)	-
+ffc30b6e8e7430c725d89ff12efdd3501a01b8c2	native	11	3	31	review	Add /diag, one file with what it takes to look into a problem (#1607)	automatic local stall snapshots and JFR; native diag command/report/filter owner absent
 3cde0f5f05d4b6d27fdf9f7d3a53529b64e52845	native	13	3	16	partial	Read the blocks around mobs a section at a time, and look for others only when a mob needs to (#1605)	Java ground navigation caches per-search stand results, skips blocked diagonals and uses primitive node index; native wider movement and entity queries pending
 f6cf3181d443f2291c8f7e6cf8a1fff71231f7ee	native	2	1	3	partial	Keep a chunk's saved entities when saving them again fails (#1608)	stock Anvil failed-write poison and per-batch owner closure protect stale metadata; native unsynced region force-on-reopen and failure/retry witness pending
 7720c3e381d330547f2379fe017dc54e405d9bf6	native	6	3	18	review	Skip a plugin release the server doesn't understand instead of refusing the whole store (CAL-2981) (#1606)	-
@@ -50,11 +50,11 @@ f787cb81fa7a1440ea41d705e4d2fca79b14e74d	native	2	1	4	review	Keep what's telepor
 1aa0310b2f73b8b2bd6a1838f045e4901c488ca0	native	26	13	305	review	Let plugins ask to reach the whole server, use their old folder and take longer over a tick (#1585)	-
 8714a4f472b2b8f73869ffe2761d8ad3580e8cb8	native	1	1	2	review	Count the save before an empty server pauses as saving (CAL-2935) (#1616)	-
 acf958d2ec35b07dbee0edd0eaccafc8a941f199	native	3	5	10	review	Decode uploaded images in a process of their own (CAL-2995) (#1618)	-
-3c9a102726351b0a590bc6a9e5604bebf7ad34c1	native	1	1	2	review	Show the storage plugin lines added since in the /diag file (CAL-2991) (#1617)	-
+3c9a102726351b0a590bc6a9e5604bebf7ad34c1	native	1	1	2	review	Show the storage plugin lines added since in the /diag file (CAL-2991) (#1617)	stock chunk save error logging tested, no diagnostic collection/filter reader
 f7014552018ac9a101f86ce51b04063f4aa0adce	native	4	5	9	partial	Log a failed chunk save at once (CAL-2966) (#1620)	immediate stock Anvil save error diagnostics through physical failures; async storage-provider log relay pending
 84e858a21a4b76ec0a26c65c0e3e399787cc36c6	native	1	1	10	review	Send a rescue journal batch in the tick it's due (#1621)	durable synchronous journal exists; adaptive 2–10ms / 60 tick copy-dirty staging absent
 c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name test, and others that read files, when those files change (CAL-3002) (#1619)	-
-991bef8240b0b411e9cb364ba312d6b558e1ca85	native	1	1	2	review	Fail a test when two log records share a number (CAL-2992) (#1628)	-
+991bef8240b0b411e9cb364ba312d6b558e1ca85	native	1	1	2	review	Fail a test when two log records share a number (CAL-2992) (#1628)	23 Java declared record IDs unique; no native complete log tag/adoption/name guard
 5bb79e6f4e5a6f53f4041f9bc60520ddb44ac092	other	0	0	5	review	Keep a rig batch running when vanilla can't make one session's world (CAL-2999) (#1638)	-
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
 81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	resident/player heal callbacks, normal melee both directions, owned projectile resident and resident-owned fireball player damage; other player sources, shield/PvP and custom pending
@@ -66,14 +66,14 @@ cf16d37323ead38d795ea6e1377b14b6042c2ec1	native	5	3	17	review	Speed up external 
 14f5fe5db882f9f518c0ff5122a890541ba92aee	native	4	1	12	review	Save every mob that stands by itself on the journal's thread (#1643)	immutable stock NBT snapshots; eager encoding, no native deferred saved body/living/mob journal materialization
 823fbc217124d6794ba28e290e7adf2396db6785	native	4	2	8	review	Hide ores in superflat worlds as well as anywhere else (#1624)	-
 537e7b8bfd6a1abf2a3e7598c366ac4529951bb9	test-only	0	1	1	review	Test the plugin store's uploads with two JPEGs whose tables are wrong (CAL-3018) (#1645)	-
-bf5f38cc4926c16ee94b69aabb3500e8b2f73a74	native	6	2	9	review	Stop falls into shallow water from hurting, and send mobs in vanilla's order (#1630)	-
+bf5f38cc4926c16ee94b69aabb3500e8b2f73a74	native	6	2	9	partial	Stop falls into shallow water from hurting, and send mobs in vanilla's order (#1630)	actual swept accepted motion water contact and loaded-state fall reset tested; native demanded chunk read, portal effects and combined tracker iteration absent
 13d22591c66515620d174345aaa3ada6d2767350	native	2	2	4	partial	Make every mob's push and path reads cheaper (#1631)	stock navigation per-search StandCache and kin section index tested by LiveNavigationSearchTest and ResidentKinSectionsTest; native reusable cross-search path/leap buffers and general push/loan pending
 b9609e7f48e73f26715a64ec7a143e0adf731c1f	native	1	1	2	partial	Put mob and player heads on note blocks again (#1646)	stock floor head placement, exact saved skull mining including wall skull, note hit play/stat and redstone; wall placement and vibration pending
 2791a9a46332827a5dca4cff3251f5eb86274869	native	1	1	2	review	Keep a WebAssembly plugin's registration slots when its reload fails (#1651)	-
 2285c0f9dcd249e0680a52921394219a2dd6af0d	native	2	1	8	review	Check only nearby entities when a ridden group loads, and show its vehicle (#1639)	-
 cea38fb5f6833bc4ce2223347d8fe743c56bee96	native	1	1	2	partial	Spawn mobs faster with parallel-regions on (CAL-2993) (#1654)	bounded immutable FULL terrain loans, exact regional origin RNG, seed/stride/UUID, shared cohort allocator and opt-in constructor/body RNG; default seed binding and live split scheduler pending
 20db54a30c86162b2c494c8214f0765f445cfb26	native	3	2	5	review	Save the last changes in a plugin's world when the server stops or restarts (CAL-2917) (#1648)	ordinary stock close/drain tests not native final provider journal-after-decorated-close batching
-3562cc17c5a1f3b485526239ff178dffb5a0682a	native	1	1	2	review	Keep the work audit from stopping a server with parallel-regions on (CAL-3030) (#1658)	-
+3562cc17c5a1f3b485526239ff178dffb5a0682a	native	1	1	2	review	Keep the work audit from stopping a server with parallel-regions on (CAL-3030) (#1658)	no native wave/region measured attribution, WholeRegions topology not equivalent
 c19eeca47c317317b6e4d49e4b6c4082bee77a5e	native	1	1	9	review	Keep a plugin able to write a file after the server was killed during a write (#1655)	-
 94318189c18563ec3ae57be4305533e806e98b92	native	2	0	2	review	Speed up native plugin calls by starting the watchdog from the clock reading at hand (#1627)	-
 63de5d40c27eb2fe9282203f83a5caade17f75d1	native	1	1	2	review	Let whole_world plugins read a player's NBT in block_physics and redstone_change again (CAL-3033) (#1662)	-
@@ -84,19 +84,19 @@ e1a1115b6c482c52c581344e92a31cc84f9190f7	native	8	5	53	review	Keep players a plu
 6d4861265032824f152b6bf8d7527413abfed5c5	native	9	11	58	review	Let a WebAssembly plugin go on after a call that's stopped or crashes (#1626)	-
 4cc595cc39a1b89b875f8edd7aba2b666bce494f	test-only	0	1	1	review	Let the mining observer test meet a fake the server can't vouch for (CAL-2900) (#1666)	-
 c1629006617fe87b1388f42bcfa8717fa8f73f89	native	2	1	3	partial	Keep lit TNT and falling blocks through a restart (#1667)	unsupported serialized entity tags physically retained in stock Anvil; native resumed TNT/falling/trident simulation and recursive ID reservation/diagnostic types pending
-0c4bf6b9f0686c8a4f18a439393af2aab49a9021	native	1	1	2	review	Say in the change log which player broke an armor stand or a boat, and what it wore (#1652)	-
+0c4bf6b9f0686c8a4f18a439393af2aab49a9021	native	1	1	2	review	Say in the change log which player broke an armor stand or a boat, and what it wore (#1652)	limited active stock resident types, no armor stand/boat removal and world change log owner
 d51268b259e47b56d050b1f1106e2b89c50ed248	native	1	1	10	review	Install calcite.pdb with the program when a Windows server updates itself (CAL-2670) (#1665)	-
 d22ee7f2ed64c439285d6fc963574859254d1ba7	native	1	1	2	partial	Show the player's own items again after a plugin refuses or redirects a click (#1640)	actual stock inventory_click regional event 19, owner recheck, physical offhand resync and redirected stock menu view; virtual plugin menu lifecycle pending
 bbca902b695e193695335617569d65cec66d53af	native	2	1	3	partial	Keep a recording playable after a save has failed (#1650)	native SAVED/LOGGED record between ticks for actual asynchronous disconnect/checkpoint IO failure; broader full replay remains
 5c90b96cd7128b0e6b34b08fe676bf433fd4b1b7	native	3	3	14	review	Send players their chunks again after a hot restart where ore decoys are on (#1656)	-
 1def82cda3ff8e2788473458415d74111045975f	native	2	2	7	review	Confine the plugin store's image process on Linux (CAL-3009) (#1669)	-
-beabe2ca5ac53a78cf6c3ce0b947272a5157824c	native	1	1	2	review	Keep items right when a plugin changes an inventory as a player is hit (#1629)	-
+beabe2ca5ac53a78cf6c3ce0b947272a5157824c	native	1	1	2	review	Keep items right when a plugin changes an inventory as a player is hit (#1629)	stock inventory lease/hidden-slot synchronous writes; exact native deferred effect/packet flush order remains unverified
 c0dbff432282dc87a31db66a3703f4179aa7abc3	native	9	1	36	partial	Fix half-done growth, blank signs and a lost area file in what plugins protect (#1647)	stock live chorus growth vertical/branch order, shapes, scheduled survival and physical Anvil; custom tags and plugin guard/other changes pending
-0e4d0cd767d882f3ee0089426df40e806119e379	native	12	5	30	review	Say where a stuck server was, and what it had to do, in its crash report (CAL-2903) (#1591)	-
+0e4d0cd767d882f3ee0089426df40e806119e379	native	12	5	30	partial	Say where a stuck server was, and what it had to do, in its crash report (CAL-2903) (#1591)	armed owner watchdog and bounded stall snapshot/100 prior turns, tested; native multi-thread crash context, load probes, keeper and supervisor absent
 f49249144076edefdc4ff3a7c5eb2f2164ab4b82	native	6	2	8	review	Speed up section-based external storage saves by avoiding redundant encode, decode, and copy work (#1660)	typed section codec and caller-supplied fences exist; native raw section byte path and production provider journal encoded batch absent
 faa8d9c5d98ea5222c4143e3798d80b9db164186	native	1	4	5	review	Stop four tests from failing on a busy machine (CAL-2925, CAL-2950, CAL-3006) (#1668)	-
 facf9e72cc937420d1214b1af0b790f4caa7a5a9	native	1	1	2	review	Open worlds that have a very tall stack of entities riding each other (#1670)	-
-70dc7d9f59c3a85c4a47635fbd71f87f8f06e1a0	native	3	7	14	review	Hide saved entities from commands in a dimension where nothing has loaded (#1675)	-
+70dc7d9f59c3a85c4a47635fbd71f87f8f06e1a0	native	3	7	14	review	Hide saved entities from commands in a dimension where nothing has loaded (#1675)	activates held terrain only; nonplayer command selector and saved-unloaded entity lifecycle absent
 8faeac3f084d9a481292bbfbff639911430e5304	native	3	4	15	review	Let a plugin's database keep a write-ahead log (#1636)	-
 e78879153a82da56c248a724bfd79ba8361f8bd9	native	14	3	17	partial	Stop reading blocks at the first one met, and follow partners and targets wherever they are (#1671)	stock breeding goal retains held partner identity through timeout and rejects panic continuation; parent held continuation; first qualifying block-contact reads on live boolean checks and section-ordered stock kin acquisition; wider entity families, visibility and movement gaps pending
 eb4b62e41c6d979dc80bdabd67360e5ed8bd92e3	native	10	3	24	review	Add a setting that keeps ticks short while lots of TNT goes off (#1622)	-
@@ -107,15 +107,15 @@ c8f6c2a5e3527bec2e36e6065bfd5583f1ca91cb	native	2	2	8	partial	Load the block ent
 4d707735a199b278bbc79dcae8f4bfb46964c3f7	native	1	1	2	review	Close players' menus on their screens before a restart that keeps them connected (#1679)	-
 faf82a9825308868b6978fa40d68e470a395958e	native	5	1	32	review	Keep a change log's numbers going after a restart, so plugins can tell they missed something (#1634)	-
 2d57065de3705b36f57afde22a2637666ff01ed0	other	0	0	32	review	Fix the settings table, the docs menu and outdated docs on the website (#1683)	-
-eefb4e5833ff097b80ded486f8040a9dc65f1d1b	native	2	1	3	review	Let a tall stack of riders fall, teleport and change dimension (#1682)	-
-6fbed91fce4690514b4a458791abb3b25d2efcc7	native	6	0	11	review	Check the server while its regions run on several threads (#1677)	-
+eefb4e5833ff097b80ded486f8040a9dc65f1d1b	native	2	1	3	review	Let a tall stack of riders fall, teleport and change dimension (#1682)	generic RegionActors passengers; no active deep rider move/fall owner
+6fbed91fce4690514b4a458791abb3b25d2efcc7	native	6	0	11	review	Check the server while its regions run on several threads (#1677)	region actor/executor tests and local benchmark exist; native long-run region rate/restart rig and periodic running report absent
 3e32bb11f09bb6c93dd8189ea5350f4ea9a9ada1	other	0	0	4	review	Build the Docker image of every release again (#1685)	-
-7d92de2625e27ae8f513bc4c0aa6c85902c3fe59	native	3	1	4	review	Show each thread's first call and cut calls in the file /diag makes (CAL-3001) (#1688)	-
+7d92de2625e27ae8f513bc4c0aa6c85902c3fe59	native	3	1	4	review	Show each thread's first call and cut calls in the file /diag makes (CAL-3001) (#1688)	single owner watchdog stack, native diagnostic stack rendering/truncation not implemented
 a9d4aea21ccc8d3efe38e7cc4bce09e7dcb9b9fa	native	2	1	3	review	Never leave half a plugin world when the server is killed while making it (#1681)	ordinary stock initializer stages and publishes whole world; dynamic plugin/provider creation and interrupted creation proof absent
-76f1a72f942d47678ca3a272dd7dff250dc27d4f	native	1	2	3	review	Show a player's own levels and off hand after a plugin's menu gets in between (#1678)	-
-34195306d250a90051fae4d8e3e34f869e9bcea3	native	4	1	27	review	Say in the change log who threw an item (#1672)	-
+76f1a72f942d47678ca3a272dd7dff250dc27d4f	native	1	2	3	review	Show a player's own levels and off hand after a plugin's menu gets in between (#1678)	ordinary inventory owner offhand repair tests; native virtual anvil, lectern and XP resync owner not present
+34195306d250a90051fae4d8e3e34f869e9bcea3	native	4	1	27	review	Say in the change log who threw an item (#1672)	stock dropped item thrower persistence, actual native world change log attribution absent
 42c0df6e0d57dafd821af4b7ec8a747fb0cb4fa5	native	4	3	10	partial	Keep a fall into water counted, so falling from the top of the world gives its advancement (#1674)	accepted stock player movement, water/slime/vine fall history and pinned advancement criterion; missing-column loading and portals pending
-d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	review	Show what the worker threads and waits cost in a profile (#1691)	-
+d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	partial	Show what the worker threads and waits cost in a profile (#1691)	Linux thread schedstat and whole-phase actual JFR only when enabled; native process pool rollups/read-wait reasons and intertick samples absent
 1e175fa491e2ccdfa3209d92d92d43419f038ea0	native	2	1	4	review	Keep a mount, a rider or a teleported entity when the server crashes (#1693)	held transfer save only; native mounted save-root migration and pause-before-read drain absent
 75fd52aca9cfae7a05401fa3c928ad031f2d329c	native	1	2	3	review	Stop a world's generator threads when the world is unloaded (#1684)	ordinary stock worker shutdown installed body/store drain tested; dynamic per-world provider retirement absent
 85a1a53e360042a28b7d4314e26284f9c0cd0605	native	3	4	16	review	Let plugin items take the enchantments of their base (#1673)	stock enchantment projection; custom enchantable-by-base live plugin item expansion absent
@@ -146,7 +146,7 @@ e9fa4ca3e5995e9ba4de590f1e757158cc1b5798	test-only	0	1	1	review	Stop a world gen
 99b42e28e9fa3fa9e614a85aece738fc9271b63b	native	1	1	2	partial	Show plugins the mobs and items around a moving piston (#1716)	ABI 48/50 scoped reads six resident families, 40 indexed lookup, pre-move event 37/veto and committed event 75; whole_world pending
 06e144a16a177001401702b2a58cf7df07119d68	native	4	1	12	review	Let whole-server plugins reach mobs and other worlds as blocks update (#1718)	-
 22ab4514e725328b2d591d41a19919b879be13f5	native	5	2	17	review	Support plugin uploads of up to 50 MiB over MCP (#1700)	-
-3bc1b853dd0cf3ac16b0819a6a9e9714ced25e6e	native	4	6	17	review	Remember where players joined over a hot restart (#1711)	-
+3bc1b853dd0cf3ac16b0819a6a9e9714ced25e6e	native	4	6	17	review	Remember where players joined over a hot restart (#1711)	cold restart and reconnect, native same-socket hot restart format13 handoff absent
 dd013fc0ade13d5803e4e8d854c47b3841fcc16e	native	11	2	13	partial	Match vanilla in six small things about mobs, chests, sculk, creakings and water (#1720)	current-mode chest/shulker/barrel close/recheck and trapped outputs, shallow item fall, live death-time mob_drops; creakings/sculk and minecart remain
 583688ea4e98d7bf70734178e2f1e65dcb988732	test-only	0	1	1	review	Fail the store's image process test on hosted Linux when nothing is confined (CAL-3063) (#1723)	-
 b7e40af56e2cb4cdd0e9d056b13602ef4f1f0207	native	5	6	13	partial	Keep a plugin world's saves safe after a restart that failed (CAL-2902) (#1721)	canonical storage pin refusal before stock startup or journal replay; plugin hot restart not implemented

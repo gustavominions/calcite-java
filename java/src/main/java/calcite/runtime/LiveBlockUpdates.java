@@ -31,9 +31,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LiveFluidWorld fluids;
     private final LiveWaterBlocks waterBlocks;
     @FunctionalInterface interface NaturalPlantRemoval{
-        boolean remove(BlockPos pos,int state,java.util.random.RandomGenerator random);
+        boolean remove(BlockPos pos,int state,int replacement,java.util.random.RandomGenerator random);
     }
-    private NaturalPlantRemoval naturalPlantRemoval=(p,s,r)->false;
+    private NaturalPlantRemoval naturalPlantRemoval=(p,s,n,r)->false;
     void naturalPlantRemoval(NaturalPlantRemoval removal){naturalPlantRemoval=Objects.requireNonNull(removal);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
@@ -505,7 +505,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsShape(int s) {
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s);
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s);
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
@@ -552,6 +552,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(LiveGrowingPlants.handles(s)){
+            try{LiveGrowingPlants.shape(s,pos,direction,neighbor,flags,world,fluids,this::blockKind);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
         if(LiveColumnPlants.handles(s)){
             if(LiveColumnPlants.survives(s,pos,p->world.state(p).orElse(-1),fluids)==0)
                 world.scheduleBlock(blockKind(s),pos,1,0);
@@ -700,9 +705,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(LiveGrowingPlants.handles(s)){
+            if(LiveGrowingPlants.survives(s,pos,world,fluids)==0){
+                int replacement=LiveGrowingPlants.water(s)?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }
+            return;
+        }
         if(LiveColumnPlants.handles(s)){
             if(LiveColumnPlants.survives(s,pos,p->world.state(p).orElse(-1),fluids)==0
-                    &&naturalPlantRemoval.remove(pos,s,fluids.random()))
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
                 fluids.event(pos,2001,s);
             return;
         }

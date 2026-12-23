@@ -56,10 +56,12 @@ public final class StockPlayInventoryOwner {
     private int selected;
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
-    private Consumer<Integer> stationExperience = amount -> {};
+    @FunctionalInterface interface StationAwards { void award(StockStationMenu.Cooked receipt)throws IOException; }
+    private java.util.function.Supplier<java.util.random.RandomGenerator> stationRandom=java.util.concurrent.ThreadLocalRandom::current;
+    private StationAwards stationAwards=receipt->{};
 
-    void bindStationExperience(Consumer<Integer> receiver) {
-        check();stationExperience=Objects.requireNonNull(receiver);
+    void bindStationAwards(java.util.function.Supplier<java.util.random.RandomGenerator> random,StationAwards receiver) {
+        check();stationRandom=Objects.requireNonNull(random);stationAwards=Objects.requireNonNull(receiver);
     }
 
     record CraftReceipt(String recipe,List<Stack> grid,boolean special) {}
@@ -1116,8 +1118,16 @@ public final class StockPlayInventoryOwner {
         @Override public void taken(int n,Stack stack) {
             if(n!=contents.resultSlot())return;
             if(contents.kind().furnace()) {
-                var cooked=contents.claimCooked(java.util.concurrent.ThreadLocalRandom.current());
-                if(cooked.experience()>0)stationExperience.accept((int)cooked.experience());
+                boolean hadRecipes=!contents.recipesUsed().isEmpty();
+                var cooked=contents.claimCooked(stationRandom.get());
+                countCraft(stack,stack.count());
+                if(hadRecipes) {
+                    // Commit the taken output and consumed recipe receipt on the station
+                    // owner before publishing the award. A later take cannot award it twice.
+                    save();
+                    try{stationAwards.award(cooked);}
+                    catch(IOException failure){throw new UncheckedIOException(failure);}
+                }
             } else {
                 var receipt=contents.onTake(n);
                 if(receipt!=null) {

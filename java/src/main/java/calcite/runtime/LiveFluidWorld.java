@@ -219,6 +219,14 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public boolean barrier(int state) { return named(state, "barrier"); }
     @Override public boolean doubleSlab(int state) { return "double".equals(describe(state).properties().get("type")); }
     @Override public boolean liquidBlock(int state) { return named(state, "water") || named(state, "lava"); }
+    /** Ordinary held support; dynamic lid/piston/offset support needs its owner. */
+    int growingPlantSupport(BlockPos pos,int state,FlowingFluid.Direction face){
+        if(state<0)return -1;
+        String name=describe(state).name();
+        if(name.equals("moving_piston")||name.equals("bamboo")||name.equals("pointed_dripstone")
+                ||name.equals("sulfur_spike")||name.endsWith("shulker_box")&&world.lids.active(pos))return -1;
+        return fullFace(state,face)?1:facts==null?-1:0;
+    }
     /** Full center support is not the same as a full collision face. */
     int mushroomSupport(BlockPos pos,int state){
         if(state<0)return -1;

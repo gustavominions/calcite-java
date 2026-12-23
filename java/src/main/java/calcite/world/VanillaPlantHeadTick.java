@@ -7,60 +7,80 @@ import java.util.Map;
 import java.util.function.ToIntFunction;
 import java.util.random.RandomGenerator;
 
-/** Random growth of kelp and the three vine heads. */
+/** Stock growing plant state families and the native random head write. */
 public final class VanillaPlantHeadTick {
-    private record Family(String head, String body, boolean up, boolean kelp, boolean cave) {}
-    private static final Family[] FAMILIES = {
-            new Family("kelp", "kelp_plant", true, true, false),
-            new Family("twisting_vines", "twisting_vines_plant", true, false, false),
-            new Family("weeping_vines", "weeping_vines_plant", false, false, false),
-            new Family("cave_vines", "cave_vines_plant", false, false, true)
-    };
-    private static final ChunkSectionNbt.Registry REGISTRY = VanillaWorldRegistries.v26_4_1().blockStates();
-    private static final int WATER = id("water"), AIR = id("air"), CAVE_AIR = id("cave_air"), VOID_AIR = id("void_air");
-    private static final Map<Integer, Family> BY_TYPE = families();
-
-    private static Map<Integer, Family> families() {
-        var types = new java.util.HashMap<Integer, Family>();
-        for (var family : FAMILIES) types.put(VanillaWorldRegistries.v26_4_1().blockType(id(family.head)), family);
-        return Map.copyOf(types);
+    public enum Family {
+        KELP("kelp","kelp_plant",true,true,false),
+        TWISTING("twisting_vines","twisting_vines_plant",true,false,false),
+        WEEPING("weeping_vines","weeping_vines_plant",false,false,false),
+        CAVE("cave_vines","cave_vines_plant",false,false,true);
+        final String head,body;
+        private final boolean up,water,berries;
+        Family(String head,String body,boolean up,boolean water,boolean berries){
+            this.head=head;this.body=body;this.up=up;this.water=water;this.berries=berries;
+        }
+        public boolean growsUp(){return up;}
+        public boolean water(){return water;}
+    }
+    // age -1 identifies a body; berries is meaningful only for cave vines.
+    public record Cell(Family family,int age,boolean berries){
+        public boolean head(){return age>=0;}
+    }
+    private record States(int[][] heads,int[] bodies){}
+    private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
+    private static final States[] FAMILIES;
+    private static final Cell[] LOOKUP;
+    private static final int FIRST;
+    private static final int WATER=R.blockTypeId("minecraft:water");
+    static{
+        FAMILIES=new States[Family.values().length];
+        var cells=new java.util.HashMap<Integer,Cell>();
+        for(var family:Family.values()){
+            int variants=family.berries?2:1;
+            int[][] heads=new int[variants][26];int[] bodies=new int[variants];
+            for(int v=0;v<variants;v++){
+                boolean berries=v==1;
+                bodies[v]=state(family.body,family.berries?Map.of("berries",new StringTag(Boolean.toString(berries))):Map.of());
+                cells.put(bodies[v],new Cell(family,-1,berries));
+                for(int age=0;age<=25;age++){
+                    var props=new java.util.HashMap<String,calcite.wire.NbtCodec.Tag>();
+                    props.put("age",new StringTag(Integer.toString(age)));
+                    if(family.berries)props.put("berries",new StringTag(Boolean.toString(berries)));
+                    heads[v][age]=state(family.head,props);
+                    cells.put(heads[v][age],new Cell(family,age,berries));
+                }
+            }
+            FAMILIES[family.ordinal()]=new States(heads,bodies);
+        }
+        FIRST=java.util.Collections.min(cells.keySet());
+        LOOKUP=new Cell[java.util.Collections.max(cells.keySet())-FIRST+1];
+        cells.forEach((id,cell)->LOOKUP[id-FIRST]=cell);
+    }
+    private VanillaPlantHeadTick(){}
+    private static int state(String name,Map<String,calcite.wire.NbtCodec.Tag> properties){
+        return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:"+name),
+                "properties",new CompoundTag(properties))));
+    }
+    public static Cell cell(int state){
+        int i=state-FIRST;return i>=0&&i<LOOKUP.length?LOOKUP[i]:null;
+    }
+    public static int body(Cell cell){return FAMILIES[cell.family.ordinal()].bodies[cell.berries?1:0];}
+    public static int head(Cell cell,int age){return head(cell.family,age,cell.berries);}
+    private static int head(Family family,int age,boolean berries){
+        return FAMILIES[family.ordinal()].heads[berries?1:0][age];
     }
 
-    private VanillaPlantHeadTick() {}
-    private static int id(String name) { return REGISTRY.decode(new StringTag("minecraft:" + name)); }
-    private static int head(Family family, int age, boolean berries) {
-        var properties = family.cave
-                ? Map.of("age", new StringTag(Integer.toString(age)), "berries", new StringTag(Boolean.toString(berries)))
-                : Map.of("age", new StringTag(Integer.toString(age)));
-        return REGISTRY.decode(new CompoundTag(Map.of("id", new StringTag("minecraft:" + family.head),
-                "properties", new CompoundTag(new java.util.HashMap<>(properties)))));
-    }
-
-    /** A head grows into its neighbor, then becomes a body. */
-    public static List<VanillaColumnTick.Edit> tick(int state, BlockPos pos, ToIntFunction<BlockPos> blocks,
-                                                     RandomGenerator random) {
-        Family family = BY_TYPE.get(VanillaWorldRegistries.v26_4_1().blockType(state));
-        if (family == null) return List.of();
-        String text = VanillaWorldRegistries.v26_4_1().commandText(state);
-        int bracket = text.indexOf('[');
-        if (bracket < 0) return List.of();
-        int age = -1;
-        for (String property : text.substring(bracket + 1, text.length() - 1).split(",")) {
-            if (property.startsWith("age=")) age = Integer.parseInt(property.substring(4));
-        }
-        if (age < 0 || age >= 25 || random.nextDouble() >= (family.kelp ? 0.14 : 0.1)) return List.of();
-        var target = new BlockPos(pos.x(), pos.y() + (family.up ? 1 : -1), pos.z());
-        int into = blocks.applyAsInt(target);
-        if (family.kelp ? VanillaWorldRegistries.v26_4_1().blockType(into) != VanillaWorldRegistries.v26_4_1().blockType(WATER)
-                : into != AIR && into != CAVE_AIR && into != VOID_AIR) return List.of();
-        boolean berries = family.cave && random.nextFloat() < 0.11f;
-        int body = id(family.body);
-        if (family.cave) {
-            var properties = new CompoundTag(Map.of("berries", new StringTag(Boolean.toString(text.contains("berries=true")))));
-            body = REGISTRY.decode(new CompoundTag(Map.of("id", new StringTag("minecraft:" + family.body),
-                    "properties", properties)));
-        }
-        return List.of(new VanillaColumnTick.Edit(target, head(family, age + 1, berries), 3),
-                new VanillaColumnTick.Edit(pos, body, 3));
+    /** Only the new head is written here. updateShape converts the old head into its body. */
+    public static List<VanillaColumnTick.Edit> tick(int state,BlockPos pos,ToIntFunction<BlockPos> blocks,
+                                                     RandomGenerator random){
+        var cell=cell(state);
+        if(cell==null||!cell.head()||cell.age>=25)return List.of();
+        var family=cell.family;
+        if(random.nextDouble()>=(family.water?.14:.1))return List.of();
+        var target=new BlockPos(pos.x(),pos.y()+(family.up?1:-1),pos.z());
+        int into=blocks.applyAsInt(target);
+        if(into<0||(family.water?R.blockType(into)!=WATER:!ChunkProperties.vanilla26_4_1().air(into)))return List.of();
+        boolean berries=family.berries&&random.nextFloat()<.11F;
+        return List.of(new VanillaColumnTick.Edit(target,head(family,cell.age+1,berries),3));
     }
 }

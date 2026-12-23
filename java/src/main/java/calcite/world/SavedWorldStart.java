@@ -105,7 +105,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -119,6 +119,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case MAP_DATA -> "map index or map write may be partial; inspect or recover saved maps before reopening";
                 case COMMAND_STORAGE -> "command storage write may be partial; inspect or recover saved data before reopening";
                 case SCOREBOARD -> "scoreboard write may be partial; inspect or recover saved scoreboard before reopening";
+                case STOPWATCHES -> "stopwatch write may be partial; inspect or recover saved stopwatches before reopening";
             },cause);
             this.part=part;
         }
@@ -1722,6 +1723,56 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);
                     uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+    }
+
+    /** Native CAL-170's ordinary level saved-data owner. */
+    public synchronized StockStopwatchSave prepareStockStopwatches()throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared())throw new IOException("stopwatches require an exclusive saved world");
+        var path=directory("data/minecraft",true).resolve("stopwatches.dat");
+        var image=WorldTimeFiles.Image.capture(path);
+        try{
+            var watches=SavedStopwatches.load(image.bytes()==null?Optional.empty():
+                    Optional.of(readData(path,true,"stopwatches")));
+            image.verify();
+            return new StockStopwatchSave(image,watches);
+        }catch(IllegalArgumentException invalid){throw new IOException("unsupported saved stopwatches",invalid);}
+    }
+
+    public final class StockStopwatchSave {
+        private final Thread owner=Thread.currentThread();
+        private WorldTimeFiles.Image image;
+        private final SavedStopwatches watches;
+        private StockStopwatchSave(WorldTimeFiles.Image image,SavedStopwatches watches){
+            this.image=image;this.watches=watches;
+        }
+        private void check()throws IOException{
+            active();requireKnownSave();
+            if(lock.isShared()||Thread.currentThread()!=owner)
+                throw new IOException("stopwatches require their world owner");
+        }
+        public void handedMillis(long now)throws IOException{
+            check();watches.handedMillis(now);
+        }
+        public void checkpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                check();
+                if(!watches.needsSave())return;
+                var publication=new SavePublication();
+                try{
+                    image=WorldTimeFiles.writeSavedData(image,watches.packed(),stages->{
+                        publication.part=SaveWriteUncertain.Part.STOPWATCHES;
+                        rescueStages(stages);
+                    });
+                    watches.checkpointed();
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;
+                    throw uncertain;
                 }
             }
         }

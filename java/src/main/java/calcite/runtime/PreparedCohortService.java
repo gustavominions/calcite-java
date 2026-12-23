@@ -360,6 +360,8 @@ public final class PreparedCohortService {
         default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
         /** Current saved-world game time, or -1 when the owner has no clock publication. */
         default long gameTime() { return -1; }
+        /** Current monotonic caller handoff, shared with the recording/replay tick timestamp. */
+        default void handedMillis(long now)throws IOException {}
         default calcite.world.PreparedWorldBorder border(String dimension)throws IOException {
             throw new IOException("world border is unavailable");
         }
@@ -1175,6 +1177,7 @@ public final class PreparedCohortService {
                             afterTick.worldOpened(ticketed.getNow(null));
                         }
                     }
+                    if(worldFactory!=null)ticketed.getNow(null).handedMillis(TimeUnit.NANOSECONDS.toMillis(now));
                     var report=policy.rate().takeCompletedSprint();
                     if(report!=null){
                         var worldOwner=ticketed.getNow(null);

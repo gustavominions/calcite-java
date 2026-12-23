@@ -825,7 +825,7 @@ final class LiveResidentMobs {
                         if(!pursuing)pursuing=followParent(m);
                     }
                 }
-                eating=grazing(m,pursuing);
+                eating=grazing(m,pursuing,activate);
                 if(!pursuing&&!eating)wanderMovement(m);
                 else m.wanderTarget=null;
             }else{
@@ -835,7 +835,7 @@ final class LiveResidentMobs {
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
                 if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
                 else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
-                tickAnimal(m,owner);
+                tickAnimal(m,owner,activate);
                 m.endTurn();m.age++;dirty.add(from);
                 if(m.pos.y()<world.minY()-64)remove(m);
                 continue;
@@ -852,7 +852,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -877,7 +877,7 @@ final class LiveResidentMobs {
             }
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
-            tickAnimal(m,owner);
+            tickAnimal(m,owner,activate);
             finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
         }
@@ -924,9 +924,12 @@ final class LiveResidentMobs {
                 &&slots.elements().get(3) instanceof CompoundTag head&&head.children().get("id") instanceof StringTag;
     }
 
-    private void tickAnimal(Mob mob,LiveItemEntities owner)throws IOException{
+    private void tickAnimal(Mob mob,LiveItemEntities owner,LiveExperienceOrbs.Activate activate)throws IOException{
         if(mob.growth==null)return;
-        var tick=mob.growth.tick(true,mob.pos,(float)mob.width(),(float)mob.height(),mob.growthRandom);
+        float oldW=(float)mob.width(),oldH=(float)mob.height();
+        var tick=mob.growth.tick(true,mob.pos,oldW,oldH,mob.growthRandom);
+        // Natural age-boundary growth occurs after baseTick (the first-tick flag is already clear).
+        if(tick.becameAdult())settleGrowth(mob,oldW,oldH,activate);
         mob.growthParticles=tick.particles();
         if(!mob.growthParticles.isEmpty())mob.growthSequence++;
         if(mob.mate!=null&&!mob.canBreed())clearMate(mob);
@@ -940,7 +943,16 @@ final class LiveResidentMobs {
         if(!mob.presentation.silent()){mob.eggSound=owner.eggSound(mob.pos,pitch);mob.eggSequence++;}
         mob.eggTime=6000+mob.growthRandom.nextInt(6000);
     }
-    private boolean grazing(Mob mob,boolean breeding)throws IOException{
+    private void settleGrowth(Mob mob,float oldW,float oldH,LiveExperienceOrbs.Activate activate)throws IOException{
+        var from=mob.column();
+        var room=world.residentGrowth(mob.pos,oldW,oldH,(float)mob.width(),(float)mob.height());
+        if(room==null)return;
+        var to=ChunkPos.containing(room.x(),room.z());
+        if(!world.available(to))return;
+        if(!from.equals(to))activate.at(to);
+        relocate(mob,room);dirty.add(from);dirty.add(to);
+    }
+    private boolean grazing(Mob mob,boolean breeding,LiveExperienceOrbs.Activate activate)throws IOException{
         var goal=mob.grazing;if(goal==null)return false;
         if(breeding){goal.stop();return false;}
         if(!runsOrdinaryGoals(mob))return goal.continuing();
@@ -950,11 +962,15 @@ final class LiveResidentMobs {
             goal.start();mob.grazes++;mob.path.clear();mob.dx=mob.dz=0;mob.wander=0;
         }
         byte wool=(byte)(mob.color|(mob.sheared?16:0));
+        float oldW=(float)mob.width(),oldH=(float)mob.height();
         var meal=goal.tick(at,feet,world,world.mobGriefing(),wool,mob.growth);
         if(meal!=null){
             mob.sheared=(meal.wool()&16)!=0;
             dirty.add(mob.column());
             world.graze(meal.change(),meal.food());
+            // Sheep.ate advances 60 seconds; goal-driven refresh settles before travel.
+            // Unlike the later natural ageing it has already changed the current body size.
+            if(meal.reachedAdultAge()&&!mob.baby())settleGrowth(mob,oldW,oldH,activate);
         }
         return true;
     }

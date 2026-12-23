@@ -8,7 +8,18 @@ import java.util.List;
 /** Apply one stock recipe command on the owning player's lane. */
 final class StockRecipeBookEdit {
     record Result(int changed,List<byte[]> packets) {}
+    record Grant(List<String> changed,List<byte[]> packets) {
+        Grant{changed=List.copyOf(changed);packets=List.copyOf(packets);}
+    }
     private StockRecipeBookEdit() {}
+    /** One furnace result grants its registered non-special recipes in owner order. */
+    static Grant grantCooked(PlayerRecipeBook book,List<String> keys)throws IOException {
+        var changed=new java.util.LinkedHashSet<String>();
+        for(String key:keys)if(book.commandEligible(key)&&!book.knows(key))changed.add(key);
+        var names=List.copyOf(changed);
+        var packet=book.grant(names);
+        return new Grant(names,packet.isPresent()?List.of(PlayRecipeBookPackets.writeAdd(packet.orElseThrow())):List.of());
+    }
     static Result apply(PlayerRecipeBook book,boolean give,String key)throws IOException {
         if(!key.equals("*")&&!book.commandEligible(key))return new Result(-1,List.of());
         var keys=key.equals("*")?book.commandKeys():List.of(key);

@@ -362,6 +362,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var physics=new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
                 grazingEdits,()->timeline.rules==null||timeline.rules.flag("mob_griefing"),
                 ()->timeline.rules==null||timeline.rules.flag("mob_drops"));
+        physics.growthBorder(border::bounds);
         if(hooks instanceof LiveSimulationHooks live){
             physics.residentFluids(live.currents());
             physics.honeySound(live::itemHoneySound);
@@ -579,7 +580,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     });
                     live.randomEnvironment(pos->{
                         var levels=weather.levels(realm.name()).orElse(null);
-                        if(levels==null||!levels.raining()||!world.level.skyExposed(pos))return false;
+                        if(levels==null||!levels.raining()||world.level.light(pos,true)<15||!world.level.skyExposed(pos))return false;
                         var biome=world.level.biome(pos);
                         return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
                     },skyDarkening,pos->{

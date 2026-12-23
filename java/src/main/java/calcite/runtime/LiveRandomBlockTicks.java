@@ -2,7 +2,6 @@ package calcite.runtime;
 
 import calcite.game.BlockPos;
 import calcite.world.VanillaRandomBlockTick;
-import calcite.world.VanillaPlantHeadTick;
 import calcite.world.VanillaAgeTick;
 import calcite.world.VanillaBuddingTick;
 import calcite.world.VanillaStemTick;
@@ -84,13 +83,13 @@ final class LiveRandomBlockTicks {
             if(LiveMushroomSpread.tick(before,pos,level,world,fluids,sky,random))return;
             if(LiveTerrainSpread.tick(before,pos,level,world,fluids,sky,skyDarken,random))return;
             if(LiveColumnPlants.tick(before,pos,level,world,fluids,random))return;
+            if(LiveGrowingPlants.randomTick(before,pos,level,world,random))return;
             if(eyeblossoms!=null&&eyeblossoms.randomTick(before,pos,random))return;
         } catch(IOException failure){throw new UncheckedIOException(failure);}
         var at = new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
         java.util.function.ToIntFunction<calcite.world.BlockPos> blocks =
                 p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0);
-        var column = VanillaPlantHeadTick.tick(before, at, blocks, random);
-        if (column.isEmpty()) column = VanillaBuddingTick.tick(before, at, blocks,
+        var column = VanillaBuddingTick.tick(before, at, blocks,
                 s -> fluids.liquid(s).id() == fluids.waterFluid() && fluids.liquid(s).source(), random);
         if (column.isEmpty()) column = VanillaStemTick.tick(before, at, blocks,
                 () -> Math.max(level.light(pos, false),

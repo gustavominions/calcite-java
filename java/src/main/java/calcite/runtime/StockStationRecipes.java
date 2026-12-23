@@ -87,11 +87,20 @@ public final class StockStationRecipes {
     private final List<Smith> smiths;
     private final List<Brew> brews;
     private final List<Integer> potionInputs;
+    private final java.util.Set<String> registered;
+    private final Map<String,Float> cookingExperience;
 
-    private StockStationRecipes(List<Cut> cuts,List<Cook> cooks,List<Smith> smiths,List<Brew> brews,List<Integer> potionInputs) {
+    private StockStationRecipes(List<Cut> cuts,List<Cook> cooks,List<Smith> smiths,List<Brew> brews,List<Integer> potionInputs,
+                                java.util.Set<String> registered) {
         this.cuts=List.copyOf(cuts); this.cooks=List.copyOf(cooks);
         this.smiths=List.copyOf(smiths); this.brews=List.copyOf(brews); this.potionInputs=List.copyOf(potionInputs);
+        this.registered=java.util.Set.copyOf(registered);
+        var experience=new HashMap<String,Float>();
+        for(var recipe:cooks)experience.put(recipe.id(),recipe.experience());
+        cookingExperience=Map.copyOf(experience);
     }
+    boolean registered(String id){return registered.contains(id);}
+    Float cookingExperience(String id){return cookingExperience.get(id);}
     public List<Cut> cuts() { return cuts; }
     public List<Cook> cooks() { return cooks; }
     public List<Smith> smiths() { return smiths; }
@@ -189,7 +198,7 @@ public final class StockStationRecipes {
         }
         if (cuts.size()!=382 || cooks.size()!=116 || smiths.size()!=30 || brews.size()!=292)
             throw new ProtocolException("incorrect stock station recipe counts");
-        return new StockStationRecipes(cuts,cooks,smiths,brews,tags.getOrDefault("minecraft:brewing_potion_inputs",List.of()));
+        return new StockStationRecipes(cuts,cooks,smiths,brews,tags.getOrDefault("minecraft:brewing_potion_inputs",List.of()),docs.keySet());
     }
     private static Ingredient<Stack> optional(Object value,Map<String,List<Integer>> tags)
             throws StockCraftingRecipes.Unsupported {

@@ -84,7 +84,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
 
     public void bindNaturalLeafDecay(TicketedStockWorld owner,StockBlockLoot loot){
         randomBlocks.leafDecay((pos,before,next,random)->owner.decayLeaf(pos,before,next,loot,random));
-        blocks.naturalPlantRemoval((pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random));
+        blocks.naturalPlantRemoval((pos,state,replacement,random)->owner.removeNaturalBlock(pos,state,replacement,loot,random));
     }
 
     /** The stock dimension type's water_evaporates attribute, independent of lava speed. */

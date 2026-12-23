@@ -153,6 +153,7 @@ public final class LiveItemEntities {
         default boolean residentInLava(Aabb body){return false;}
         default boolean residentInWater(Aabb body){return false;}
         default boolean residentPowderEndpoint(Aabb body,double fall){return false;}
+        default Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){return null;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);

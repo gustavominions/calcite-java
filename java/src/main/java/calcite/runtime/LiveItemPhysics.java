@@ -60,6 +60,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
+    private java.util.function.Supplier<calcite.game.BlockRaycast.Border> growthBorder=calcite.game.BlockRaycast.Border::widest;
+    void growthBorder(java.util.function.Supplier<calcite.game.BlockRaycast.Border> source){growthBorder=Objects.requireNonNull(source);}
+    @Override public Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){
+        return ResidentGrowthRoom.settle(feet,oldW,oldH,w,h,growthBorder.get(),area->{
+            // Growth must not invent free space where the level's neighboring body is not held.
+            for(int x=floor(area.minX()-1e-7)>>4;x<=floor(area.maxX()+1e-7)>>4;x++)
+                for(int z=floor(area.minZ()-1e-7)>>4;z<=floor(area.maxZ()+1e-7)>>4;z++)
+                    if(!available(new ChunkPos(x,z)))return null;
+            return blocks(area);
+        });
+    }
     @Override public boolean residentInLava(calcite.game.Aabb body){
         return residentFluids!=null&&calcite.game.FluidCurrents.at(residentFluids,body,true,null).lavaDepth()>0;
     }

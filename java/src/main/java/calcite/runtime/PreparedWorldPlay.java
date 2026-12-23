@@ -708,9 +708,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 motion.die();savedDeadPending=true;
             }
             if(cohortHeal!=null)vitals.bindGameHeal(listensForPlayerHeal,this::gameHeal);
-            stockInventory.bindStationExperience(amount -> {
-                if(amount>0)play.emitPreparedPeer(List.of(vitals.giveExperience(amount)));
-            });
+            stockInventory.bindStationAwards(()->ticketWorld.commandLootRandom(
+                    currentDimension(joined.dimension())).orElseThrow(()->new IllegalStateException("station level random unavailable")),
+                    this::awardFurnaceCooked);
             playDifficulty = prepared.playDifficulty().ordinal();
             naturalRegeneration = prepared.naturalHealthRegeneration();
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
@@ -1150,6 +1150,26 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
+    }
+
+    private void awardFurnaceCooked(StockStationMenu.Cooked receipt)throws IOException {
+        var dimension=currentDimension(entry.join().dimension());
+        var feet=entry.motion().snapshot().position();
+        var items=ticketWorld.liveItems(dimension).orElseThrow(()->new IOException("station experience owner unavailable"));
+        StockFurnaceAwards.complete(receipt,items,feet,()->{
+            ticketWorld.flushItemTransfers(dimension);
+            if(orbTracker!=null) {
+                var packets=orbTracker.refresh(items.orbViews(),items.orbCollections(),feet,play::preparedViewContains);
+                if(!packets.isEmpty())sendPeer(packets);
+            }
+        },keys->{
+            var grant=savedRecipeBook!=null?savedRecipeBook.grantCooked(keys):
+                    entry.freshBook()!=null?entry.freshBook().grantCooked(keys):null;
+            if(grant==null)return;
+            if(!grant.packets().isEmpty())sendPeer(grant.packets());
+            if(advancementLedger!=null)for(String key:grant.changed())
+                applyAdvancementRewards(advancementLedger.recipe(key,advancementTime));
+        });
     }
 
     private void applyAdvancementRewards(List<PlayerAdvancementLedger.Reward> rewards) {
