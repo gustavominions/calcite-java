@@ -178,3 +178,21 @@ It records the setting explicitly in runtime provenance and rejects mixtures
 of different settings within a platform. Two parallel native `math` and
 `strictmath` probe replays passed 73/73 each. Older runs retain their
 original fingerprint and default behavior; this does not alter game logic.
+
+Further stock #1708: handbuilt structure pieces and monument orientation
+canonicalize with original saved coordinates before rewriting the actual
+slot; 23 typed pieces and 24 native-case monuments verified and reopened.
+Unresolved custom or keyed generation inputs remain unchanged.
+The scalar plugin suggestion path uses a restricted read-only loan with
+native registered path and UTF-16 range checks. Console/RCON live dispatch
+remains a separate unimplemented route. Stock single-slot item modify and
+replace now execute through the real owner and physical 779 slot frames
+for admitted modifiers; unverified tag ordering remains fail-closed.
+
+Native spawn-wave identity prerequisites: region seed retention/fork,
+slot stride including empty/global, UUID masks and post-UUID RNG match
+independent formulas (30 layouts per clock/fixed mode, 152 draws each).
+Actual two-region planned cuts and owner admission of 229 mobs (including
+rejected constructor IDs) match direct execution, canonical SHA256
+2b29ff4c9d007710dedd675d14e0a0819491ca4944491ecb7e48d6609bb27bfc.
+The production global allocator/body RNG binding and actual split dispatch remain separate.

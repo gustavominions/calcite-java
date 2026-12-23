@@ -6,14 +6,15 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 
-/** CAL-1778: canonical NBT of saved template starts, as their piece loaders write them. */
+/** CAL-1778: canonical NBT of supported stock starts, as their piece loaders write them. */
 final class SavedTemplateStarts {
     private static final Set<String> TEMPLATES=Set.of("iglu","nefos","ecp","wmp","shipwreck","orp","rupo");
     private SavedTemplateStarts(){}
 
-    static ChunkNbtDocument reload(ChunkNbtDocument document,SavedTemplateGeometry geometry) {
+    static ChunkNbtDocument reload(ChunkNbtDocument document,SavedTemplateGeometry geometry,OptionalLong seed) {
         var fields=document.tag().children();
         if(!(fields.get("structures") instanceof CompoundTag structures)
                 ||!(structures.children().get("starts") instanceof CompoundTag starts))return document;
@@ -23,7 +24,7 @@ final class SavedTemplateStarts {
             // Do not erase custom registry entries or an unresolved mixed start.
             if(!e.getKey().equals(SavedStructureIndex.stock(e.getKey()))
                     ||!(e.getValue() instanceof CompoundTag saved))continue;
-            var next=start(document.position(),saved,geometry);
+            var next=start(e.getKey(),document.position(),saved,geometry,seed);
             if(next==null||next.equals(saved))continue;
             if(rebuilt==null)rebuilt=new LinkedHashMap<>(starts.children());
             rebuilt.put(e.getKey(),next);
@@ -34,17 +35,34 @@ final class SavedTemplateStarts {
         return document.withTag(new CompoundTag(root));
     }
 
-    private static CompoundTag start(ChunkPos at,CompoundTag saved,SavedTemplateGeometry geometry) {
+    private static CompoundTag start(String name,ChunkPos at,CompoundTag saved,SavedTemplateGeometry geometry,OptionalLong seed) {
         var fields=saved.children();
         if(!(fields.get("Children") instanceof ListTag pieces)||pieces.elements().isEmpty())return null;
         var children=new ArrayList<Tag>(pieces.elements().size());
         for(var raw:pieces.elements()){
             if(!(raw instanceof CompoundTag piece))return null;
             var normalized=piece(piece.children(),geometry);
-            // The complete native reader can discard failed pieces and reconstruct
-            // monuments. Until those owners are ported, keep such starts intact.
+            // The native reader drops failed pieces; the bounded Java loader
+            // preserves an entire start where its input is not supported.
             if(normalized==null)return null;
             children.add(normalized);
+        }
+        if(name.equals("minecraft:monument")){
+            if(!geometry.stockMonument(name))return null;
+            var first=((CompoundTag)children.getFirst()).children();
+            int[] bb=((IntArrayTag)first.get("BB")).value();
+            int orientation=((IntTag)first.get("O")).value();
+            if(orientation==-1){
+                if(seed.isEmpty())return null;
+                var random=WorldgenRandom.legacy(0);
+                // Native monument_again sees the original saved start coordinates
+                // before reloaded_start writes the containing chunk's coordinates.
+                random.setLargeFeatureSeed(seed.getAsLong(),integer(fields,"ChunkX"),integer(fields,"ChunkZ"));
+                orientation=(random.nextInt(4)+2)&3;
+            }
+            children.clear();
+            children.add(new StructureStarts.Piece("minecraft:omb",
+                    new StructureStarts.Box(bb[0],39,bb[2],bb[0]+57,61,bb[2]+57),orientation,0,Map.of()).tag());
         }
         var result=new HashMap<String,Tag>();
         result.put("ChunkX",new IntTag(at.x()));result.put("ChunkZ",new IntTag(at.z()));
@@ -55,17 +73,20 @@ final class SavedTemplateStarts {
 
     private static CompoundTag piece(Map<String,Tag> source,SavedTemplateGeometry geometry) {
         String kind=SavedStructureIndex.pieceKind(SavedStructureIndex.text(source,"id"));
-        if(kind==null||!TEMPLATES.contains(kind)&&!kind.equals("jigsaw")
+        if(kind==null||!SavedStructureIndex.knownPiece(kind)
                 ||!SavedStructureIndex.fieldsLoad(kind,source)
-                ||kind.equals("jigsaw")&&!ordinaryElement(source.get("pool_element"))
-                ||new BlockEntitySaveOracle.Reader(source).vector("BB",6)==null)return null;
-        var box=geometry.loadedBox(kind,source);
+                ||kind.equals("jigsaw")&&!ordinaryElement(source.get("pool_element")))return null;
+        int[] bounds=new BlockEntitySaveOracle.Reader(source).vector("BB",6);
+        if(bounds==null)return null;
+        boolean template=TEMPLATES.contains(kind);
+        boolean jigsaw=kind.equals("jigsaw");
+        var box=template||jigsaw?geometry.loadedBox(kind,source):box(bounds);
         if(box==null)return null; // unavailable or older unresolved template
         var out=new HashMap<String,Tag>();
         out.put("id",new StringTag("minecraft:"+kind));
         out.put("BB",new IntArrayTag(new int[]{box.minX(),box.minY(),box.minZ(),box.maxX(),box.maxY(),box.maxZ()}));
         int direction=integer(source,"O");
-        out.put("O",new IntTag(kind.equals("jigsaw")?(direction==-1?-1:Math.abs(direction%4)):2));
+        out.put("O",new IntTag(template?2:direction==-1?-1:Math.abs(direction%4)));
         putInts(out,source,"GD");
         if(kind.equals("jigsaw")) {
             putInts(out,source,"PosX","PosY","PosZ","ground_level_delta");
@@ -86,6 +107,10 @@ final class SavedTemplateStarts {
             out.put("junctions",new ListTag(junctions.isEmpty()?0:10,junctions));
             if("ignore_waterlogging".equals(SavedStructureIndex.text(source,"liquid_settings")))
                 out.put("liquid_settings",new StringTag("ignore_waterlogging"));
+            return new CompoundTag(out);
+        }
+        if(!template){
+            handbuilt(kind,source,out);
             return new CompoundTag(out);
         }
         putInts(out,source,"TPX","TPY","TPZ");
@@ -114,6 +139,52 @@ final class SavedTemplateStarts {
             default -> {}
         }
         return new CompoundTag(out);
+    }
+
+    private static StructureStarts.Box box(int[] b) {
+        return new StructureStarts.Box(Math.min(b[0],b[3]),Math.min(b[1],b[4]),Math.min(b[2],b[5]),
+                Math.max(b[0],b[3]),Math.max(b[1],b[4]),Math.max(b[2],b[5]));
+    }
+
+    // PieceData.Scattered and own_fields in worldgen/pieces.calx: exact per-type
+    // saved fields, enum/number defaults, and no unknown additional data.
+    private static void handbuilt(String kind,Map<String,Tag> source,Map<String,Tag> out) {
+        if(kind.equals("tedp")||kind.equals("tejp")||kind.equals("tesh")){
+            putInts(out,source,"Width","Height","Depth","HPos");
+            switch(kind){
+                case "tedp" -> putFlags(out,source,"hasPlacedChest0","hasPlacedChest1","hasPlacedChest2","hasPlacedChest3");
+                case "tejp" -> putFlags(out,source,"placedMainChest","placedHiddenChest","placedTrap1","placedTrap2");
+                case "tesh" -> putFlags(out,source,"Witch","Cat");
+                default -> throw new AssertionError(kind);
+            }
+            return;
+        }
+        if(kind.startsWith("ms"))out.put("MST",new IntTag(integer(source,"MST")==1?1:0));
+        if(kind.startsWith("sh")&&!kind.equals("shipwreck"))putText(out,source,"EntryDoor");
+        switch(kind){
+            case "mscorridor" -> {putFlags(out,source,"hr","sc","hps");putInts(out,source,"Num");}
+            case "mscrossing" -> {
+                putFlags(out,source,"tf");out.put("D",new ByteTag((byte)Math.abs(byteValue(source.get("D"))%4)));
+            }
+            case "msroom" -> {
+                var entrances=new ArrayList<Tag>();
+                if(source.get("Entrances") instanceof ListTag list)for(int i=0;i<list.elements().size();i++){
+                    int[] b=new BlockEntitySaveOracle.Reader(Map.of("BB",ChunkSidecarNbt.item(list,i))).vector("BB",6);
+                    if(b!=null)entrances.add(box(b).tag());
+                }
+                out.put("Entrances",new ListTag(entrances.isEmpty()?0:11,entrances));
+            }
+            case "nebef" -> putInts(out,source,"Seed");
+            case "nesclt","nescrt","shcc" -> putFlags(out,source,"Chest");
+            case "nemt","shpr" -> putFlags(out,source,"Mob");
+            case "shfc" -> putInts(out,source,"Steps");
+            case "sh5c" -> putFlags(out,source,"leftLow","leftHigh","rightLow","rightHigh");
+            case "shli" -> putFlags(out,source,"Tall");
+            case "shrc" -> putInts(out,source,"Type");
+            case "shsd","shstart" -> putFlags(out,source,"Source");
+            case "shs" -> putFlags(out,source,"Left","Right");
+            default -> {} // plain pieces save only their base fields
+        }
     }
 
     // Inline processors and custom density constraints need their full codecs
@@ -149,11 +220,13 @@ final class SavedTemplateStarts {
     }
     private static void putFlags(Map<String,Tag> out,Map<String,Tag> src,String... keys) {
         for(String key:keys){
-            var n=BlockEntitySaveOracle.number(src.get(key));
-            boolean flag=n!=null&&(n instanceof Float||n instanceof Double
-                    ?(byte)Math.clamp(Math.floor(n.doubleValue()),-128,127)!=0:n.byteValue()!=0);
-            out.put(key,BlockEntitySaveOracle.flag(flag));
+            out.put(key,BlockEntitySaveOracle.flag(byteValue(src.get(key))!=0));
         }
+    }
+    private static byte byteValue(Tag tag) {
+        var n=BlockEntitySaveOracle.number(tag);
+        return n==null?0:n instanceof Float||n instanceof Double
+                ?(byte)Math.clamp(Math.floor(n.doubleValue()),-128,127):n.byteValue();
     }
     private static FloatTag floating(Map<String,Tag> source,String key) {
         var n=BlockEntitySaveOracle.number(source.get(key));

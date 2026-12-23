@@ -98,6 +98,8 @@ public final class SavedStructureIndex {
         String id=BlockEntitySaveOracle.parseId(key).id();
         return id!=null && id.startsWith("minecraft:") && STOCK.contains(id.substring(10))?id:null;
     }
+    static boolean knownPiece(String kind) {return PIECES.contains(kind);}
+
     static String pieceKind(String id) {
         String name=BlockEntitySaveOracle.parseId(id.toLowerCase(Locale.ROOT)).id();
         if(name==null||!name.startsWith("minecraft:"))return null;

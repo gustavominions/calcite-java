@@ -1936,6 +1936,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return changed;
     }
 
+    boolean modifyCommandItem(int slot,java.util.function.UnaryOperator<Stack> modifier)throws IOException {
+        bindOwner();
+        if(stockInventory==null)return false;
+        var packets=new ArrayList<byte[]>();
+        if(!stockInventory.modifyCommandSlot(slot,modifier,packets::add))return false;
+        if(!packets.isEmpty())sendPeer(packets);
+        return true;
+    }
+
     Optional<Stack> commandHand(boolean offhand) {
         bindOwner();
         if(stockInventory==null)return Optional.empty();

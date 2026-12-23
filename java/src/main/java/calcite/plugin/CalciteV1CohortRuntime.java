@@ -118,7 +118,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 if(host.listensForEntityHeal())chunkListeners.add(items.onResidentHeal(heal->residentHeal(dimension,heal)));
                 if(hasDamageType()&&host.listensForEntityDamage())
                     chunkListeners.add(items.onResidentDamage(hit->residentDamage(dimension,hit)));
-                if(mobAttackKind>=0&&host.listensForEntityDamage())
+                if((mobAttackKind>=0||fireballKind>=0)&&host.listensForEntityDamage())
                     chunkListeners.add(items.onPlayerDamage(hit->playerDamage(dimension,hit)));
             }
         }
@@ -281,7 +281,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
 
     private calcite.runtime.LiveItemEntities.DamageDecision playerDamage(String dimension,calcite.runtime.LiveItemEntities.PlayerDamage hit){
         var baseline=new calcite.runtime.LiveItemEntities.DamageDecision(false,hit.amount(),hit.knockback());
-        if(mobAttackKind<0)return baseline;
+        int kind=switch(hit.damageType()){
+            case "minecraft:mob_attack"->mobAttackKind;
+            case "minecraft:fireball"->fireballKind;
+            default->-1;
+        };
+        if(kind<0)return baseline;
         var p=online.get(hit.victim());
         if(p==null||p.entity()!=hit.entity()||!p.dimension().equals(dimension))return baseline;
         long by=CalciteV1.Handle.make(2,0x8000_0000L|Integer.toUnsignedLong(hit.residentAttacker()),1).raw();
@@ -294,7 +299,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         var loan=entityLoan(victim);
         if(loan==null)return baseline;
         var region=CalciteV1AdmissionView.Region.forOwner(0,world(dimension));
-        long source=CalciteV1.Handle.make(6,Integer.toUnsignedLong(mobAttackKind),17).raw();
+        long source=CalciteV1.Handle.make(6,Integer.toUnsignedLong(kind),17).raw();
         return host.entityDamage(region,view(Set.of(),loan),loan.snapshot(),source,by,baseline,tick);
     }
 
@@ -734,6 +739,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     }
     @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
             calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+        if(host!=null&&ownsSession(player)){
+            online.put(player.id(),player);
+            var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+            var answer=host.suggestions(request,CalciteV1Commands.Source.player(handle(player.id())),stockRoots,region,view(Set.of()),tick);
+            if(answer.isPresent())return answer.orElseThrow();
+        }
         return next.suggestions(player,request);
     }
     @Override public Optional<String> preprocessCommand(PreparedCohortService.Player player,String command)throws IOException{

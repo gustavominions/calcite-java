@@ -54,7 +54,7 @@ public final class PlayerSaveFiles {
     private PlayerSaveFiles(Path folder,Clock time,boolean readOnly)throws IOException {
         this.folder=Objects.requireNonNull(folder).toAbsolutePath().normalize();
         this.time=Objects.requireNonNull(time);this.readOnly=readOnly;
-        if(!readOnly)Files.createDirectories(this.folder);
+        if(!readOnly)createDirectoriesDurably(this.folder);
         try {
             if(!Files.readAttributes(this.folder,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
                 throw new IOException("player data folder is not a directory");
@@ -62,6 +62,26 @@ public final class PlayerSaveFiles {
             if(!readOnly)throw missing;
         }
     }
+    /** Fresh player folders must be durable before acknowledging the first player rename. */
+    private static void createDirectoriesDurably(Path folder)throws IOException{
+        var missing=new ArrayList<Path>();
+        for(Path at=folder;at!=null;at=at.getParent()){
+            try{
+                if(!Files.readAttributes(at,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
+                    throw new IOException("player data requires a real directory: "+at.getFileName());
+                break;
+            }catch(NoSuchFileException absent){missing.add(at);}
+        }
+        for(int i=missing.size()-1;i>=0;i--){
+            Path at=missing.get(i);
+            try{Files.createDirectory(at);}
+            catch(FileAlreadyExistsException raced){
+                if(!Files.isDirectory(at,NOFOLLOW_LINKS))throw raced;
+            }
+            PlayerProgressFiles.syncDirectory(at.getParent());
+        }
+    }
+
     private Path file(UUID player,String suffix){return folder.resolve(Objects.requireNonNull(player)+suffix);}
     private static void regularIfPresent(Path p)throws IOException {
         try {
@@ -323,8 +343,11 @@ public final class PlayerSaveFiles {
         try{
             putAndSync(replacement,ready.compressed);
             // Snapshot the existing primary first, leaving it visible until replacement completes.
-            try{preserve(primary,old);}catch(NoSuchFileException fresh){}
+            boolean backup=false;
+            try{preserve(primary,old);backup=true;}catch(NoSuchFileException fresh){}
+            if(backup)PlayerProgressFiles.syncDirectory(folder);
             Files.move(replacement,primary,ATOMIC_MOVE,REPLACE_EXISTING);
+            PlayerProgressFiles.syncDirectory(folder);
         }finally{Files.deleteIfExists(replacement);}
     }
 

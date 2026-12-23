@@ -732,6 +732,16 @@ public final class SavedWorldStart implements AutoCloseable {
         var pendingPois=pendingStockPois.computeIfAbsent(dimension,unused->new LinkedHashMap<>());
         var feed=chunkFeed(region,realm,projection);
         java.util.Objects.requireNonNull(ticks);
+        // Seed-protected worlds need the native keyed RNG to reconstruct a
+        // monument with missing orientation. Don't read the saved secret or
+        // substitute an unkeyed draw; preserve that start until it is supported.
+        var protectedData=root.resolve("data/calcite");
+        boolean unkeyed=Files.notExists(protectedData,NOFOLLOW_LINKS)
+                ||Files.isDirectory(protectedData,NOFOLLOW_LINKS)
+                &&Files.notExists(protectedData.resolve("worldgen_secret.dat"),NOFOLLOW_LINKS);
+        var seedNumber=BlockEntitySaveOracle.number(expectedSettings.children().get("seed"));
+        var monumentSeed=unkeyed&&seedNumber!=null&&!(seedNumber instanceof Float)&&!(seedNumber instanceof Double)
+                ?OptionalLong.of(seedNumber.longValue()):OptionalLong.empty();
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
             // Only positions are retained in this index. Region files are reopened for the
@@ -865,7 +875,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 // Existing duplicate-start detection runs on the source, before a
                 // canonical result can hide anything from that check.
                 document.stockStructures();
-                return SavedTemplateStarts.reload(document,savedTemplateGeometry);
+                return SavedTemplateStarts.reload(document,savedTemplateGeometry,monumentSeed);
             }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
@@ -1914,10 +1924,6 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
 
-        private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot)throws IOException{
-            publishCheckpoint(writer,snapshot,null,null);
-        }
-
         private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot,
                 PlayerProgressFiles.PreparedSnapshot stats,PlayerProgressFiles.PreparedSnapshot progress)throws IOException {
             var ready=PlayerSaveFiles.prepareCheckpoint(checkpointSource,snapshot);
@@ -1986,16 +1992,23 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new IOException("verified player pose flush already started");
             try{
                 active();
-                if(detached.isPresent())detached.orElseThrow().write();
-                if(statisticsSnapshot!=null){
-                    UUID id=verified.profile().id();
-                    new PlayerStatisticsFiles(root).saveSnapshot(id,statisticsSnapshot,
-                            bytes->rescueFile("players/stats/"+id+".json",bytes));
-                }
-                if(advancementSnapshot!=null){
-                    UUID id=verified.profile().id();
-                    new PlayerProgressFiles(root).saveAdvancementsSnapshot(id,advancementSnapshot,
-                            bytes->rescueFile("players/advancements/"+id+".json",bytes));
+                var pose=detached.orElse(null);
+                if(pose!=null&&pose.terrain==null&&pose.entities==null){
+                    // Native save_player_as sends the departing player's complete family
+                    // in one request. Do not change the separate coupled edit/orb owner.
+                    pose.write(statisticsSnapshot,advancementSnapshot);
+                }else{
+                    if(pose!=null)pose.write();
+                    if(statisticsSnapshot!=null){
+                        UUID id=verified.profile().id();
+                        new PlayerStatisticsFiles(root).saveSnapshot(id,statisticsSnapshot,
+                                bytes->rescueFile("players/stats/"+id+".json",bytes));
+                    }
+                    if(advancementSnapshot!=null){
+                        UUID id=verified.profile().id();
+                        new PlayerProgressFiles(root).saveAdvancementsSnapshot(id,advancementSnapshot,
+                                bytes->rescueFile("players/advancements/"+id+".json",bytes));
+                    }
                 }
                 phase.set(PlayerSessionPhase.RELEASED);
                 remove();
@@ -2945,7 +2958,9 @@ public final class SavedWorldStart implements AutoCloseable {
                                 OrdinaryOrbAnvil.Write entities,PlayerSession session){
             this.id=id;this.before=before;this.data=data;this.realm=realm;this.terrain=terrain;this.entities=entities;this.session=session;
         }
-        public void write()throws IOException{
+        public void write()throws IOException{write(null,null);}
+
+        private void write(String statistics,byte[] advancements)throws IOException{
             synchronized(SavedWorldStart.this){
                 if(closed||!lock.isValid())throw new IOException("world lease ended before player pose write");
                 if(used)throw new IOException("player pose write already used");
@@ -2953,15 +2968,24 @@ public final class SavedWorldStart implements AutoCloseable {
                 used=true;
                 if(session!=null&&session.checkpointFailed)
                     throw new IOException("resident player checkpoint failed; inspect this player before saving");
+                if((statistics!=null||advancements!=null)&&(terrain!=null||entities!=null))
+                    throw new IOException("departing progress requires an ordinary player save");
+                // Refuse a stale admission before preparing any progress targets.
+                if(session==null||session.checkpointSource==null){
+                    var current=players.load(id);
+                    if((current.isPresent()&&current.get().from()!=PlayerSaveFiles.From.CURRENT)||
+                            !before.equals(current.map(PlayerSaveFiles.Loaded::data)))
+                        throw new IOException("player data changed after pose preparation");
+                }
+                var stats=statistics==null?null:new PlayerStatisticsFiles(root).prepareSnapshot(id,statistics);
+                var progress=advancements==null?null:new PlayerProgressFiles(root).prepareAdvancementsSnapshot(id,advancements);
+                if(stats!=null)stats.verify();
+                if(progress!=null)progress.verify();
                 if(session!=null&&session.checkpointSource!=null){
                     if(terrain!=null||entities!=null)throw new IOException("resident checkpoint cannot replace coupled player data");
-                    session.publishCheckpoint(new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC()),data);
+                    session.publishCheckpoint(new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC()),data,stats,progress);
                     return;
                 }
-                var current=players.load(id);
-                if((current.isPresent()&&current.get().from()!=PlayerSaveFiles.From.CURRENT)||
-                        !before.equals(current.map(PlayerSaveFiles.Loaded::data)))
-                    throw new IOException("player data changed after pose preparation");
                 var ready=PlayerSaveFiles.prepare(id,data);
                 var playerFolder=directory("players/data",false);
                 players.checkSaveTargets(ready);
@@ -2976,9 +3000,12 @@ public final class SavedWorldStart implements AutoCloseable {
                         entities.publish((int)now,()->publication.part=SaveWriteUncertain.Part.ENTITIES);
                     }
                     sharedPublished=publication.part!=null;
-                    rescueFile("players/data/"+id+".dat",ready.bytes());
+                    if(rescue!=null)rescue.playerCheckpoint(id,ready.bytes(),
+                            stats==null?null:stats.changedBytes(),progress==null?null:progress.changedBytes());
                     publication.part=SaveWriteUncertain.Part.PLAYER;
                     new PlayerSaveFiles(playerFolder,Clock.systemUTC()).savePrepared(ready);
+                    if(stats!=null)stats.publish(bytes->{});
+                    if(progress!=null)progress.publish(bytes->{});
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     if(publication.part==SaveWriteUncertain.Part.PLAYER&&!sharedPublished){

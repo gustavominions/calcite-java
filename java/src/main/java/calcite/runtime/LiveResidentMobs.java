@@ -108,7 +108,8 @@ final class LiveResidentMobs {
     }
     record Strike(Target target,float incoming,float offered,float accepted,double push,float dealt,CombatRules.HitResult timing,
                   HitKind kind,boolean recentPlayer,boolean jockey,int nextFire,float absorptionAfter) {boolean burning(){return nextFire>0;}}
-    record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity) {}
+    record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity,
+                  UUID residentAttacker,Vec3 projectileMotion) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
                  calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie, calcite.world.StockMobSpawn blaze) {
@@ -384,6 +385,14 @@ final class LiveResidentMobs {
     NaturalMob constructor(String name)throws IOException{
         if(type(name)==null)return null;
         UUID uuid=uuids.get();int id=ids.getAsInt();
+        return checkedIdentity(name,id,uuid);
+    }
+    /** Regional constructor draws IDs/seeds in its own stride even if later rejected. */
+    NaturalMob constructor(String name,RegionalSpawnDraws.Slot draws)throws IOException{
+        if(type(name)==null)return null;
+        var identity=draws.take();return checkedIdentity(name,identity.entity(),identity.uuid());
+    }
+    private NaturalMob checkedIdentity(String name,int id,UUID uuid)throws IOException{
         if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
         return new NaturalMob(id,uuid,name);
     }
@@ -1071,7 +1080,7 @@ final class LiveResidentMobs {
             double dist=distanceSquared(mob.pos,target.position());
             var goal=mob.blaze.tick(dist,mob.followRange,canSee(mob,target));
             if(goal.action()==LiveBlazeBehavior.Action.MELEE){
-                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id));
+                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id,mob.uuid,null));
             }else if(goal.action()==LiveBlazeBehavior.Action.SHOOT){
                 var delta=new Vec3(dx,target.position().y()+(target.box().maxY()-target.box().minY())*.5-(mob.pos.y()+mob.height()*.5),dz);
                 var direction=LiveBlazeBehavior.shotDirection(delta,dist,mob.aiRandom);
@@ -1090,7 +1099,7 @@ final class LiveResidentMobs {
             mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
             if(mob.attackDelay<=0){
                 mob.attackDelay=20;
-                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id));
+                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id,mob.uuid,null));
                 while(attacks.size()>4096)attacks.removeFirst();
             }
             return true;
@@ -1114,8 +1123,8 @@ final class LiveResidentMobs {
         for(var m:mobs.values())if(m.health>0&&!m.uuid.equals(excluded))
             ray.consider(m.id,m.uuid,false,m.box());
     }
-    void fireballPlayerHit(int attacker,int projectile,UUID target,Vec3 pos){
-        attacks.addLast(new Attack(++serial,attacker,target,pos,5,100,projectile));
+    void fireballPlayerHit(int attacker,int projectile,UUID target,Vec3 pos,UUID residentAttacker,Vec3 velocity){
+        attacks.addLast(new Attack(++serial,attacker,target,pos,5,100,projectile,residentAttacker,velocity));
         while(attacks.size()>4096)attacks.removeFirst();
     }
     void igniteTarget(UUID target,int ticks) {

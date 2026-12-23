@@ -29,10 +29,16 @@ search, real `TicketedStockLevel` tickets/player moves and transfers, and the JF
    advancing that level stream. Parent-stream `split_streams` is the split-entities test
    path, not spawn-only production. `RegionalSpawnRandoms` ports the global slot, lazy
    fork, immutable raw+Gaussian loans, retained-ID/retirement rules and inactive reset.
-   Separate native entity seed streams/stride ID admission, recorder line collection and
-   wiring to live `LiveNaturalSpawning.tick` (presently `ThreadLocalRandom`) remain. Two
-   independent regional origin workers and owner spawn continuation have been tested;
-   this is not a production tick dispatch.
+   `RegionalSpawnDraws` now ports the separate entity seed streams and stride IDs:
+   advance the coordinator seed once for a wave with newly active slots, fork the
+   local streams, include all (even empty/global) slots in the stride width, and
+   return the highest actually used ID, including rejected constructors. Draw each
+   UUID from the entity's legacy seed as `Body.made` does, retaining the post-UUID
+   RNG state. The explicit `LiveNaturalSpawning` regional owner-admission seam is
+   tested with two independent origin workers, including refused entities. Binding
+   the actual server ID/seed allocator, the entity's later body RNG, recorder lines
+   and live `LiveNaturalSpawning.tick` (presently `ThreadLocalRandom`) remains. This
+   is not a production tick dispatch.
 3. **Immutable worker terrain and local spawn ledgers.** Native `lay_out_spawning` and
    `terrain_loan.calx` build a stable ownership/terrain view at the barrier. Java must loan
    held block/biome/light/structure facts and count populations at the cut, admit no worker

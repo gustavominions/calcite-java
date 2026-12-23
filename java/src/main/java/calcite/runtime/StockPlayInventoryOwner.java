@@ -300,6 +300,21 @@ public final class StockPlayInventoryOwner {
                 ||!(items.effective(stack,Component.DAMAGE) instanceof NumberValue damage)||damage.value()<=0;
     }
 
+    /** Physical inventory slots, including an empty slot. Resolve and publish on the same owner. */
+    boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
+            throws ProtocolException {
+        check();
+        if(slot<0||slot>=PlayerInventory.SLOTS)return false;
+        var next=modifier.apply(inventory.slot(slot,selected));
+        // Decode/validate the result before mutating or publishing anything.
+        if(next!=null)try{
+            if(StockItemData.toSavedPlay(next)==null)return false;
+        }catch(ProtocolException|IllegalArgumentException invalid){return false;}
+        inventory.setSlot(slot,selected,next);
+        broadcastCommandInventory(output);
+        return true;
+    }
+
     void broadcastCommandInventory(Consumer<byte[]> output)throws ProtocolException {
         check();
         if(table!=null||storage!=null||station!=null)broadcastTable(output);else ingress.broadcast(output);

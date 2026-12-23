@@ -99,6 +99,18 @@ public final class CalciteV1Core implements AutoCloseable {
     private int logBytes;
     private int logLines;
     private boolean active = true;
+    private boolean readOnlySuggestion;
+
+    void bindReadOnlySuggestion(){readOnlySuggestion=true;}
+
+    private static boolean suggestionRead(int id){
+        return switch(id){
+            // Pure protocol, input/output/scratch, logging and detached identity/registry reads.
+            case 0,1,2,3,4,5,6,7,8,9,12,14,15,18,19,21,22,23,24,25,26,27,28,29,31,33,36,38,
+                    40,48,50,51,52,55,58,60,62,64,66,67,68,69,72,73,84,135,144,170,174,187,198 -> true;
+            default -> false;
+        };
+    }
 
     public record Log(int level, String message) {}
 
@@ -446,6 +458,7 @@ public final class CalciteV1Core implements AutoCloseable {
             return CalciteV1.STALE_CONTEXT;
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
+        if(readOnlySuggestion&&!suggestionRead(id))return CalciteV1.UNSUPPORTED;
         if ((id == 10 || id == 11 || id == 16 || id == 17) && clockRandom == null) return CalciteV1.UNSUPPORTED;
         if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory) && hostServices == null) return CalciteV1.UNSUPPORTED;
         if (id == 196 && !(eventEdits instanceof EventClock) && hostServices == null) return CalciteV1.UNSUPPORTED;
@@ -1628,6 +1641,7 @@ public final class CalciteV1Core implements AutoCloseable {
 
     private int setOutput(byte[] memory, long pointer, long length) {
         if (!fits(memory, pointer, length)) return BAD_ARGUMENT;
+        if(readOnlySuggestion&&length>1_048_576)return BUDGET_EXCEEDED;
         output = length == 0 ? new byte[0] : Arrays.copyOfRange(memory, (int) pointer, (int) (pointer + length));
         return CalciteV1.OK;
     }

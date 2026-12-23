@@ -70,6 +70,10 @@ public final class RegionCounters {
             next+=GOLDEN;return mix(next);
         }
         public Seeds fork(long actor){return new Seeds(base,mix(next^(actor*GOLDEN)));}
+        /** Native Seeds is lent by value; transfer an immutable state, not the mutable counter. */
+        public record State(Long base,long next,boolean idle){}
+        public State snapshot(){return new State(base,next,idle);}
+        public static Seeds fromState(State state){return new Seeds(state.base,state.next,state.idle);}
     }
     public record Answer(long tag,int value){}
     public static final class Drawn {

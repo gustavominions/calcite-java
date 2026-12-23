@@ -32,46 +32,55 @@ final class LiveMobDamage {
                     ||mode==AuthoritativeMovement.Mode.CREATIVE||mode==AuthoritativeMovement.Mode.SPECTATOR)continue;
             float amount=difficulty==1?Math.min(e.damage()/2+1,e.damage()):difficulty==3?e.damage()*1.5f:e.damage();
             boolean burns=e.fireTicks()>0;
+            var damageSource=burns?LiveCombatEnchantments.Source.FIREBALL:LiveCombatEnchantments.Source.MOB_MELEE;
+            String damageType=burns?"minecraft:fireball":"minecraft:mob_attack";
+            // Native fireball_hurts_by ignites (and thaws) before asking the hurt owner;
+            // a rejected hit restores Fire but does not restore TicksFrozen.
+            int previousFire=burns?vitals.ignite(e.fireTicks()):0;
             calcite.game.PlayerHurt.Offer offer=null;
             LiveItemEntities.DamageDecision change=null;
             Double editedPush=null;
-            // The supported event path is a living, unblocked ordinary resident's melee strike.
-            // Fire, sleeping/riding owners, and shield-specific mitigation have separate rules.
-            if(!burns&&e.directEntity()==e.attacker()&&canDie&&!p.profile().posture().sleeping()
+            // A real resident must still own the source. Player-owned/unattributed projectiles,
+            // sleeping/riding owners and shield-specific mitigation have separate rules.
+            if(e.residentAttacker()!=null&&canDie&&!p.profile().posture().sleeping()
                     &&!p.profile().posture().riding()&&items.listensForPlayerDamage()&&!blockingItem(inventory)){
-                offer=vitals.mobMeleeOffer(amount);
+                offer=vitals.mobDamageOffer(amount,damageSource);
                 if(offer!=null){
                     double initialPush=offer.timing().hit()==CombatRules.Hit.FULL?.4F:0.0;
-                    change=items.playerDamage(playerId,entity,e.attacker(),p,vitals,inventory,offer.portion(),initialPush);
-                    if(change.cancelled())continue;
+                    change=items.playerDamage(playerId,entity,e.attacker(),e.residentAttacker(),damageType,
+                            p,vitals,inventory,offer.portion(),initialPush);
+                    if(change.cancelled()){
+                        if(burns)vitals.restoreFire(previousFire);
+                        continue;
+                    }
                     if(change.knockback()!=initialPush)editedPush=change.knockback();
                     // Inventory and motion changes published by a successful handler are current.
                     p=motion.snapshot();
                 }
             }
-            int previousFire=burns?vitals.ignite(e.fireTicks()):0;
             var hit=change!=null&&change.amount()!=offer.portion()
-                    ?vitals.editedMobMelee(offer,change.amount(),inventory,canDie)
-                    :vitals.hit(amount,inventory,canDie,burns?LiveCombatEnchantments.Source.FIREBALL:
-                    LiveCombatEnchantments.Source.MOB_MELEE);
+                    ?vitals.editedMobDamage(offer,change.amount(),inventory,canDie,damageSource)
+                    :vitals.hit(amount,inventory,canDie,damageSource);
             if(!hit.accepted()){
                 if(burns)vitals.restoreFire(previousFire);
                 continue;
             }
-            int type=registry.networkId("minecraft:damage_type",burns?"minecraft:fireball":"minecraft:mob_attack")
+            int type=registry.networkId("minecraft:damage_type",damageType)
                     .orElseThrow(()->new IOException("missing mob damage type"));
-            var damage=new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.directEntity()),OptionalInt.of(e.attacker()),
+            var damage=new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.attacker()),OptionalInt.of(e.directEntity()),
                     Optional.empty()).encode();
             out.add(damage);
+            var at=p.position();
+            var flight=e.projectileMotion();
+            double dx=flight==null?e.position().x()-at.x():-flight.x();
+            double dz=flight==null?e.position().z()-at.z():-flight.z();
             if(hit.full()){
                 tracked.accept(damage);
-                var at=p.position();double dx=e.position().x()-at.x(),dz=e.position().z()-at.z();
                 float yaw=(float)(Math.toDegrees(Math.atan2(dz,dx))-p.facing().yaw());
                 out.add(new PlayCombatPackets.HurtAnimation(entity,yaw).encode());
             }
-            double power=editedPush!=null?editedPush:hit.full()?.4:0.0;
+            double power=editedPush!=null?editedPush:hit.full()?.4F:0.0;
             if(hit.full()||power>0){
-                var at=p.position();double dx=e.position().x()-at.x(),dz=e.position().z()-at.z();
                 double resistance=Math.clamp(StockEquipmentSlots.attribute(inventory.equipment(),
                         "minecraft:knockback_resistance",0),0,1);
                 var velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.HURT,power,resistance,

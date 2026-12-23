@@ -45,6 +45,7 @@ public final class StockLootRecipeCommands {
             return reply(feedback,false,"commands.recipe."+action+".success."+(targets.size()==1?"single":"multiple"),
                     number(count),targets.size()==1?text(targets.getFirst().name()):number(targets.size()));
         }
+        if(command.startsWith("item "))return item(command,feedback,source,players,world,access);
         if(!command.startsWith("loot "))return Optional.empty();
         var in=new StockCommandInput(command);
         try {
@@ -123,6 +124,107 @@ public final class StockLootRecipeCommands {
         } catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid) {
             return reply(true,true,"commands.generic.failed");
         }
+    }
+
+    private static Optional<List<byte[]>> item(String command,boolean feedback,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players,PreparedCohortService.TicketedWorld world,
+            PreparedCohortService.CommandAccess access)throws IOException {
+        var in=new StockCommandInput(command);
+        try{
+            in.take();
+            String operation=in.take();
+            if(!operation.equals("modify")&&!operation.equals("replace"))return Optional.empty();
+            if(!in.take().equals("entity"))return Optional.empty();
+            var targets=select(in.take(),source,players);
+            if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+            String slotName=in.take();
+            int slot=slot(slotName);
+            if(slot<0||slot>=36)return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
+            java.util.function.UnaryOperator<Stack> modifier;
+            Stack known=null;
+            if(operation.equals("modify")){
+                if(in.remaining()!=1)return reply(true,true,"command.unknown.argument");
+                var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("loot unavailable"));
+                var compiled=loot.commandModifier(in.take());
+                var random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("level random unavailable"));
+                modifier=old->compiled.apply(old,random);
+            }else{
+                if(!in.take().equals("with")||in.remaining()<1||in.remaining()>2)return Optional.empty();
+                String operand=in.take();
+                if(in.more())operand+=" "+in.take();
+                var parsed=StockGiveArguments.parse("give @s "+operand);
+                int maximum=parsed.item().item()==0?1:
+                        ScalarItemStacks.builtin().effective(parsed.item(),ScalarItemStacks.Component.MAX_STACK_SIZE)
+                                instanceof ScalarItemStacks.NumberValue n?n.value():1;
+                if(parsed.count()>maximum)
+                    return reply(true,true,"arguments.item.overstacked",text(calcite.world.StockItemData.name(parsed.item().item())),number(maximum));
+                if(parsed.item().item()!=0){
+                    var items=ScalarItemStacks.builtin();
+                    if(items.effective(parsed.item(),ScalarItemStacks.Component.MAX_DAMAGE) instanceof ScalarItemStacks.NumberValue max
+                            &&items.effective(parsed.item(),ScalarItemStacks.Component.DAMAGE) instanceof ScalarItemStacks.NumberValue damage
+                            &&items.effective(parsed.item(),ScalarItemStacks.Component.UNBREAKABLE)==null&&damage.value()>=max.value())
+                        return reply(true,true,"arguments.item.malformed",
+                                text("Item stack damage "+max.value()+" was equal to or greater than maximum: "+max.value()));
+                }
+                known=new Stack(parsed.item().item(),parsed.count(),parsed.item().patch());
+                Stack replacement=known.item()==0?null:known;
+                if(replacement!=null)calcite.world.StockItemData.toSavedPlay(replacement);
+                modifier=old->replacement;
+            }
+            Tag shown=known!=null&&feedback?shownStack(known):null;
+            var changed=new ArrayList<PreparedCohortService.Player>();
+            for(var p:targets)if(access.modifyItem(p.id(),slot,modifier))changed.add(p);
+            if(changed.isEmpty()){
+                if(known!=null)return reply(true,true,"commands.item.target.failed.known_item",
+                        text((known.item()==0?0:known.count())+" "+calcite.world.StockItemData.name(known.item())));
+                return reply(true,true,"commands.item.target.failed");
+            }
+            if(!feedback)return Optional.of(List.of());
+            String key="commands.item.entity."+operation+".success."+(changed.size()==1?"single":"multiple");
+            var args=new ArrayList<TranslatableText.Argument>();
+            if(changed.size()==1){args.add(number(1));args.add(text(changed.getFirst().name()));}
+            else args.add(number(changed.size()));
+            if(known!=null){key+=".known_item";args.add(new TranslatableText.Text(shown));}
+            return reply(true,false,key,args.toArray(TranslatableText.Argument[]::new));
+        }catch(StockGiveArguments.Failure invalid){
+            return Optional.of(List.of(new PlayChatPresentation.SystemMessage(invalid.text(),false).encode()));
+        }catch(StockPlayerSelectors.UnsupportedOption invalid){
+            return unsupported(invalid.getMessage());
+        }catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid){
+            return reply(true,true,"commands.generic.failed");
+        }
+    }
+
+    /** Native shown_stack / stack_display_name for the known item in a replacement receipt. */
+    private static Tag shownStack(Stack stack)throws IOException {
+        var registry=ScalarItemStacks.builtin();
+        var name=new java.util.LinkedHashMap<String,Tag>();
+        var custom=registry.effective(stack,ScalarItemStacks.Component.CUSTOM_NAME);
+        Tag hover=itemName(stack);
+        if(custom instanceof calcite.wire.StockItemLabel label)hover=label.saved();
+        else if(custom==null&&registry.effective(stack,ScalarItemStacks.Component.WRITTEN_BOOK) instanceof ScalarItemStacks.WrittenBook book
+                &&!book.title().raw().isBlank())hover=new StringTag(book.title().raw());
+        else if(custom==null&&registry.effective(stack,ScalarItemStacks.Component.WRITTEN_BOOK) instanceof calcite.wire.StockBookCodec.StyledBook book
+                &&!book.title().raw().isBlank())hover=new StringTag(book.title().raw());
+        name.put("text",new StringTag(""));
+        name.put("extra",new ListTag(hover.type(),List.of(hover)));
+        if(custom!=null)name.put("italic",new ByteTag((byte)1));
+        var shown=new java.util.LinkedHashMap<String,Tag>();
+        shown.put("translate",new StringTag("chat.square_brackets"));
+        shown.put("with",new ListTag(10,List.of(new CompoundTag(name))));
+        if(stack.item()==0)return new CompoundTag(shown);
+        var rarity=registry.effective(stack,ScalarItemStacks.Component.RARITY);
+        var rank=rarity instanceof ScalarItemStacks.ItemRarity r?r:ScalarItemStacks.ItemRarity.COMMON;
+        var enchantments=registry.effective(stack,ScalarItemStacks.Component.ENCHANTMENTS);
+        boolean enchanted=enchantments instanceof ScalarItemStacks.EnchantmentValue v&&!v.empty()
+                ||enchantments instanceof calcite.wire.StockItemEnchantments.Levels l&&!l.entries().isEmpty();
+        if(enchanted)rank=switch(rank){case COMMON,UNCOMMON->ScalarItemStacks.ItemRarity.RARE;case RARE,EPIC->ScalarItemStacks.ItemRarity.EPIC;};
+        shown.put("color",new StringTag(switch(rank){case COMMON->"white";case UNCOMMON->"yellow";case RARE->"aqua";case EPIC->"light_purple";}));
+        var fields=new java.util.LinkedHashMap<>(calcite.world.StockItemData.toSavedPlay(stack).children());
+        if(stack.count()==1)fields.remove("count");
+        fields.put("action",new StringTag("show_item"));
+        shown.put("hover_event",new CompoundTag(fields));
+        return new CompoundTag(shown);
     }
 
     private static Target target(StockCommandInput in,PreparedCohortService.Player source,

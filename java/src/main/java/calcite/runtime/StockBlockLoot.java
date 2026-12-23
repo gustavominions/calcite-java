@@ -205,8 +205,9 @@ public final class StockBlockLoot {
     private record Loot(int item,int count,List<ScalarItemStacks.Change> patch) {
         Loot(int item,int count){this(item,count,List.of());}
         Stack sample(){return new Stack(item,1,patch);}
-        String told(){return (Math.max(0,count))+" "+StockItemData.name(item);}
-        Loot withCount(int n){if(n<0||n>4096)throw bad("loot count limit");return new Loot(item,n,patch);}
+        boolean empty(){return item==0||count<=0;}
+        String told(){return (empty()?0:count)+" "+StockItemData.name(item);}
+        Loot withCount(int n){if(n>4096)throw bad("loot count limit");return new Loot(item,n,patch);}
         Loot set(Component component,ScalarItemStacks.Value value) {
             var next=new java.util.LinkedHashMap<Component,ScalarItemStacks.Value>();
             for(var change:patch)next.put(change.component(),change.value());
@@ -266,6 +267,35 @@ public final class StockBlockLoot {
         return rollSequence(sequence,compiled,-1,null,random,DETACHED);
     }
 
+    @FunctionalInterface interface CommandModifier { Stack apply(Stack original,RandomGenerator random); }
+
+    /** Compile the direct (or a list of direct) stock modifiers before a slot is borrowed.
+     * The named modifier/slot-source pack registry is outside this owner.
+     */
+    CommandModifier commandModifier(String argument){
+        if(argument.isEmpty()||argument.length()>32767)throw bad("loot modifier length");
+        var read=CommandSnbtPrefix.read(argument,0).orElseThrow(()->bad("invalid item modifier"));
+        if(read.value()==null||read.end()!=argument.length()||
+                (!(read.value() instanceof CompoundTag)&&!(read.value() instanceof ListTag)))
+            throw bad("unsupported named item modifier");
+        var raw=commandValue(read.value(),null,0);
+        var holder=Map.of("modifier",raw);
+        commandModifiers(holder);
+        var compiled=functions(raw);
+        return (original,random)->{
+            // Native modify_asking invokes the modifier even for ItemStack.EMPTY.
+            var start=original==null?new Loot(0,0):new Loot(original.item(),original.count(),original.patch());
+            var result=apply(List.of(start),compiled,new Context(-1,null,random,DETACHED));
+            if(result.isEmpty())return null;
+            if(result.size()!=1)throw bad("single slot modifier produced multiple stacks");
+            var made=result.getFirst();
+            if(made.empty())return null;
+            int maximum=ScalarItemStacks.builtin().effective(made.sample(),Component.MAX_STACK_SIZE)
+                    instanceof ScalarItemStacks.NumberValue n?n.value():1;
+            return new Stack(made.item(),Math.min(maximum,made.count()),made.patch());
+        };
+    }
+
     private List<Stack> roll(String key,Table table,int state,Stack tool,RandomGenerator fallback,BlockContext context) {
         return rollSequence(sequenceNames.get(key),table,state,tool,fallback,context);
     }
@@ -292,11 +322,6 @@ public final class StockBlockLoot {
         String type=string(e.get("type"));
         switch(type){
             case "minecraft:item","minecraft:empty" -> {}
-            case "minecraft:tag" -> {
-                // Expanding a holder set produces singleton candidates. Non-expanding groups
-                // require interleaving the enclosing modifiers across multiple outputs.
-                if(!bool(e.getOrDefault("expand",Boolean.FALSE)))throw bad("unexpanded inline loot tag");
-            }
             case "minecraft:alternatives","minecraft:sequence","minecraft:group" -> {
                 for(var child:list(e.get("children")))validateCommandEntry(map(child));
             }
@@ -367,8 +392,9 @@ public final class StockBlockLoot {
     private static List<Stack> stacks(List<Loot> loot) {
         var out=new ArrayList<Stack>();
         for(var part:loot){
-            if(part.count()<0||part.count()>4096)throw bad("loot count limit");
-            var sample=new Stack(part.item(),1,part.patch());
+            if(part.count()>4096)throw bad("loot count limit");
+            if(part.empty())continue;
+            var sample=part.sample();
             int max=ScalarItemStacks.builtin().effective(sample,Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
             for(int left=part.count();left>0;left-=max){
                 out.add(new Stack(part.item(),Math.min(left,max),part.patch()));
@@ -822,7 +848,7 @@ public final class StockBlockLoot {
         return s;
     }
     private Loot smelt(Loot s,boolean each){
-        if(s.count()==0)return s;
+        if(s.empty())return s;
         var result=itemFunctions.smelting(s.item());
         if(result==null){
             LOG.log(System.Logger.Level.WARNING,"Couldn't smelt "+s.told()+" because there is no smelting recipe");

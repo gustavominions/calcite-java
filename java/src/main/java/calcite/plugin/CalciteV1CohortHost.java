@@ -835,6 +835,33 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         } finally { busy = false; }
     }
 
+    /** Resolve a live plugin argument and invoke only the restricted suggestion endpoint. */
+    public Optional<calcite.wire.PlayCommandSuggestions.Response> suggestions(
+            calcite.wire.PlayCommandSuggestions.Request request,CalciteV1Commands.Source source,Set<String> stockRoots,
+            CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long tick){
+        idle();
+        if(!started||tick<now)throw new IllegalStateException("invalid command suggestion phase");
+        if(services.commands()==null)return Optional.empty();
+        var found=services.commands().suggest(request.command(),source,stockRoots);
+        if(found.isEmpty())return Optional.empty();
+        var suggestion=found.orElseThrow();var command=suggestion.command();
+        var loaded=plugins.get(command.plugin());
+        if(loaded==null)return Optional.empty();
+        byte[] output=EMPTY;
+        busy=true;
+        try{
+            now=tick;
+            var result=loaded.endpoint().playerSuggestion(region,players,source.player(),command.handle(),command.input(),command.global(),tick);
+            if(result.status()>=0)output=result.output();
+        }catch(RuntimeException failure){
+            if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+            plugins.remove(command.plugin());
+            try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+            System.err.println("plugin "+command.plugin()+" failed: "+failure);
+        }finally{busy=false;}
+        return Optional.of(CalciteV1Commands.suggestionResponse(request,suggestion.start(),output));
+    }
+
     /** Project the active commands onto the stock tree for this sender. */
     public calcite.wire.CommandTreePacket.Tree commandTree(calcite.wire.CommandTreePacket.Tree stock,
                                                            CalciteV1Commands.Source source) {

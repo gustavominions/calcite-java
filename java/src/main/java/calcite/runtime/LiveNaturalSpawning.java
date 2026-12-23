@@ -96,8 +96,19 @@ final class LiveNaturalSpawning {
         return attempt(chunk,category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local);
     }
 
+    int attemptRegional(RegionLayout.Snapshot layout,int dimension,ChunkPos chunk,String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
+                        RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
+        draws.requireScope(layout,dimension,layout.owner(dimension,chunk.x(),chunk.z()));
+        return attempt(chunk,category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local,Objects.requireNonNull(draws));
+    }
+
     private int attempt(ChunkPos chunk,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,int darkening,int difficulty,
                         RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
+        return attempt(chunk,category,players,ticking,darkening,difficulty,random,activate,local,null);
+    }
+
+    private int attempt(ChunkPos chunk,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,int darkening,int difficulty,
+                        RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
         var surface=world.surface(x,z);
         int min=world.minY();
@@ -105,7 +116,7 @@ final class LiveNaturalSpawning {
         // getRandomPosWithin samples from the dimension floor through the surface.
         int y=min+random.nextInt(surface.getAsInt()-min+1);
         if(y<=min||!world.spawnOriginOpen(new BlockPos(x,y,z)))return 0;
-        return attemptFrom(x,y,z,category,players,ticking,darkening,difficulty,random,activate,local);
+        return attemptFrom(x,y,z,category,players,ticking,darkening,difficulty,random,activate,local,draws);
     }
 
     /** Consume a worker origin only after the owning level revalidates its read loan and random stream.
@@ -113,6 +124,13 @@ final class LiveNaturalSpawning {
     OptionalInt attemptPlanned(SpawnOriginLoan loan,RegionLayout.Snapshot layout,SpawnOriginLoan.Plan plan,
                         String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
                         calcite.world.WorldgenRandom.Legacy random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
+        return attemptPlanned(loan,layout,plan,category,players,ticking,darkening,difficulty,random,activate,local,null);
+    }
+
+    OptionalInt attemptPlanned(SpawnOriginLoan loan,RegionLayout.Snapshot layout,SpawnOriginLoan.Plan plan,
+                        String category,List<Vec3> players,Set<ChunkPos> ticking,int darkening,int difficulty,
+                        calcite.world.WorldgenRandom.Legacy random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
+        if(draws!=null)draws.requireScope(layout,loan.dimension(),loan.actor());
         if(!ticking.contains(plan.column())||world.minY()!=plan.minY())return OptionalInt.empty();
         var at=plan.position();var surface=world.surface(at.x(),at.z());
         if(surface.isEmpty()||surface.getAsInt()!=plan.surface())return OptionalInt.empty();
@@ -121,11 +139,11 @@ final class LiveNaturalSpawning {
         var p=origin.get();
         // The ordinary mutable world check is retained, including dynamic block entity/lid facts.
         if(p.y()<=plan.minY()||!world.spawnOriginOpen(p))return OptionalInt.of(0);
-        return OptionalInt.of(attemptFrom(p.x(),p.y(),p.z(),category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local));
+        return OptionalInt.of(attemptFrom(p.x(),p.y(),p.z(),category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local,draws));
     }
 
     private int attemptFrom(int x,int y,int z,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,
-                        int darkening,int difficulty,RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local)throws IOException{
+                        int darkening,int difficulty,RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
         int made=0;
         for(int pack=0;pack<3;pack++){
             int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);
@@ -164,7 +182,7 @@ final class LiveNaturalSpawning {
                 if(!world.canSpawnBody(pos,type.width(),type.height()))continue;
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
-                var constructed=mobs.constructor(selected.type());
+                var constructed=draws==null?mobs.constructor(selected.type()):mobs.constructor(selected.type(),draws);
                 if(constructed==null)return made;
                 float yaw=random.nextFloat()*360;
                 if(!spawnWalkTarget(selected.type(),pos,darkening)

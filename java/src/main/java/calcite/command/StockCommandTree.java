@@ -132,8 +132,10 @@ public final class StockCommandTree {
         addOperatorRandom(nodes,children);
         var recipe=java.util.Set.of(2026,2027,2028,2029,2030,2031,2032,2033);
         addSelected(nodes,children,2025,recipe::contains);
-        var loot=java.util.Set.of(1852,1853,1864,1865,1866,1867,1868);
+        var loot=java.util.Set.of(1852,1853,1860,1861,1864,1865,1866,1867,1868);
         addSelected(nodes,children,1765,loot::contains);
+        var item=java.util.Set.of(1649,1650,1651,1652,1662,1663,1664,1742,1743,1744,1745,1746);
+        addSelected(nodes,children,1648,item::contains);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
@@ -197,6 +199,9 @@ public final class StockCommandTree {
             case "int_range" -> 23;
             case "integer" -> 24;
             case "item_stack" -> 28;
+            case "loot_modifier" -> 30;
+            case "loot_table" -> 32;
+            case "slot_source" -> 50;
             case "particle" -> 40;
             case "resource" -> 43;
             case "resource_location" -> 44;

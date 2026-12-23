@@ -13,11 +13,13 @@ final class SpawnOriginLoan implements AutoCloseable {
     private final Thread owner=Thread.currentThread();
     private final TicketedStockLevel level;
     private final RegionLayout.Snapshot layout;
+    private final long actor;
+    private final int dimension;
     private final View view;
     private boolean closed;
 
-    private SpawnOriginLoan(TicketedStockLevel level,RegionLayout.Snapshot layout,Map<ChunkPos,TicketedStockLevel.SpawnTerrain> terrain){
-        this.level=level;this.layout=layout;this.view=new View(Map.copyOf(terrain));
+    private SpawnOriginLoan(TicketedStockLevel level,RegionLayout.Snapshot layout,int dimension,long actor,Map<ChunkPos,TicketedStockLevel.SpawnTerrain> terrain){
+        this.level=level;this.layout=layout;this.dimension=dimension;this.actor=actor;this.view=new View(Map.copyOf(terrain));
     }
     /** All requested columns must be FULL/entity-ticking and inside this region's ownership.
      * Missing terrain never starts generation or admits a partial loan. */
@@ -31,9 +33,11 @@ final class SpawnOriginLoan implements AutoCloseable {
             var held=level.spawnTerrain(at);if(held.isEmpty())return Optional.empty();
             terrain.put(at,held.get());
         }
-        return Optional.of(new SpawnOriginLoan(level,layout,terrain));
+        return Optional.of(new SpawnOriginLoan(level,layout,dimension,actor,terrain));
     }
     View view(){check();return view;}
+    long actor(){check();return actor;}
+    int dimension(){check();return dimension;}
 
     /** Immutable data and a private identity, safe to lend independently of the owner. */
     static final class View {

@@ -10,8 +10,8 @@ import java.util.*;
 
 /**
  * Owner-thread command registrations and invocation-local replies. The supported parsers are
- * scalar Brigadier arguments. Registration rejects other parsers and server suggestions until
- * their host resolvers are available. No guest can publish a failed load.
+ * scalar Brigadier arguments and bounded ask_server suggestions. Other parsers remain
+ * unavailable; no guest can publish a failed load.
  */
 public final class CalciteV1Commands {
     private static final int BAD_ARGUMENT = -1, CONFLICT = -12, BAD_LAYOUT = -14, BUDGET = -15;
@@ -47,7 +47,7 @@ public final class CalciteV1Commands {
         @Override public byte[] input() { return input.clone(); }
     }
     record Registration(int status, long handle) {}
-    private record Argument(String name, String parser, double min, double max, long minLong, long maxLong, byte[] wire) {}
+    private record Argument(String name,String parser,double min,double max,long minLong,long maxLong,byte[] wire,boolean askServer) {}
     private record Spec(List<String> path,ListTag pathTag,List<Argument> args,int optional,String permission,boolean global) {}
     private record Registered(String plugin, long handle, Spec spec) {}
     private static final Map<String, Integer> PARSERS = Map.of(
@@ -162,10 +162,12 @@ public final class CalciteV1Commands {
                     || !word(name.value()) || !names.add(name.value())
                     || !(c.children().get("parser") instanceof StringTag parser) || !PARSERS.containsKey(parser.value()))
                 throw new IllegalArgumentException();
-            if (c.children().containsKey("suggest")) throw new IllegalArgumentException();
+            Tag suggestion=c.children().get("suggest");
+            if(suggestion!=null&&!(suggestion instanceof StringTag))throw new IllegalArgumentException();
+            boolean askServer=suggestion instanceof StringTag named&&named.value().equals("ask_server");
             Tag props = c.children().get("props");
             if (props != null && !(props instanceof CompoundTag)) throw new IllegalArgumentException();
-            args.add(argument(name.value(), parser.value(), props instanceof CompoundTag p ? p.children() : Map.of()));
+            args.add(argument(name.value(),parser.value(),props instanceof CompoundTag p?p.children():Map.of(),askServer));
         }
         if (args.size() > 16) throw new IllegalArgumentException();
         for (int i = 0; i + 1 < args.size(); i++)
@@ -184,7 +186,7 @@ public final class CalciteV1Commands {
                 List.copyOf(args),optional,permission,scope.equals("global"));
     }
 
-    private static Argument argument(String name, String parser, Map<String, Tag> props) throws IOException {
+    private static Argument argument(String name,String parser,Map<String,Tag> props,boolean askServer)throws IOException {
         boolean numeric = Set.of("integer", "long", "float", "double").contains(parser);
         double min = -Double.MAX_VALUE, max = Double.MAX_VALUE;
         var bytes = new ByteArrayOutputStream();
@@ -206,7 +208,7 @@ public final class CalciteV1Commands {
             if ((flags & 2) != 0) maxLong = bounds.getLong();
             if (minLong > maxLong) throw new IllegalArgumentException();
         }
-        return new Argument(name, parser, min, max, minLong, maxLong, wire);
+        return new Argument(name,parser,min,max,minLong,maxLong,wire,askServer);
     }
     private static double bound(String parser, Tag tag, DataOutputStream out) throws IOException {
         if (parser.equals("integer") || parser.equals("long")) {
@@ -291,7 +293,7 @@ public final class CalciteV1Commands {
                 for (int i = 0; i < s.args().size(); i++) {
                     var a = s.args().get(i);
                     at = child(nodes, at, new CommandTreePacket.Argument(a.name(), PARSERS.get(a.parser()),
-                            a.wire(), Optional.empty()));
+                            a.wire(),a.askServer()?Optional.of(new CommandTreePacket.Suggestion(0,List.of())):Optional.empty()));
                     if (i + 1 >= s.optional()) executable(nodes, at);
                 }
             }
@@ -378,13 +380,18 @@ public final class CalciteV1Commands {
         } catch (IOException e) { return Optional.empty(); }
     }
 
-    private static CompoundTag parse(String line, int at, Spec spec, Source source) {
-        for (int i = 1; i < spec.path().size(); i++) {
-            String literal = spec.path().get(i);
-            if (at >= line.length() || line.charAt(at++) != ' ' || !line.startsWith(literal, at)) return null;
-            at += literal.length();
-            if (at < line.length() && line.charAt(at) != ' ') return null;
+    private static int literalEnd(String line,int at,Spec spec) {
+        for(int i=1;i<spec.path().size();i++){
+            String literal=spec.path().get(i);
+            if(at>=line.length()||line.charAt(at++)!=' '||!line.startsWith(literal,at))return -1;
+            at+=literal.length();
+            if(at<line.length()&&line.charAt(at)!=' ')return -1;
         }
+        return at;
+    }
+
+    private static CompoundTag parse(String line,int at,Spec spec,Source source) {
+        at=literalEnd(line,at,spec);if(at<0)return null;
         var values = new LinkedHashMap<String, Tag>();
         var raw = new LinkedHashMap<String, Tag>();
         for (int i = 0; i < spec.args().size(); i++) {
@@ -394,7 +401,27 @@ public final class CalciteV1Commands {
             }
             if (line.charAt(at++) != ' ' || at == line.length()) return null;
             var arg = spec.args().get(i);
-            int start = at;
+            int start=at;
+            var parsed=parseArgument(line,start,arg);
+            if(parsed==null)return null;
+            at=parsed.end();
+            values.put(arg.name(),parsed.value());
+            raw.put(arg.name(),new StringTag(line.substring(start,at)));
+        }
+        if (at != line.length()) return null;
+        var fields = new LinkedHashMap<String, Tag>();
+        fields.put("command", new StringTag(spec.path().getFirst()));
+        fields.put("path",spec.pathTag());
+        fields.put("sender", new StringTag(source.sender().name().toLowerCase(Locale.ROOT)));
+        if (source.sender() == Sender.PLAYER) fields.put("player", new LongTag(source.player()));
+        fields.put("args", new CompoundTag(values));
+        fields.put("raw", new CompoundTag(raw));
+        return new CompoundTag(fields);
+    }
+    private record ParsedArgument(Tag value,int end) {}
+    private static ParsedArgument parseArgument(String line,int start,Argument arg) {
+        if(start>=line.length())return null;
+        int at=start;
             String value;
             if (arg.parser().equals("greedy_string")) {
                 value = line.substring(at); at = line.length();
@@ -421,19 +448,98 @@ public final class CalciteV1Commands {
             if (at < line.length() && line.charAt(at) != ' ' || at == start) return null;
             Tag parsed = scalar(arg, value);
             if (parsed == null) return null;
-            values.put(arg.name(), parsed);
-            raw.put(arg.name(), new StringTag(line.substring(start, at)));
-        }
-        if (at != line.length()) return null;
-        var fields = new LinkedHashMap<String, Tag>();
-        fields.put("command", new StringTag(spec.path().getFirst()));
-        fields.put("path",spec.pathTag());
-        fields.put("sender", new StringTag(source.sender().name().toLowerCase(Locale.ROOT)));
-        if (source.sender() == Sender.PLAYER) fields.put("player", new LongTag(source.player()));
-        fields.put("args", new CompoundTag(values));
-        fields.put("raw", new CompoundTag(raw));
-        return new CompoundTag(fields);
+            return new ParsedArgument(parsed,at);
     }
+
+    /** A permission-checked callback and the absolute UTF-16 cursor where its argument begins. */
+    public record SuggestionCall(Resolved command,int start) {}
+
+    /** Resolve only an unambiguous scalar plugin argument on the same projected root as execution. */
+    public Optional<SuggestionCall> suggest(String input,Source source,Set<String> vanillaRoots){
+        idle();Objects.requireNonNull(source);
+        if(input==null||input.isEmpty()||input.length()>32500||source.sender()!=Sender.PLAYER)return Optional.empty();
+        int offset=input.startsWith("/")?1:0;
+        String line=input.substring(offset),root=writtenRoot(line);
+        if(root.isEmpty())return Optional.empty();
+        var owners=bareOwners(Set.copyOf(vanillaRoots));
+        Registered selected=null;int end=-1,depth=-1;boolean ambiguous=false;
+        for(var c:commands){
+            var spec=c.spec();String first=spec.path().getFirst();
+            if(!root.equals(c.plugin()+":"+first)&&!(root.equals(first)&&c.plugin().equals(owners.get(first))))continue;
+            if(!allowed(c,source))continue;
+            int at=literalEnd(line,root.length(),spec);
+            if(at<0)continue;
+            int n=spec.path().size();
+            if(n>depth){selected=c;end=at;depth=n;ambiguous=false;}
+            else if(n==depth)ambiguous=true;
+        }
+        if(selected==null||ambiguous)return Optional.empty();
+        var spec=selected.spec();
+        int at=end;
+        for(var arg:spec.args()){
+            if(at>=line.length()||line.charAt(at++)!=' ')return Optional.empty();
+            var prior=parseArgument(line,at,arg);
+            // An argument that consumed the final input is still the current completion target.
+            // Only a valid scalar followed by a separator can lead to the next argument.
+            if(prior!=null&&prior.end()<line.length()){
+                at=prior.end();continue;
+            }
+            if(!arg.askServer())return Optional.empty();
+            var fields=new LinkedHashMap<String,Tag>();
+            fields.put("command",new StringTag(spec.path().getFirst()));
+            fields.put("path",spec.pathTag());
+            fields.put("sender",new StringTag("player"));
+            fields.put("player",new LongTag(source.player()));
+            fields.put("args",new CompoundTag(Map.of()));
+            fields.put("suggest",new CompoundTag(Map.of("arg",new StringTag(arg.name()),"partial",new StringTag(line.substring(at)))));
+            try{
+                byte[] payload=NbtCodec.writeNetwork(new CompoundTag(fields));
+                if(payload.length>65_536)return Optional.empty();
+                return Optional.of(new SuggestionCall(new Resolved(selected.plugin(),selected.handle(),spec.global(),payload),offset+at));
+            }catch(IOException malformed){return Optional.empty();}
+        }
+        return Optional.empty();
+    }
+
+    /** Native read_suggestions + SuggestionsBuilder.create: bounded list or optional UTF-16 skip,
+     * exact duplicate/input removal and case-insensitive sorting with native hash bucket tie order. */
+    public static calcite.wire.PlayCommandSuggestions.Response suggestionResponse(
+            calcite.wire.PlayCommandSuggestions.Request request,int start,byte[] output){
+        int end=request.command().length();
+        if(start<0||start>end||output.length>1_048_576)return emptySuggestions(request);
+        try{
+            Tag answer=NbtCodec.readNetwork(output);
+            int skip=0;
+            if(answer instanceof CompoundTag compound){
+                if(compound.children().get("from") instanceof IntTag n)skip=Math.max(0,n.value());
+                answer=compound.children().get("options");
+            }
+            if(!(answer instanceof ListTag list))return emptySuggestions(request);
+            start+=(int)Math.min((long)skip,end-start);
+            String remaining=request.command().substring(start);
+            var texts=new LinkedHashSet<String>();
+            int taken=0;
+            for(var value:list.elements())if(value instanceof StringTag text){
+                if(taken++==256)break;
+                String option=text.value();
+                if(option.length()<=32767&&!option.equals(remaining))texts.add(option);
+            }
+            if(texts.isEmpty())return emptySuggestions(request);
+            int cap=16;while(texts.size()*4>cap*3)cap*=2;
+            final int mask=cap-1,range=(31+start)*31+end;
+            var sorted=new ArrayList<>(texts);
+            sorted.sort(Comparator.comparing((String text)->text.toLowerCase(Locale.ROOT)).thenComparingInt(text->{
+                int h=((31+range)*31+text.hashCode())*31;
+                return (h^(h>>>16))&mask;
+            }));
+            return new calcite.wire.PlayCommandSuggestions.Response(request.id(),start,end-start,sorted);
+        }catch(IOException|IllegalArgumentException malformed){return emptySuggestions(request);}
+    }
+
+    private static calcite.wire.PlayCommandSuggestions.Response emptySuggestions(calcite.wire.PlayCommandSuggestions.Request request){
+        return new calcite.wire.PlayCommandSuggestions.Response(request.id(),0,0,List.of());
+    }
+
     private static Tag scalar(Argument arg, String s) {
         try {
             return switch (arg.parser()) {

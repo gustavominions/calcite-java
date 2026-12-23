@@ -26,7 +26,7 @@ public final class CalciteV1SlashRootsTest {
             for(var path:List.of(List.of("/"),List.of("//edit"),List.of("edit/"),List.of("edit/all"),List.of("edit","/set")))
                 eq(loan.register(spec(path,null,false,"",false)).status(),-14);
             eq(loan.register(spec(List.of("/argument"),"/word",false,"",false)).status(),-14);
-            // Unsupported server suggestion loans remain fail-closed, not silently ignored.
+            // A non-string suggestion declaration remains bad layout.
             eq(loan.register(spec(List.of("/suggest"),"word",false,"",true)).status(),-14);
             loan.finish(true);
         }
@@ -54,7 +54,7 @@ public final class CalciteV1SlashRootsTest {
     }
     private static byte[] spec(List<String> path,String argument,boolean global,String permission,boolean suggest)throws Exception{
         var a=new LinkedHashMap<String,Tag>();
-        if(argument!=null){a.put("name",str(argument));a.put("parser",str("word"));if(suggest)a.put("suggest",str("ask_server"));}
+        if(argument!=null){a.put("name",str(argument));a.put("parser",str("word"));if(suggest)a.put("suggest",new IntTag(1));}
         var args=argument==null?List.<Tag>of():List.<Tag>of(new CompoundTag(a));
         return NbtCodec.writeNetwork(new CompoundTag(Map.of("path",new ListTag(8,path.stream().map(s->(Tag)str(s)).toList()),
                 "args",new ListTag(args.isEmpty()?0:10,args),"scope",str(global?"global":"region"),"permission",str(permission))));

@@ -156,6 +156,7 @@ public final class ChicoryEndpointTest {
         calcite.runtime.ChicoryResidentDamageFixture.run();
         calcite.runtime.ChicoryResidentProjectileDamageFixture.run();
         calcite.runtime.ChicoryPlayerMobDamageFixture.run();
+        calcite.runtime.ChicoryPlayerFireballDamageFixture.run();
         calcite.runtime.ChicoryPlayerVelocityFixture.run();
         calcite.plugin.ChicoryPlayerTitleFixture.run();
         calcite.plugin.ChicoryWorldSettingsFixture.run();

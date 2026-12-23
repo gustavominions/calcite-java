@@ -106,7 +106,8 @@ final class LiveBlazeFireballs {
             if(hit!=null||solid){
                 if(hit!=null&&hit.player()){
                     int attacker=shooter==null?mobs.entityId(ball.owner):shooter.entity();
-                    mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,hit.uuid(),hit.point());
+                    mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,hit.uuid(),hit.point(),
+                            shooter==null&&attacker>=0?ball.owner:null,velocity);
                 }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
                 dirty.add(from);balls.remove(ball.uuid);continue;

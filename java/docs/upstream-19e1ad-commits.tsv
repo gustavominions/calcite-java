@@ -57,7 +57,7 @@ c2793629d72c834c719dbc62150b81608d53d66d	other	0	0	1	review	Run the thread name 
 991bef8240b0b411e9cb364ba312d6b558e1ca85	native	1	1	2	review	Fail a test when two log records share a number (CAL-2992) (#1628)	-
 5bb79e6f4e5a6f53f4041f9bc60520ddb44ac092	other	0	0	5	review	Keep a rig batch running when vanilla can't make one session's world (CAL-2999) (#1638)	-
 08458592c3d333e16e697ff9c0d094cfbcd56e5b	native	7	7	14	review	Remove what a failed upload leaves on a remote store, and read image sizes with std.image (CAL-2770, CAL-2220) (#1632)	-
-81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	resident and player regen/magic/eating/peaceful heal, normal player melee, owned projectile resident damage, resident melee player damage scoped; broader sources and shield/PvP pending
+81c0cd2ac82420cbfe18038c0eba6047492b2ad4	native	8	4	37	partial	Let plugins change or cancel what hurts a player or a mob, and what heals a mob (#1615)	resident/player heal callbacks, normal melee both directions, owned projectile resident and resident-owned fireball player damage; other player sources, shield/PvP and custom pending
 2780d563261e5c4b9e5004a66f979ab50931ab55	native	2	1	3	review	Give a replay the answer a recorded flush had (CAL-3007) (#1637)	-
 0642c7e74ba9965555d5af9dee82a4baec22ab79	native	4	4	11	partial	Keep the locator bar quick while one player sneaks, rides or spectates (#1633)	stock player locator sneaking, spectator and hidden handling; rider/team and custom icons pending
 b7d133086bcd045628c74e8809ab02fa7879714a	native	1	1	2	review	Leave a removed player where they are when sent to another dimension (CAL-2740) (#1641)	-
@@ -71,7 +71,7 @@ bf5f38cc4926c16ee94b69aabb3500e8b2f73a74	native	6	2	9	review	Stop falls into sha
 b9609e7f48e73f26715a64ec7a143e0adf731c1f	native	1	1	2	partial	Put mob and player heads on note blocks again (#1646)	stock floor head placement, exact saved skull mining including wall skull, note hit play/stat and redstone; wall placement and vibration pending
 2791a9a46332827a5dca4cff3251f5eb86274869	native	1	1	2	review	Keep a WebAssembly plugin's registration slots when its reload fails (#1651)	-
 2285c0f9dcd249e0680a52921394219a2dd6af0d	native	2	1	8	review	Check only nearby entities when a ridden group loads, and show its vehicle (#1639)	-
-cea38fb5f6833bc4ce2223347d8fe743c56bee96	native	1	1	2	partial	Spawn mobs faster with parallel-regions on (CAL-2993) (#1654)	bounded immutable FULL terrain height/mask loans with actual off-thread natural spawn origins, exact regional RNG and owner admission; full native fast spawning worker terrain and scheduler pending
+cea38fb5f6833bc4ce2223347d8fe743c56bee96	native	1	1	2	partial	Spawn mobs faster with parallel-regions on (CAL-2993) (#1654)	bounded immutable FULL terrain loans, exact regional origin RNG and native seed/stride/UUID planned owner admission; production allocator/body RNG and live split scheduler pending
 20db54a30c86162b2c494c8214f0765f445cfb26	native	3	2	5	review	Save the last changes in a plugin's world when the server stops or restarts (CAL-2917) (#1648)	-
 3562cc17c5a1f3b485526239ff178dffb5a0682a	native	1	1	2	review	Keep the work audit from stopping a server with parallel-regions on (CAL-3030) (#1658)	-
 c19eeca47c317317b6e4d49e4b6c4082bee77a5e	native	1	1	9	review	Keep a plugin able to write a file after the server was killed during a write (#1655)	-
@@ -100,7 +100,7 @@ facf9e72cc937420d1214b1af0b790f4caa7a5a9	native	1	1	2	review	Open worlds that ha
 8faeac3f084d9a481292bbfbff639911430e5304	native	3	4	15	review	Let a plugin's database keep a write-ahead log (#1636)	-
 e78879153a82da56c248a724bfd79ba8361f8bd9	native	14	3	17	review	Stop reading blocks at the first one met, and follow partners and targets wherever they are (#1671)	-
 eb4b62e41c6d979dc80bdabd67360e5ed8bd92e3	native	10	3	24	review	Add a setting that keeps ticks short while lots of TNT goes off (#1622)	-
-74f2b631002d36b916bb714f53eecbc8127064f9	native	2	3	42	partial	Let plugins have commands like //wand, and tell them a command's whole path (#1635)	slash-root registered paths and real player command_preprocess with signed rewrite revalidation; read-only ask_server and console/RCON pending
+74f2b631002d36b916bb714f53eecbc8127064f9	native	2	3	42	partial	Let plugins have commands like //wand, and tell them a command's whole path (#1635)	slash-root full paths, actual player preprocess with signed rewrite revalidation, scalar ask_server read-only suggestions; console/RCON live source and broader suggestion providers pending
 8509d9e996afdbc550390eb2905d4b64f9d6b9c8	native	2	1	3	review	Show and hide ores right with raycast on as blocks beside them or the daylight change (CAL-2831, CAL-2830, CAL-2832) (#1676)	-
 c8f6c2a5e3527bec2e36e6065bfd5583f1ca91cb	native	2	2	8	partial	Load the block entities of the first chunks a server reads as vanilla does (CAL-2794) (#1680)	stock chest invalid saved slot removed and multi-row pending packed barrel promotion before FULL; dynamic custom registries pending
 6bb88e00bdf67446134fedb716c69e318688e3dd	native	4	1	23	review	Keep shots and mounts from pressing plates and buttons in a protected area (#1623)	-
@@ -128,7 +128,7 @@ b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	review	Stop the server fo
 e097264df7abe39c2d806812561a1618e8af49a8	test-only	0	2	6	review	Stop the deep test runs from failing on good code (CAL-3058, CAL-3057, CAL-3025, CAL-3056) (#1690)	-
 9533ec30f9007b7e5da3178b891b7bc8ecefe08a	native	5	4	11	review	Keep a storage plugin's saves until the disk has them (CAL-2951) (#1697)	-
 39aae6ee17a922f56ea06bd66bbe118abaf1cff0	native	3	1	4	covered	Fix worldgen state, fluid predicate and fixed placement parity (#1696)	randomized_int range and RNG; matching_fluids boolean range; nonempty fixed placement
-2d1eeb612f27ccf8a01ee121999dd7c2e5653b1e	native	7	1	8	partial	Load a saved world's structures without making its world generator (#1708)	held and unheld stock geometry, supported template/jigsaw canonical BB/start coords/typed fields persisted on actual edit, unknown forms preserved; additional custom/monument formats pending
+2d1eeb612f27ccf8a01ee121999dd7c2e5653b1e	native	7	1	8	partial	Load a saved world's structures without making its world generator (#1708)	stock template/jigsaw canonical fields plus 23 typed handbuilt pieces and 24 deterministic monuments persisted via CAS; unsupported custom/keyed cases preserved
 b1f3e8eb4ce89993d40f9b3b64914bb26c4cac46	native	11	2	14	review	Draw maps of a saved world with calcite --render (#1705)	-
 917a38beca4dc00899dfaa07834ebb5b567de036	native	2	2	13	partial	Read a player's inventory and NBT for a plugin only when it asks for them (CAL-2911) (#1706)	lazy owner-scoped live player NBT capture on ABI 48; further native borrowed item fields and same-call semantics pending
 93b7cad18289a399875381ea7c062e373a567fd1	native	4	3	10	partial	Fix experience orb follower reset and leash knot int streams (#1694)	orb live-body identity, removal and cross-dimension follow; leash knot streams not covered

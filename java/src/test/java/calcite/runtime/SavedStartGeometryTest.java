@@ -203,11 +203,18 @@ public final class SavedStartGeometryTest {
     private static void checkCanonical(ChunkNbtDocument document,Map<String,Tag> original){
         var structures=(CompoundTag)document.tag().children().get("structures");
         var starts=((CompoundTag)structures.children().get("starts")).children();
-        check(starts.get(MONUMENT).equals(original.get(MONUMENT))
-                &&starts.get("fixture:unknown").equals(original.get("fixture:unknown"))
+        check(starts.get("fixture:unknown").equals(original.get("fixture:unknown"))
                 &&starts.get("minecraft:trail_ruins").equals(original.get("minecraft:trail_ruins"))
                 &&starts.get("minecraft:shipwreck_beached").equals(original.get("minecraft:shipwreck_beached")),
                 "unresolved starts altered");
+        var monument=canonical(startFields(starts,MONUMENT));
+        check(monument.size()==1,"monument rooms were not rebuilt");
+        expectBox(monument.getFirst(),3,39,3,60,61,60);
+        var random=new Random(42);
+        long xSeed=random.nextLong(),zSeed=random.nextLong();
+        random.setSeed(START.x()*xSeed^START.z()*zSeed^42L);
+        check(new IntTag((random.nextInt(4)+2)&3).equals(monument.getFirst().children().get("O"))
+                &&new IntTag(0).equals(monument.getFirst().children().get("GD")),"monument orientation from saved coordinates");
         var references=(CompoundTag)structures.children().get("References");
         check(references.children().get(IGLOO).equals(new LongArrayTag(new long[]{WING.pack()})),"references changed");
         var vill=canonical(startFields(starts,VILLAGE));

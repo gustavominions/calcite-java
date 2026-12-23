@@ -231,6 +231,39 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return run(Phase.CALL, 1, target, input, hooks.call(), null, tick, new RegionBinding(players, null, null, true));
     }
 
+    /** CAL-1635 scalar suggestion: retain the command's scope and player identity, but
+     * construct a dedicated read-only invocation rather than lending normal command effects. */
+    Result playerSuggestion(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long player,
+            long target,byte[] input,boolean global,long tick){
+        require(State.LOADED);
+        var scope=global?CalciteV1.Scope.GLOBAL:CalciteV1.Scope.REGION;
+        var subject=Objects.requireNonNull(players).session(scope.code(),player);
+        if(subject==null||subject.departing()||!global&&!Objects.requireNonNull(region).owns(subject)
+                ||!new CalciteV1.Handle(target).isKind(16)||input.length>MAX_INPUT)
+            throw new IllegalArgumentException("invalid command suggestion owner");
+        if(serial>=0xff_ffffL*0xffff_ffffL){retire();throw new IllegalStateException("plugin context token space exhausted");}
+        long sequence=serial++;
+        var token=CalciteV1.ContextToken.make(scope,false,(int)(sequence%0xff_ffffL)+1,sequence/0xff_ffffL+1);
+        var invocation=new CalciteV1.Invocation(token,granted,features);
+        // Borrow directory facts and optional permission checks only. No inventory/world-write,
+        // data/task mutation, lifecycle, moderation, posts, custom event, reply or host-service loan.
+        var worldView=services==null?null:services.worldLifecycle()!=null&&global
+                ?services.worldLifecycle().directory().get():services.worldBlocks()!=null?services.worldBlocks().directory():null;
+        var admission=global?null:new CalciteV1AdmissionView(region,null);
+        inCall=true;
+        try(var permissions=services==null?null:services.permissions().begin(invocation,plugin);
+            var core=CalciteV1Core.serviceLoan(invocation,plugin,input,targets,null,
+                    permissions==null?null:permissions.records(),null,null,worldView,players,admission,false,null)){
+            core.bindReadOnlySuggestion();
+            if(services!=null)core.bindLanguage(services.language());
+            if(registryView!=null)core.bindRegistry(registryView);
+            int status=hooks.call().invoke(new Invocation(Phase.CALL,token,1,target,input.length),core);
+            return new Result(status,status>=0?core.output():EMPTY,core.logs());
+        }catch(RuntimeException|Error failure){
+            retire();releaseServices(true);throw failure;
+        }finally{inCall=false;}
+    }
+
     /** A single owner-region join or quit delivery. Edits publish only on successful return. */
     public record JoinQuitResult(Result result, boolean changed, Optional<NbtCodec.Tag> message) {}
 

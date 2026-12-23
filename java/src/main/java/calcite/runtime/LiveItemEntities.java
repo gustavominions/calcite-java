@@ -73,8 +73,8 @@ public final class LiveItemEntities {
         return ()->{if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign resident damage owner");
             if(damageListener==listener)damageListener=null;};
     }
-    /** Current stock player owner as an admitted resident melee hit is about to be applied. */
-    public record PlayerDamage(UUID victim,int entity,UUID attacker,int residentAttacker,
+    /** Current stock player owner as an admitted resident-sourced hit is about to be applied. */
+    public record PlayerDamage(UUID victim,int entity,UUID attacker,int residentAttacker,String damageType,
             AuthoritativeMovement.Snapshot motion,int level,int food,float saturation,int selected,float health,
             float amount,double knockback) {}
     private java.util.function.Function<PlayerDamage,DamageDecision> playerDamageListener;
@@ -86,13 +86,14 @@ public final class LiveItemEntities {
             if(playerDamageListener==listener)playerDamageListener=null;};
     }
     boolean listensForPlayerDamage(){check();return playerDamageListener!=null;}
-    DamageDecision playerDamage(UUID victim,int entity,int attacker,AuthoritativeMovement.Snapshot motion,
+    DamageDecision playerDamage(UUID victim,int entity,int attacker,UUID expectedAttacker,String damageType,AuthoritativeMovement.Snapshot motion,
                                 StockPlayVitals vitals,StockPlayInventoryOwner inventory,float amount,double push){
         check();
         var actor=mobs.pluginState(attacker);
-        if(actor==null||victim==null||playerDamageListener==null)return new DamageDecision(false,amount,push);
+        if(actor==null||!actor.uuid().equals(expectedAttacker)||victim==null||playerDamageListener==null)
+            return new DamageDecision(false,amount,push);
         var status=vitals.status();
-        return playerDamageListener.apply(new PlayerDamage(victim,entity,actor.uuid(),attacker,motion,
+        return playerDamageListener.apply(new PlayerDamage(victim,entity,actor.uuid(),attacker,damageType,motion,
                 status.experience().level(),status.food(),status.saturation(),inventory.selected(),status.health(),amount,push));
     }
 

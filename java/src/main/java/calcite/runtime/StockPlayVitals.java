@@ -152,7 +152,7 @@ public final class StockPlayVitals {
     PlayerHurt.Result environmentHit(float amount,StockPlayInventoryOwner inventory,
                                      LiveCombatEnchantments.Source source,boolean armor){
         check();
-        if(invulnerable()||!Float.isFinite(amount)||amount<=0||isFire(source)&&effects.chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE))
+        if(invulnerable()||!Float.isFinite(amount)||amount<=0||fireImmune(source))
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         return hurt.apply(amount,false,Float.MAX_VALUE,0,value->reduce(value,inventory,source,armor,true));
     }
@@ -207,21 +207,31 @@ public final class StockPlayVitals {
     PlayerHurt.Result hit(float damage,StockPlayInventoryOwner inventory,boolean allowDeath,
                           LiveCombatEnchantments.Source source){
         check();
-        if(invulnerable()||!Float.isFinite(damage)||damage<=0||isFire(source)&&effects.chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE)
+        if(invulnerable()||!Float.isFinite(damage)||damage<=0||fireImmune(source)
                 ||(!allowDeath&&reduce(damage,inventory,source,true,false)>=status.health()+status.absorption()))
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->reduce(amount,inventory,source,true,true));
     }
     PlayerHurt.Offer mobMeleeOffer(float amount){
-        check();return invulnerable()?null:hurt.offer(amount);
+        return mobDamageOffer(amount,LiveCombatEnchantments.Source.MOB_MELEE);
+    }
+    PlayerHurt.Offer mobDamageOffer(float amount,LiveCombatEnchantments.Source source){
+        check();return invulnerable()||fireImmune(source)?null:hurt.offer(amount);
     }
 
     PlayerHurt.Result editedMobMelee(PlayerHurt.Offer offer,float amount,StockPlayInventoryOwner inventory,boolean allowDeath){
+        return editedMobDamage(offer,amount,inventory,allowDeath,LiveCombatEnchantments.Source.MOB_MELEE);
+    }
+    private boolean fireImmune(LiveCombatEnchantments.Source source){
+        return isFire(source)&&effects.chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE);
+    }
+    PlayerHurt.Result editedMobDamage(PlayerHurt.Offer offer,float amount,StockPlayInventoryOwner inventory,boolean allowDeath,
+                                      LiveCombatEnchantments.Source source){
         check();
-        if(invulnerable()||!allowDeath)return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
+        if(invulnerable()||!allowDeath||fireImmune(source))return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         // An amount edited to zero still follows the original cooldown, but does not consume armor.
         return hurt.applyEdited(offer,amount,Float.MAX_VALUE,.1F,value->value==0?0:
-                reduce(value,inventory,LiveCombatEnchantments.Source.MOB_MELEE,true,true));
+                reduce(value,inventory,source,true,true));
     }
 
     private boolean invulnerable(){
