@@ -108,6 +108,75 @@ public final class StockExecuteItemTest {
         }
         System.out.println(passed+" enchantment predicate rows (native 11 x 2 namespace forms plus 12 edge rows x 2)");
     }
+    private static final String POTION="{id:potion,components:{potion_contents:{potion:swiftness,custom_effects:[{id:haste,duration:100}]}}}";
+    private static final String DUPLICATE="{id:potion,components:{potion_contents:{potion:swiftness,custom_effects:[{id:speed,duration:100,amplifier:1,ambient:1b,show_particles:0b}]}}}";
+    private static final String CUSTOM="{id:potion,components:{potion_contents:{custom_effects:[{id:haste,duration:100}]}}}";
+    private static final List<Row> POTION_ROWS=List.of(
+            // Four stock cases against native test/item_predicates.calx.
+            new Row(POTION,"potion_contents~{potions:\"minecraft:swiftness\"}",true),
+            new Row(POTION,"potion_contents~{potions:\"minecraft:water\"}",false),
+            new Row(POTION,"potion_contents~{effects:{contains:[{\"minecraft:haste\":{duration:{max:100}}}]}}",true),
+            new Row(POTION,"potion_contents~{effects:{contains:[{\"minecraft:slowness\":{}}]}}",false),
+            new Row(POTION,"potion_contents~{potions:[water,swiftness],effects:{size:2,contains:[{speed:{duration:3600,ambient:0,visible:1}},{haste:{duration:100,amplifier:0}}]}}",true),
+            new Row(POTION,"potion_contents~{effects:{contains:[{speed:{duration:{max:3599}}}]}}",false),
+            new Row(POTION,"potion_contents~{effects:{count:[{test:{speed:{},haste:{}},count:2}]}}",true),
+            new Row(POTION,"potion_contents~{effects:{count:[{test:{slowness:{}},count:0}]}}",true),
+            new Row(POTION,"potion_contents~{effects:{count:[{test:{},count:0}]}}",true),
+            new Row(POTION,"potion_contents~{effects:{contains:[{}]}}",false),
+            new Row(POTION,"potion_contents~{effects:{contains:[{speed:{}},{speed:{}}]}}",true),
+            new Row(DUPLICATE,"potion_contents~{effects:{count:[{test:{speed:{}},count:2},{test:{speed:{amplifier:1,ambient:0.5f,visible:0}},count:1}]}}",true),
+            new Row(DUPLICATE,"potion_contents~{effects:{count:[{test:{speed:{ambient:1}},count:2}]}}",false),
+            new Row(DUPLICATE,"potion_contents~{effects:{contains:[{speed:{amplifier:1,duration:100,ambient:1,visible:0}},{speed:{amplifier:0,duration:3600,ambient:0,visible:1}}]}}",true),
+            new Row(CUSTOM,"potion_contents~{effects:{size:1,contains:[{haste:{}}]}}",true),
+            new Row(CUSTOM,"potion_contents~{potions:swiftness}",false),
+            new Row(POTION,"potion_contents~{potions:[]}",false),
+            new Row("{id:potion}","potion_contents~{effects:{size:0,count:[{test:{speed:{}},count:0}]}}",true),
+            new Row("{id:stick}","potion_contents~{}",false));
+    private static void potionFacts(){
+        int forms=0;
+        var custom=new ScalarItemStacks.PotionEffect(calcite.game.MobEffects.Kind.HASTE,
+                new calcite.game.MobEffects.Details(100,1,true,false,false));
+        for(int id=0;calcite.wire.StockPotionContents.name(id)!=null;id++){
+            String name=calcite.wire.StockPotionContents.name(id);forms++;
+            var base=calcite.wire.StockPotionContents.baseEffects(name);
+            var expected=calcite.game.PotionContents.potionEffects(name);
+            assert base.size()==expected.size():name;
+            for(int n=0;n<base.size();n++)
+                assert base.get(n).kind()==expected.get(n).kind()&&base.get(n).current().equals(expected.get(n).now()):name;
+            var potion=new ScalarItemStacks.PotionValue(name,List.of(custom));
+            var merged=calcite.wire.StockPotionContents.effects(potion);
+            assert merged.size()==base.size()+1&&merged.subList(0,base.size()).equals(base)&&merged.getLast().equals(custom);
+        }
+        assert forms==48:forms;
+    }
+    private static void potions(Owner owner)throws Exception{
+        int passed=0;
+        for(var row:POTION_ROWS){
+            Stack held=saved(row.saved());owner.put(owner.tester.id(),0,held);
+            for(String test:List.of(row.test(),row.test().replace("minecraft:",""))){
+                owner.reset();
+                String condition=" items entity @s hotbar.0 *["+test+"]";
+                var terminal=owner.run("execute if"+condition,2,true).orElseThrow(()->new AssertionError(test));
+                if(row.wanted())count(terminal,"commands.execute.conditional.pass_count",1);
+                else response(terminal,"commands.execute.conditional.fail");
+                var negative=owner.run("execute unless"+condition,2,true).orElseThrow();
+                if(row.wanted())count(negative,"commands.execute.conditional.fail_count",1);
+                else response(negative,"commands.execute.conditional.pass");
+                assert owner.run("execute if"+condition+" run say yes",2,true).isPresent();
+                assert owner.trace.equals(row.wanted()?List.of("Tester say yes"):List.of()):test;
+                assert owner.inventories.get(owner.tester.id()).held().equals(held)&&owner.reads==3;
+                passed++;
+            }
+        }
+        owner.put(owner.tester.id(),0,saved(POTION));owner.reset();
+        for(String invalid:List.of("{potions:nonexistent}","{potions:'#unresolved'}","{effects:{contains:[{unknown:{}}]}}",
+                "{effects:{contains:[{speed:{ambient:x}}]}}","{effects:{contains:[{speed:{duration:{min:2,max:1}}}]}}",
+                "{effects:{count:[{test:{speed:{}}}]}}","{effects:{contains:[{speed:{hidden:1}}]}}","{effects:{size:{surprise:1}}}")){
+            assert owner.run("execute unless items entity @s hotbar.0 *[!potion_contents~"+invalid+"] run say no",2,true).isEmpty():invalid;
+            assert owner.reads==0&&owner.trace.isEmpty();
+        }
+        System.out.println(passed+" potion predicates: 4 native x 2 namespace forms, 15 edge cases x 2, 8 refusals before slot reads");
+    }
     private static PreparedCohortService.Player player(int id,String name){
         var p=new Vec3(id,64,0);var zero=new Vec3(0,0,0);
         var physics=new AuthoritativeMovement.Physics(p,zero,true,false,false,false,null,false);
@@ -243,7 +312,7 @@ public final class StockExecuteItemTest {
                 "*[!container~{items:{count:[{test:{},count:0}]}}]",
                 "*[!written_book_content~{pages:{unknown:1}}]",
                 "*[!custom_name={text:x,color:unavailable}]",
-                "*[!potion_contents~{potions:swiftness}]",
+                "*[!firework_explosion~{has_twinkle:1}]",
                 "#minecraft:nonexistent")){
             assert owner.run("execute unless items entity @s hotbar.0 "+unsupported+" run say no",2,true).isEmpty() : unsupported;
             assert owner.reads==0&&owner.trace.isEmpty();
@@ -252,7 +321,7 @@ public final class StockExecuteItemTest {
         response(owner.run("execute unless items entity Nobody hotbar.0 *",2,true).orElseThrow(),"argument.entity.notfound.entity");
         assert owner.reads==0&&owner.trace.isEmpty();
         assert owner.run("execute if items entity @s hotbar.0 *",2,false).orElseThrow().isEmpty();
-        enchantments(owner);tree();
+        enchantments(owner);potionFacts();potions(owner);tree();
         System.out.println(passed+" native CAL-2783 rows through real read-only slot cuts, numeric query feedback, nested branches, tag/count and refusal guards");
     }
 }

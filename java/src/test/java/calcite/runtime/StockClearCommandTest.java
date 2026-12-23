@@ -267,6 +267,25 @@ public final class StockClearCommandTest {
         var packet=PlayContainerPackets.readSlot(owner.sent.getFirst().body(),ITEMS.stockMapCodec());
         assert packet.slot()==36&&packet.stack()==null;
     }
+    private static void potions(StockBlockLoot loot)throws Exception{
+        var owner=new Owner(loot);var inv=owner.first().inventory();
+        var haste=new PotionEffect(calcite.game.MobEffects.Kind.HASTE,new calcite.game.MobEffects.Details(100,0));
+        int item=StockItemData.id("minecraft:potion");
+        var one=new Stack(item,1,List.of(new Change(Component.POTION_CONTENTS,new PotionValue("minecraft:swiftness",List.of(haste)))));
+        var two=new Stack(item,1,List.of(new Change(Component.POTION_CONTENTS,new PotionValue("minecraft:water",List.of()))));
+        inv.setSlot(0,0,one);inv.setSlot(1,0,two);owner.seed();
+        long epoch=inv.handEpoch();
+        count(owner.execute("clear Tester *[potion_contents~{potions:swiftness,effects:{size:2}}] 0"),"commands.clear.test.single",1);
+        count(owner.execute("clear Tester *[potion_contents~{effects:{count:[{test:{haste:{}},count:0}]}}] 0"),"commands.clear.test.single",1);
+        assert owner.sent.isEmpty()&&inv.handEpoch()==epoch;
+        owner.reset();
+        reply(owner.execute("clear Tester *[!potion_contents~{effects:{count:[{test:{unknown:{}},count:0}]}}]"),"command.unknown.argument");
+        assert owner.calls==0&&owner.sent.isEmpty();
+        count(owner.execute("clear Tester *[potion_contents~{effects:{contains:[{haste:{duration:100}}]}}]"),"commands.clear.success.single",1);
+        assert inv.slot(0,0)==null&&inv.slot(1,0).equals(two)&&inv.handEpoch()!=epoch&&owner.sent.size()==1;
+        var packet=PlayContainerPackets.readSlot(owner.sent.getFirst().body(),ITEMS.stockMapCodec());
+        assert packet.slot()==36&&packet.stack()==null;
+    }
     private static void tree()throws Exception{
         var tree=CommandTreePacket.read(CommandTreePacket.write(StockCommandTree.player(2)));
         var root=tree.nodes().get(tree.root());
@@ -281,7 +300,7 @@ public final class StockClearCommandTest {
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
-        physical(loot);equipmentAndTable(loot);equipmentOrder(loot);predicates(loot);enchantments(loot);tree();
+        physical(loot);equipmentAndTable(loot);equipmentOrder(loot);predicates(loot);enchantments(loot);potions(loot);tree();
         System.out.println("native clear: count/no mutation, per-player cap, physical slot/grid/cursor order, open table isolation, raw damage/custom_data predicates and hand epochs");
     }
 }

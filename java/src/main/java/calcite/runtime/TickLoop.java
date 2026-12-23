@@ -169,7 +169,7 @@ public final class TickLoop implements AutoCloseable {
                 if (!phased) rate.tick();
             }
             pacing.start(now, step, sprint, overload);
-            if(watch!=null)watch.next(pacing.deadline(),(float)interval/1_000_000f);
+            if(watch!=null)watch.tick(now,pacing.deadline(),interval);
             boolean accepted=false;
             long done;
             var profile=TickWorkEvent.start();

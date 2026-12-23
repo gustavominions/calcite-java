@@ -61,17 +61,33 @@ public final class StockPotionContents {
         new Definition("minecraft:long_freezing",new int[]{40,1800,0}),
     };
     private static final Map<String,Integer> IDS=new HashMap<>();
-    static { for(int i=0;i<DEFINITIONS.length;i++)IDS.put(DEFINITIONS[i].name(),i); }
+    private static final List<List<ScalarItemStacks.PotionEffect>> BASE;
+    static {
+        var all=new ArrayList<List<ScalarItemStacks.PotionEffect>>(DEFINITIONS.length);
+        for(int id=0;id<DEFINITIONS.length;id++){
+            IDS.put(DEFINITIONS[id].name(),id);
+            int[] effects=DEFINITIONS[id].effects();
+            var base=new ArrayList<ScalarItemStacks.PotionEffect>(effects.length/3);
+            for(int i=0;i<effects.length;i+=3)base.add(new ScalarItemStacks.PotionEffect(
+                    MobEffects.REGISTRY.get(effects[i]),new MobEffects.Details(effects[i+1],effects[i+2])));
+            all.add(List.copyOf(base));
+        }
+        BASE=List.copyOf(all);
+    }
     public static int index(String name){return IDS.getOrDefault(name,-1);}
     public static String name(int id){return id>=0&&id<DEFINITIONS.length?DEFINITIONS[id].name():null;}
+    /** The unscaled base effects are immutable stock registry facts. */
+    public static List<ScalarItemStacks.PotionEffect> baseEffects(String name){
+        if(name==null)return List.of();
+        int id=index(name);
+        if(id<0)throw new IllegalArgumentException("unknown stock potion");
+        return BASE.get(id);
+    }
     public static List<ScalarItemStacks.PotionEffect> effects(ScalarItemStacks.PotionValue potion){
-        var out=new ArrayList<ScalarItemStacks.PotionEffect>();
-        if(potion.potion()!=null){
-            int id=index(potion.potion());if(id<0)throw new IllegalArgumentException("unknown stock potion");
-            int[] effects=DEFINITIONS[id].effects();
-            for(int i=0;i<effects.length;i+=3)out.add(new ScalarItemStacks.PotionEffect(
-                    MobEffects.REGISTRY.get(effects[i]),new MobEffects.Details(effects[i+1],effects[i+2])));
-        }
-        out.addAll(potion.effects());return List.copyOf(out);
+        var base=baseEffects(potion.potion());
+        if(potion.effects().isEmpty())return base;
+        if(base.isEmpty())return potion.effects();
+        var out=new ArrayList<ScalarItemStacks.PotionEffect>(base.size()+potion.effects().size());
+        out.addAll(base);out.addAll(potion.effects());return List.copyOf(out);
     }
 }

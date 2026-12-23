@@ -353,3 +353,42 @@ Ten alternating JDK21 fixed-core forks show high variation and no convincing
 timing improvement; the arithmetic is source-compatible and the optimization
 does not change floating point order, cell ordering or pressure math. The
 benchmark is kept in `java/tools/benchmarks/aquifer_columns`.
+
+#1698 stock tick watchdog distinguishes pacing debt from a single slow
+turn: uses actual start when the scheduled deadline is already behind.
+Thirty real slow accepted ticks did not report a hang; a genuinely blocked
+turn was reported once after the configured timeout. Signed clock rollover
+is covered. Native server crash-report policy remains separate.
+
+Stock pending-only sculk feature markers now survive the real detached
+generation path. Native Deep Dark feature schedule retains 35 marked
+positions across nine columns, including 14 rows in the persisted FULL
+center with exact reopen. Mixed pending/real order and live sculk ticking
+remain outside this slice.
+
+Stock potion partial predicates now match compiled base and custom effect
+collections in real execute/clear commands, including inclusive ranges,
+numeric flags and count/size boundaries. Unresolved tags and nested custom
+contexts remain unavailable. The existing independent StockPotionTest
+allowlist assertion has the same failure on the previous revision.
+
+Seed-bound items now reproduce the admitted native terrain-only escape
+from a blocked body: eight exact movement/body RNG/NBT cases plus an unheld
+neighbor refusal without loads or draws. No default seed rollout, entity
+collision or border escape claim.
+
+The stock durable Anvil owner forces newly created directory entries and
+new region names once, refusing a missing/replaced name before confirming
+publication. Twelve storage regressions incl native byte formats, rescue
+and actual late POI reopen; this is not a physical power-loss or Windows
+directory-sync proof.
+
+The native material rule 2D cache is now represented by dense column stamps
+and primitive values instead of a per-column HashMap. Lazy rule evaluation,
+noise identity and 3D operations are unchanged. All synthetic surface golden
+hashes passed. On a real badlands chunk, six alternating fixed-core forks
+had exact terrain/heightmap/fluid witness
+492312988c9c94405f5213af5232c24ecff382f3d4c368a3ea19c9562377e7db.
+The 158.3 to 149.0 ms medians varied across forks; whole-chunk allocation did
+not improve consistently, so neither speed nor memory reduction is claimed
+beyond the cache's algorithmic representation. Benchmark source preserved.

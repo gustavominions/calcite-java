@@ -42,6 +42,7 @@ public final class SurfaceTerrain {
     private final WorldgenRandom.LegacyPositions legacy;
     private final WorldgenRandom.XoroshiroPositions modern;
     private final Map<String,TerrainNoise> noises=new HashMap<>();
+    private final Map<TerrainNoise,Integer> columnNoiseSlots=new java.util.IdentityHashMap<>();
     private final TerrainNoise primary;
     private final int[] bands;
     private final Rule root;
@@ -264,7 +265,9 @@ public final class SurfaceTerrain {
         final int lowQuart,highQuart;
         final QuartLookup quartLookup;
         final TerrainNoise.Volume preliminaryVolume;
-        final Map<TerrainNoise,Double> noise2=new HashMap<>();
+        final double[] noise2=new double[columnNoiseSlots.size()];
+        final int[] noiseEpoch=new int[columnNoiseSlots.size()];
+        int epoch;
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
@@ -277,10 +280,15 @@ public final class SurfaceTerrain {
             this.x=x; this.z=z; steep=slopeX<=-4||slopeZ>=4;
             surfaceDepth=(int)((double)primary.sample(x,0,z)*2.75+3.0+position.at(x,0,z).nextDouble()*0.25);
             minSurface=Integer.MIN_VALUE;
-            noise2.clear();
+            epoch++;
         }
-        double noise(TerrainNoise n,boolean threeD) {
-            return threeD?n.volumePoint(x,y,z,1.0,1.0,1f):noise2.computeIfAbsent(n,k->(double)k.sample(x,0,z));
+        double noise(TerrainNoise n,int slot,boolean threeD) {
+            if(threeD)return n.volumePoint(x,y,z,1.0,1.0,1f);
+            if(noiseEpoch[slot]!=epoch){
+                noise2[slot]=(double)n.sample(x,0,z);
+                noiseEpoch[slot]=epoch;
+            }
+            return noise2[slot];
         }
         String biome() {
             BiomeZoom.Quart corner=zoom.corner(x,y,z);
@@ -320,7 +328,8 @@ public final class SurfaceTerrain {
             }
             case "minecraft:bandlands","bandlands" -> {
                 var noise=noise("minecraft:clay_bands_offset");
-                yield cursor->bands[(cursor.y+Math.round((float)cursor.noise(noise,false)*4.0f)+192)%192];
+                int slot=columnSlot(noise);
+                yield cursor->bands[(cursor.y+Math.round((float)cursor.noise(noise,slot,false)*4.0f)+192)%192];
             }
             case "minecraft:ore_vein","ore_vein" -> {
                 final class DepthReference implements OreDensity.Field {
@@ -379,7 +388,8 @@ public final class SurfaceTerrain {
                     yield cursor->false;
                 }
                 var noise=noise(key);
-                yield cursor->{ double v=cursor.noise(noise,threeD); return v>=lo&&v<=hi; };
+                int slot=threeD?-1:columnSlot(noise);
+                yield cursor->{ double v=cursor.noise(noise,slot,threeD); return v>=lo&&v<=hi; };
             }
             case "minecraft:vertical_gradient","vertical_gradient" -> {
                 String id=ClimateRouter.qualified(text(f.get("random_name")));
@@ -415,9 +425,10 @@ public final class SurfaceTerrain {
                 boolean ceiling=kind.equals("ceiling");
                 if(!ceiling&&!kind.equals("floor")) throw new IllegalArgumentException("stone_depth surface_type");
                 TerrainNoise secondary=range==0?null:noise("minecraft:surface_secondary");
+                int slot=range==0?-1:columnSlot(secondary);
                 yield cursor->(ceiling?cursor.below:cursor.above)
                         <=1+offset+(add?cursor.surfaceDepth:0)
-                        +(range==0?0:(int)((cursor.noise(secondary,false)+1.0)/2.0*range));
+                        +(range==0?0:(int)((cursor.noise(secondary,slot,false)+1.0)/2.0*range));
             }
             default -> throw new IllegalArgumentException("unsupported material condition: "+f.get("type"));
         };
@@ -463,6 +474,14 @@ public final class SurfaceTerrain {
         }
         var child=legacy.fromHashOf(key).forkPositional();
         return child::at;
+    }
+
+    private int columnSlot(TerrainNoise noise) {
+        Integer existing=columnNoiseSlots.get(noise);
+        if(existing!=null)return existing;
+        int slot=columnNoiseSlots.size();
+        columnNoiseSlots.put(noise,slot);
+        return slot;
     }
 
     private TerrainNoise noise(String key) {

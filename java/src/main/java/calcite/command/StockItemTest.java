@@ -7,6 +7,9 @@ import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockItemLock;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
+import calcite.wire.StockPotionContents;
+import calcite.wire.ScalarItemStacks.PotionEffect;
+import calcite.game.MobEffects;
 import calcite.world.StockItemData;
 import java.util.ArrayList;
 import java.util.List;
@@ -84,6 +87,7 @@ public final class StockItemTest {
             if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
             else if(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments"))
                 test=enchantmentTest(COMPONENTS.get(name),value,enchantmentTags);
+            else if(name.equals("minecraft:potion_contents"))test=potionTest(value);
             else{
                 if(name.equals("minecraft:custom_data"))value=customData(value);
                 validatePartial(name,value,0);
@@ -161,6 +165,112 @@ public final class StockItemTest {
             mask|=1L<<id;
         }
         return mask;
+    }
+    private record IntRange(int min,int max){
+        static final IntRange ANY=new IntRange(Integer.MIN_VALUE,Integer.MAX_VALUE);
+        boolean holds(int n){return min<=n&&n<=max;}
+    }
+    private static IntRange range(Tag raw){
+        validateRange(raw);
+        var exact=number(raw);
+        if(exact!=null)return new IntRange(exact,exact);
+        var values=compound(raw);
+        return new IntRange(values.containsKey("min")?number(values.get("min")):Integer.MIN_VALUE,
+                values.containsKey("max")?number(values.get("max")):Integer.MAX_VALUE);
+    }
+    private static Boolean flag(Tag raw){
+        return switch(raw){
+            case ByteTag n->n.value()!=0;case ShortTag n->n.value()!=0;case IntTag n->n.value()!=0;
+            case LongTag n->n.value()!=0L;case FloatTag n->n.value()!=0F;case DoubleTag n->n.value()!=0D;
+            default->throw bad();
+        };
+    }
+    private record EffectRule(IntRange amplifier,IntRange duration,Boolean ambient,Boolean visible){
+        boolean holds(MobEffects.Details details){
+            return amplifier.holds(details.amplifier())&&duration.holds(details.duration())
+                    &&(ambient==null||ambient==details.ambient())&&(visible==null||visible==details.visible());
+        }
+    }
+    /** The native collection element is one effect instance, not the whole potion. */
+    private record EffectTest(Map<MobEffects.Kind,EffectRule> byKind){
+        boolean holds(PotionEffect effect){
+            var rule=byKind.get(effect.kind());
+            return rule!=null&&rule.holds(effect.current());
+        }
+        boolean contains(List<PotionEffect> effects){
+            for(var effect:effects)if(holds(effect))return true;
+            return false;
+        }
+        int count(List<PotionEffect> effects){
+            int n=0;
+            for(var effect:effects)if(holds(effect))n++;
+            return n;
+        }
+    }
+    private static EffectTest effectTest(Tag raw){
+        var compiled=new java.util.EnumMap<MobEffects.Kind,EffectRule>(MobEffects.Kind.class);
+        for(var entry:compound(raw).entrySet()){
+            var kind=MobEffects.find(qualify(entry.getKey())).orElseThrow(StockItemTest::bad);
+            var fields=compound(entry.getValue());
+            if(!Set.of("amplifier","duration","ambient","visible").containsAll(fields.keySet()))throw bad();
+            var rule=new EffectRule(fields.containsKey("amplifier")?range(fields.get("amplifier")):IntRange.ANY,
+                    fields.containsKey("duration")?range(fields.get("duration")):IntRange.ANY,
+                    fields.containsKey("ambient")?flag(fields.get("ambient")):null,
+                    fields.containsKey("visible")?flag(fields.get("visible")):null);
+            if(compiled.put(kind,rule)!=null)throw bad();
+        }
+        return new EffectTest(Map.copyOf(compiled));
+    }
+    private record EffectCount(EffectTest test,IntRange range){}
+    private record EffectCollection(EffectTest[] contains,EffectCount[] counts,IntRange size){
+        boolean holds(ScalarItemStacks.PotionValue potion){
+            var base=StockPotionContents.baseEffects(potion.potion());
+            var custom=potion.effects();
+            if(!size.holds(base.size()+custom.size()))return false;
+            for(var test:contains)if(!test.contains(base)&&!test.contains(custom))return false;
+            for(var count:counts)if(!count.range.holds(count.test.count(base)+count.test.count(custom)))return false;
+            return true;
+        }
+    }
+    private static EffectCollection effectCollection(Tag raw){
+        var fields=compound(raw);
+        if(!Set.of("contains","count","size").containsAll(fields.keySet()))throw bad();
+        var contains=new ArrayList<EffectTest>();
+        if(fields.containsKey("contains"))for(var entry:list(fields.get("contains")))contains.add(effectTest(entry));
+        var counts=new ArrayList<EffectCount>();
+        if(fields.containsKey("count"))for(var entry:list(fields.get("count"))){
+            var row=compound(entry);
+            if(!row.keySet().equals(Set.of("test","count")))throw bad();
+            counts.add(new EffectCount(effectTest(row.get("test")),range(row.get("count"))));
+        }
+        return new EffectCollection(contains.toArray(EffectTest[]::new),counts.toArray(EffectCount[]::new),
+                fields.containsKey("size")?range(fields.get("size")):IntRange.ANY);
+    }
+    /** PotionsPredicate: filter by the base holder and match base effects followed by custom effects. */
+    private static Predicate<Stack> potionTest(Tag raw){
+        var fields=compound(raw);
+        if(!Set.of("potions","effects").containsAll(fields.keySet()))throw bad();
+        long holders=0;
+        boolean hasHolders=fields.containsKey("potions");
+        if(hasHolders){
+            Tag value=fields.get("potions");
+            for(var ref:value instanceof ListTag?list(value):List.of(value)){
+                if(!(ref instanceof StringTag name)||name.value().startsWith("#"))throw bad();
+                int id=StockPotionContents.index(qualify(name.value()));
+                if(id<0||id>=64)throw bad();
+                holders|=1L<<id;
+            }
+        }
+        final long mask=holders;
+        var effects=fields.containsKey("effects")?effectCollection(fields.get("effects")):null;
+        return stack->{
+            if(!(ITEMS.effective(stack,Component.POTION_CONTENTS) instanceof ScalarItemStacks.PotionValue potion))return false;
+            if(hasHolders){
+                int id=potion.potion()==null?-1:StockPotionContents.index(potion.potion());
+                if(id<0||id>=64||(mask&(1L<<id))==0)return false;
+            }
+            return effects==null||effects.holds(potion);
+        };
     }
     private static Predicate<Stack> lock(Map<String,Tag> fields){
         var test=StockItemLock.fromFields(fields);

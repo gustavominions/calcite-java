@@ -246,7 +246,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public Optional<Map<ChunkPos,Column>> take() {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
-            for(var chunk:chunks.values()) if(templates==null&&!chunk.blockEntities.isEmpty()) {
+            for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()) {
                 failed=true;
                 return Optional.empty();
             }

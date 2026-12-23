@@ -134,6 +134,38 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static void offerDynamic(ShapeCollision.Shape shape,BlockPos pos,Aabb area,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
         for(var part:shape.boxes())if(ShapeCollision.meets(part,area)){hit.accept(pos,shape);return;}
     }
+    private static final int[][] ESCAPE_STEPS={{0,0,-1},{0,0,1},{-1,0,0},{1,0,0},{0,1,0}};
+    @Override public Vec3 itemEscape(Vec3 position,Vec3 velocity,calcite.world.WorldgenRandom.Legacy random){
+        var raw=box(position);var body=raw.deflate(1e-7);
+        // Do not guess across unavailable columns; the complete local collision + five sides
+        // must be held before we consume any body randomness.
+        for(int x=(floor(body.minX()-1e-7)-1)>>4;x<=((floor(body.maxX()+1e-7)+1)>>4);x++)
+            for(int z=(floor(body.minZ()-1e-7)-1)>>4;z<=((floor(body.maxZ()+1e-7)+1)>>4);z++)
+                if(!available(new ChunkPos(x,z)))return null;
+        if(blocks(body).isEmpty())return null;
+        double x=position.x(),y=(raw.minY()+raw.maxY())/2.0,z=position.z();
+        int px=floor(x),py=floor(y),pz=floor(z);double dx=x-px,dy=y-py,dz=z-pz;
+        int best=4;double closest=Double.MAX_VALUE;
+        for(int d=0;d<ESCAPE_STEPS.length;d++){
+            var step=ESCAPE_STEPS[d];var at=new BlockPos(px+step[0],py+step[1],pz+step[2]);
+            int state=at.y()<minY||at.y()>=maxY?0:level.block(at).orElse(-1);
+            if(state<0||state>=shapes.stateCount())return null;
+            if(fullEscapeBlock(at,state))continue;
+            double toward=switch(d){case 0->dz;case 1->1-dz;case 2->dx;case 3->1-dx;default->1-dy;};
+            if(toward<closest){closest=toward;best=d;}
+        }
+        // Body.closest_space's float draw and signed float multiplication, then the ordinary
+        // no-physics translation. The non-selected components are cut by exactly .75.
+        float speed=random.nextFloat()*.2F+.1F;
+        double out=(best==0||best==2?-1F:1F)*speed;
+        double vx=velocity.x()*.75,vy=velocity.y()*.75,vz=velocity.z()*.75;
+        return switch(best){case 0,1->new Vec3(vx,vy,out);case 2,3->new Vec3(out,vy,vz);default->new Vec3(vx,out,vz);};
+    }
+    private boolean fullEscapeBlock(BlockPos at,int state){
+        if(ResidentPistonShape.moving(state)){var moved=piston(at);return moved!=null&&moved.whole();}
+        if(grazingEdits!=null&&ResidentSpawnPosition.lidded(state)&&grazingEdits.lids.progress(at)>0)return false;
+        return ResidentSpawnPosition.fullCollision(state);
+    }
     @Override public LiveItemEntities.Move move(Vec3 position,Vec3 velocity){
         return moveBody(position,velocity,.25,.25);
     }

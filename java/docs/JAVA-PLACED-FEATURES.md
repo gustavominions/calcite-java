@@ -52,3 +52,5 @@ bundle at `oracle/jars/server-26.4.1.jar`, as documented in
 `--gate observe` measures the complete 640-case feature probe without
 claiming that the slice or full gate passes. Neither these assets nor this
 flag enable live world generation on the server.
+
+The regular stock terrain handoff preserves pure pending block-entity marker maps, rather than rejecting the native `DUMMY` rows that features such as deep-dark sculk patches leave. Pending insert/remove history is distinct from materialized block entities; the saved order follows the native ProtoChunk-to-LevelChunk map/set sequence. The `SculkPendingHandoffTest` uses the stock flat generation factory with a small deterministic Deep Dark dimension and actual stock registered features, checks every marker against its block state and writes/reopens a FULL Anvil center. Mixed pending/real marker order and live sculk block-entity ticking remain outside this claim.

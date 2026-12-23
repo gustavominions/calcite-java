@@ -10,6 +10,9 @@ import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -44,7 +47,8 @@ public final class AnvilRegionFile implements AutoCloseable {
     private Allocation allocation = new Allocation(new BitSet(), 0);
     private BitSet externalSlots;
     private final List<String> diagnostics = new ArrayList<>();
-    private boolean closed, dirty, failedWrite;
+    private boolean closed, dirty, failedWrite, newNamePending;
+    private Object createdFileKey;
     private ByteBuffer headerBuffer, batchBuffer;
 
     private enum Mode { OPEN_OR_CREATE, READ_ONLY, CREATE_NEW, EXISTING }
@@ -74,23 +78,58 @@ public final class AnvilRegionFile implements AutoCloseable {
         this.rx = rx; this.rz = rz; this.durable = durable; this.writable = mode != Mode.READ_ONLY;
         this.fixtureDiagnostics = fixtureDiagnostics;
         this.regionDirectory = Objects.requireNonNull(directory, "directory").toAbsolutePath().normalize();
-        if (mode == Mode.OPEN_OR_CREATE) Files.createDirectories(regionDirectory);
-        Path path = regionDirectory.resolve("r." + rx + "." + rz + ".mca");
-        file = switch (mode) {
-            case READ_ONLY -> FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
-            case EXISTING -> FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            case CREATE_NEW -> FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
-                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            case OPEN_OR_CREATE -> FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ,
-                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        if (mode == Mode.OPEN_OR_CREATE) {
+            if(durable)RescueFilesystem.createDirectories(regionDirectory);
+            else Files.createDirectories(regionDirectory);
+        }
+        Path path = regionDirectory.resolve(filename());
+        file=switch(mode){
+            case READ_ONLY -> FileChannel.open(path,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS);
+            case EXISTING -> openExisting(path);
+            case CREATE_NEW -> createNew(path);
+            case OPEN_OR_CREATE -> durable?openDurable(path):FileChannel.open(path,
+                    StandardOpenOption.CREATE,StandardOpenOption.READ,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
         };
         boolean ok = false;
         try {
+            if(newNamePending){
+                var found=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                if(!found.isRegularFile())throw new IOException("created Anvil path is not a regular file: "+path);
+                createdFileKey=found.fileKey();
+            }
             loadHeader();
             ok = true;
         } finally {
             if (!ok) file.close();
         }
+    }
+
+    private static FileChannel openExisting(Path path)throws IOException {
+        return FileChannel.open(path,StandardOpenOption.READ,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+    }
+    private FileChannel createNew(Path path)throws IOException {
+        var channel=FileChannel.open(path,StandardOpenOption.CREATE_NEW,StandardOpenOption.READ,
+                StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+        newNamePending=durable;
+        return channel;
+    }
+    // Existing regions take the original single-open hot path; CREATE_NEW gives
+    // the exact publication ownership only when the name really did not exist.
+    private FileChannel openDurable(Path path)throws IOException {
+        try{return openExisting(path);}
+        catch(NoSuchFileException missing){
+            try{return createNew(path);}
+            catch(FileAlreadyExistsException raced){return openExisting(path);}
+        }
+    }
+
+    private void syncCreatedName()throws IOException {
+        if(!newNamePending)return;
+        var found=Files.readAttributes(regionDirectory.resolve(filename()),BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!found.isRegularFile()||(createdFileKey!=null&&!createdFileKey.equals(found.fileKey())))
+            throw new IOException("created Anvil file changed before durable publication: "+filename());
+        RescueFilesystem.syncDirectory(regionDirectory);
+        newNamePending=false;createdFileKey=null;
     }
     private void loadHeader() throws IOException {
         allocation.used.set(0, 2);
@@ -369,6 +408,7 @@ public final class AnvilRegionFile implements AutoCloseable {
                 if (write.external()) externalSlots.set(write.slot());
                 else removeSidecar(write.chunk().position(), write.slot());
             }
+            syncCreatedName();
             allocation = allocated;
             for (var write : writes) release(write.old());
         } catch (IOException failure) {
@@ -403,6 +443,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             sidecars.publishHeaderAndStreams();
             if (external) externalSlots.set(slot);
             else removeSidecar(pos, slot);
+            syncCreatedName();
             release(old);
         } catch (IOException failure) {
             // An I/O failure may leave an uncertain partial commit. Reopen before mutating again.
@@ -526,7 +567,9 @@ public final class AnvilRegionFile implements AutoCloseable {
             throw failure;
         }
     }
-    public synchronized void force() throws IOException { ensureOpen(); file.force(true); }
+    public synchronized void force() throws IOException {
+        ensureOpen();file.force(true);syncCreatedName();
+    }
 
     @Override public synchronized void close() throws IOException {
         if (closed) return;
@@ -537,7 +580,10 @@ public final class AnvilRegionFile implements AutoCloseable {
                 pad();
                 dirty = true;
             }
-            if (dirty && !failedWrite) closingFile.force(true);
+            if (!failedWrite&&(dirty||newNamePending)) {
+                closingFile.force(true);
+                syncCreatedName();
+            }
         }
     }
     private int checkedSlot(ChunkPos pos) {

@@ -104,6 +104,8 @@ public final class LiveItemEntities {
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
+        // A native body stream is required: detached worlds report no known escape.
+        default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
@@ -1036,15 +1038,19 @@ public final class LiveItemEntities {
                 double lift=v.y()<0.06F?0.0005F:0;
                 v=new Vec3(v.x()*drag,v.y()+lift,v.z()*drag);
             } else if (!i.noGravity) v=new Vec3(v.x(),v.y()-0.04,v.z());
+            // Entity.noCollision/closest_space is before the ordinary four-tick rest decision.
+            // Only the seed-backed resident has the native body stream needed for this draw.
+            var escape=i.bodyRandom==null?null:world.itemEscape(old,v,i.bodyRandom);
+            if(escape!=null)v=escape;
             var destination=from;
             if(i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0){
                 i.velocity=v;
             }else{
-                Move moved=world.move(old,v);
+                Move moved=escape==null?world.move(old,v):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
-                else if(i.fallDistance!=0||moved.position().y()<old.y()){
+                else if(escape==null&&(i.fallDistance!=0||moved.position().y()<old.y())){
                     var delta=new Vec3(moved.position().x()-old.x(),moved.position().y()-old.y(),moved.position().z()-old.z());
                     var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
                     var fall=world.residentFall(body,v,delta,i.fallDistance,moved.onGround());

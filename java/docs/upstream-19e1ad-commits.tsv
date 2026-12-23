@@ -122,7 +122,7 @@ d1d31f65673c18cf992739c9169b8d309a26cd27	native	7	2	22	review	Show what the work
 c3f84f5eab5329dd3d79b2a7550225ccd5b8b086	native	1	1	2	review	Match Java rules in legacy access conversion (#1692)	-
 e7fb3f1cbb203791fe3810aee27efdd69c3850f0	other	0	0	2	review	Build the plugin store with a newer Calx (#1695)	-
 0353f971a05127176bbc8d2953c3381fe659fbe9	native	1	3	12	partial	Go on with a recovery that was cut off part way (#1703)	resume and initiate native format-2 stock Anvil attempts before mutation, exact stream and fixed-size old-slot witnesses; provider journals and Windows rename retries pending
-b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	review	Stop the server for a tick that takes too long, not for being behind (CAL-2875) (#1698)	-
+b88460620663679972bb7daf0a9e945b024b274c	native	3	1	14	partial	Stop the server for a tick that takes too long, not for being behind (CAL-2875) (#1698)	actual TickLoop watchdog uses current start or next due; slow paced backlog plus genuine blocked tick and rollover tests; native crash report policy separate
 4498355d075d0027584fbf07d63465de89dd86d7	native	4	1	12	review	Raise the limit on open files as the server starts, as Java does (CAL-2887) (#1699)	-
 2980a082d2db6dbb38c7ddfcf51194065bc5ef8d	native	4	2	21	review	Close a translated player's connection cleanly when the server crashes (CAL-2754) (#1702)	-
 e097264df7abe39c2d806812561a1618e8af49a8	test-only	0	2	6	review	Stop the deep test runs from failing on good code (CAL-3058, CAL-3057, CAL-3025, CAL-3056) (#1690)	-

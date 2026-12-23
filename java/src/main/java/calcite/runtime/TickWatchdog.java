@@ -35,6 +35,11 @@ public final class TickWatchdog implements AutoCloseable {
             active=true;deadline=nextTickDeadline;expectedMillis=millisecondsPerTick;guard.notifyAll();
         }
     }
+    /** A backlog is pacing debt, not time spent inside the current tick. */
+    static long tickReference(long now,long next){return next-now>0?next:now;}
+    public void tick(long now,long next,long tickNanos){
+        next(tickReference(now,next),(float)tickNanos/1_000_000f);
+    }
     public void pause(){synchronized(guard){active=false;guard.notifyAll();}}
     private void monitor(){
         try{

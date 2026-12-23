@@ -3151,7 +3151,8 @@ public final class SavedWorldStart implements AutoCloseable {
         for(String component:relative.split("/")){
             out=out.resolve(component);
             try{Files.createDirectory(out);}
-            catch(FileAlreadyExistsException exists){requireDirectory(out,true);}
+            catch(FileAlreadyExistsException exists){requireDirectory(out,true);continue;}
+            RescueFilesystem.syncDirectory(out.getParent());
         }
         return out;
     }

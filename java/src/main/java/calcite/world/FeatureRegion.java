@@ -103,6 +103,15 @@ final class FeatureRegion {
         List<RuntimePalette> savedBiomes;
         boolean savedHeights;
         final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
+        // ProtoChunk's pending map is distinct from its real block-entity map.
+        // Allocate only for a column that actually receives a marker.
+        Map<Pos,Boolean> pending;
+        void putPending(Pos at){
+            if(pending==null)pending=new HashMap<>();
+            pending.put(at,true);
+        }
+        void removePending(Pos at){if(pending!=null)pending.remove(at);}
+        boolean hasRealBlockEntities(){return blockEntities.values().stream().anyMatch(BlockEntity::real);}
         final TickQueue blocksScheduled=new TickQueue(),fluidsScheduled=new TickQueue();
         final List<Tag> entities=new ArrayList<>();
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
@@ -440,8 +449,12 @@ final class FeatureRegion {
                 var data=new HashMap<String,Tag>();
                 data.put("x",new IntTag(at.x)); data.put("y",new IntTag(at.y)); data.put("z",new IntTag(at.z)); data.put("id",new StringTag("DUMMY"));
                 c.blockEntities.put(at,new BlockEntity(new CompoundTag(data),false));
+                c.putPending(at);
             }
-        } else if(facts.blockEntity(before)) c.blockEntities.remove(at);
+        } else if(facts.blockEntity(before)) {
+            c.blockEntities.remove(at);
+            c.removePending(at);
+        }
         if((flags&UPDATE_KNOWN_SHAPE)==0) switch(FeatureFacts.block(state)) {
             case "minecraft:brown_mushroom","minecraft:red_mushroom" -> mark(at);
             case "minecraft:soul_sand","minecraft:magma_block" -> mark(at.move(0,1,0));
@@ -480,6 +493,7 @@ final class FeatureRegion {
         fields.put("id",new StringTag(kind));
         fields.put("x",new IntTag(p.x)); fields.put("y",new IntTag(p.y)); fields.put("z",new IntTag(p.z));
         c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true));
+        c.removePending(p);
     }
 
     void resetSulfurCountdown(Pos p) {
@@ -573,8 +587,10 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:brushable_block",fields);
     }
 
-    /** Saved block entities for a generated column, rejecting unresolved proto entities. */
+    /** Saved real or pending-only generated block entities. Mixed ordering still requires
+     * the native real-entity map log; reject it rather than inventing a combined order. */
     static List<CompoundTag> blockEntityTags(Chunk chunk) {
+        if(!chunk.hasRealBlockEntities())return pendingTags(chunk);
         var result=new ArrayList<CompoundTag>();
         var entries=chunk.blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(
                 Comparator.comparingInt(Pos::y).thenComparingInt(Pos::z).thenComparingInt(Pos::x))).toList();
@@ -689,25 +705,32 @@ final class FeatureRegion {
     static FreshStockDecoration.Column debugHandoff(ChunkPos pos,Chunk chunk,long seed,
                                      Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
         if(!chunk.entities.isEmpty())throw new IllegalStateException("unexpected debug worldgen entity");
-        var waiting=HashMap.<Pos,Boolean>newHashMap(chunk.blockEntities.size());
-        for(var entry:chunk.blockEntities.entrySet()){
-            if(entry.getValue().real||!(entry.getValue().data instanceof CompoundTag marker)
-                    ||!(marker.children().get("id") instanceof StringTag name)||!name.value().equals("DUMMY"))
-                throw new IllegalStateException("unexpected debug block entity");
-            waiting.put(entry.getKey(),true);
-        }
-        var set=java.util.HashSet.<Pos>newHashSet(Math.max(12,waiting.size()));set.addAll(waiting.keySet());
-        var markers=new ArrayList<CompoundTag>();
-        for(var at:set) {
-            // No real entities are instantiated by this generator. Pending owners keep
-            // their markers, including their own position, until the chunk enters play.
-            var fields=new LinkedHashMap<>(((CompoundTag)chunk.blockEntities.get(at).data).children());
-            fields.put("keepPacked",new ByteTag((byte)1));markers.add(new CompoundTag(fields));
-        }
+        var markers=pendingTags(chunk);
         var decorated=handoffTerrain(pos,chunk,seed,quartNeighborhood);
         var empty=new CompoundTag(Map.of());
         return new FreshStockDecoration.Column(decorated.terrain(),decorated.ticks(),
                 new CompoundTag(Map.of("starts",empty,"References",empty)),markers,List.of(),chunk.savedPois());
+    }
+
+    /** Resolve pending map order as native saved_block_entities: copy ProtoChunk's
+     * map to LevelChunk's reserved map, then to getBlockEntitiesPos's HashSet. */
+    private static List<CompoundTag> pendingTags(Chunk chunk) {
+        if(chunk.blockEntities.isEmpty())return List.of();
+        if(chunk.pending==null||!chunk.pending.keySet().equals(chunk.blockEntities.keySet()))
+            throw new UnsupportedOperationException("unresolved mixed generated block entities");
+        var waiting=HashMap.<Pos,Boolean>newHashMap(chunk.pending.size());
+        for(var at:chunk.pending.keySet())waiting.put(at,true);
+        var set=java.util.HashSet.<Pos>newHashSet(Math.max(12,waiting.size()));set.addAll(waiting.keySet());
+        var markers=new ArrayList<CompoundTag>();
+        for(var at:set){
+            var entity=chunk.blockEntities.get(at);
+            if(entity.real||!(entity.data instanceof CompoundTag marker)
+                    ||!new StringTag("DUMMY").equals(marker.children().get("id")))
+                throw new UnsupportedOperationException("unresolved generated block entity at "+at);
+            var fields=new LinkedHashMap<>(marker.children());
+            fields.put("keepPacked",new ByteTag((byte)1));markers.add(new CompoundTag(fields));
+        }
+        return List.copyOf(markers);
     }
 
     private static Decorated handoffTerrain(ChunkPos pos,Chunk chunk,long seed,
