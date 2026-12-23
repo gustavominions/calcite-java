@@ -102,6 +102,11 @@ public final class PreparedCohortService {
         /** Native count-only (0), unlimited (-1), or bounded removal on one player owner. */
         default int clearCommandItems(UUID player,java.util.function.Predicate<calcite.wire.ScalarItemStacks.Stack> predicate,int most)
                 throws IOException {return -1;}
+        /** A copied source stack, including an empty slot and its ephemeral bundle selection. */
+        default Optional<calcite.game.PlayerInventory.PickedStack<calcite.wire.ScalarItemStacks.Stack>> readCommandCopy(UUID player,int slot)
+                throws IOException {return Optional.empty();}
+        default boolean replaceCommandCopy(UUID player,int slot,calcite.game.PlayerInventory.PickedStack<calcite.wire.ScalarItemStacks.Stack> copy)
+                throws IOException {return false;}
         /** Apply a compiled direct modifier to one actual physical inventory slot on its owner. */
         default boolean modifyItem(UUID player,int slot,java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)
                 throws IOException {return false;}
@@ -934,6 +939,17 @@ public final class PreparedCohortService {
                                             check();
                                             var target=owners.get(id);
                                             return target==null?-1:target.clearCommandItems(predicate,most);
+                                        }
+                                        @Override public Optional<calcite.game.PlayerInventory.PickedStack<calcite.wire.ScalarItemStacks.Stack>> readCommandCopy(UUID id,int slot) {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target==null?Optional.empty():target.readCommandCopy(slot);
+                                        }
+                                        @Override public boolean replaceCommandCopy(UUID id,int slot,
+                                                calcite.game.PlayerInventory.PickedStack<calcite.wire.ScalarItemStacks.Stack> copy)throws IOException {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target!=null&&target.replaceCommandCopy(slot,copy);
                                         }
                                         @Override public boolean modifyItem(UUID id,int slot,
                                                 java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)throws IOException {

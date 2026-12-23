@@ -251,7 +251,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private record SleepingBed(String dimension,PlayerBedUse.Bed bed,LivePlayWorld world,Vec3 previous) {}
     private SleepingBed sleepingBed;
     private int sleepTicks;
-    private boolean deathSettled,respawnRequested;
+    private boolean deathSettled,deathCheckpointReady,savedDeadPending,respawnRequested;
     private static final java.util.concurrent.atomic.AtomicLong BODY_IDS=new java.util.concurrent.atomic.AtomicLong();
     private long orbBody=BODY_IDS.incrementAndGet();
     private Optional<PlayJoinPackets.GameMode> changedPreviousMode;
@@ -554,7 +554,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
                 try {
                     if (stockInventory != null) {
-                        if(vitals.health()<=0&&!deathSettled)settleDeath(false);
+                        if(vitals.health()<=0&&!deathSettled)finishDeath(false);
                         releaseDeathHold();
                         if(ticketWorld!=null&&entry!=null)ticketWorld.flushItemTransfers(currentDimension(entry.join().dimension()));
                         stockInventory.drained(lease, source, close, vitals, savedRecipeBook, entry==null?null:entry.freshBook());
@@ -699,6 +699,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")),()->motion.snapshot().profile().mode());
+            if(vitals.health()<=0){
+                var mode=motion.snapshot().profile().mode();
+                if(mode!=AuthoritativeMovement.Mode.SURVIVAL&&mode!=AuthoritativeMovement.Mode.ADVENTURE)
+                    throw new ProtocolException("unsupported saved dead player mode");
+                // NBT with zero health is already dead, not a fresh lethal hit.
+                // Block gameplay as soon as this admitted body's initial view is built.
+                motion.die();savedDeadPending=true;
+            }
             if(cohortHeal!=null)vitals.bindGameHeal(listensForPlayerHeal,this::gameHeal);
             stockInventory.bindStationExperience(amount -> {
                 if(amount>0)play.emitPreparedPeer(List.of(vitals.giveExperience(amount)));
@@ -1018,7 +1026,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         spawn.tick(now);
         if(stockInventory!=null&&vitals!=null&&entry!=null&&play.hasActivePreparedPlay()){
-            try{if(vitals.health()<=0&&!deathSettled)settleDeath(true);}
+            try{if(vitals.health()<=0&&!deathSettled)finishDeath(true);}
             catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         int difficulty=ticketWorld==null||entry==null?playDifficulty:ticketWorld.difficulty(currentDimension(entry.join().dimension()))
@@ -1054,7 +1062,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(hit.accepted())play.emitPreparedPeer(List.of(vitals.healthPacket()));
                     }
                 }
-                if(vitals.health()<=0&&!deathSettled)try{settleDeath(true);}
+                if(vitals.health()<=0&&!deathSettled)try{finishDeath(true);}
                 catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
             }
         }
@@ -1063,7 +1071,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{
                 if(play.takeTicketRespawnRequest()||prepared.immediateRespawn())respawnRequested=true;
                 if(respawnRequested)tryTicketRespawn();
-                if(deathSettled)play.tickPreparedDeath(()->publishDeathEvent((byte)60));
+                if(deathSettled)play.tickPreparedDeath(vitals.tickDeath(),()->publishDeathEvent((byte)60));
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if(ticketWorld!=null&&stockInventory!=null&&entry!=null){
@@ -1231,19 +1239,27 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return Optional.ofNullable(entry).map(e -> e.motion().snapshot());
     }
 
-    /** Capture only a fully owned ticketed survival session at the tick barrier. */
+    /** Capture a fully owned living or settled death-screen player at the tick barrier. */
     Optional<SavedWorldStart.PlayerCheckpoint> checkpointSnapshot()throws IOException {
         bindOwner();
         var verified=finalized.get();
         Result checkpointAdmission=verified==null?replayFinal:verified.result();
         if(stopped||entry==null||ticketWorld==null||stockInventory==null||vitals==null||checkpointAdmission==null||
-                !play.hasActivePreparedPlay()||!entry.motion().snapshot().profile().body().alive())return Optional.empty();
+                !play.hasActivePreparedPlay())return Optional.empty();
+        var motion=entry.motion().snapshot();
+        boolean dead=vitals.health()<=0;
+        // A lethal hit from a later peer may precede this player's own death settlement.
+        // Never save zero health with still-live stock, or an uncertain partial death.
+        if(dead){
+            if(motion.profile().body().alive()||!motion.profile().posture().waitingForRespawn()
+                    ||!deathSettled||!deathCheckpointReady)return Optional.empty();
+        }else if(!motion.profile().body().alive())return Optional.empty();
         var realm=play.currentSavedRealm();
         if(realm.isEmpty())return Optional.empty();
         var inventory=stockInventory.checkpointInventory();
         if(inventory.isEmpty())return Optional.empty();
         var close=new BoundedPlayTranscript.CloseInfo(BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN,
-                entry.motion().snapshot(),Optional.empty(),realm);
+                motion,Optional.empty(),realm);
         String statistics=preparedStatistics!=null&&statisticsWritable?preparedStatistics.saveJson():null;
         byte[] advancements=advancementLedger==null?null:advancementLedger.snapshot();
         return Optional.of(lease.checkpointLiveStockSnapshot(checkpointAdmission,close,inventory.orElseThrow(),
@@ -1469,6 +1485,30 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var spawn=world.worldSpawn().pos();
         return world.realms().stream().anyMatch(r->r.name().equals(spawn.dimension())&&!r.ceiling());
     }
+    private TicketedStockLevel.SpawnHold reserveDeathSpawn()throws IOException{
+        deathBed=vitals.respawn().orElse(null);
+        var spawn=world.worldSpawn().pos();
+        String destination=deathBed==null?spawn.dimension():deathBed.dimension();
+        var at=deathBed==null?spawn.pos():deathBed.position();
+        return ticketWorld.level(destination).holdSpawn(new calcite.world.ChunkPos(at.x()>>4,at.z()>>4));
+    }
+
+    private void finishDeath(boolean prepareSpawn)throws IOException{
+        if(!savedDeadPending){settleDeath(prepareSpawn);return;}
+        if(!canHandleDeath())throw new IOException("unsupported saved survival death state");
+        var motion=entry.motion().snapshot();
+        deathDimension=currentDimension(entry.join().dimension());deathPosition=motion.position();
+        var prior=vitals.lastDeathLocation().filter(location->world.realms().stream().anyMatch(r->r.name().equals(location.dimension())));
+        if(prior.isPresent()){
+            var location=prior.orElseThrow();var at=location.pos();
+            deathDimension=location.dimension();deathPosition=new Vec3(at.x(),at.y(),at.z());
+        }
+        deathHold=prepareSpawn?reserveDeathSpawn():null;
+        savedDeadPending=false;deathSettled=true;deathCheckpointReady=true;
+        // Already-dead saves neither spawn drops again nor increment death statistics.
+        if(prepareSpawn)play.emitPreparedPeer(List.of(vitals.healthPacket()));
+    }
+
     private void settleDeath(boolean prepareSpawn)throws IOException {
         if(deathSettled)return;
         if(sleepingBed!=null)wakeFromSleep();
@@ -1480,14 +1520,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),gameplayRandom())
                 .orElseThrow(()->new IOException("death items cannot be reserved"));
         var experience=items.prepareExperience(motion.position(),vitals.deathExperience(prepared.keepInventory()));
-        TicketedStockLevel.SpawnHold hold=null;
-        if(prepareSpawn){
-            deathBed=vitals.respawn().orElse(null);
-            var spawn=world.worldSpawn().pos();
-            String destination=deathBed==null?spawn.dimension():deathBed.dimension();
-            var at=deathBed==null?spawn.pos():deathBed.position();
-            hold=ticketWorld.level(destination).holdSpawn(new calcite.world.ChunkPos(at.x()>>4,at.z()>>4));
-        }
+        TicketedStockLevel.SpawnHold hold=prepareSpawn?reserveDeathSpawn():null;
         try{
             drops.commit();
             experience.run();
@@ -1499,6 +1532,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             ticketWorld.flushItemTransfers(dimension);
             if(prepareSpawn)publishDeathEvent((byte)3);
             plan.completeProgress();
+            deathCheckpointReady=true;
         }finally{if(hold!=null)hold.close();}
     }
     private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}
@@ -1600,7 +1634,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         orbBody=BODY_IDS.incrementAndGet();
         ticketLevel=target;
         if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
-        releaseDeathHold();deathBed=null;deathSettled=false;respawnRequested=false;
+        releaseDeathHold();deathBed=null;deathSettled=false;deathCheckpointReady=false;respawnRequested=false;
         if(itemTracker!=null)itemTracker.reset();
         if(orbTracker!=null)orbTracker.reset();
         if(fireworkTracker!=null)fireworkTracker.reset();
@@ -1961,6 +1995,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
         int count=stockInventory.clearCommandItems(predicate,most,packets::add);
         if(!packets.isEmpty())sendPeer(packets);
         return count;
+    }
+
+    Optional<calcite.game.PlayerInventory.PickedStack<Stack>> readCommandCopy(int slot){
+        bindOwner();
+        return stockInventory==null?Optional.empty():stockInventory.readCommandCopy(slot);
+    }
+    boolean replaceCommandCopy(int slot,calcite.game.PlayerInventory.PickedStack<Stack> copy)throws IOException {
+        bindOwner();
+        if(stockInventory==null)return false;
+        var packets=new ArrayList<byte[]>();
+        if(!stockInventory.replaceCommandCopy(slot,copy,packets::add))return false;
+        if(!packets.isEmpty())sendPeer(packets);
+        return true;
     }
 
     boolean modifyCommandItem(int slot,java.util.function.UnaryOperator<Stack> modifier)throws IOException {

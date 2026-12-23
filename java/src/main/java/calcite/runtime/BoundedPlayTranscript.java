@@ -154,7 +154,7 @@ public final class BoundedPlayTranscript {
         private PlayItemUseIngress itemUse;
         private LiveGliding gliding;
         private TicketedStockLevel ticketLevel;
-        private int ticketEntity,preparedDeathTicks;
+        private int ticketEntity;
         private boolean ticketPlaced;
         private StockPlayInventoryOwner stockOwner;
         private StockPlayInventoryOwner.HeldSelection heldSelection;
@@ -171,10 +171,9 @@ public final class BoundedPlayTranscript {
             level.enter(entity,initial);ticketLevel=level;ticketEntity=entity;ticketPlaced=true;return this;
         }
 
-        boolean tickTicketedDeath(Runnable removalEvent) {
+        boolean tickTicketedDeath(int deathTime,Runnable removalEvent) {
             var profile=motion.snapshot().profile();
-            if(!ticketPlaced||profile.body().alive()||!profile.posture().waitingForRespawn())return false;
-            if(++preparedDeathTicks<20)return false;
+            if(!ticketPlaced||profile.body().alive()||!profile.posture().waitingForRespawn()||deathTime<20)return false;
             removalEvent.run();
             retireTicketedDeathView();
             return true;
@@ -204,7 +203,7 @@ public final class BoundedPlayTranscript {
                 target.enter(ticketEntity,snapshot);
                 if(ticketPlaced)ticketLevel.leave(ticketEntity);
             }
-            ticketLevel=target;ticketPlaced=true;preparedDeathTicks=0;
+            ticketLevel=target;ticketPlaced=true;
         }
 
         PlayerChunkView carryTicketedView(TicketedStockLevel target,SavedChunkViewSource source,
@@ -698,9 +697,9 @@ public final class BoundedPlayTranscript {
         var e=activePreparedPlay();if(e==null)return false;
         boolean requested=e.session.ticketRespawnRequested;e.session.ticketRespawnRequested=false;return requested;
     }
-    void tickPreparedDeath(Runnable removalEvent){
+    void tickPreparedDeath(int deathTime,Runnable removalEvent){
         var e=activePreparedPlay();
-        if(e!=null&&e.session.sharedChunkBarrier())e.session.tickTicketedDeath(removalEvent);
+        if(e!=null&&e.session.sharedChunkBarrier())e.session.tickTicketedDeath(deathTime,removalEvent);
     }
 
     boolean preparedEntityInLevel(){

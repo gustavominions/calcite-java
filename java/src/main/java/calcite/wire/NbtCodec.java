@@ -175,7 +175,13 @@ public final class NbtCodec {
 
     /** Detached NbtIo-style read: bound this root without requiring EOF after it. */
     public static Named readNamedPrefix(PacketReader reader, Limits limits) throws IOException {
-        var budget = new ReadBudget(reader, limits);
+        return readNamedPrefix(reader,limits,Long.MAX_VALUE);
+    }
+
+    /** A detached named root with an additional allocation quota, without requiring stream EOF. */
+    public static Named readNamedPrefix(PacketReader reader,Limits limits,long heapQuota)throws IOException {
+        if(heapQuota<0)throw new IllegalArgumentException("negative NBT heap quota");
+        var budget=new ReadBudget(reader,limits);budget.heap=heapQuota;
         int type = reader.u8();
         String name = type == 0 ? "" : budget.utf();
         Tag tag = readPayload(budget, type, 0);

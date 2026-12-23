@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.*;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.ChunkPos;
 import calcite.world.StockItemData;
+import calcite.world.WorldgenRandom.Legacy;
 import java.io.IOException;
 import java.util.*;
 import java.util.function.IntSupplier;
@@ -20,10 +21,11 @@ final class LiveSnowballs {
     private static final class Ball {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
         final boolean noGravity;
+        final Legacy bodyRandom;
         Vec3 pos,velocity;float yaw,pitch;int age;
         boolean inWater,leftOwner;
-        Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity){
-            this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
+        Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,Legacy bodyRandom){
+            this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
             noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
@@ -45,6 +47,7 @@ final class LiveSnowballs {
     private final LiveItemEntities.World world;
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
+    private java.util.function.IntToLongFunction bodySeeds;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
@@ -59,6 +62,16 @@ final class LiveSnowballs {
     LiveSnowballs(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty,LiveResidentMobs mobs,ResidentProjectilePlayers players){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.mobs=mobs;this.players=players;
     }
+    void bindBodySeeds(java.util.function.IntToLongFunction seeds){
+        if(bodySeeds!=null||!balls.isEmpty())throw new IllegalStateException("snowball body seed source already in use");
+        bodySeeds=Objects.requireNonNull(seeds);
+    }
+    Optional<Legacy.State> bodyRandomState(UUID uuid){
+        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
+    }
+    private Legacy madeBody(int id){
+        return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));
+    }
     void impactGate(java.util.function.Predicate<LiveItemEntities.ProjectileImpact> gate){impactGate=Objects.requireNonNull(gate);}
     boolean load(CompoundTag root,ChunkPos column)throws IOException{
         var f=root.children();
@@ -70,7 +83,8 @@ final class LiveSnowballs {
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:snowball")||pos==null||vel==null
                 ||rotation==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();if(id<0||balls.containsKey(uuid))throw new IOException("duplicate snowball identity");
-        var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel);
+        var body=madeBody(id);if(body!=null)ResidentBodyRandom.uuid(body); // load replaces the constructor UUID
+        var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel,body);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
         balls.put(uuid,ball);cachedViews=null;return true;
     }
@@ -82,20 +96,27 @@ final class LiveSnowballs {
         var stack=new Stack(held.item(),1,held.patch());
         if(StockItemData.toSavedPlay(stack)==null)return false;
         float soundPitch=.4F/(random.nextFloat()*.4F+.8F);
+        int id=-1;UUID uuid=null;Legacy body=null;
+        if(bodySeeds!=null){
+            id=ids.getAsInt();if(id<0)throw new IOException("invalid snowball identity");
+            body=madeBody(id);uuid=ResidentBodyRandom.uuid(body);
+        }
+        // Native shoot_body uses the projectile stream, not the level's throw-sound stream.
+        var spreadRandom=body==null?random:body;
         float yaw=player.facing().yaw()*.017453292F, pitch=player.facing().pitch()*.017453292F;
         float across=tableCos(pitch);
         double x=-tableSin(yaw)*across,y=-tableSin(pitch),z=tableCos(yaw)*across;
         double length=Math.sqrt(x*x+y*y+z*z);
         if(length<1e-5)x=y=z=0;
         else{x/=length;y/=length;z/=length;}
-        x=(x+spread(random))*1.5;
-        y=(y+spread(random))*1.5;
-        z=(z+spread(random))*1.5;
+        x=(x+spread(spreadRandom))*1.5;
+        y=(y+spread(spreadRandom))*1.5;
+        z=(z+spread(spreadRandom))*1.5;
         var inherited=player.knownMovement();
         var velocity=new Vec3(x+inherited.x(),y+(player.physics().onGround()?0:inherited.y()),z+inherited.z());
-        UUID uuid=uuids.get();int id=ids.getAsInt();
+        if(body==null){uuid=uuids.get();id=ids.getAsInt();}
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
-        var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity);
+        var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity,body);
         ball.yaw=ResidentRotation.direction(x,z);ball.pitch=ResidentRotation.direction(y,Math.sqrt(x*x+z*z));
         balls.put(uuid,ball);cachedViews=null;dirty.add(column);
         event(id,p,false,soundPitch);

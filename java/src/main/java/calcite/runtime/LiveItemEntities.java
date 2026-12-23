@@ -305,11 +305,13 @@ public final class LiveItemEntities {
         check();if(!columns.isEmpty())throw new IllegalStateException("bind body seeds before loading");
         Objects.requireNonNull(seeds);Objects.requireNonNull(now);
         itemBodySeeds=id->seeds.take(id,now.getAsLong());
-        mobs.bindBodySeeds(itemBodySeeds);bodySeedCounter=seeds;
+        mobs.bindBodySeeds(itemBodySeeds);fireworks.bindBodySeeds(itemBodySeeds);snowballs.bindBodySeeds(itemBodySeeds);bodySeedCounter=seeds;
     }
     Optional<calcite.world.WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         check();var item=items.get(uuid);
         if(item!=null&&item.bodyRandom!=null)return Optional.of(item.bodyRandom.snapshot());
+        var rocket=fireworks.bodyRandomState(uuid);if(rocket.isPresent())return rocket;
+        var snowball=snowballs.bodyRandomState(uuid);if(snowball.isPresent())return snowball;
         return mobs.bodyRandomState(uuid);
     }
     RegionalSpawnDraws.Batch beginRegionalDraws(RegionalSpawnDraws draws,Collection<Long> active,RegionCounters.Seeds seeds,long now){

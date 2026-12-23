@@ -47,6 +47,12 @@ public final class TicketedStockWithdrawalTest {
         withdrawnWorkerFinishesBeforeReplacement();
         replacedHolderRequeuesOnlyCurrentView();
         deathReleasesOnlyThePlayerTickets();
+        var saved=new calcite.wire.NbtCodec.CompoundTag(java.util.Map.of(
+                "Health",new calcite.wire.NbtCodec.FloatTag(0),
+                "DeathTime",new calcite.wire.NbtCodec.IntTag(65554)));
+        var restored=new StockPlayVitals(saved);
+        assert restored.deathTime()==18&&restored.tickDeath()==19;
+        assert restored.snapshot().children().get("DeathTime").equals(new calcite.wire.NbtCodec.ShortTag((short)19));
         acceptedPositionsChangeTheViewBeforeTheNextAction();
         sameTransportCarriesOnlyRealmBatchFlow();
         invalidBodyNeverBecomesFull();
@@ -221,22 +227,25 @@ public final class TicketedStockWithdrawalTest {
                 var watchers=List.of(corpse,viewer,spectator);
                 tracking.update(watchers,DEATH_VIEW);
                 assert tracking.paired(43,42)&&tracking.paired(44,42);
+                var vitals=new StockPlayVitals(null);
                 try(var hold=level.holdSpawn(INDEPENDENT)) {
                     player.die();
+                    vitals.status().setHealth(0,20);
+                    vitals.died("minecraft:overworld",player.snapshot().position(),false);
                     for(int tick=1;tick<20;tick++){
-                        assert !session.tickTicketedDeath(()->{throw new AssertionError("early removal event");});
+                        assert !session.tickTicketedDeath(vitals.tickDeath(),()->{throw new AssertionError("early removal event");});
                         tracking.update(watchers,DEATH_VIEW);
                         assert tracking.paired(43,42)&&tracking.paired(44,42)&&session.entityInLevel();
                     }
                     level.settleBetweenTicks();
                     assert level.fullDemand().contains(TARGET)&&departed.isEmpty();
                     viewer.packets().clear();spectator.packets().clear();
-                    assert session.tickTicketedDeath(()->{
+                    assert session.tickTicketedDeath(vitals.tickDeath(),()->{
                         assert session.entityInLevel()&&tracking.paired(43,42)&&tracking.paired(44,42);
                         byte[] event=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(42,(byte)60));
                         viewer.packets().add(event);spectator.packets().add(event);
                     });
-                    assert !session.tickTicketedDeath(()->{throw new AssertionError("duplicate removal event");});
+                    assert !session.tickTicketedDeath(vitals.tickDeath(),()->{throw new AssertionError("duplicate removal event");});
                     tracking.update(watchers,DEATH_VIEW);
                     for(var witness:List.of(viewer,spectator)){
                         assert witness.packets().size()==2;
@@ -263,6 +272,8 @@ public final class TicketedStockWithdrawalTest {
                         var next=view.rebuildCarryingFlow(arrival,1024);
                         assert next.unacknowledged()==1&&next.layout().isEmpty();
                         var teleport=motion.respawn(collision,center(INDEPENDENT),facing);
+                        vitals.revive(false);
+                        assert vitals.deathTime()==0;
                         assert teleport.id()>0&&motion.snapshot().awaitingTeleport();
                         session.arriveTicketed(level,motion.snapshot());
                         tracking.update(watchers,DEATH_VIEW);
@@ -285,11 +296,13 @@ public final class TicketedStockWithdrawalTest {
                     }
                 }
                 player.die();
+                vitals.status().setHealth(0,20);
+                vitals.died("minecraft:overworld",player.snapshot().position(),false);
                 for(int tick=0;tick<5;tick++)
-                    assert !session.tickTicketedDeath(()->{throw new AssertionError("early event after new life");});
+                    assert !session.tickTicketedDeath(vitals.tickDeath(),()->{throw new AssertionError("early event after new life");});
                 // Completing the respawn early uses removal, not event 60.
                 session.retireTicketedDeathView();
-                assert !session.tickTicketedDeath(()->{throw new AssertionError("early respawn emitted event 60");});
+                assert !session.tickTicketedDeath(vitals.tickDeath(),()->{throw new AssertionError("early respawn emitted event 60");});
             }
             level.settleBetweenTicks();
             assert departed.equals(List.of(42,42))&&!level.fullDemand().contains(INDEPENDENT);

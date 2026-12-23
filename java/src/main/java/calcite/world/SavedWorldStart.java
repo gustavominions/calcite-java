@@ -30,6 +30,7 @@ import calcite.wire.*;
 import calcite.wire.LoginConfigurationSession.Result;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.PushbackInputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -1079,8 +1080,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     var existing=loaded(at);
                     if(existing.isPresent()){origin.accept(false);return existing;}
                     if(!permitted.get())return Optional.empty();
-                    if(VoidChunkFrontier.read(entities,at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent())
-                        throw new IOException("missing terrain has an existing entity or POI sidecar");
+                    if(VoidChunkFrontier.read(poi,at).isPresent())
+                        throw new IOException("missing terrain has an existing POI sidecar");
+                    var entityStore=stockEntityStorage(dimension);
+                    var priorEntities=entityStore.read(at);
+                    if(priorEntities.digest().isEmpty()&&!Files.notExists(entities.resolve(at.externalFilename()),NOFOLLOW_LINKS))
+                        throw new IOException("missing entity slot has an orphan external stream");
+                    var generatedRows=generated.entities();
+                    var mergedEntities=generatedRows.isEmpty()||priorEntities.digest().isEmpty()
+                            ?generatedRows:prependGeneratedEntities(priorEntities,generatedRows);
                     var document=generated.document();
                     if(!document.position().equals(at))throw new IOException("generated stock chunk position differs");
                     var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document);
@@ -1098,14 +1106,22 @@ public final class SavedWorldStart implements AutoCloseable {
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty()||file.hasChunk(at))throw new IOException("stock chunk slot is not empty");
                         if(!permitted.get())return Optional.empty();
-                        if(rescue!=null)rescue.generated(folder,at,document,bytes,generated.entities());
-                        if(!generated.entities().isEmpty()){
-                            var sidecar=stockEntityStorage(dimension);
-                            if(!sidecar.initializeIfAbsent(at,generated.entities(),(int)timestamp,
-                                    ()->publication.part=SaveWriteUncertain.Part.ENTITIES))
-                                throw new IOException("generated entity slot is not empty");
+                        // The existing entity sidecar belongs to this missing terrain slot too.
+                        // D2579 orders newly generated rows first, then the prior saved rows.
+                        // Keep the prior enclosing metadata and publish the exact merged frame.
+                        byte[] terrainDeflate=AnvilCompression.DEFLATE.compress(bytes);
+                        file.checkEncodedReplacePreflight(at,terrainDeflate.length,AnvilCompression.DEFLATE);
+                        if(!generatedRows.isEmpty()){
+                            entityStore.write(Map.of(at,priorEntities),Map.of(at,mergedEntities),(int)timestamp,
+                                    ()->publication.part=SaveWriteUncertain.Part.ENTITIES,records->{
+                                        if(!permitted.get())throw new InterruptedIOException("generated entity ticket withdrawn before publication");
+                                        if(rescue!=null){
+                                            publication.part=SaveWriteUncertain.Part.ENTITIES;
+                                            rescue.finishProto(folder,at,document.tag(),terrainDeflate,records.get(at));
+                                        }
+                                    });
                             // Once the sidecar has been written, finish publishing terrain even if the ticket retires.
-                        }
+                        }else if(rescue!=null)rescue.generated(folder,at,document,bytes,List.of());
                         if(!generated.pois().isEmpty()){
                             var sidecar=new GeneratedPoiAnvil(poi);
                             if(!sidecar.initializeIfAbsent(at,realm.bounds().minY()>>4,realm.bounds().sections(),
@@ -1113,8 +1129,10 @@ public final class SavedWorldStart implements AutoCloseable {
                                 throw new IOException("generated POI slot is not empty");
                         }
                         publication.part=SaveWriteUncertain.Part.TERRAIN;
-                        file.write(at,bytes,AnvilCompression.DEFLATE,(int)timestamp);
+                        file.writePreflightCompressed(at,terrainDeflate,AnvilCompression.DEFLATE,(int)timestamp);
                     }catch(IOException|RuntimeException failure){
+                        if(failure instanceof InterruptedIOException&&publication.part==null&&!permitted.get())
+                            return Optional.empty();
                         logChunkSaveFailure(at,failure);
                         if(publication.part!=null){
                             var uncertain=new SaveWriteUncertain(publication.part,failure);
@@ -3143,6 +3161,20 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new IOException("expected a real directory: "+path);
         }catch(NoSuchFileException missing){if(exists)throw missing;}
     }
+    private static List<CompoundTag> prependGeneratedEntities(ItemEntityAnvil.Snapshot prior,
+                                                               List<CompoundTag> generated)throws IOException{
+        var ordered=new ArrayList<CompoundTag>(generated.size()+prior.entities().size());
+        ordered.addAll(generated);ordered.addAll(prior.entities());
+        var ids=new HashSet<IntArrayTag>();
+        for(var row:ordered){
+            var fields=row.children();
+            if(fields.containsKey("Passengers")||!(fields.get("UUID") instanceof IntArrayTag id)
+                    ||id.value().length!=4||!ids.add(id))
+                throw new IOException("unresolved generated entity identity in saved sidecar at "+prior.position());
+        }
+        return List.copyOf(ordered);
+    }
+
     private static String dimensionPath(String id){return "dimensions/"+id.replace(':','/');}
 
     private static CompoundTag readData(Path path,boolean required)throws IOException {

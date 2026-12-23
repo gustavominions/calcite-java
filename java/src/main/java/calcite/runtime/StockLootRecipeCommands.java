@@ -183,8 +183,9 @@ public final class StockLootRecipeCommands {
             if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
             String slotName=in.take();
             int slot=slot(slotName);
-            if(slot<0||slot>=36)return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
-            java.util.function.UnaryOperator<Stack> modifier;
+            if(!(slot>=0&&slot<36||slot==98))return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
+            java.util.function.UnaryOperator<Stack> modifier=null;
+            calcite.game.PlayerInventory.PickedStack<Stack> copied=null;
             Stack known=null;
             if(operation.equals("modify")){
                 if(in.remaining()!=1)return reply(true,true,"command.unknown.argument");
@@ -193,31 +194,66 @@ public final class StockLootRecipeCommands {
                 var random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("level random unavailable"));
                 modifier=old->compiled.apply(old,random);
             }else{
-                if(!in.take().equals("with")||in.remaining()<1||in.remaining()>2)return Optional.empty();
-                String operand=in.take();
-                if(in.more())operand+=" "+in.take();
-                var parsed=StockGiveArguments.parse("give @s "+operand);
-                int maximum=parsed.item().item()==0?1:
-                        ScalarItemStacks.builtin().effective(parsed.item(),ScalarItemStacks.Component.MAX_STACK_SIZE)
-                                instanceof ScalarItemStacks.NumberValue n?n.value():1;
-                if(parsed.count()>maximum)
-                    return reply(true,true,"arguments.item.overstacked",text(calcite.world.StockItemData.name(parsed.item().item())),number(maximum));
-                if(parsed.item().item()!=0){
-                    var items=ScalarItemStacks.builtin();
-                    if(items.effective(parsed.item(),ScalarItemStacks.Component.MAX_DAMAGE) instanceof ScalarItemStacks.NumberValue max
-                            &&items.effective(parsed.item(),ScalarItemStacks.Component.DAMAGE) instanceof ScalarItemStacks.NumberValue damage
-                            &&items.effective(parsed.item(),ScalarItemStacks.Component.UNBREAKABLE)==null&&damage.value()>=max.value())
-                        return reply(true,true,"arguments.item.malformed",
-                                text("Item stack damage "+max.value()+" was equal to or greater than maximum: "+max.value()));
-                }
-                known=new Stack(parsed.item().item(),parsed.count(),parsed.item().patch());
-                Stack replacement=known.item()==0?null:known;
-                if(replacement!=null)calcite.world.StockItemData.toSavedPlay(replacement);
-                modifier=old->replacement;
+                String method=in.take();
+                if(method.equals("from")){
+                    if(!in.take().equals("entity"))return Optional.empty();
+                    var sources=select(in.take(),source,players);
+                    if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                    String sourceSlotName=in.take();
+                    int from=copySlot(sourceSlotName);
+                    if(in.remaining()>1)return reply(true,true,"command.unknown.argument");
+                    StockBlockLoot.CommandModifier change=null;
+                    java.util.random.RandomGenerator random=null;
+                    if(in.more()){
+                        var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("loot unavailable"));
+                        change=loot.commandModifier(in.take());
+                        random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("level random unavailable"));
+                    }
+                    // Native items_from reads every source before any destination writes.
+                    // An empty source is a copied empty stack, not a missing slot.
+                    var copies=new ArrayList<calcite.game.PlayerInventory.PickedStack<Stack>>();
+                    for(var player:sources){
+                        var read=access.readCommandCopy(player.id(),from);
+                        if(read.isEmpty())return reply(true,true,"commands.item.source.no_such_slot",text(sourceSlotName));
+                        copies.add(read.orElseThrow());
+                    }
+                    // A modifier runs over every gathered stack in source order, even if a
+                    // single-slot replacement ultimately consumes only the first.
+                    if(change!=null){
+                        for(int i=0;i<copies.size();i++)
+                            copies.set(i,new calcite.game.PlayerInventory.PickedStack<>(change.apply(copies.get(i).stack(),random),-1));
+                    }
+                    copied=copies.getFirst();
+                }else if(method.equals("with")){
+                    if(in.remaining()<1||in.remaining()>2)return Optional.empty();
+                    String operand=in.take();
+                    if(in.more())operand+=" "+in.take();
+                    var parsed=StockGiveArguments.parse("give @s "+operand);
+                    int maximum=parsed.item().item()==0?1:
+                            ScalarItemStacks.builtin().effective(parsed.item(),ScalarItemStacks.Component.MAX_STACK_SIZE)
+                                    instanceof ScalarItemStacks.NumberValue n?n.value():1;
+                    if(parsed.count()>maximum)
+                        return reply(true,true,"arguments.item.overstacked",text(calcite.world.StockItemData.name(parsed.item().item())),number(maximum));
+                    if(parsed.item().item()!=0){
+                        var items=ScalarItemStacks.builtin();
+                        if(items.effective(parsed.item(),ScalarItemStacks.Component.MAX_DAMAGE) instanceof ScalarItemStacks.NumberValue max
+                                &&items.effective(parsed.item(),ScalarItemStacks.Component.DAMAGE) instanceof ScalarItemStacks.NumberValue damage
+                                &&items.effective(parsed.item(),ScalarItemStacks.Component.UNBREAKABLE)==null&&damage.value()>=max.value())
+                            return reply(true,true,"arguments.item.malformed",
+                                    text("Item stack damage "+max.value()+" was equal to or greater than maximum: "+max.value()));
+                    }
+                    known=new Stack(parsed.item().item(),parsed.count(),parsed.item().patch());
+                    Stack replacement=known.item()==0?null:known;
+                    if(replacement!=null)calcite.world.StockItemData.toSavedPlay(replacement);
+                    modifier=old->replacement;
+                }else return Optional.empty();
             }
             Tag shown=known!=null&&feedback?shownStack(known):null;
             var changed=new ArrayList<PreparedCohortService.Player>();
-            for(var p:targets)if(access.modifyItem(p.id(),slot,modifier))changed.add(p);
+            for(var p:targets){
+                boolean wrote=copied==null?access.modifyItem(p.id(),slot,modifier):access.replaceCommandCopy(p.id(),slot,copied);
+                if(wrote)changed.add(p);
+            }
             if(changed.isEmpty()){
                 if(known!=null)return reply(true,true,"commands.item.target.failed.known_item",
                         text((known.item()==0?0:known.count())+" "+calcite.world.StockItemData.name(known.item())));
@@ -237,6 +273,15 @@ public final class StockLootRecipeCommands {
         }catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid){
             return reply(true,true,"commands.generic.failed");
         }
+    }
+
+    private static int copySlot(String name){
+        if(name.equals("contents"))return 0;
+        if(name.equals("player.cursor"))return 499;
+        if(name.equals("armor.body"))return 105;
+        if(name.equals("saddle"))return 106;
+        if(name.matches("player\\.crafting\\.[0-3]"))return 500+name.charAt(name.length()-1)-'0';
+        return slot(name);
     }
 
     /** Native shown_stack / stack_display_name for the known item in a replacement receipt. */

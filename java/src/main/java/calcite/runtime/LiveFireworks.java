@@ -9,6 +9,7 @@ import calcite.wire.ScalarItemStacks.Fireworks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.world.ChunkPos;
 import calcite.world.StockItemData;
+import calcite.world.WorldgenRandom.Legacy;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -32,12 +33,13 @@ final class LiveFireworks {
         final UUID uuid;
         final CompoundTag original;
         final Stack stack;
+        final Legacy bodyRandom;
         int life, lifetime;
         Integer attached;
         Vec3 position, velocity;
         float yaw, pitch;
-        Rocket(int id, UUID uuid, CompoundTag original, Stack stack, Vec3 position, Vec3 velocity, int life, int lifetime) {
-            this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
+        Rocket(int id, UUID uuid, CompoundTag original, Stack stack, Vec3 position, Vec3 velocity, int life, int lifetime, Legacy bodyRandom) {
+            this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
         }
         ChunkPos column(){return ChunkPos.containing(position.x(),position.z());}
@@ -56,6 +58,7 @@ final class LiveFireworks {
     private final LiveItemEntities.World world;
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
+    private java.util.function.IntToLongFunction bodySeeds;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Rocket> rockets=new LinkedHashMap<>();
     private final ResidentTurns<Rocket> turns=new ResidentTurns<>();
@@ -65,6 +68,14 @@ final class LiveFireworks {
     LiveFireworks(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;
     }
+    void bindBodySeeds(java.util.function.IntToLongFunction seeds){
+        if(bodySeeds!=null||!rockets.isEmpty())throw new IllegalStateException("rocket body seed source already in use");
+        bodySeeds=java.util.Objects.requireNonNull(seeds);
+    }
+    Optional<Legacy.State> bodyRandomState(UUID uuid){
+        var rocket=rockets.get(uuid);return rocket==null||rocket.bodyRandom==null?Optional.empty():Optional.of(rocket.bodyRandom.snapshot());
+    }
+    private Legacy madeBody(int id){return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));}
     boolean load(CompoundTag tag,ChunkPos column)throws IOException {
         var f=tag.children();
         if(!new StringTag("minecraft:firework_rocket").equals(f.get("id")) || f.containsKey("AttachedToEntity")
@@ -81,7 +92,8 @@ final class LiveFireworks {
         if(rotation==null)return false;
         int id=ids.getAsInt();
         if(id<0||rockets.containsKey(uuid))throw new IOException("duplicate or invalid firework entity");
-        var rocket=new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value());
+        var body=madeBody(id);if(body!=null)ResidentBodyRandom.uuid(body); // loaded_rocket calls made, not rocket_made
+        var rocket=new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value(),body);
         rocket.yaw=rotation.yaw();
         rocket.pitch=rotation.pitch();
         rockets.put(uuid,rocket);
@@ -96,11 +108,14 @@ final class LiveFireworks {
         var single=new Stack(stack.item(),1,stack.patch());
         if(StockItemData.toSavedPlay(single)==null)return false;
         int flight=ScalarItemStacks.builtin().effective(single,Component.FIREWORKS) instanceof Fireworks fw?fw.flight():1;
-        int id=ids.getAsInt();var uuid=uuids.get();
-        if(id<0||uuid==null||rockets.containsKey(uuid))throw new IOException("invalid firework identity");
-        var velocity=new Vec3((random.nextDouble()-random.nextDouble())*.002297,.05,
-                (random.nextDouble()-random.nextDouble())*.002297);
-        var rocket=new Rocket(id,uuid,new CompoundTag(Map.of()),single,pos,velocity,0,10*(1+flight)+random.nextInt(6)+random.nextInt(7));
+        int id=ids.getAsInt();
+        if(id<0)throw new IOException("invalid firework identity");
+        var body=madeBody(id);var uuid=body==null?uuids.get():ResidentBodyRandom.uuid(body);
+        if(uuid==null||rockets.containsKey(uuid))throw new IOException("invalid firework identity");
+        var draws=body==null?random:body;
+        var velocity=new Vec3((draws.nextDouble()-draws.nextDouble())*.002297,.05,
+                (draws.nextDouble()-draws.nextDouble())*.002297);
+        var rocket=new Rocket(id,uuid,new CompoundTag(Map.of()),single,pos,velocity,0,10*(1+flight)+draws.nextInt(6)+draws.nextInt(7),body);
         rocket.attached=attached;
         rockets.put(uuid,rocket);dirty.add(column);return true;
     }

@@ -8,7 +8,7 @@ final class NoiseLattice {
     private static final double F2 = 0.3660254037844386, G2 = 0.21132486540518713;
     private static final double F3 = 0.3333333333333333, G3 = 0.16666666666666666;
     private static final double WRAP = 33554432.0, HALF = 16777215.999999998;
-    private final int[] p = new int[256];
+    private final byte[] p = new byte[256];
     private final double dx, dy, dz;
 
     NoiseLattice(WorldgenRandomBits random, boolean discardOffset) {
@@ -16,10 +16,10 @@ final class NoiseLattice {
         dx = random.nextDouble() * scale;
         dy = random.nextDouble() * scale;
         dz = random.nextDouble() * scale;
-        for (int i = 0; i < p.length; i++) p[i] = i;
+        for (int i = 0; i < p.length; i++) p[i] = (byte)i;
         for (int i = 0; i < p.length; i++) {
             int j = i + random.nextInt(p.length - i);
-            int value = p[i]; p[i] = p[j]; p[j] = value;
+            byte value = p[i]; p[i] = p[j]; p[j] = value;
         }
     }
 
@@ -28,7 +28,7 @@ final class NoiseLattice {
         return x - Math.floor(x / WRAP + 0.5) * WRAP;
     }
     private static int floor(double x) { return (int) Math.floor(x); }
-    private int p(int i) { return p[i & 255]; }
+    private int p(int i) { return p[i & 255] & 255; }
 
     float perlin(double x, double y, double z, boolean smeared, double fudge, boolean volume) {
         double px = wrap(x) + dx, py = wrap(y) + dy, pz = wrap(z) + dz;

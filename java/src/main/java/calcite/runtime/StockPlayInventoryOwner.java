@@ -365,16 +365,58 @@ public final class StockPlayInventoryOwner {
         return cursor;
     }
 
+    /** Player.getSlot(id).get() with its ordinary bundle selection kept alongside the copied stack. */
+    Optional<PlayerInventory.PickedStack<Stack>> readCommandCopy(int slot){
+        check();
+        if(slot==499)return Optional.of(new PlayerInventory.PickedStack<>(cursor,-1));
+        int menuSlot=commandMenuSlot(slot);
+        if(menuSlot>=0)return Optional.of(inventory.pickedStack(menuSlot));
+        if(slot==105||slot==106)return Optional.of(new PlayerInventory.PickedStack<>(inventory.slot(slot,selected),-1));
+        return Optional.empty();
+    }
+    private int commandMenuSlot(int slot){
+        if(slot>=0&&slot<36)return slot<9?36+slot:slot;
+        if(slot==98)return 36+selected;
+        if(slot==99)return 45;
+        if(slot>=100&&slot<=103)return 8-(slot-100);
+        if(slot>=500&&slot<=503)return 1+slot-500;
+        return -1;
+    }
+    /** Copy a stack and its live bundle pick without granting an independent mutation elsewhere. */
+    boolean replaceCommandCopy(int slot,PlayerInventory.PickedStack<Stack> copy,Consumer<byte[]> output)
+            throws ProtocolException {
+        check();
+        if(!(slot>=0&&slot<36||slot==98))return false;
+        var next=copy.stack();
+        if(!commandStackFits(slot,next))return false;
+        int index=copy.index();
+        if(index>=0&&(!(next!=null&&items.effective(next,Component.BUNDLE_CONTENTS) instanceof ScalarItemStacks.BundleValue bundle)
+                ||index>=bundle.contents().size()))return false;
+        // setPickedStack replaces the selected stack epoch even for a byte-identical copy.
+        inventory.setPickedStack(commandMenuSlot(slot),copy);
+        broadcastCommandInventory(output);
+        return true;
+    }
+
+    private boolean commandStackFits(int slot,Stack next){
+        if(next==null)return true;
+        try{
+            if(StockItemData.toSavedPlay(next)==null)return false;
+        }catch(ProtocolException|IllegalArgumentException invalid){return false;}
+        // The stock mainhand alias is ordinary inventory. A bespoke mainhand equippable
+        // requiring an equip hook/sound is outside this owner.
+        if(slot==98&&items.effective(next,Component.EQUIPPABLE) instanceof calcite.wire.StockItemEquipmentData.Equippable equip
+                &&equip.slot()==calcite.wire.StockItemEquipmentData.Slot.MAINHAND&&equip.equipSound()!=null)return false;
+        return true;
+    }
+
     /** Physical inventory slots, including an empty slot. Resolve and publish on the same owner. */
     boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(slot<0||slot>=PlayerInventory.SLOTS)return false;
+        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98))return false;
         var next=modifier.apply(inventory.slot(slot,selected));
-        // Decode/validate the result before mutating or publishing anything.
-        if(next!=null)try{
-            if(StockItemData.toSavedPlay(next)==null)return false;
-        }catch(ProtocolException|IllegalArgumentException invalid){return false;}
+        if(!commandStackFits(slot,next))return false;
         inventory.setSlot(slot,selected,next);
         broadcastCommandInventory(output);
         return true;

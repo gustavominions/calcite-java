@@ -127,6 +127,7 @@ public final class DecoratedBorderTest {
                     chunks.advance(handed,false);
                     assert generated.get()==starts+1&&chunks.ready(handed).isPresent();
                 }
+                existingGeneratedEntities(root,world,storage);
                 scatteredHeldBorders(root,storage,generator,generated);
                 reheldWhileFinishing(root,storage,generator,generated);
                 savedSpawnAtBorder(root,storage);
@@ -166,6 +167,53 @@ public final class DecoratedBorderTest {
     }
     private static CompoundTag finalStack(int slot,String id,int count){
         return new CompoundTag(Map.of("Slot",new ByteTag((byte)slot),"id",new StringTag("minecraft:"+id),"count",new IntTag(count)));
+    }
+
+    private static void existingGeneratedEntities(Path root,SavedWorldStart world,TicketedStockChunks.Storage storage)throws Exception{
+        var entities=root.resolve("dimensions/fixture/deep/entities");
+        Files.createDirectories(entities);
+        var store=world.stockEntityStorage("fixture:deep");
+        for(int mode=0;mode<3;mode++){
+            var at=new ChunkPos(170+mode,-170);
+            var old=generatedEntity(at,"minecraft:cow",1);
+            var fresh=generatedEntity(at,"minecraft:pig",mode==2?1:2);
+            var before=new LinkedHashMap<>(EntityChunkData.writeCurrent(at,List.of(old)).children());
+            before.put("fixture:kept",new IntTag(73));
+            try(var file=AnvilRegionFile.open(entities,at.regionX(),at.regionZ(),true)){
+                file.write(at,NbtCodec.writeNamed(new NbtCodec.Named("",new CompoundTag(before))),AnvilCompression.STORED,33);
+            }
+            var prior=store.read(at);
+            var generated=FreshStockLighting.finish(at,terrain(at),false,TICKS,0);
+            var withEntities=new FreshStockLighting.Generated(generated.full(),generated.document(),
+                    mode==1?List.of():List.of(fresh),Map.of());
+            assert storage.publishForTicket(at,withEntities,new AtomicBoolean(false),won->{}).isEmpty();
+            assert store.read(at).digest().equals(prior.digest());
+            if(mode==2){
+                try{
+                    storage.publishForTicket(at,withEntities,new AtomicBoolean(true),won->{});
+                    throw new AssertionError("duplicate generated entity identity accepted");
+                }catch(IOException refused){
+                    assert refused.getMessage().contains("unresolved generated entity identity"):refused;
+                }
+                assert store.read(at).digest().equals(prior.digest())&&storage.load(at).isEmpty();
+                continue;
+            }
+            var origin=new ArrayList<Boolean>();
+            assert storage.publishForTicket(at,withEntities,new AtomicBoolean(true),origin::add).isPresent();
+            assert origin.equals(List.of(true));
+            var persisted=new ItemEntityAnvil(entities).read(at);
+            assert persisted.root().children().get("fixture:kept").equals(new IntTag(73));
+            assert persisted.entities().equals(mode==1?List.of(old):List.of(fresh,old));
+            if(mode==1)assert persisted.digest().equals(prior.digest());
+            assert storage.publishForTicket(at,withEntities,new AtomicBoolean(true),origin::add).isPresent();
+            assert origin.equals(List.of(true,false))&&store.read(at).digest().equals(persisted.digest());
+        }
+    }
+
+    private static CompoundTag generatedEntity(ChunkPos at,String type,int id){
+        return new CompoundTag(Map.of("id",new StringTag(type),"UUID",new NbtCodec.IntArrayTag(new int[]{0,0,0,id}),
+                "Pos",new ListTag(6,List.of(new NbtCodec.DoubleTag(at.x()*16+8.5),new NbtCodec.DoubleTag(64),
+                        new NbtCodec.DoubleTag(at.z()*16+8.5))),"fixture:entity",new IntTag(id)));
     }
 
     private static void assertOnlyLight(byte[] before,byte[] after)throws IOException{

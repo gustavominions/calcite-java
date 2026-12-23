@@ -200,12 +200,10 @@ public final class SavedMapRenderer {
             }
             int[] edge=view==View.BLOCKS?north.get(r.x):null;
             if(view==View.BLOCKS&&edge==null)edge=heights();
-            boolean valid=r.readable;
-            Path file=folder.resolve("r."+r.x+"."+r.z+".mca");
-            AnvilRegionFile opened=null;
-            try{
-                if(valid&&Files.size(file)<=2147483648L)opened=AnvilRegionFile.openReadOnly(folder,r.x,r.z);
-            }catch(IOException e){valid=false;}
+            SavedMapRegionReader opened=null;boolean vanished=false;
+            try{opened=SavedMapRegionReader.open(folder,r.x,r.z);}
+            catch(java.nio.file.NoSuchFileException e){vanished=true;}
+            catch(IOException ignored){}
             try(var disk=opened){
                 for(int i=0;i<1024;i++){
                     ChunkPos pos=new ChunkPos(r.x*32+(i&31),r.z*32+(i>>5));
@@ -214,20 +212,21 @@ public final class SavedMapRenderer {
                     boolean shows=first(z,area.z1,scale,h)<first(z+16,area.z1,scale,h);
                     boolean adjacent=view==View.BLOCKS&&first(z+16,area.z1,scale,h)<first(z+17,area.z1,scale,h);
                     Cells tile=null;
-                    if((shows||adjacent)&&r.present(i)){
+                    if(shows||adjacent){
                         try{
-                            if(disk==null)throw new IOException("region unreadable");
-                            var bytes=disk.read(pos);
-                            if(bytes.isEmpty())throw new IOException("chunk unavailable");
-                            var doc=ChunkNbtDocument.read(bytes.get());
-                            Integer source=intValue(doc.tag().children().get("DataVersion"));int version=source==null?-1:source;
-                            if(version>VERSION){if(shows)newer++;}
-                            else {
-                                if(version<VERSION)doc=SavedMapHistory.upgrade(doc,version,dimension);
-                                if(!Objects.equals(intValue(doc.tag().children().get("xPos")),pos.x())||
-                                        !Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
-                                    throw new IOException("chunk position differs from slot");
-                                if(finished(doc,version)){tile=cells(doc);if(tile!=null&&shows)drawn++;}
+                            if(disk==null&&!vanished)throw new IOException("region unreadable");
+                            var loaded=disk==null?Optional.<ChunkNbtDocument>empty():disk.read(pos);
+                            if(loaded.isPresent()){
+                                var doc=loaded.get();
+                                Integer source=intValue(doc.tag().children().get("DataVersion"));int version=source==null?-1:source;
+                                if(version>VERSION){if(shows)newer++;}
+                                else {
+                                    if(version<VERSION)doc=SavedMapHistory.upgrade(doc,version,dimension);
+                                    if(!Objects.equals(intValue(doc.tag().children().get("xPos")),pos.x())||
+                                            !Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
+                                        throw new IOException("chunk position differs from slot");
+                                    if(finished(doc,version)){tile=cells(doc);if(tile!=null&&shows)drawn++;}
+                                }
                             }
                         }catch(IOException|RuntimeException e){if(shows)unreadable++;}
                     }

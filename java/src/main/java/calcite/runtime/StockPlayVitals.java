@@ -12,7 +12,7 @@ import java.util.Set;
 
 /** Ordinary survival vitals owned by a ticketed player. Death is held until a drop and respawn owner is available. */
 public final class StockPlayVitals {
-    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","Air","Fire","TicksFrozen","fall_distance","foodExhaustionLevel",
+    private static final Set<String> FIELDS=Set.of("Health","AbsorptionAmount","HurtTime","DeathTime","Air","Fire","TicksFrozen","fall_distance","foodExhaustionLevel",
             "foodLevel","foodSaturationLevel","foodTickTimer","XpP","XpLevel","XpTotal","XpSeed","Score","LastDeathLocation","respawn");
     private final Thread owner=Thread.currentThread();
     private final java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode;
@@ -51,6 +51,7 @@ public final class StockPlayVitals {
         return new calcite.wire.PlayEntityMetadata.Field(18,new calcite.wire.PlayEntityMetadata.IntegerField(1,status.score()));
     }
     private CompoundTag lastDeath;
+    private int deathTime;
     private PlayerBedSpawn respawn;
     public java.util.Optional<PlayerBedSpawn> respawn() { check(); return java.util.Optional.ofNullable(respawn); }
     public boolean setRespawn(PlayerBedSpawn point) {
@@ -63,8 +64,23 @@ public final class StockPlayVitals {
     private int effectEntity;
     private java.util.function.Consumer<byte[]> effectOutput;
     private java.util.function.Supplier<Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack>> effectEquipment=Map::of;
+    int deathTime(){check();return deathTime;}
+    int tickDeath(){
+        check();if(status.health()>0)throw new IllegalStateException("living player cannot tick death");
+        return ++deathTime;
+    }
+    java.util.Optional<calcite.wire.PlayJoinPackets.GlobalPos> lastDeathLocation(){
+        check();
+        if(lastDeath==null||!(lastDeath.children().get("dimension") instanceof StringTag dimension)
+                ||!(lastDeath.children().get("pos") instanceof IntArrayTag coordinates)||coordinates.value().length!=3)
+            return java.util.Optional.empty();
+        int[] at=coordinates.value();
+        try{return java.util.Optional.of(new calcite.wire.PlayJoinPackets.GlobalPos(
+                SavedPlayerPosition.dimensionId(dimension.value()),new calcite.world.BlockPos(at[0],at[1],at[2])));}
+        catch(IllegalArgumentException invalid){return java.util.Optional.empty();}
+    }
     void died(String dimension,calcite.game.Vec3 p,boolean keepExperience){
-        check();lastDeath=new CompoundTag(Map.of("dimension",new StringTag(dimension),"pos",new IntArrayTag(new int[]{
+        check();deathTime=0;lastDeath=new CompoundTag(Map.of("dimension",new StringTag(dimension),"pos",new IntArrayTag(new int[]{
                 (int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z())})));
         // A disconnect before respawn must not save XP that has already been dropped.
         if(!keepExperience)status.setExperience(0,0,0,status.xpSeed());
@@ -79,7 +95,12 @@ public final class StockPlayVitals {
     StockPlayVitals(CompoundTag saved,LivePlayerEnvironment.Rules rules,
             java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode)throws ProtocolException {
         this.mode=java.util.Objects.requireNonNull(mode);
-        if (saved != null) respawn = PlayerBedSpawn.read(saved.children().get("respawn")).orElse(null);
+        if(saved!=null){
+            respawn=PlayerBedSpawn.read(saved.children().get("respawn")).orElse(null);
+            var time=SavedPlayerPosition.number(saved.children().get("DeathTime"));
+            deathTime=time==null?0:(short)time.intValue();
+            if(saved.children().get("LastDeathLocation") instanceof CompoundTag location)lastDeath=location;
+        }
         pluginHealthBase=healthBase(saved);
         status=PlayerStatus.read(saved,20);
         if(!Float.isFinite(status.health())||status.health()<0||status.health()>20||
@@ -262,7 +283,7 @@ public final class StockPlayVitals {
         check();var prior=status;effects.clear();environment.reset();status=new PlayerStatus(20);
         status.setScore(prior.score());
         if(keep){var xp=prior.experience();status.setExperience(xp.progress(),xp.level(),xp.total(),prior.xpSeed());}
-        hurt=PlayerHurt.read(null,status);ticks=0;pendingPluginXp=false;
+        hurt=PlayerHurt.read(null,status);ticks=0;deathTime=0;pendingPluginXp=false;
     }
     byte[] experiencePacket(){check();return PlayRespawnPackets.writeExperience(status.experience());}
     java.util.Optional<byte[]> setPluginFood(int food,float saturation) {
@@ -275,6 +296,7 @@ public final class StockPlayVitals {
     /** Detach only the fields owned here. Other player state stays with the save owner. */
     public CompoundTag snapshot(){
         check();var fields=new LinkedHashMap<String,Tag>();
+        fields.put("DeathTime",new ShortTag((short)deathTime));
         if(lastDeath!=null)fields.put("LastDeathLocation",lastDeath);
         if(respawn!=null)fields.put("respawn",respawn.save());
         return environment.write(effects.write(hurt.write(status.write(new CompoundTag(fields)))));

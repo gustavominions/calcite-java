@@ -271,3 +271,44 @@ report. [Report](evidence/linux-c469ddf9-41b077e1.json), SHA256
 [adapter receipt](evidence/native-c469ddf9-receipt.json). The runtime is
 JDK 21 strict-math, original default perfdata setting. The report does not
 attest later Java or native revisions, Windows, or playable-server parity.
+
+#1596 stock terrain publication preserves existing entity sidecars. The
+generated rows precede the original rows; enclosing custom metadata survives.
+A generated empty list leaves the former sidecar digest unchanged. Physical
+Anvil tests cover merge, no generated entities, withdrawn ticket, duplicate
+identity refusal and repeat publication. Live provider and teleport ownership
+are not claimed.
+
+Stock item-copy commands now use a source cut before owner writes (including
+the cursor and personal grid). Native hand-epoch changes and bundle selection
+identity are preserved. A saved dead-player body now checkpoints while its
+real stock owner is active, retains native DeathTime and event60, and can
+reconnect without repeating death settlement. Full save-all flush remains open.
+
+The map renderer uses a separate bounded positional read path for permitted
+complete-root cut recovery. The normal live Anvil decoder remains strict.
+Physical map fixtures are checked in all three views without modifying the
+source world. Native exact PNG compression bytes and exhaustive malformed
+layout parity are not established.
+
+Native constructor RNG: snowball spread and firework life use their optional
+shared body source, with level RNG draw order preserved. 258 generated and
+256 reloaded projectiles, and 6,900 prior snowballs with the same saved hash.
+Full default seed rollout is not claimed.
+
+The native unsigned 256-byte permutation table is now used for NoiseLattice:
+75% smaller array payload (1,024 to 256 bytes), with identical RNG and
+rounding. Ten alternating fresh JDK21 JVM runs on CPU 8, five per version,
+128 preconstructed lattices: median 41.256 to 39.615 ms (~3.98% lower time).
+Exactly matching finite/signed-zero sample and canonical NaN witness
+edc6f37cb85214ed5a11a8c160647d07c8c8e43ceef2a8757303fd97fcb2ef62
+and all four TerrainNoiseTest golden hashes (3,675 grid values).
+The unchanged baseline itself has varying JIT NaN payload bits, so the
+benchmark uses canonical NaNs rather than claiming their raw bit identity.
+No whole-server or fresh chunk throughput claim. Benchmark source is in
+`java/tools/benchmarks/noise_permutation`.
+
+Fork main advanced to `3184491e` (#1734: physics and ticket behavior).
+The source keeps compiler d41d6e119a66983359184bdde464281da7c4debb and
+the oracle tree is unchanged from c469ddf9. A new receipt-bound reference
+profile pins the new source; this is not a claim of a new successful replay.

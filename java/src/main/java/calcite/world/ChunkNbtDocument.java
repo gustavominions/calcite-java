@@ -55,6 +55,14 @@ public final class ChunkNbtDocument {
         return new ChunkNbtDocument(named.name(), root);
     }
 
+    /** Map-only root prefix: a complete NBT tag may precede a truncated compression trailer. */
+    static ChunkNbtDocument readMapPrefix(byte[] bytes)throws IOException {
+        var limits=new NbtCodec.Limits(64,1_048_576,32<<20,32<<20);
+        Named named=NbtCodec.readNamedPrefix(new calcite.wire.PacketReader(bytes),limits,256L<<20);
+        if(!(named.tag() instanceof CompoundTag root))throw new IOException("Anvil chunk root is not a compound");
+        return new ChunkNbtDocument(named.name(),root);
+    }
+
     public static ChunkNbtDocument createFull(ChunkPos pos, int minSection) {
         var fields = new LinkedHashMap<String, Tag>();
         var emptyList = new ListTag(0, List.of());

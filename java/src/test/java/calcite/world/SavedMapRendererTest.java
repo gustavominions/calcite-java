@@ -146,6 +146,70 @@ public final class SavedMapRendererTest {
         assert blocks.chunks()==1&&pixel(blocks.image(),0,0)==rgb(0x74A83C);
         assert pixel(biome.image(),0,0)==rgb(0x2F7A35)&&pixel(heights.image(),0,0)==rgb(0xffffff);
     }
+    static void cutStreams(Path root)throws IOException {
+        Path folder=root.resolve("cut/region");
+        try(var region=AnvilRegionFile.openFixture(folder,d->{ })){
+            for(int i=0;i<10;i++){
+                var p=new ChunkPos(i,0);
+                if(i==6)continue; // external slot is written by the ordinary storage owner below.
+                AnvilCompression codec=switch(i){
+                    case 1,9->AnvilCompression.GZIP;case 3->AnvilCompression.LZ4;case 5->AnvilCompression.STORED;
+                    default->AnvilCompression.DEFLATE;
+                };
+                byte[] packed=codec.compress(hills(p).bytes());
+                packed=switch(i){
+                    case 0->Arrays.copyOf(packed,packed.length-4); // complete root, no zlib trailer
+                    case 1->{packed[packed.length-8]^=1;yield packed;} // gzip trailer CRC wrong
+                    case 2->{packed[packed.length-1]^=1;yield packed;} // zlib checksum error
+                    case 3->Arrays.copyOf(packed,packed.length-1); // LZ4 tail not complete
+                    case 4->Arrays.copyOf(packed,packed.length/2); // cannot complete the root
+                    case 5->Arrays.copyOf(packed,packed.length+3); // root ends before trailing bytes
+                    case 9->Arrays.copyOf(packed,packed.length-4); // gzip trailer cut
+                    default->packed;
+                };
+                var payload=java.nio.ByteBuffer.allocate(packed.length+1).put((byte)codec.id()).put(packed).array();
+                region.writeFixture(p,payload);
+            }
+        }
+        var large=hills(new ChunkPos(6,0));var fields=new LinkedHashMap<>(large.tag().children());
+        fields.put("padding",new ByteArrayTag(new byte[1_100_000]));
+        try(var region=AnvilRegionFile.open(folder,0,0,true)){
+            large.withTag(new CompoundTag(fields)).writeTo(region,AnvilCompression.STORED,0);
+        }
+        assert Files.isRegularFile(folder.resolve("c.6.0.mcc"));
+        // The native reader will not accept a truncated outer record, even when a root might be recoverable.
+        Path r=folder.resolve("r.0.0.mca");
+        try(var f=java.nio.channels.FileChannel.open(r,StandardOpenOption.READ,StandardOpenOption.WRITE)){
+            var b=java.nio.ByteBuffer.allocate(4);assert f.read(b,7*4)==4;
+            long pos=(long)(b.getInt(0)>>>8)*4096;
+            b.clear();b.putInt(4096*256);b.flip();assert f.write(b,pos)==4;
+        }
+        var before=capture(root.resolve("cut"));
+        try(var strict=AnvilRegionFile.openReadOnly(folder,0,0)){
+            for(int i:new int[]{0,1,2,3,4,7,9}){
+                try{strict.read(new ChunkPos(i,0));throw new AssertionError("strict loader accepted cut stream "+i);}
+                catch(IOException expected){}
+            }
+            assert strict.read(new ChunkPos(8,0)).isPresent();
+        }
+        for(var view:SavedMapRenderer.View.values()){
+            var map=SavedMapRenderer.draw(folder,view,null,1);
+            assert map.chunks()==6&&map.unreadable()==4:map;
+            for(int i=0;i<10;i++){
+                boolean visible=i==0||i==1||i==5||i==6||i==8||i==9;
+                for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+                    int global=i*16+x,y=land(global,z);
+                    int color=switch(view){
+                        case BLOCKS->z==0?0x74A83C:SavedMapColors.slope(0x74A83C,y-land(global,z-1));
+                        case HEIGHTS->SavedMapColors.height(y);
+                        case BIOMES->x<8?0x90B65A:0x2F7A35;
+                    };
+                    assert pixel(map.image(),global,z)==(visible?rgb(color):0):"cut "+i+","+x+","+z+","+view;
+                }
+            }
+        }
+        assert capture(root.resolve("cut")).equals(before);
+    }
     static void journal(Path root,Path world,Path folder)throws IOException{
         Path dir=root.resolve("rescue/world");Files.createDirectories(dir);
         Path file=dir.resolve("journal-1.bin");
@@ -190,7 +254,7 @@ public final class SavedMapRendererTest {
         assert SavedMapColors.height(70)==0x4A8F44;
         Path root=Files.createTempDirectory("calcite-map-render");
         try{
-            olderWorld(root);heightBounds(root);
+            olderWorld(root);heightBounds(root);cutStreams(root);
             Path world=root.resolve("world"),folder=world.resolve("dimensions/minecraft/overworld/region");
             var positions=List.of(new ChunkPos(-1,-1),new ChunkPos(0,-1),new ChunkPos(-1,0),new ChunkPos(0,0));
             for(var p:positions)save(folder,hills(p));
