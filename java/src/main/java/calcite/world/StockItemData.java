@@ -2028,6 +2028,7 @@ public final class StockItemData {
     }
     private static HashedStack hashNormalized(Stack stack) {
         if (stack == null) return HashedStack.EMPTY;
+        if(stack.patch().isEmpty())return new HashedStack(stack.item(),stack.count(),Map.of(),Set.of());
         var added = new LinkedHashMap<Integer, Integer>();
         var removed = new LinkedHashSet<Integer>();
         for (Change change : stack.patch()) {
@@ -2073,6 +2074,7 @@ public final class StockItemData {
 
     private static Stack normalizePlay(Stack raw) throws ProtocolException {
         if (raw == null) return null;
+        if(raw.patch().isEmpty())return REGISTRY.normalizePlainStockMap(raw);
         var writer = new PacketWriter();
         var codec = REGISTRY.stockMapCodec();
         codec.write(writer, raw);

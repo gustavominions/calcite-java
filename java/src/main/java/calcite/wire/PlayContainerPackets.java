@@ -29,7 +29,8 @@ public final class PlayContainerPackets {
 
     public enum Input {
         PICKUP, QUICK_MOVE, SWAP, CLONE, THROW, QUICK_CRAFT, PICKUP_ALL;
-        public static Input fromWire(int id) { return id >= 0 && id <= 6 ? values()[id] : PICKUP; }
+        private static final Input[] WIRE=values();
+        public static Input fromWire(int id) { return id >= 0 && id <= 6 ? WIRE[id] : PICKUP; }
     }
 
     public record Header(int container, int state, short slot, byte button, int rawInput) {

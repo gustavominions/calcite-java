@@ -574,12 +574,21 @@ public final class ScalarItemStacks {
         return normalize(stack, view, false);
     }
 
+    /** A patchless live stack has no component codec round trip to canonicalize. */
+    public Stack normalizePlainStockMap(Stack stack)throws ProtocolException {
+        if(stack!=null&&!stack.patch().isEmpty())throw new IllegalArgumentException("not a plain stock item");
+        return normalize(stack,View.STOCK_MAP);
+    }
+
     private Stack normalize(Stack stack, View view, boolean preservePatch) throws ProtocolException {
         if (stack == null) return null;
         if(view!=View.STOCK_MODELS && (stack.count()<1 || stack.count()>99))
             throw new ProtocolException("scalar item count exceeds stock codec range");
         ItemFacts defaults = knownItem(stack.item());
         if (stack.patch().size() > patchBudget(view)) throw new ProtocolException("scalar component patch exceeds bound");
+        // The same registry/count/air checks still apply. There are no patch
+        // values to validate or reorder when serializing an ordinary stock stack.
+        if(view==View.STOCK_MAP&&stack.patch().isEmpty())return stack.item()==air?null:stack;
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
