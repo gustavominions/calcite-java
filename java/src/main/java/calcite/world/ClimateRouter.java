@@ -403,6 +403,7 @@ public final class ClimateRouter {
     private final WorldgenRandom.LegacyPositions previous;
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;
+    private StockCaveDensity stockCaves;
 
     public ClimateRouter(String settings, long seed) { this(settings,seed,false); }
 
@@ -885,6 +886,19 @@ public final class ClimateRouter {
             case "range" -> {
                 int src=integer(n.get(1)), inside=integer(n.get(4)), outside=integer(n.get(5));
                 float low=floating(n,2), high=floating(n,3);
+                // These three range roots share the same pinned cave DAG. Outside
+                // the exact stock corner owner the original interpreter remains.
+                if(data==TerrainTables.DATA&&data.provenEndCeiling&&!legacy
+                        &&(src==157||src==474||src==543)&&low==-1_000_000f&&high==1.5625f) {
+                    if(stockCaves==null)stockCaves=new StockCaveDensity(this::noise);
+                    var caves=stockCaves;
+                    yield (c,x,y,z)->{
+                        float v=c.call(src,x,y,z);
+                        if(c.columnValues!=null&&c.mode==Context.VOLUME)
+                            return caves.sample(v,x,y,z);
+                        return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);
+                    };
+                }
                 yield (c,x,y,z)->{
                     float v=c.call(src,x,y,z);
                     return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);
