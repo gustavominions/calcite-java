@@ -809,6 +809,15 @@ public final class ClimateRouter {
         return list(tag).stream().map(String.class::cast).toList();
     }
 
+    /** Exact stock noodle lattice corners, before any interpolation. The pinned
+     * gradient is the identity on this Y band, and the range endpoints are integral. */
+    static float stockNoodle(TerrainNoise noise,int kind,int x,int y,int z) {
+        if(y< -60||y>=321)return kind==0?-1f:0f;
+        double scale=kind>=2?2.6666666666666665:1.0;
+        float value=noise.volumePoint(x,y,z,scale,scale,1f);
+        return kind==1?(value==0f?0f:value*-.025f)+-.075f:value;
+    }
+
     private Sampler compile(List<?> n) {
         String op=(String)n.getFirst();
         return switch(op) {
@@ -889,6 +898,18 @@ public final class ClimateRouter {
             case "range" -> {
                 int src=integer(n.get(1)), inside=integer(n.get(4)), outside=integer(n.get(5));
                 float low=floating(n,2), high=floating(n,3);
+                if(data==TerrainTables.DATA&&data.provenEndCeiling&&!legacy&&src==279
+                        &&low==-60f&&high==321f) {
+                    int kind=switch(inside){case 280->0;case 288->1;case 291->2;case 295->3;default->-1;};
+                    if(kind>=0) {
+                        var leaf=noise(23+kind);
+                        yield (c,x,y,z)->{
+                            if(c.columnValues!=null&&c.mode==Context.VOLUME)
+                                return stockNoodle(leaf,kind,x,y,z);
+                            return c.call(DensitySelector.inRange(c.call(src,x,y,z),low,high)?inside:outside,x,y,z);
+                        };
+                    }
+                }
                 // These three range roots share the same pinned cave DAG. Outside
                 // the exact stock corner owner the original interpreter remains.
                 if(data==TerrainTables.DATA&&data.provenEndCeiling&&!legacy
