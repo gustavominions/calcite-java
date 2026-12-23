@@ -541,12 +541,16 @@ public final class SavedWorldStart implements AutoCloseable {
 
     public record StockTicketInput(CompoundTag data,Optional<StockTicketSave> writable) {}
 
-    /** Capture only an existing current ticket file; legacy and absent files stay read-only. */
+    /** Capture a current ticket file or the native new empty saved-data owner (CAL-709). */
     public synchronized StockTicketInput prepareStockChunkTickets(String dimension)throws IOException {
         var data=stockChunkTickets(dimension);
         var path=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
         var image=WorldTimeFiles.Image.capture(path);
-        if(image.bytes()==null)return new StockTicketInput(data,Optional.empty());
+        if(image.bytes()==null){
+            if(!data.children().isEmpty())throw new IOException("absent stock ticket source changed");
+            image.verify();
+            return new StockTicketInput(data,Optional.of(new StockTicketSave(dimension,image,data)));
+        }
         var envelope=(CompoundTag)WorldTimeFiles.document(image).tag();
         if(integer(envelope.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
             return new StockTicketInput(data,Optional.empty());
@@ -568,10 +572,15 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(lock.isShared()||!stockStorageOpened.contains(dimension))
                     throw new IOException("stock chunk tickets are not owned");
-                var path=directory(dimensionPath(dimension)+"/data/minecraft",true).resolve("chunk_tickets.dat");
+                String folder=dimensionPath(dimension)+"/data/minecraft";
+                var path=directory(folder,false).resolve("chunk_tickets.dat");
                 if(!image.path().equals(path))throw new IOException("stock ticket path changed");
                 var next=stockPortalSnapshot(payload,timers);
-                if(next.equals(payload))return;
+                boolean missing=image.bytes()==null;
+                if(!missing&&next.equals(payload))return;
+                image.verify();
+                if(missing)ensureStockDirectory(folder);
+                else directory(folder,true);
                 var publication=new SavePublication();
                 try{
                     image=WorldTimeFiles.writeTicketData(image,next,()->publication.part=SaveWriteUncertain.Part.CHUNK_TICKETS,
@@ -587,35 +596,63 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
-    // No new tickets or unrecognized records can be published by the persisted timer owner.
+    // The stock runtime owns newly placed portal timers, but does not mutate forced
+    // anchors or discard unrecognized fields of the current admitted source.
     private static CompoundTag stockPortalSnapshot(CompoundTag before,Map<Long,Long> timers)throws IOException {
-        if(!(before.children().get("tickets") instanceof ListTag old))return before;
+        final int edge=29_999_984>>4;
+        var remaining=new LinkedHashMap<Long,Long>();
+        for(var entry:timers.entrySet()){
+            if(entry.getKey()==null||entry.getValue()==null||entry.getValue()<0||entry.getValue()>300)
+                throw new IOException("invalid saved portal counter");
+            var at=ChunkPos.unpack(entry.getKey());
+            if(Math.abs((long)at.x())>=edge||Math.abs((long)at.z())>=edge)
+                throw new IOException("saved portal position is outside the world");
+            remaining.put(entry.getKey(),entry.getValue());
+        }
+        Tag rawRows=before.children().get("tickets");
+        if(rawRows!=null&&!(rawRows instanceof ListTag))throw new IOException("unsupported saved ticket record list");
+        List<Tag> old=rawRows instanceof ListTag records?records.elements():List.of();
         var rows=new ArrayList<Tag>();
-        for(var member:old.elements()){
+        var anchors=new HashSet<Long>();
+        for(var member:old){
             if(!(member instanceof CompoundTag row)
                     ||!(row.children().get("type") instanceof StringTag type)
                     ||!(row.children().get("level") instanceof IntTag level)
                     ||!(row.children().get("chunk_pos") instanceof IntArrayTag pos))
                 throw new IOException("unsupported saved ticket record");
+            int[] at=pos.value();
+            if(at.length!=2)throw new IOException("invalid saved ticket position");
+            long key=new ChunkPos(at[0],at[1]).pack();
             if((type.value().equals("forced")||type.value().equals("minecraft:forced"))&&level.value()==31){
-                rows.add(row);continue;
+                anchors.add(key);rows.add(row);continue;
             }
             if(!(type.value().equals("portal")||type.value().equals("minecraft:portal"))||level.value()!=30)
                 throw new IOException("unsupported saved ticket record");
-            int[] at=pos.value();
-            if(at.length!=2)throw new IOException("invalid saved portal position");
             var fields=row.children();
             Tag raw=fields.get("ticks_left");
             long was=raw==null?0:longValue(raw,true);
-            Long ticks=timers.get(new ChunkPos(at[0],at[1]).pack());
+            Long ticks=remaining.remove(key);
             if(ticks==null)continue;
-            if(ticks<0||ticks>300)throw new IOException("invalid saved portal counter");
+            anchors.add(key);
             if(was==ticks){rows.add(row);continue;}
             var next=new LinkedHashMap<>(fields);
             if(ticks==0)next.remove("ticks_left");
             else next.put("ticks_left",new LongTag(ticks));
             rows.add(new CompoundTag(next));
         }
+        // Fresh entries follow the native ticket table iteration order supplied
+        // by the graph; older records retain their original relative order and fields.
+        for(var entry:remaining.entrySet()){
+            anchors.add(entry.getKey());var at=ChunkPos.unpack(entry.getKey());
+            var row=new HashMap<String,Tag>();
+            row.put("type",new StringTag("minecraft:portal"));
+            row.put("level",new IntTag(30));
+            if(entry.getValue()!=0)row.put("ticks_left",new LongTag(entry.getValue()));
+            row.put("chunk_pos",new IntArrayTag(new int[]{at.x(),at.z()}));
+            rows.add(new CompoundTag(row));
+        }
+        if(anchors.size()>256)throw new IOException("too many saved ticket anchors for this stock runtime");
+        if(rows.equals(old))return before;
         var payload=new LinkedHashMap<>(before.children());
         if(rows.isEmpty())payload.remove("tickets");
         else payload.put("tickets",new ListTag(10,rows));

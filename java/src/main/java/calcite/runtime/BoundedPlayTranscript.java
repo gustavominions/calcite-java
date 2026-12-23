@@ -1238,6 +1238,8 @@ public final class BoundedPlayTranscript {
                     s.stockOwner.receiveCreative(packet,outputs::add);
                 else if(s.stockOwner!=null&&id==calcite.wire.PlayContainerButtonPackets.ID)
                     s.stockOwner.receiveButton(id,packet,outputs::add);
+                else if(s.stockOwner!=null&&id==calcite.wire.PlayContainerPackets.BUNDLE_SELECT_ID)
+                    s.stockOwner.receiveInventory(id,packet,outputs::add);
                 else if(s.inventory!=null&&PlayInventoryIngress.supports(id)) {
                     if(s.stockOwner!=null)s.stockOwner.receiveInventory(id,packet,outputs::add);
                     else s.inventory.receive(id,packet,outputs::add);

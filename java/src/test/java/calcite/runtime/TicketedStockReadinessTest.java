@@ -45,7 +45,8 @@ public final class TicketedStockReadinessTest {
     public static void main(String[] args)throws Exception {
         if(args.length==1&&args[0].equals("--portal-file")){
             portalTimersStayExpiredOnDisk();
-            System.out.println("Stock portal timers: physical checkpoint, expiry, reopen and refused input");
+            newPortalTicketsPersistFromAbsent();
+            System.out.println("Stock portal timers: physical checkpoint, new portals, native empty data, expiry, reopen and refused input");
             return;
         }
         blockAndEntityPhasesNeedSeparateReadiness();
@@ -57,6 +58,7 @@ public final class TicketedStockReadinessTest {
         releaseUsesTheCurrentDimensionTime();
         closedQueuesAttemptIndependentColumns();
         portalTimersStayExpiredOnDisk();
+        newPortalTicketsPersistFromAbsent();
         System.out.println("Stock readiness: owner promotion, view-only exclusion, dispatcher release and saved delays");
     }
 
@@ -327,6 +329,95 @@ public final class TicketedStockReadinessTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
+    }
+
+    private static void newPortalTicketsPersistFromAbsent()throws Exception {
+        var scratch=Files.createTempDirectory("calcite-new-portal-checkpoint");
+        try{
+            var root=Files.createDirectory(scratch.resolve("world"));
+            var logs=Files.createDirectory(scratch.resolve("journals"));
+            SavedWorldStartTest.setUp(root);
+            var path=root.resolve("dimensions/fixture/deep/data/minecraft/chunk_tickets.dat");
+            var second=new ChunkPos(2,3);
+            byte[] saved;
+            try(var world=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);var level=level()){
+                openTicketStorage(root,world);
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                var loaded=TicketSavedData.stockTickets(input.data());
+                assert loaded.tickets().isEmpty()&&loaded.skipped()==0&&!Files.exists(path);
+                var writer=TicketSavedData.portalSave(input,loaded).orElseThrow(
+                        ()->new AssertionError("native absent ticket storage has no owner"));
+                world.rescueTick(61);
+                writer.checkpoint(level.portalTicketTimers());
+                assert Files.isRegularFile(path)&&world.stockChunkTickets("fixture:deep").children().isEmpty();
+                var empty=Files.readAllBytes(path);
+                writer.checkpoint(level.portalTicketTimers());
+                assert Arrays.equals(empty,Files.readAllBytes(path));
+                level.portalTicket(CENTER);level.portalTicket(second);
+                world.rescueTick(62);
+                var timers=level.portalTicketTimers();
+                assert timers.size()==2&&timers.values().stream().allMatch(v->v==300);
+                writer.checkpoint(timers);
+                var expected=timers.keySet().stream().map(ChunkPos::unpack)
+                        .map(pos->(Tag)newPortal(pos)).toList();
+                var data=world.stockChunkTickets("fixture:deep");
+                assert data.children().get("tickets").equals(new ListTag(10,expected));
+                var packed=new calcite.game.ChunkTickets((simulation,key,priority,decreased)->{});
+                packed.add(CENTER.pack(),new Ticket(Type.PORTAL,30));
+                packed.add(second.pack(),new Ticket(Type.PORTAL,30));
+                assert Arrays.equals(NbtCodec.writeNetwork(packed.pack()),NbtCodec.writeNetwork(data));
+                saved=Files.readAllBytes(path);
+                writer.checkpoint(timers);
+                assert Arrays.equals(saved,Files.readAllBytes(path));
+                var excessive=new java.util.LinkedHashMap<Long,Long>();
+                for(int i=0;i<257;i++)excessive.put(new ChunkPos(i,0).pack(),300L);
+                try{writer.checkpoint(excessive);throw new AssertionError("unreloadable ticket count accepted");}
+                catch(IOException expectedFailure){assert Arrays.equals(saved,Files.readAllBytes(path));}
+            }
+            // Only the journal survives the interrupted final file publication.
+            Files.delete(path);
+            try(var world=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);var level=level()){
+                openTicketStorage(root,world);
+                assert Arrays.equals(saved,Files.readAllBytes(path));
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                var loaded=TicketSavedData.stockTickets(input.data());
+                level.restoreTickets(loaded.tickets());
+                assert level.portalTicketTimers().equals(Map.of(CENTER.pack(),300L,second.pack(),300L));
+                assert TicketSavedData.portalSave(input,loaded).isPresent();
+            }
+            var forced=ticket("minecraft:forced",31,VIEW_ONLY,null);
+            byte[] forcedOnly=writeTickets(path,List.of(forced));
+            try(var world=SavedWorldStart.open(root);var level=level()){
+                openTicketStorage(root,world);
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                var loaded=TicketSavedData.stockTickets(input.data());level.restoreTickets(loaded.tickets());
+                var writer=TicketSavedData.portalSave(input,loaded).orElseThrow();
+                writer.checkpoint(level.portalTicketTimers());
+                assert Arrays.equals(forcedOnly,Files.readAllBytes(path));
+                level.portalTicket(CENTER);
+                writer.checkpoint(level.portalTicketTimers());
+                var data=world.stockChunkTickets("fixture:deep");
+                assert data.children().get("extra").equals(new StringTag("kept"));
+                assert data.children().get("tickets").equals(new ListTag(10,List.of(forced,
+                        newPortal(CENTER))));
+            }
+            Files.delete(path);
+            try(var world=SavedWorldStart.open(root)){
+                openTicketStorage(root,world);
+                var input=world.prepareStockChunkTickets("fixture:deep");
+                var writer=TicketSavedData.portalSave(input,TicketSavedData.stockTickets(input.data())).orElseThrow();
+                byte[] appeared=writeTickets(path,List.of(forced));
+                try{writer.checkpoint(Map.of());throw new AssertionError("absent ticket owner overwrote a newly appeared file");}
+                catch(IOException expected){assert Arrays.equals(appeared,Files.readAllBytes(path));}
+            }
+        }finally{
+            try(var paths=Files.walk(scratch)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+        }
+    }
+
+    private static CompoundTag newPortal(ChunkPos pos){
+        return new CompoundTag(Map.of("type",new StringTag("minecraft:portal"),"level",new IntTag(30),
+                "ticks_left",new LongTag(300),"chunk_pos",new IntArrayTag(new int[]{pos.x(),pos.z()})));
     }
 
     private static void openTicketStorage(Path root,SavedWorldStart world)throws IOException {

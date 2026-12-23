@@ -17,6 +17,7 @@ import static calcite.wire.PlayPacketSupport.*;
 public final class PlayContainerPackets {
     public static final int CLICK_ID = id(SERVERBOUND, "container_click");
     public static final int CLOSE_ID = id(SERVERBOUND, "container_close");
+    public static final int BUNDLE_SELECT_ID = id(SERVERBOUND, "bundle_item_selected");
     private static final int CONTENT = id(CLIENTBOUND, "container_set_content");
     private static final int SLOT = id(CLIENTBOUND, "container_set_slot");
     private static final int DATA = id(CLIENTBOUND,"container_set_data");
@@ -216,6 +217,17 @@ public final class PlayContainerPackets {
         for (var e : p.added().entrySet()) w.varInt(known(e.getKey(), bounds.components())).i32(e.getValue());
         w.varInt(p.removed().size());
         for (int key : p.removed()) w.varInt(known(key, bounds.components()));
+    }
+
+    /** ServerboundSelectBundleItem: signed VarInts for visible slot and selected item (-1 clears). */
+    public record BundleSelection(int slot,int selected) {}
+    public static BundleSelection readBundleSelection(byte[] body)throws ProtocolException{
+        var r=expect(body,BUNDLE_SELECT_ID);
+        var selection=new BundleSelection(r.varInt(),r.varInt());
+        r.finish();return selection;
+    }
+    public static byte[] writeBundleSelection(BundleSelection selection){
+        return new PacketWriter(11).varInt(BUNDLE_SELECT_ID).varInt(selection.slot()).varInt(selection.selected()).toByteArray();
     }
 
     public static int readClose(byte[] body) throws ProtocolException {

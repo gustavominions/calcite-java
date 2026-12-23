@@ -221,6 +221,42 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
         return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground);
     }
+    private static final double PRECISE_DISTANCE=0.9999900000002526;
+    @Override public double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){
+        // The first-tick scan uses the full inclusive box. The inside walk uses deflated end
+        // cells for short movement; a bounded axial long movement visits its swept prism.
+        var area=box(to);double dx=to.x()-from.x(),dy=to.y()-from.y(),dz=to.z()-from.z();
+        boolean far=dx*dx+dy*dy+dz*dz>PRECISE_DISTANCE*PRECISE_DISTANCE;
+        if(!first){
+            double inset=(double)1e-5F;
+            if(far){
+                if((dx!=0?1:0)+(dy!=0?1:0)+(dz!=0?1:0)>1||Math.abs(dx)+Math.abs(dy)+Math.abs(dz)>8)return velocity;
+                area=box(from).deflate(inset).sweep(dx,dy,dz);
+            }else area=area.deflate(inset);
+        }
+        int x0=floor(area.minX()),x1=floor(area.maxX()),y0=floor(area.minY()),y1=floor(area.maxY()),z0=floor(area.minZ()),z1=floor(area.maxZ());
+        double result=velocity,firstImpulse=0;int contacts=0;
+        // BlockScanUtils: sections x, z, y then cells y, z, x. For the inside walk only equal
+        // impulses (or a single one) are admitted here; different steps' exact order needs DDA.
+        for(int cx=x0>>4;cx<=x1>>4;cx++)for(int cz=z0>>4;cz<=z1>>4;cz++){
+            if(!available(new ChunkPos(cx,cz)))return velocity;
+            for(int cy=y0>>4;cy<=y1>>4;cy++)for(int y=Math.max(y0,cy<<4);y<=Math.min(y1,(cy<<4)+15);y++)
+                for(int z=Math.max(z0,cz<<4);z<=Math.min(z1,(cz<<4)+15);z++)
+                    for(int x=Math.max(x0,cx<<4);x<=Math.min(x1,(cx<<4)+15);x++){
+                        if(y<minY||y>=maxY)continue;
+                        if(!first&&!far&&!area.intersects(new Aabb(x,y,z,x+1,y+1,z+1)))continue;
+                        var p=new BlockPos(x,y,z);var at=level.block(p);if(at.isEmpty())return velocity;
+                        int state=at.getAsInt();if(state<0||state>=shapes.stateCount()||registry.blockType(state)!=BUBBLE_TYPE)continue;
+                        int above=y+1>=maxY?0:level.block(p.offset(0,1,0)).orElse(-1);if(above<0||above>=shapes.stateCount())return velocity;
+                        boolean top=shapes.byState(above).boxes().isEmpty()&&!calcite.world.ChunkProperties.vanilla26_4_1().fluid(above);
+                        boolean drag=registry.commandText(state).contains("drag=true");
+                        double push=drag?-.03:top?.1:.06;
+                        if(!first&&contacts>0&&firstImpulse!=push)return velocity;
+                        firstImpulse=push;contacts++;result+=push;
+                    }
+        }
+        return result;
+    }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
             public java.util.List<Aabb> boxes(BlockPos pos,calcite.game.BlockRaycast.ShapeKind kind){

@@ -191,6 +191,79 @@ public final class StockItemCopyCommandTest {
         assert owner.steve().inventory().slot(4,0).equals(stack("cooked_beef",3));
         assert owner.command("item replace entity Steve hotbar.4 from entity Alice hotbar.1",1,true).isEmpty();
     }
+    private static Stack cursorPacket(Owner owner,UUID recipient)throws Exception{
+        assert owner.sent.size()==1&&owner.sent.getFirst().player().equals(recipient):owner.sent;
+        return PlayContainerPackets.readCursor(owner.sent.getFirst().body(),ITEMS.stockMapCodec());
+    }
+    private static void cursorTargets(StockBlockLoot loot)throws Exception{
+        var owner=new Owner(loot);var one=owner.steve();var other=owner.alice();
+        one.inventory().setSlot(0,0,tool());one.inventory().setSlot(1,0,stack("stone",8));owner.seed();
+        var before=one.inventory().snapshot(0);long epoch=one.inventory().handEpoch();
+        reply(owner.command("item replace entity Steve player.cursor with minecraft:stick 3"),"commands.item.entity.replace.success.single.known_item");
+        assert one.initialContent().cursor().equals(stack("stick",3))&&cursorPacket(owner,owner.steve.id()).equals(stack("stick",3));
+        assert one.inventory().snapshot(0).equals(before)&&one.inventory().handEpoch()==epoch&&owner.writes==1;
+        owner.reset();
+        reply(owner.command("item modify entity Steve player.cursor {type:set_count,count:5}"),"commands.item.entity.modify.success.single");
+        assert cursorPacket(owner,owner.steve.id()).equals(stack("stick",5))&&one.initialContent().cursor().equals(stack("stick",5));
+        owner.reset();
+        success(owner.command("item replace entity Alice player.cursor from entity Steve player.cursor"));
+        assert one.initialContent().cursor().equals(stack("stick",5))&&other.initialContent().cursor().equals(stack("stick",5));
+        assert cursorPacket(owner,owner.alice.id()).equals(stack("stick",5))&&owner.reads==1&&owner.writes==1;
+        owner.reset();
+        success(owner.command("item replace entity Steve player.cursor from entity Steve player.cursor"));
+        assert owner.sent.isEmpty()&&one.initialContent().cursor().equals(stack("stick",5));
+        owner.reset();
+        reply(owner.command("item replace entity Alice player.cursor with air"),"commands.item.entity.replace.success.single.known_item");
+        assert other.initialContent().cursor()==null&&cursorPacket(owner,owner.alice.id())==null;
+        owner.reset();
+        success(owner.command("item replace entity Steve horse.chest from entity Alice player.cursor"));
+        assert one.initialContent().cursor()==null&&cursorPacket(owner,owner.steve.id())==null;
+        owner.reset();
+
+        // Native plugin_vanilla_items.failed_bundle_craft puts this invalid *template*
+        // on the cursor and later replaces it with a plain bundle. This test covers
+        // the two command writes, not the separate failed-crafting callback behavior.
+        String invalidBundle="item replace entity Steve player.cursor with minecraft:bundle[minecraft:bundle_contents=[{id:\"minecraft:stone\",count:1,components:{\"minecraft:max_damage\":4}}]]";
+        reply(owner.command(invalidBundle.replace("max_damage\":4","max_damage\":0")),"arguments.item.component.malformed");
+        assert owner.writes==0&&owner.sent.isEmpty()&&one.initialContent().cursor()==null;
+        reply(owner.command(invalidBundle),"commands.item.entity.replace.success.single.known_item");
+        var sent=cursorPacket(owner,owner.steve.id());
+        assert sent.equals(one.initialContent().cursor())&&ITEMS.effective(sent,Component.BUNDLE_CONTENTS) instanceof BundleValue b
+                &&b.contents().size()==1&&ITEMS.effective(b.contents().getFirst(),Component.MAX_DAMAGE).equals(new NumberValue(4));
+        owner.reset();
+        reply(owner.command("item replace entity Steve player.cursor with minecraft:bundle"),"commands.item.entity.replace.success.single.known_item");
+        assert cursorPacket(owner,owner.steve.id()).equals(stack("bundle",1));
+        owner.reset();
+        reply(owner.command("item replace entity Steve player.cursor with air"),"commands.item.entity.replace.success.single.known_item");
+        owner.reset();
+
+        var live=new boolean[]{true};
+        assert one.openTable(()->live[0],ignored->{});
+        success(owner.command("item replace entity Steve player.cursor from entity Steve hotbar.1"));
+        assert one.initialContent().cursor().equals(stack("stone",8))&&cursorPacket(owner,owner.steve.id()).equals(stack("stone",8));
+        owner.reset();
+        reply(owner.command("item modify entity Steve player.cursor {type:set_count,count:2}"),"commands.item.entity.modify.success.single");
+        assert cursorPacket(owner,owner.steve.id()).equals(stack("stone",2));
+        owner.reset();
+        // Marked source would need the cursor's native selected-item sidecar, not admitted here.
+        other.inventory().setSlot(1,3,bundle());other.inventory().pickBundleItem(37,1);
+        other.broadcastCommandInventory(ignored->{});owner.reset();
+        reply(owner.command("item replace entity Steve player.cursor from entity Alice hotbar.1"),"commands.item.target.failed");
+        assert owner.writes==0&&owner.sent.isEmpty()&&one.initialContent().cursor().equals(stack("stone",2));
+        owner.reset();
+        success(owner.command("item replace entity Steve player.cursor from entity Alice hotbar.1 {type:set_count,count:1}"));
+        assert cursorPacket(owner,owner.steve.id()).equals(bundle())&&other.inventory().bundlePick(37)==1;
+        owner.reset();
+        reply(owner.command("item replace entity Steve player.cursor with air"),"commands.item.entity.replace.success.single.known_item");
+        assert cursorPacket(owner,owner.steve.id())==null;
+        owner.reset();
+        live[0]=false;
+        reply(owner.command("item modify entity Steve player.cursor {type:set_count,count:{type:uniform,min:1,max:3}}"),"commands.item.target.failed");
+        assert owner.rng.draws.isEmpty()&&owner.writes==0&&owner.sent.isEmpty();
+        assert owner.command("item replace entity Steve player.cursor with stone",1,true).isEmpty();
+        assert one.inventory().snapshot(0).equals(before)&&one.inventory().handEpoch()==epoch;
+        owner.reset();
+    }
     private static CommandTreePacket.Node child(CommandTreePacket.Tree tree,CommandTreePacket.Node n,String name){
         return n.children().stream().map(tree.nodes()::get).filter(c->c.kind().equals(new CommandTreePacket.Literal(name))).findFirst().orElseThrow();
     }
@@ -207,7 +280,7 @@ public final class StockItemCopyCommandTest {
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
-        handCopy(loot);bundleCopy(loot);orderedAndEmpty(loot);tree();
+        handCopy(loot);bundleCopy(loot);orderedAndEmpty(loot);cursorTargets(loot);tree();
         System.out.println("native item source copy: CAL-1308 restoration epoch, CAL-819 bundle pick, exact slot packets, empty/ordered provider and cursor reads");
     }
 }

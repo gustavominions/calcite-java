@@ -55,6 +55,33 @@ public final class OpenStorageStillTest {
             require(storage.slot(0)==null&&storage.slot(1).count()==3,"player write never edits chest");
             require(storage.stillSaved(),"validated item lists");
             require(packets.size()==2,"open screen and initial content");
+            // CAL-748: the active double chest's appended hotbar slot 81 corresponds
+            // to the player's menu slot 36, not to a chest slot.
+            var bundleStack=new ScalarItemStacks.Stack(StockItemData.id("minecraft:bundle"),1,List.of(
+                    new ScalarItemStacks.Change(ScalarItemStacks.Component.BUNDLE_CONTENTS,new ScalarItemStacks.BundleValue(List.of(
+                            itemStack("stone",4),itemStack("dirt",2))))));
+            inv.inventory().setMenuSlot(36,bundleStack);
+            inv.receiveInventory(PlayContainerPackets.BUNDLE_SELECT_ID,
+                    PlayContainerPackets.writeBundleSelection(new PlayContainerPackets.BundleSelection(81,1)),p->{
+                        throw new AssertionError("selection sent immediate output");
+                    });
+            require(inv.inventory().bundlePick(36)==1,"double chest player's appended hotbar selects bundle");
+            inv.receiveInventory(PlayContainerPackets.BUNDLE_SELECT_ID,
+                    PlayContainerPackets.writeBundleSelection(new PlayContainerPackets.BundleSelection(0,0)),p->{
+                        throw new AssertionError("external selection emitted output");
+                    });
+            require(inv.inventory().bundlePick(36)==1&&storage.slot(0)==null,"external slot not confused with player");
+            inv.inventory().setMenuSlot(36,item);
+            var cursor=new ScalarItemStacks.Stack(StockItemData.id("minecraft:stick"),3,List.of());
+            var cut=new calcite.game.PlayerInventory.PickedStack<>(cursor,-1);
+            var cursorFrames=new ArrayList<byte[]>();
+            require(inv.replaceCommandCopy(499,cut,cursorFrames::add),"cursor copy in open double chest");
+            require(cursorFrames.size()==1&&PlayContainerPackets.readCursor(cursorFrames.getFirst(),ScalarItemStacks.builtin().stockMapCodec()).equals(cursor),
+                    "only actual carried packet, not a chest slot");
+            cursorFrames.clear();
+            require(inv.modifyCommandSlot(499,old->{require(old.equals(cursor),"active cursor");return null;},cursorFrames::add),"cursor clear");
+            require(cursorFrames.size()==1&&PlayContainerPackets.readCursor(cursorFrames.getFirst(),ScalarItemStacks.builtin().stockMapCodec())==null
+                    &&storage.slot(0)==null&&storage.slot(1).count()==3,"cursor clear preserves chest");
             packets.clear();
             for(int i=0;i<64;i++)inv.broadcastTable(packets::add);
             require(packets.isEmpty(),"unchanged double chest ticks");
@@ -95,12 +122,30 @@ public final class OpenStorageStillTest {
                 require(boots.varInt()==calcite.wire.PlayStockInventoryReturns.UPDATE&&boots.varInt()==36&&
                         item.equals(ScalarItemStacks.builtin().stockMapCodec().read(boots)),"station hidden boots");
                 boots.finish();
+                stationInv.inventory().setMenuSlot(36,bundleStack);
+                stationInv.receiveInventory(PlayContainerPackets.BUNDLE_SELECT_ID,
+                        PlayContainerPackets.writeBundleSelection(new PlayContainerPackets.BundleSelection(29,1)),p->{
+                            throw new AssertionError("station selection sent immediate output");
+                        });
+                require(stationInv.inventory().bundlePick(36)==1,"station player slot selects bundle");
+                stationInv.inventory().setMenuSlot(36,item);
+                cursorFrames.clear();
+                require(stationInv.replaceCommandCopy(499,cut,cursorFrames::add),"cursor copy in open stonecutter");
+                require(cursorFrames.size()==1&&PlayContainerPackets.readCursor(cursorFrames.getFirst(),ScalarItemStacks.builtin().stockMapCodec()).equals(cursor),
+                        "actual station cursor packet");
+                cursorFrames.clear();
+                require(stationInv.modifyCommandSlot(499,old->null,cursorFrames::add),"clear station cursor");
+                require(cursorFrames.size()==1&&PlayContainerPackets.readCursor(cursorFrames.getFirst(),ScalarItemStacks.builtin().stockMapCodec())==null,
+                        "station cursor cleared");
                 stationInv.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(1),p->{});
                 stationInv.broadcastCommandInventory(p->{throw new AssertionError("equipment or shared slot resent on station close");});
                 System.out.println("Stock stonecutter: visible hotbar and physical boots, no duplicate on close");
             }
         }
         System.out.println("Open storage: 64 quiet owner ticks, double-chest and player deltas, local edits and invalid saves");
+    }
+    private static ScalarItemStacks.Stack itemStack(String name,int count){
+        return new ScalarItemStacks.Stack(StockItemData.id("minecraft:"+name),count,List.of());
     }
     private static AuthoritativeMovement.Snapshot motion(){return motion(Mode.SURVIVAL);}
     private static AuthoritativeMovement.Snapshot motion(Mode mode){

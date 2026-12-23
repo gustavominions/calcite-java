@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.InventoryMenu;
+import calcite.game.BundleContents;
 import calcite.game.CreativeInventory;
 import calcite.game.HotbarSwap;
 import calcite.game.ContainerShiftTransfer;
@@ -36,6 +37,7 @@ public final class StockPlayInventoryOwner {
     private final Thread owner = Thread.currentThread();
     private final PlayerInventory<Stack> inventory;
     private final ScalarItemStacks items = ScalarItemStacks.builtin();
+    private final BundleContents bundles=new BundleContents(items);
     private final ItemCooldowns cooldowns = new ItemCooldowns();
     private final BooleanSupplier ready;
     private java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode=
@@ -386,14 +388,18 @@ public final class StockPlayInventoryOwner {
     boolean replaceCommandCopy(int slot,PlayerInventory.PickedStack<Stack> copy,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<36||slot==98))return false;
+        if(!(slot>=0&&slot<36||slot==98||slot==499))return false;
+        // Unlike the physical inventory, the active carried stack is not a menu slot.
+        // The Java cursor has no live bundle selection sidecar yet.
+        if(slot==499&&(!pluginSlotsReady()||copy.index()>=0))return false;
         var next=copy.stack();
         if(!commandStackFits(slot,next))return false;
         int index=copy.index();
         if(index>=0&&(!(next!=null&&items.effective(next,Component.BUNDLE_CONTENTS) instanceof ScalarItemStacks.BundleValue bundle)
                 ||index>=bundle.contents().size()))return false;
         // setPickedStack replaces the selected stack epoch even for a byte-identical copy.
-        inventory.setPickedStack(commandMenuSlot(slot),copy);
+        if(slot==499)cursor=next;
+        else inventory.setPickedStack(commandMenuSlot(slot),copy);
         broadcastCommandInventory(output);
         return true;
     }
@@ -410,14 +416,16 @@ public final class StockPlayInventoryOwner {
         return true;
     }
 
-    /** Physical inventory slots, including an empty slot. Resolve and publish on the same owner. */
+    /** Physical inventory or the active carried stack. Resolve and publish on the same owner. */
     boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98))return false;
-        var next=modifier.apply(inventory.slot(slot,selected));
+        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98||slot==499))return false;
+        if(slot==499&&!pluginSlotsReady())return false;
+        var next=modifier.apply(slot==499?cursor:inventory.slot(slot,selected));
         if(!commandStackFits(slot,next))return false;
-        inventory.setSlot(slot,selected,next);
+        if(slot==499)cursor=next;
+        else inventory.setSlot(slot,selected,next);
         broadcastCommandInventory(output);
         return true;
     }
@@ -1193,8 +1201,43 @@ public final class StockPlayInventoryOwner {
         }
         return false;
     }
+    // CAL-446/748: visible slot to the player's own inventory. External container
+    // stacks need their separate stack-local owner for selected-item state; do not
+    // mistake their menu indices (including synthetic offhand) for player slots.
+    private int bundleSelectionSlot(int visible){
+        if(visible<0)return -1;
+        if(table==null&&storage==null&&station==null)return visible<PlayerInventory.MENU_SLOTS?visible:-1;
+        int start=table!=null?10:storage!=null?storage.start():station.start();
+        return visible>=start&&visible<start+36?visible-start+9:-1;
+    }
+    private void receiveBundleSelection(byte[] body)throws ProtocolException{
+        var selection=PlayContainerPackets.readBundleSelection(body);
+        if(!validMenu())return;
+        int slot=bundleSelectionSlot(selection.slot());
+        if(slot<0)return;
+        var observed=inventory.menuSlot(slot);
+        try{
+            var result=bundles.select(observed,inventory.bundlePick(slot),selection.selected());
+            if(result.isEmpty())return;
+            var chosen=result.orElseThrow();
+            // A strict template/encoding problem is suppressed, never an inventory mutation.
+            String encoding=StockItemData.encodingError(chosen.stack());
+            if(encoding!=null)throw new IllegalArgumentException(encoding);
+            if(!Objects.equals(chosen.stack(),observed)){
+                StockItemData.toSavedPlay(chosen.stack());
+                inventory.setMenuSlot(slot,chosen.stack());
+            }
+            inventory.pickBundleItem(slot,chosen.picked());
+        }catch(ProtocolException|IllegalArgumentException invalid){
+            System.getLogger(StockPlayInventoryOwner.class.getName()).log(System.Logger.Level.WARNING,
+                    "Bundle item selection was ignored: "+invalid.getMessage());
+        }
+        // Vanilla sends no immediate slot correction for an ordinary pick. The
+        // normal menu broadcast observes a repaired contents stack, if any.
+    }
     void receiveInventory(int id,byte[] body,Consumer<byte[]> output)throws ProtocolException{
         check();
+        if(id==PlayContainerPackets.BUNDLE_SELECT_ID){receiveBundleSelection(body);return;}
         if(id==PlayContainerPackets.CLICK_ID&&interceptClick(body,output))return;
         if(tableOpen())receiveTable(id,body,output);
         else ingress.receive(id,body,output);

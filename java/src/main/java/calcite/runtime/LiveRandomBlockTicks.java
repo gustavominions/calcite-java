@@ -70,6 +70,10 @@ final class LiveRandomBlockTicks {
             leafDecay.remove(pos,before,replacement,random);
             return;
         }
+        try {
+            if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
+            if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
+        } catch(IOException failure){throw new UncheckedIOException(failure);}
         var at = new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
         java.util.function.ToIntFunction<calcite.world.BlockPos> blocks =
                 p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0);

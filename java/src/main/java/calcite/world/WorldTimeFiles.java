@@ -394,14 +394,22 @@ final class WorldTimeFiles {
 
     static Image writeTicketData(Image source,CompoundTag data,Runnable begins,StagedWitness observer)throws IOException {
         source.verify();
-        var doc=document(source);
-        var root=(CompoundTag)doc.tag();
-        try(var stage=Stage.gzip(source.path(),encode(doc.name(),replace(root,"data",data)))){
+        String name="";
+        CompoundTag root;
+        if(source.bytes()!=null){
+            var doc=document(source);name=doc.name();root=(CompoundTag)doc.tag();
+        }else{
+            var fields=new java.util.HashMap<String,Tag>();
+            fields.put("data",data);fields.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+            root=new CompoundTag(fields);
+        }
+        try(var stage=Stage.gzip(source.path(),encode(name,replace(root,"data",data)))){
             var expected=stage.image();
             source.verify();
             notifyStaged(observer,List.of(stage));
             begins.run();
             stage.publish(ignored->{});
+            RescueFilesystem.syncDirectory(source.path().getParent());
             return expected;
         }
     }

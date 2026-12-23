@@ -441,3 +441,57 @@ strict-math, explicit disabled perfdata for all shards. Merged
 62b7ce305ca0bb90066da8708689e7779a897d9fb61b1cb3f45617483f076d03 and
 [native adapter receipt](evidence/native-3184491e-receipt.json). Does not
 attest newer Java builds, Windows replay, or playable-server parity.
+
+#1647 stock live chorus growth now uses native vertical and branch order,
+flags and connection updates, strict age transitions and actual level
+events. The physical Anvil owner test covers branch across a chunk boundary,
+duplicate direction and unavailable target; custom tags, newer plugin
+guards and unrelated native changes remain outside this subset.
+
+Ordinary player bundle selection and active cursor commands now exercise
+the real stock owner: ephemeral selection toggling/repair, admitted
+inventory/menu slots, exact cursor-only updates, actual item replace/copy/
+modify/clear route. External container-owned bundles and marker sidecars
+are still separate scopes. Older unrelated projection baseline failures
+remain unchanged.
+
+Native bubble-column projectile impulses are applied to stock snowballs,
+including first-tick full body contact and bounded axial motion in held
+terrain, with exact seeded position/motion/rotation and physical reload.
+General diagonal/mixed traversal, particles and full thermal transitions
+remain separate.
+
+Current stock ticket owners now create absent native empty ticket data and
+save newly admitted level-30 portal tickets with timers. Native fresh
+payload, expiry, stale refusal, unrelated retained records and cold replay
+are checked. Unsupported ticket types and custom providers are not claimed.
+
+Native uniform biome section/cell fast path is ported in TerrainHandoff.
+The exact disk/packet witness for uniform, one changed neighbor quart,
+and random three-biome sections is
+b5666d501b2c491cdd7b181d622926081ee7f4185c04b452981e5733f27faabf.
+After separating the original all-mixed fallback to avoid its allocation
+regression, six alternating fixed-core JVMs had uniform handoff medians
+9.232 to 5.500 ms and one changed corner 9.073 to 2.231 ms. Samples varied,
+with no full chunk or TPS claim. The fully mixed path has approximately
+1.3 KiB additional local scratch, not duplicated palettes. Direct native
+TerrainHandoff and wide terrain/storage regression hashes remain exact.
+
+Native CAL-380/381 stock bamboo growth now uses the actual random/block
+owner with native height, leaf and thickness transitions, light gate and
+random draws. Physical saved-terrain regressions and existing chorus
+growth passed; custom tag/guard and arbitrary survival behavior are not
+claimed.
+
+The native compiler's release publication did not complete, but its Linux
+and Windows x64 packaging jobs succeeded on Calx CI 51186172418. The
+cross-platform workflow now selects the exact runtime reference 3184491e
+and installs the verified public compiler/toolchain artifacts, checking
+both GitHub's outer digest and fixed nested SHA-256 values before extraction.
+Linux artifact 17602548646, Windows artifact 17603941765; the Windows
+compiler and LLVM archive hashes are 9019f8299dfe4305131a467f28fe5ec4b1f8494abbea4fb26f4b6cbda7ad358f and
+fc3b075b55732dc4cb46641ce5fc53302e564f3ad2bee205eb7c4e91aa938202.
+Windows keeps only LLVM tools/resources to retain the native MSVC target,
+as in the upstream installation action. All replay shards record disabled
+JVM perfdata. This configures the new exact Windows validation; it is not a
+claim that the hosted run has succeeded.

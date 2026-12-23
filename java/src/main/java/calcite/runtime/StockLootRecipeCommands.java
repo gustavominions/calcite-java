@@ -185,8 +185,8 @@ public final class StockLootRecipeCommands {
             var targets=select(in.take(),source,players);
             if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
             String slotName=in.take();
-            int slot=slot(slotName);
-            if(!(slot>=0&&slot<36||slot==98))return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
+            int slot=slotName.equals("player.cursor")||slotName.equals("horse.chest")?499:slot(slotName);
+            if(!(slot>=0&&slot<36||slot==98||slot==499))return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
             java.util.function.UnaryOperator<Stack> modifier=null;
             calcite.game.PlayerInventory.PickedStack<Stack> copied=null;
             Stack known=null;
@@ -280,7 +280,7 @@ public final class StockLootRecipeCommands {
 
     private static int copySlot(String name){
         if(name.equals("contents"))return 0;
-        if(name.equals("player.cursor"))return 499;
+        if(name.equals("player.cursor")||name.equals("horse.chest"))return 499;
         if(name.equals("armor.body"))return 105;
         if(name.equals("saddle"))return 106;
         if(name.matches("player\\.crafting\\.[0-3]"))return 500+name.charAt(name.length()-1)-'0';

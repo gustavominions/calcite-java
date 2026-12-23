@@ -23,6 +23,19 @@ public final class OnlineRescueCheckpointTest {
             StockWorldInitializer.createFlat(world,assets,42);
             var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
             run(world,logs,assets,registry,false);
+            // CAL-709: the first ordinary stock close saves each newly created
+            // dimension's ticket data even when nobody placed a ticket.
+            var firstTickets=new LinkedHashMap<Path,byte[]>();
+            for(String name:List.of("overworld","the_end","the_nether")){
+                var path=world.resolve("dimensions/minecraft/"+name+"/data/minecraft/chunk_tickets.dat");
+                byte[] bytes=Files.readAllBytes(path);
+                try(var in=new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(bytes))){
+                    var root=(calcite.wire.NbtCodec.CompoundTag)calcite.wire.NbtCodec.readNamed(in.readAllBytes(),calcite.wire.NbtCodec.DEFAULT_LIMITS).tag();
+                    assert root.children().get("DataVersion").equals(new calcite.wire.NbtCodec.IntTag(calcite.wire.MinecraftProtocol.DATA_VERSION));
+                    assert root.children().get("data").equals(new calcite.wire.NbtCodec.CompoundTag(Map.of()));
+                }
+                firstTickets.put(path,bytes);
+            }
             assert Files.notExists(logs.resolve("journal-1.bin"))&&Files.isRegularFile(logs.resolve("journal-2.bin"));
             long empty=Files.size(logs.resolve("journal-2.bin"));
             try{run(world,logs,assets,registry,true);throw new AssertionError("failed stop reported success");}
@@ -30,7 +43,8 @@ public final class OnlineRescueCheckpointTest {
             assert Files.isRegularFile(logs.resolve("journal-1.bin"))&&Files.size(logs.resolve("journal-1.bin"))>empty;
             run(world,logs,assets,registry,false);
             assert Files.notExists(logs.resolve("journal-1.bin"))&&Files.size(logs.resolve("journal-2.bin"))==empty;
-            System.out.println("online rescue: clean stop trims, failed stop retains, replay and clean restart");
+            for(var entry:firstTickets.entrySet())assert Arrays.equals(entry.getValue(),Files.readAllBytes(entry.getKey()));
+            System.out.println("online rescue: clean stop trims, native empty dimension tickets, failed stop retains, replay and clean restart");
         }finally{try(var files=Files.walk(base)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
 

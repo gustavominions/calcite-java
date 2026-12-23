@@ -497,7 +497,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public boolean needsShape(int s) {
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
-                ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block");
+                ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s);
     }
     @Override public boolean experimental() { return false; }
     @Override public RedstoneOrientation initial(Direction front) { return null; }
@@ -544,6 +545,27 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(LiveBambooGrowth.handles(s)){
+            var below=state(pos.offset(0,-1,0));
+            if(below.isPresent()&&!LiveBambooGrowth.supported(below.getAsInt())){
+                if(s==LiveBambooGrowth.SAPLING){fluids.displace(pos,0,limit);return;}
+                else world.scheduleBlock(blockKind(s),pos,1,0);
+            }
+            if(direction==Direction.UP&&LiveBambooGrowth.stalk(neighbor)){
+                int next=s==LiveBambooGrowth.SAPLING?LiveBambooGrowth.DEFAULT:LiveBambooGrowth.thicker(s,neighbor);
+                if(next!=s)try{world.replace(pos,next,flags&2);}
+                catch(IOException failure){throw new UncheckedIOException(failure);}
+            }
+            return;
+        }
+        if(LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)){
+            if(LiveChorusGrowth.flower(s)&&direction==Direction.UP)return;
+            int keep=LiveChorusGrowth.survives(s,pos,p->world.state(p).orElse(-1));
+            if(keep==0)world.scheduleBlock(blockKind(s),pos,1,0);
+            else if(keep==1&&LiveChorusGrowth.plant(s))
+                shapeFlag(pos,s,side(direction),LiveChorusGrowth.joins(neighbor,direction),flags);
+            return;
+        }
         if(is(s,"note_block")){
             if(direction==Direction.UP||direction==Direction.DOWN){
                 int updated=noteInstrument(pos,s);
@@ -652,6 +674,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(LiveBambooGrowth.stalk(s)){
+            var below=state(pos.offset(0,-1,0));
+            if(below.isPresent()&&!LiveBambooGrowth.supported(below.getAsInt()))fluids.displace(pos,0,512);
+            return;
+        }
+        if(LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)){
+            if(LiveChorusGrowth.survives(s,pos,p->world.state(p).orElse(-1))==0)
+                fluids.displace(pos,0,512);
+            return;
+        }
         if(calcite.world.LiveChunkEditor.countedId(s)!=null){world.containers.recheck(pos);return;}
         if (is(s,"hopper")) { hoppers.tick(pos,s); return; }
         if(pistons.base(s)) { pistons.act(pos,s); return; }

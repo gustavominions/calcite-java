@@ -14,16 +14,17 @@ on:
         description: Sealed native source and compiler profile
         type: choice
         options:
+          - 3184491e
           - 6bfff64a
           - c431579e
           - 1478e4db
           - 1644c95e
           - faf2c24c
-        default: 6bfff64a
+        default: 3184491e
 
 env:
-  REFERENCE_PROFILE: ${{ inputs.reference || '6bfff64a' }}
-  REFERENCE_COMMIT: ${{ inputs.reference == 'faf2c24c' && 'faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1' || inputs.reference == '1644c95e' && '1644c95eee1d00e37f5a1442c961dde3dc5e6620' || inputs.reference == '1478e4db' && '1478e4dbb6fef1f5db5e27b3545eebcbaf9e71ed' || inputs.reference == 'c431579e' && 'c431579e7a4fb4d0783a245deddd982c4297a398' || '6bfff64aa4dc04927f29af773d36a139e0f3042b' }}
+  REFERENCE_PROFILE: ${{ inputs.reference || '3184491e' }}
+  REFERENCE_COMMIT: ${{ inputs.reference == 'faf2c24c' && 'faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1' || inputs.reference == '1644c95e' && '1644c95eee1d00e37f5a1442c961dde3dc5e6620' || inputs.reference == '1478e4db' && '1478e4dbb6fef1f5db5e27b3545eebcbaf9e71ed' || inputs.reference == 'c431579e' && 'c431579e7a4fb4d0783a245deddd982c4297a398' || inputs.reference == '6bfff64a' && '6bfff64aa4dc04927f29af773d36a139e0f3042b' || '3184491e0766ede4617a67c5fac9d27176457cb8' }}
   CALX_RELEASE: ${{ inputs.reference == 'faf2c24c' && 'v0.1.0-nightly.202612162121' || 'v0.1.0-nightly.202612220620' }}
 
 permissions:
@@ -84,7 +85,38 @@ jobs:
           path: .native-reference
           persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      # This exact compiler build succeeded on both platforms, though unrelated
+      # packaging failures prevented publication of its release tag.
+      - name: Install receipt-pinned Windows Calx package
+        if: env.REFERENCE_PROFILE == '3184491e'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "${RUNNER_TEMP:?}/calx-318.XXXXXX")"
+          cd "$dir"
+          curl --fail --location --silent --show-error --retry 4 \
+            https://nightly.link/ellipog/calx/actions/artifacts/17603941765.zip -o artifact.zip
+          printf '%s  %s\n' b46e7afd5f6c882bc8b93236b5f63f79767ba88cc01883441481e6e8519600d4 artifact.zip | sha256sum -c -
+          7z x artifact.zip >/dev/null
+          compiler=calx-0.1.0-nightly.202612222226-windows-x64.zip
+          llvm=calx-toolchain-llvm-23.1.5-llvm-mingw-20261104-windows-x64.tar.xz
+          printf '%s  %s\n' 9019f8299dfe4305131a467f28fe5ec4b1f8494abbea4fb26f4b6cbda7ad358f "$compiler" \
+            fc3b075b55732dc4cb46641ce5fc53302e564f3ad2bee205eb7c4e91aa938202 "$llvm" | sha256sum -c -
+          7z x "$compiler" >/dev/null
+          test "$(sed -n '1{s/\r$//;p;}' calx/toolchain.txt)" = "$llvm"
+          test "$(sed -n '2{s/\r$//;p;}' calx/toolchain.txt)" = fc3b075b55732dc4cb46641ce5fc53302e564f3ad2bee205eb7c4e91aa938202
+          # Use only LLVM tools/resources, not a bundled MinGW sysroot, so the
+          # independent native reference retains the runner's MSVC target.
+          /usr/bin/tar --force-local -xJf "$llvm" -C calx toolchain/VERSION toolchain/bin/clang.exe toolchain/bin/ld.lld.exe toolchain/lib/clang
+          test "$(tr -d '\r' < calx/toolchain/VERSION)" = "$(sed -n '3{s/\r$//;p;}' calx/toolchain.txt)"
+          cp calx/toolchain/bin/ld.lld.exe calx/toolchain/bin/lld-link.exe
+          cp calx/toolchain/bin/ld.lld.exe calx/toolchain/bin/wasm-ld.exe
+          calx/toolchain/bin/clang.exe --version
+          calx/bin/calx.exe --version
+          cygpath -w "$dir/calx/bin" >> "$GITHUB_PATH"
+          cygpath -w "$dir/calx/toolchain/bin" >> "$GITHUB_PATH"
       - name: Install the pinned Calx compiler
+        if: env.REFERENCE_PROFILE != '3184491e'
         shell: bash
         run: |
           set -euo pipefail
@@ -96,6 +128,7 @@ jobs:
           7z x "$CALX_ARCHIVE" >/dev/null
           cygpath -w "$dir/calx/bin" >> "$GITHUB_PATH"
       - name: Install the pinned Windows LLVM toolchain
+        if: env.REFERENCE_PROFILE != '3184491e'
         uses: ./.native-reference/.github/actions/windows-calx-toolchain
         with:
           release: ${{ env.CALX_RELEASE }}
@@ -217,7 +250,7 @@ jobs:
           $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
           if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
           python java/tools/replay_pinned_inventory.py ordinary --reference "$env:REFERENCE_PROFILE" `
-            --upstream .native-reference --classes target/replay/classes --java "$java" `
+            --upstream .native-reference --classes target/replay/classes --java "$java" --java-no-perfdata `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
             --output target/windows-evidence
@@ -231,7 +264,7 @@ jobs:
           $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
           if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
           python java/tools/replay_pinned_inventory.py structures --reference "$env:REFERENCE_PROFILE" `
-            --upstream .native-reference --classes target/replay/classes --java "$java" `
+            --upstream .native-reference --classes target/replay/classes --java "$java" --java-no-perfdata `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
             --output target/windows-evidence
@@ -246,7 +279,7 @@ jobs:
           $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
           if (-not (Test-Path -LiteralPath $java -PathType Leaf)) { throw "Missing Java launcher: $java" }
           python java/tools/replay_pinned_inventory.py features --reference "$env:REFERENCE_PROFILE" `
-            --upstream .native-reference --classes target/replay/classes --java "$java" `
+            --upstream .native-reference --classes target/replay/classes --java "$java" --java-no-perfdata `
             --java-build target/portable-java/java-build.json --assets target/windows-assets `
             --native-adapter target/calcite-native.exe --native-receipt target/calcite-native.exe.json `
             --shard-index ${{ matrix.lane }} --shard-count 8 --output target/windows-evidence
@@ -280,7 +313,31 @@ jobs:
           ref: ${{ env.REFERENCE_COMMIT }}
           path: .native-reference
           persist-credentials: false
+      - name: Install receipt-pinned Linux Calx package
+        if: env.REFERENCE_PROFILE == '3184491e'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          dir="$(mktemp -d "${RUNNER_TEMP:?}/calx-318.XXXXXX")"
+          cd "$dir"
+          curl --fail --location --silent --show-error --retry 4 \
+            https://nightly.link/ellipog/calx/actions/artifacts/17602548646.zip -o artifact.zip
+          printf '%s  %s\n' fe7f4113104271dc93e5e01c37ac92666ee12bb1c648588acc391043b56b37f0 artifact.zip | sha256sum -c -
+          unzip -q artifact.zip
+          compiler=calx-0.1.0-nightly.202612222226-linux-x64.tar.gz
+          llvm=calx-toolchain-llvm-23.1.5-linux-x64.tar.xz
+          printf '%s  %s\n' 643f98e07537fed774e2a9687f3d9ef659d7909151897b13db8883a589207ba7 "$compiler" \
+            c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9 "$llvm" | sha256sum -c -
+          tar -xzf "$compiler"
+          tar -xJf "$llvm" -C calx
+          calx/toolchain/bin/clang --version
+          calx/bin/calx --version
+          printf '%s\n' "$dir/calx/bin" "$dir/calx/toolchain/bin" >> "$GITHUB_PATH"
+          printf 'CALX_CACHE=%s\n' "$dir/cache" >> "$GITHUB_ENV"
       - name: Install pinned Linux Calx and LLVM
+        if: env.REFERENCE_PROFILE != '3184491e'
         shell: bash
         run: |
           set -euo pipefail
@@ -404,7 +461,7 @@ jobs:
           java="$JAVA_HOME/bin/java"
           test -x "$java"
           python3 java/tools/replay_pinned_inventory.py ordinary --reference "$REFERENCE_PROFILE" \
-            --upstream .native-reference --classes target/replay/classes --java "$java" \
+            --upstream .native-reference --classes target/replay/classes --java "$java" --java-no-perfdata \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
             --output target/linux-evidence
@@ -417,7 +474,7 @@ jobs:
           java="$JAVA_HOME/bin/java"
           test -x "$java"
           python3 java/tools/replay_pinned_inventory.py structures --reference "$REFERENCE_PROFILE" \
-            --upstream .native-reference --classes target/replay/classes --java "$java" \
+            --upstream .native-reference --classes target/replay/classes --java "$java" --java-no-perfdata \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
             --output target/linux-evidence
@@ -432,7 +489,7 @@ jobs:
           java="$JAVA_HOME/bin/java"
           test -x "$java"
           python3 java/tools/replay_pinned_inventory.py features --reference "$REFERENCE_PROFILE" \
-            --upstream .native-reference --classes target/replay/classes --java "$java" \
+            --upstream .native-reference --classes target/replay/classes --java "$java" --java-no-perfdata \
             --java-build target/portable-java/java-build.json --assets target/linux-assets \
             --native-adapter target/calcite-native --native-receipt target/calcite-native.json \
             --shard-index ${{ matrix.lane }} --shard-count 8 --output target/linux-evidence

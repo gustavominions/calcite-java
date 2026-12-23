@@ -149,6 +149,11 @@ final class LiveSnowballs {
             var from=ball.column();if(!ticking.contains(from))continue;
             double inertia=ball.inWater?.8F:.99F;
             var previous=ball.velocity;
+            if(ball.age==0){
+                // ThrowableProjectile handles bubble columns in its constructor box before gravity.
+                double up=world.snowballBubbleY(ball.pos,ball.pos,previous.y(),true);
+                if(up!=previous.y())previous=new Vec3(previous.x(),up,previous.z());
+            }
             var v=new Vec3(previous.x()*inertia,(previous.y()-(ball.noGravity?0:.03))*inertia,previous.z()*inertia);
             var end=new Vec3(ball.pos.x()+v.x(),ball.pos.y()+v.y(),ball.pos.z()+v.z());
             var block=world.traceProjectile(ball.pos,end);
@@ -171,8 +176,10 @@ final class LiveSnowballs {
             if(!world.available(to)){impact(ball,from);continue;}
             if(!from.equals(to))activate.at(to);
             cachedViews=null;
+            var old=ball.pos;
             ball.pos=end;
-            ball.velocity=v;
+            double pushed=world.snowballBubbleY(old,end,v.y(),false);
+            ball.velocity=pushed==v.y()?v:new Vec3(v.x(),pushed,v.z());
             ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
             ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
@@ -180,7 +187,7 @@ final class LiveSnowballs {
             cachedViews=null; // fluid lookup may have observed the interim position and old rotation
             if(!ball.leftOwner){
                 var bounds=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
-                ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,v).intersects(bounds));
+                ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,ball.velocity).intersects(bounds));
             }
             dirty.add(from);dirty.add(to);
             if(ball.pos.y()<world.minY()-64)impact(ball,from);

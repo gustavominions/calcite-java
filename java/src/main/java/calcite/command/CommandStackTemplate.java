@@ -37,7 +37,7 @@ final class CommandStackTemplate {
                     if (!grammar.registries.get("minecraft:data_component_type").contains(kind))
                         throw new CommandParser.UnsupportedArgument("nested component key diagnostic");
                     if (!Set.of("minecraft:repairable","minecraft:consumable","minecraft:custom_data",
-                            "minecraft:max_stack_size","minecraft:bundle_contents").contains(kind))
+                            "minecraft:max_stack_size","minecraft:max_damage","minecraft:bundle_contents").contains(kind))
                         throw new CommandParser.UnsupportedArgument("nested stack template components");
                     var reader=new CommandReader("",0);
                     try { CommandItemArgument.validate(reader,kind,entry.getValue(),0,grammar,snapshot); }

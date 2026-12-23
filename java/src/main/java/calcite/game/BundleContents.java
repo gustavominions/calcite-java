@@ -132,6 +132,30 @@ public final class BundleContents {
         return new Stack(bundle.item(), bundle.count(), entries);
     }
 
+    /** CAL-446/768: toggle the live pick, repairing unrepresentable contents weight.
+     * Selection does not create a new stack on the valid path. Strict template failure
+     * occurs before changing any stock (CAL-1243).
+     */
+    public record Selection(Stack stack,int picked) {}
+    public Optional<Selection> select(Stack stack,int previous,int requested){
+        if(stack==null||!(items.effective(stack,Component.BUNDLE_CONTENTS) instanceof BundleValue value))
+            return Optional.empty();
+        var contents=value.contents();
+        if(contentWeight(contents).isEmpty())return Optional.of(new Selection(withContents(stack,List.of()),-1));
+        for(var item:contents){
+            int maximum=maximum(item);
+            Value damage=items.effective(item,Component.MAX_DAMAGE);
+            if(maximum>1&&damage!=null)throw new IllegalArgumentException("Item cannot be both damageable and stackable");
+            if(item.count()<1||item.count()>maximum)
+                throw new IllegalArgumentException("Item stack with stack size of "+item.count()+" was larger than maximum: "+maximum);
+            if(damage instanceof NumberValue max&&items.effective(item,Component.UNBREAKABLE)==null
+                    &&items.effective(item,Component.DAMAGE) instanceof NumberValue used&&used.value()>=max.value())
+                throw new IllegalArgumentException("Item stack damage "+max.value()+" was equal to or greater than maximum: "+max.value());
+        }
+        int picked=requested!=previous&&requested>=0&&requested<contents.size()?requested:-1;
+        return Optional.of(new Selection(stack,picked));
+    }
+
     public record Insertion(Stack bundle, Stack remainder, int moved) {}
     public record Removal(Stack bundle, Stack removed) {}
 

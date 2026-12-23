@@ -110,6 +110,7 @@ public final class LiveItemEntities {
         default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
+        default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}
         default boolean spawnFluidFree(Vec3 at,double width,double height){

@@ -76,14 +76,15 @@ final class TicketSavedData {
 
     /** Unrecognized or duplicate saved records make the existing file read-only. */
     static Optional<SavedWorldStart.StockTicketSave> portalSave(SavedWorldStart.StockTicketInput source,StockTickets loaded) {
-        if(source.writable().isEmpty()||loaded.skipped()!=0
-                ||!(source.data().children().get("tickets") instanceof ListTag rows)
-                ||rows.elements().size()!=loaded.tickets().size())return Optional.empty();
+        if(source.writable().isEmpty()||loaded.skipped()!=0)return Optional.empty();
+        var records=source.data().children().get("tickets");
+        if(records==null)return loaded.tickets().isEmpty()?source.writable():Optional.empty();
+        if(!(records instanceof ListTag rows)||rows.elements().size()!=loaded.tickets().size())return Optional.empty();
         var portals=new HashSet<Long>();
         for(var saved:loaded.tickets()){
             if(saved.ticket().type()==Type.PORTAL&&!portals.add(saved.position().pack()))return Optional.empty();
         }
-        return portals.isEmpty()?Optional.empty():source.writable();
+        return source.writable();
     }
 
     private static final class Reader{

@@ -295,11 +295,11 @@ public final class ChunkDistanceManager {
     }
 
     public Map<Long,Long> portalTicketTimers() {
-        var out=new HashMap<Long,Long>();
+        var out=new LinkedHashMap<Long,Long>();
         for(long key:tickets.chunks(false))for(var ticket:tickets.tickets(key,false)){
             if(ticket.type()==Type.PORTAL&&ticket.level()==FULL_LEVEL-3)out.put(key,ticket.ticksLeft());
         }
-        return Map.copyOf(out);
+        return java.util.Collections.unmodifiableMap(out);
     }
 
     /** Age the active timers before applying their changes to the dimension's distance graph. */

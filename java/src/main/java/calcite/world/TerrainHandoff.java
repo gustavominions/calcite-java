@@ -104,6 +104,7 @@ public final class TerrainHandoff {
         };
         var owner = new WorldChunk(minY, sections, props);
         var pending = new ArrayList<List<Integer>>(sections);
+        int[] halo=new int[216],uniformCells=new int[125];
         for (int section = 0; section < sections; section++) {
             int y = minY + (section << 4);
             int sy = y >> 4;
@@ -113,9 +114,11 @@ public final class TerrainHandoff {
             // which can differ from the Voronoi biome at the section's first block.
             var biomes = new RuntimePalette(RuntimePalette.Kind.BIOMES, props.biomeCount(),
                     ordered.get(4).get(section).get(0));
-            for (int dy = 0; dy < 16; dy++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                biomes.set(x, dy, z, zoom.biome(source, minX + x, y + dy, minZ + z));
-            }
+            // Native section_uniform and is_uniform_cell: equal corner IDs do not
+            // require a Voronoi distance calculation. Keep the native palette seed.
+            int uniform=uniformBiomeCells(source,(minX>>2)-1,(y>>2)-1,(minZ>>2)-1,halo,uniformCells);
+            if(uniform==0) fillBiomes(biomes,zoom,source,minX,y,minZ);
+            else if(uniform<125) fillMixedBiomes(biomes,zoom,source,minX,y,minZ,uniformCells);
             owner.restoreSection(y, blocks, biomes);
             var marks = terrain.fluidUpdates(sy);
             for (int off : marks) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid post-processing offset");
@@ -134,6 +137,40 @@ public final class TerrainHandoff {
         owner.setHeightWords(OCEAN_FLOOR_WG, floor.words());
         owner.primeHeightmaps(Set.of(WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES));
         return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending,props);
+    }
+
+    private static int uniformBiomeCells(BiomeZoom.QuartSource source,int qx,int qy,int qz,
+                                             int[] halo,int[] cells) {
+        int first=source.biome(qx,qy,qz);
+        boolean uniform=true;
+        for(int y=0;y<6;y++)for(int z=0;z<6;z++)for(int x=0;x<6;x++){
+            int value=source.biome(qx+x,qy+y,qz+z);
+            halo[(y*6+z)*6+x]=value;
+            if(value!=first)uniform=false;
+        }
+        if(uniform)return 125;
+        int count=0;
+        for(int y=0;y<5;y++)for(int z=0;z<5;z++)for(int x=0;x<5;x++){
+            int i=(y*6+z)*6+x, value=halo[i];
+            cells[(y*5+z)*5+x]=halo[i+1]==value&&halo[i+6]==value&&halo[i+7]==value
+                    &&halo[i+36]==value&&halo[i+37]==value&&halo[i+42]==value&&halo[i+43]==value?value:-1;
+            if(cells[(y*5+z)*5+x]>=0)count++;
+        }
+        return count;
+    }
+
+    private static void fillBiomes(RuntimePalette biomes,BiomeZoom zoom,BiomeZoom.QuartSource source,
+                                   int minX,int y,int minZ){
+        for(int dy=0;dy<16;dy++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+            biomes.set(x,dy,z,zoom.biome(source,minX+x,y+dy,minZ+z));
+    }
+
+    private static void fillMixedBiomes(RuntimePalette biomes,BiomeZoom zoom,BiomeZoom.QuartSource source,
+                                        int minX,int y,int minZ,int[] cells){
+        for(int dy=0;dy<16;dy++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+            int biome=cells[(((dy+2)>>2)*5+((z+2)>>2))*5+((x+2)>>2)];
+            biomes.set(x,dy,z,biome>=0?biome:zoom.biome(source,minX+x,y+dy,minZ+z));
+        }
     }
 
     private static RuntimePalette generatedBlocks(PackedPalette raw, int registry, boolean wide) {
