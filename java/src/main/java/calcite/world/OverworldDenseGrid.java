@@ -170,7 +170,7 @@ final class OverworldDenseGrid {
         }
     }
 
-    enum Kind { UNKNOWN, SOLID, SKY }
+    enum Kind { UNKNOWN, SOLID, SKY, RESOLVED }
     private static final double PROOF_MARGIN = 0.0001;
 
     /** Native-style 4x8x4 cell classifications. Exact densities exist only for UNKNOWN
@@ -180,8 +180,14 @@ final class OverworldDenseGrid {
         private final Kind[] kinds;
         private final int[] offsets;
         private final float[] exact;
-        MaterialVolume(int layers,Kind[] kinds,int[] offsets,int unknown) {
-            this.layers=layers;this.kinds=kinds;this.offsets=offsets;exact=new float[unknown*128];
+        private final int[] resolved;
+        MaterialVolume(int layers,Kind[] kinds,int[] offsets,int unknown,int[] resolved) {
+            this.layers=layers;this.kinds=kinds;this.offsets=offsets;exact=new float[unknown*128];this.resolved=resolved;
+        }
+        int state(int x,int y,int z) {
+            int i=tile(x,y,z);
+            if(kinds[i]!=Kind.RESOLVED)throw new IllegalStateException("tile has no aquifer material proof");
+            return resolved[i*8+(y&7)];
         }
         private int tile(int x,int y,int z) { return ((x>>2)*4+(z>>2))*layers+(y>>3); }
         Kind kind(int x,int y,int z) { return kinds[tile(x,y,z)]; }
@@ -208,14 +214,28 @@ final class OverworldDenseGrid {
         double c=Math.clamp(x,-1.0,1.0);
         return c/2.0-c*c*c/24.0;
     }
-    private static Kind prove(Plan plan,Lattice main,Lattice trigger,int p,int bottom,int skyFloor) {
+    private static Kind prove(Plan plan,Lattice main,Lattice trigger,int p,int bottom,int skyFloor,
+                              TerrainAquifer aquatic,int tile,int x,int z,int[] resolved) {
         Hull m=main.hull(p);
         if(m==null)return Kind.UNKNOWN;
         double hi=squeeze(m.hi),lo=squeeze(m.lo);
         // Above the actual aquifer skip plane and sea, MIN of a nonpositive
         // main and any noodle branch cannot enter the positive-solid branch.
         // No magnitude or scheduling rule consumes the density there.
-        if(bottom>=skyFloor&&hi+widen(hi)<-PROOF_MARGIN)return Kind.SKY;
+        if(hi+widen(hi)<-PROOF_MARGIN) {
+            if(bottom>=skyFloor)return Kind.SKY;
+            if(aquatic!=null) {
+                var box=aquatic.proveBox(x,bottom,z,x+3,bottom+7,z+3);
+                if(box!=null) {
+                    for(int row=0;row<8;row++) {
+                        int id=aquatic.resolveNonPositive(box,bottom+row);
+                        if(id<0)return Kind.UNKNOWN;
+                        resolved[tile*8+row]=id;
+                    }
+                    return Kind.RESOLVED;
+                }
+            }
+        }
         if(lo-widen(lo)<=PROOF_MARGIN||plan.inside()!=64f)return Kind.UNKNOWN;
         Hull t=trigger.hull(p);
         // Range's lower bound is inclusive and upper bound exclusive.
@@ -224,6 +244,9 @@ final class OverworldDenseGrid {
     }
 
     static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,Corner sample) {
+        return materials(plan,v,skyFloor,null,sample);
+    }
+    static MaterialVolume materials(Plan plan,TerrainNoise.Volume v,int skyFloor,TerrainAquifer aquatic,Corner sample) {
         // Both exact pinned graphs share the same range branch; a different
         // graph is never a material proof even if it happens to be a similar shape.
         if(plan.inside()!=64f||plan.min()!=-1_000_000f||plan.max()!=0f)return null;
@@ -235,13 +258,14 @@ final class OverworldDenseGrid {
         int layers=main.planes-1,unknown=0;
         Kind[] kinds=new Kind[16*layers];
         int[] offsets=new int[kinds.length];
+        int[] resolved=aquatic==null?null:new int[kinds.length*8];
         for(int tx=0;tx<4;tx++)for(int tz=0;tz<4;tz++)for(int ly=0;ly<layers;ly++){
             int i=(tx*4+tz)*layers+ly,p=(tx*5+tz)*main.planes+ly;
-            Kind kind=prove(plan,main,trigger,p,v.y()+ly*8,skyFloor);
+            Kind kind=prove(plan,main,trigger,p,v.y()+ly*8,skyFloor,aquatic,i,v.x()+tx*4,v.z()+tz*4,resolved);
             kinds[i]=kind;
             if(kind==Kind.UNKNOWN)offsets[i]=unknown++*128;
         }
-        var result=new MaterialVolume(layers,kinds,offsets,unknown);
+        var result=new MaterialVolume(layers,kinds,offsets,unknown,resolved);
         // Only uncertain tiles retain the original per-block math, in the
         // same X/Z/Y sample order. Lattice corners are shared with the proof.
         for(int x=0;x<16;x++)for(int z=0;z<16;z++){

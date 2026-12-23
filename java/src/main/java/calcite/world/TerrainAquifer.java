@@ -38,6 +38,8 @@ final class TerrainAquifer {
     private final byte[] bandState,bandHits;
     private final int[] bandLevel,bandFluid;
     private final int bandX,bandY,bandZ,bandWidth,bandHeight,bandDepth;
+    private final Cell[] boxCells;
+    private final int[] boxMinDistances;
     private int gridX=Integer.MIN_VALUE,gridY,gridZ;
     private double barrier;
     private boolean marked;
@@ -69,6 +71,10 @@ final class TerrainAquifer {
         int bands=blend==null&&water!=lava&&sx>0&&sx<=16&&sy>0&&sy<=512&&sz>0&&sz<=16&&(long)sx*sy*sz<=8192
                 ?sx*sy*sz:0;
         bandState=new byte[bands];bandHits=new byte[bands];bandLevel=new int[bands];bandFluid=new int[bands];
+        // Only ordinary pinned, callback-free stock samplers may learn out of voxel order.
+        int boxCapacity=bands!=0&&fields.pureStockAquifer()&&air>=0&&water>=0&&lava>=0&&solid>=0
+                &&air!=water&&air!=lava&&solid!=air&&solid!=water&&solid!=lava?36:0;
+        boxCells=new Cell[boxCapacity];boxMinDistances=new int[boxCapacity];
         int minQX=(minGX<<4)>>2, maxQX=((maxGX<<4)+9)>>2;
         int minQZ=(minGZ<<4)>>2, maxQZ=((maxGZ<<4)+9)>>2;
         int qx=maxQX-minQX+1, qz=maxQZ-minQZ+1;
@@ -192,21 +198,121 @@ final class TerrainAquifer {
         if(uniform)bandFluid[band]=first.block;
     }
 
+    /** Exact native terrain.calx box_uniform_or_max / box_voronoi_pruned result. */
+    static final class BoxProof {
+        private final int bottom,top,level,fluid;
+        private final boolean uniform;
+        private BoxProof(int bottom,int top,int level,int fluid,boolean uniform) {
+            this.bottom=bottom;this.top=top;this.level=level;this.fluid=fluid;this.uniform=uniform;
+        }
+    }
+
+    /**
+     * Inclusive material box up to 4 x 8 x 4. A null result means no proof.
+     * Only the stock pure samplers and ordinary non-wrapping packed coordinates
+     * are admitted. Band learning is the native fast path before Voronoi pruning.
+     */
+    BoxProof proveBox(int x0,int y0,int z0,int x1,int y1,int z1) {
+        if(boxCells.length==0||x0>x1||y0>y1||z0>z1
+                ||(long)x1-x0>=4||(long)y1-y0>=8||(long)z1-z0>=4
+                ||x0< -30_000_000||x1>30_000_000||z0< -30_000_000||z1>30_000_000
+                ||y0< -1024||y1>1023)return null;
+        int xa0=(x0-5)>>4,xa1=(x1-5)>>4,ya0=Math.floorDiv(y0+1,12),ya1=Math.floorDiv(y1+1,12);
+        int za0=(z0-5)>>4,za1=(z1-5)>>4;
+        if(xa1-xa0>1||ya1-ya0>1||za1-za0>1
+                ||bandIndex(xa0,ya0,za0)<0||bandIndex(xa1,ya1,za1)<0)return null;
+        // Native early global/lava material rows do not need any cell status.
+        if(y0>skipAbove||y1<Math.min(-54,sea))return new BoxProof(y0,y1,NO_SURFACE,air,false);
+
+        int firstLevel=0,firstFluid=0;
+        boolean have=false,uniform=true;
+        bands:
+        for(int ya=ya0;ya<=ya1;ya++)for(int za=za0;za<=za1;za++)for(int xa=xa0;xa<=xa1;xa++){
+            int b=bandIndex(xa,ya,za);
+            if(bandState[b]==0)checkBand(xa,ya,za,b);
+            if(bandState[b]!=2){uniform=false;break bands;}
+            int level=bandLevel[b],fluid=bandFluid[b];
+            if(!ordinaryStatus(level,fluid))return null;
+            if(!have){firstLevel=level;firstFluid=fluid;have=true;}
+            else if(firstLevel!=level||firstFluid!=fluid){uniform=false;break bands;}
+        }
+        if(uniform&&have)return new BoxProof(y0,y1,firstLevel,firstFluid,true);
+
+        // Every point's nearest-cell squared distance is <= mBox: choose
+        // an intersection cell whose *maximum* distance to the box minimizes
+        // that bound. A union cell with minDist >= mBox+70 cannot matter:
+        // d2-d1 < 25 is necessary for third-cell pressure/marks, which
+        // then require d3-d2 < 45, and the fourth requires d4-d1 < 45.
+        int mBox=Integer.MAX_VALUE,n=0;
+        for(int gx=xa0;gx<=xa1+1;gx++)for(int gy=ya0-1;gy<=ya1+1;gy++)for(int gz=za0;gz<=za1+1;gz++){
+            Cell c=cellAt(gx,gy,gz);
+            int dx=axisMin(c.x,x0,x1),dy=axisMin(c.y,y0,y1),dz=axisMin(c.z,z0,z1);
+            boxCells[n]=c;boxMinDistances[n++]=dx*dx+dy*dy+dz*dz;
+            if(gx>=xa1&&gx<=xa0+1&&gy>=ya1-1&&gy<=ya0+1&&gz>=za1&&gz<=za0+1){
+                int mx=axisMax(c.x,x0,x1),my=axisMax(c.y,y0,y1),mz=axisMax(c.z,z0,z1);
+                mBox=Math.min(mBox,mx*mx+my*my+mz*mz);
+            }
+        }
+        if(mBox==Integer.MAX_VALUE)return null;
+        int cutoff=mBox+70,max=NO_SURFACE;
+        Status first=null;uniform=true;
+        for(int i=0;i<n;i++)if(boxMinDistances[i]<cutoff){
+            Status st=learn(boxCells[i]);
+            if(!ordinaryStatus(st.level,st.block))return null;
+            max=Math.max(max,st.level);
+            if(first==null)first=st;
+            else if(!first.equals(st))uniform=false;
+        }
+        if(first==null)return null;
+        return new BoxProof(y0,y1,uniform?first.level:max,uniform?first.block:air,uniform);
+    }
+
+    private boolean ordinaryStatus(int level,int fluid) {
+        return level>=-32768&&level<=32767&&(fluid==water||fluid==lava);
+    }
+    private static int axisMin(int c,int lo,int hi){return c<lo?lo-c:c>hi?c-hi:0;}
+    private static int axisMax(int c,int lo,int hi){return Math.max(Math.abs(c-lo),Math.abs(c-hi));}
+
+    /** For a nonpositive density only. -1 means call substance and retain its mark. */
+    int resolveNonPositive(BoxProof proof,int y) {
+        if(proof==null||y<proof.bottom||y>proof.top)return -1;
+        int result;
+        if(y>skipAbove)result=global(y).at(y,air);
+        else if(y<Math.min(-54,sea))result=lava;
+        else if(proof.uniform){
+            result=y<proof.level?proof.fluid:air;
+            // Water immediately above global lava can be marked despite equal
+            // statuses. Preserve the actual nearest-distance decision.
+            if(result==water&&global(y-1).at(y-1,air)==lava)return -1;
+        }else if((long)y>=(long)proof.level+5){
+            // All active cells are air. In every unequal-height pressure
+            // pair the above gradient is <= -5.5/2.5 < -2, so no barrier
+            // adjustment or positive pressure is possible; equal heights
+            // contribute zero. Air is never marked.
+            result=air;
+        }else return -1;
+        marked=false;
+        return result;
+    }
+
+    private Cell cellAt(int gx,int gy,int gz) {
+        Grid p=new Grid(gx,gy,gz);
+        Cell cell=cells.get(p);
+        if(cell==null){
+            var source=random.at(p.x,p.y,p.z);
+            int x=p.x*16+source.nextInt(10),y=p.y*12+source.nextInt(9),z=p.z*16+source.nextInt(10);
+            // The original caches packed BlockPos values: 26 signed horizontal bits, 12 vertical.
+            cell=new Cell((x<<6)>>6,(y<<20)>>20,(z<<6)>>6);
+            cells.put(p,cell);
+        }
+        return cell;
+    }
+
     private void ensureNearby(int gx,int gy,int gz) {
         int i=0;
-        for(int dx=0;dx<2;dx++) for(int dy=-1;dy<2;dy++) for(int dz=0;dz<2;dz++) {
-            Grid p=new Grid(gx+dx,gy+dy,gz+dz);
-            Cell cell=cells.get(p);
-            if(cell==null) {
-                var source=random.at(p.x,p.y,p.z);
-                int x=p.x*16+source.nextInt(10), y=p.y*12+source.nextInt(9), z=p.z*16+source.nextInt(10);
-                // The original caches packed BlockPos values: 26 signed horizontal bits, 12 vertical.
-                cell=new Cell((x<<6)>>6,(y<<20)>>20,(z<<6)>>6);
-                cells.put(p,cell);
-            }
-            nearby[i++]=cell;
-        }
-        gridX=gx; gridY=gy; gridZ=gz;
+        for(int dx=0;dx<2;dx++)for(int dy=-1;dy<2;dy++)for(int dz=0;dz<2;dz++)
+            nearby[i++]=cellAt(gx+dx,gy+dy,gz+dz);
+        gridX=gx;gridY=gy;gridZ=gz;
     }
 
     private Status learn(Cell p) {

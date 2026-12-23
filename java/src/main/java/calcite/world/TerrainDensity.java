@@ -73,9 +73,16 @@ public final class TerrainDensity {
         return graph.stockEndChunkCorners(graph.context(),v);
     }
 
+    /** The two pinned ordinary graphs, with caller-side exclusion of external blending. */
+    boolean pureStockAquifer() { return stockOverworld&&graph.pureStockAquifer(); }
+
     OverworldDenseGrid.MaterialVolume materialForBaseTerrain(ClimateRouter.Context context,
                                                             TerrainNoise.Volume v,int skyFloor) {
-        return stockOverworld?graph.stockOverworldChunkMaterials(context,v,skyFloor):null;
+        return materialForBaseTerrain(context,v,skyFloor,null);
+    }
+    OverworldDenseGrid.MaterialVolume materialForBaseTerrain(ClimateRouter.Context context,
+                                                            TerrainNoise.Volume v,int skyFloor,TerrainAquifer aquatic) {
+        return stockOverworld?graph.stockOverworldChunkMaterials(context,v,skyFloor,aquatic):null;
     }
 
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v,boolean rawStock) {

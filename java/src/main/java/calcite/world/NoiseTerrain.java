@@ -217,7 +217,7 @@ public final class NoiseTerrain {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
                 var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
                 if(materials!=null) {
-                    materials[part]=density.materialForBaseTerrain(context,volume,aquatic.signOnlySkyFloor());
+                    materials[part]=density.materialForBaseTerrain(context,volume,aquatic.signOnlySkyFloor(),aquatic);
                     if(materials[part]!=null)continue;
                 }
                 samples[part]=density.densityForBaseTerrain(context,volume,adjustment==null&&blend==null);
@@ -236,6 +236,7 @@ public final class NoiseTerrain {
                     boolean mark=false;
                     if(kind==OverworldDenseGrid.Kind.SOLID)id=defaultSolid;
                     else if(kind==OverworldDenseGrid.Kind.SKY)id=AIR;
+                    else if(kind==OverworldDenseGrid.Kind.RESOLVED)id=proved.state(x,local,z);
                     else {
                         float d=proved==null?samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local]
                                 :proved.density(x,local,z);
@@ -264,15 +265,23 @@ public final class NoiseTerrain {
         for(int part=0;part<materials.length;part++) {
             var v=materials[part]; int begin=low+part*segmentHeight-level.minY;
             for(int x=0;x<16;x+=4)for(int z=0;z<16;z+=4)for(int j=0;j<v.layers();j++) {
-                if(v.kind(x,j*8,z)!=OverworldDenseGrid.Kind.SOLID)continue;
-                int offset=begin+j*8, top=level.minY+offset+8;
-                for(int y=offset;y<offset+8;y++)for(int dz=0;dz<4;dz++) {
-                    int at=(y<<8)|((z+dz)<<4)|x;
-                    blocks[at]=solid;blocks[at+1]=solid;blocks[at+2]=solid;blocks[at+3]=solid;
+                var kind=v.kind(x,j*8,z);
+                if(kind!=OverworldDenseGrid.Kind.SOLID&&kind!=OverworldDenseGrid.Kind.RESOLVED)continue;
+                int offset=begin+j*8, topFloor=level.minY,topSurface=level.minY;
+                for(int row=0;row<8;row++){
+                    int id=kind==OverworldDenseGrid.Kind.SOLID?solid:v.state(x,j*8+row,z);
+                    if(id==AIR)continue;
+                    int y=offset+row;
+                    for(int dz=0;dz<4;dz++) {
+                        int at=(y<<8)|((z+dz)<<4)|x;
+                        blocks[at]=id;blocks[at+1]=id;blocks[at+2]=id;blocks[at+3]=id;
+                    }
+                    topSurface=level.minY+y+1;
+                    if(id==solid)topFloor=topSurface;
                 }
                 for(int dx=0;dx<4;dx++)for(int dz=0;dz<4;dz++) {
                     int c=horizontal(x+dx,z+dz);
-                    floor[c]=Math.max(floor[c],top);surface[c]=Math.max(surface[c],top);
+                    floor[c]=Math.max(floor[c],topFloor);surface[c]=Math.max(surface[c],topSurface);
                 }
             }
         }

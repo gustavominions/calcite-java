@@ -755,9 +755,20 @@ public final class ClimateRouter {
         } finally { context.columnValues=null; }
     }
 
+    /** Exact decoded-table and root admission for early pure stock aquifer learning. */
+    boolean pureStockAquifer() {
+        if(data!=TerrainTables.DATA||!data.provenEndCeiling||legacy)return false;
+        var plan=TerrainTables.OVERWORLD_GRID;
+        if(plan==null||fields[6]!=plan.root())plan=TerrainTables.AMPLIFIED_GRID;
+        return plan!=null&&fields[6]==plan.root();
+    }
+
     /** Material-only proof. The decoded table's existing SHA-256 gate is shared with the
      * exact stock End ceiling proof; unlike the raw dense route, no other graph qualifies. */
     OverworldDenseGrid.MaterialVolume stockOverworldChunkMaterials(Context context,TerrainNoise.Volume v,int skyFloor) {
+        return stockOverworldChunkMaterials(context,v,skyFloor,null);
+    }
+    OverworldDenseGrid.MaterialVolume stockOverworldChunkMaterials(Context context,TerrainNoise.Volume v,int skyFloor,TerrainAquifer aquatic) {
         if(data!=TerrainTables.DATA||!data.provenEndCeiling||legacy||context.blendAccess!=null
                 ||context.mode!=0||!OverworldDenseGrid.eligible(v))return null;
         var plan=TerrainTables.OVERWORLD_GRID;
@@ -765,7 +776,7 @@ public final class ClimateRouter {
         if(plan==null||fields[6]!=plan.root())return null;
         context.columnValues=new ColumnValues(v);
         try {
-            return OverworldDenseGrid.materials(plan,v,skyFloor,(node,x,y,z)->{
+            return OverworldDenseGrid.materials(plan,v,skyFloor,aquatic,(node,x,y,z)->{
                 begin(context);
                 return context.asVolume(node,x,y,z);
             });
