@@ -72,5 +72,6 @@ public final class ChunkProperties {
     public boolean ticking(int state) { return (states[state]&TICKING)!=0; }
     public boolean fluid(int state) { return (states[state]&FLUID)!=0; }
     public boolean tickingFluid(int state) { return (states[state]&TICKING_FLUID)!=0; }
+    int heightMask(int state) { return (states[state]>>>4)&63; }
     boolean height(int state,int mask) { return ((states[state]>>>4)&mask)!=0; }
 }

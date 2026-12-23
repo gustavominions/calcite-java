@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.Tag;
 import java.io.IOException;
 import java.io.ByteArrayInputStream;
 import java.nio.channels.FileChannel;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -16,6 +17,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -53,6 +55,26 @@ final class WorldTimeFiles {
         void verify() throws IOException {
             if (!Objects.equals(digest, capture(path).digest))
                 throw new IOException("time save source changed: " + path.getFileName());
+        }
+
+        /** Native replace_file opens an existing target writable even for a no-op. */
+        void verifyWritable()throws IOException{
+            if(bytes==null){verify();return;}
+            if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
+                throw new IOException("saved data target is not a regular file: "+path);
+            try(var file=FileChannel.open(path,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+                if(file.size()!=bytes.length)throw new IOException("saved data changed before publication: "+path);
+                var block=ByteBuffer.allocate(Math.min(8192,bytes.length));
+                int offset=0;
+                while(offset<bytes.length){
+                    block.clear();block.limit(Math.min(block.capacity(),bytes.length-offset));
+                    int read=file.read(block);
+                    if(read<=0||!Arrays.equals(block.array(),0,read,bytes,offset,offset+read))
+                        throw new IOException("saved data changed before publication: "+path);
+                    offset+=read;
+                }
+                if(file.size()!=bytes.length)throw new IOException("saved data changed before publication: "+path);
+            }
         }
     }
 
@@ -374,26 +396,21 @@ final class WorldTimeFiles {
     }
 
     /** Publish a current-version map or map-index saved-data envelope. */
-    static Image writeMapData(Image source, CompoundTag data) throws IOException {
-        source.verify();
-        String name = "";
-        CompoundTag root = new CompoundTag(Map.of());
-        if (source.bytes() != null) {
-            var document = document(source);
-            name = document.name();
-            root = (CompoundTag) document.tag();
-        }
-        root = replace(replace(root, "data", data), "DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION));
-        try (var stage = Stage.gzip(source.path(), encode(name, root))) {
-            var expected = stage.image();
-            source.verify();
-            stage.publish(ignored -> {});
-            return expected;
-        }
+    static Image writeMapData(Image source,CompoundTag data)throws IOException {
+        return writeSingleSavedData(source,data,()->{},ignored->{});
     }
 
     static Image writeTicketData(Image source,CompoundTag data,Runnable begins,StagedWitness observer)throws IOException {
-        source.verify();
+        return writeSingleSavedData(source,data,begins,observer);
+    }
+
+    static Image writeSavedData(Image source,CompoundTag data,StagedWitness observer)throws IOException {
+        return writeSingleSavedData(source,data,()->{},observer);
+    }
+
+    /** D188 stock saved-data replacement, not the level.dat safe_replace/backup path. */
+    private static Image writeSingleSavedData(Image source,CompoundTag data,Runnable begins,
+            StagedWitness observer)throws IOException{
         String name="";
         CompoundTag root;
         if(source.bytes()!=null){
@@ -403,28 +420,22 @@ final class WorldTimeFiles {
             fields.put("data",data);fields.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
             root=new CompoundTag(fields);
         }
-        try(var stage=Stage.gzip(source.path(),encode(name,replace(root,"data",data)))){
+        root=replace(replace(root,"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)),"data",data);
+        byte[] encoded=AnvilCompression.GZIP.compress(encode(name,root));
+        source.verifyWritable();
+        // Match replace_file: an identical compressed image is already the save.
+        // No temp file, journal witness, rename or fsync for this unchanged data.
+        if(Arrays.equals(source.bytes(),encoded))return source;
+        try(var stage=Stage.copy(source.path(),encoded)){
             var expected=stage.image();
-            source.verify();
+            if(!Arrays.equals(encoded,expected.bytes()))throw new IOException("staged saved data changed before publication");
+            source.verifyWritable();
             notifyStaged(observer,List.of(stage));
             begins.run();
+            source.verifyWritable();
             stage.publish(ignored->{});
             RescueFilesystem.syncDirectory(source.path().getParent());
             return expected;
-        }
-    }
-
-    static Image writeSavedData(Image source,CompoundTag data,StagedWitness observer)throws IOException {
-        source.verify();
-        String name="";
-        CompoundTag root;
-        if(source.bytes()!=null) {
-            var doc=document(source);name=doc.name();root=(CompoundTag)doc.tag();
-        } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
-        root=replace(root,"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
-        try(var stage=Stage.gzip(source.path(),encode(name,replace(root,"data",data)))) {
-            var expected=stage.image();source.verify();notifyStaged(observer,List.of(stage));
-            stage.publish(ignored->{});return expected;
         }
     }
 
@@ -461,6 +472,7 @@ final class WorldTimeFiles {
                         throw new IOException("expected a real save directory: "+current);
                 }catch(NoSuchFileException missing) {
                     Files.createDirectory(current);
+                    RescueFilesystem.syncDirectory(current.getParent());
                 }
             }
         }

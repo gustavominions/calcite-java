@@ -610,6 +610,7 @@ public final class LiveItemEntities {
     List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
     List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
     void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
+    int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
     /** Lift loose items intersecting the top slab when farmland becomes dirt. */
     public void pushUp(calcite.game.BlockPos pos) {
@@ -914,11 +915,11 @@ public final class LiveItemEntities {
     }
     public void skyDarkening(java.util.function.IntSupplier source){
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
-        spawning.skyDarkening(source);
+        spawning.skyDarkening(source);mobs.magicDarkening(source);
     }
     void spawnLight(String type,java.util.function.BooleanSupplier thundering){
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
-        spawning.spawnLight(type,thundering);
+        spawning.spawnLight(type,thundering);mobs.ambientLight(spawnSettings.monsterLight(type).ambient());
     }
     public void spawnArea(java.util.function.Predicate<calcite.game.BlockPos> border,calcite.game.BlockPos respawn){
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");

@@ -388,7 +388,8 @@ public final class StockPlayInventoryOwner {
     boolean replaceCommandCopy(int slot,PlayerInventory.PickedStack<Stack> copy,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<36||slot==98||slot==499))return false;
+        if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499))return false;
+        if(slot==99&&!pluginSlotsReady())return false;
         // Unlike the physical inventory, the active carried stack is not a menu slot.
         // The Java cursor has no live bundle selection sidecar yet.
         if(slot==499&&(!pluginSlotsReady()||copy.index()>=0))return false;
@@ -397,10 +398,11 @@ public final class StockPlayInventoryOwner {
         int index=copy.index();
         if(index>=0&&(!(next!=null&&items.effective(next,Component.BUNDLE_CONTENTS) instanceof ScalarItemStacks.BundleValue bundle)
                 ||index>=bundle.contents().size()))return false;
+        Stack prior=slot==99?inventory.menuSlot(45):null;
         // setPickedStack replaces the selected stack epoch even for a byte-identical copy.
         if(slot==499)cursor=next;
         else inventory.setPickedStack(commandMenuSlot(slot),copy);
-        broadcastCommandInventory(output);
+        syncCommandSlot(slot,prior,next,output);
         return true;
     }
 
@@ -413,6 +415,12 @@ public final class StockPlayInventoryOwner {
         // requiring an equip hook/sound is outside this owner.
         if(slot==98&&items.effective(next,Component.EQUIPPABLE) instanceof calcite.wire.StockItemEquipmentData.Equippable equip
                 &&equip.slot()==calcite.wire.StockItemEquipmentData.Slot.MAINHAND&&equip.equipSound()!=null)return false;
+        // Native onEquipItem produces no sound for a spectator, an absent new stack,
+        // or identical item/components. Until that player's seeded sound owner is
+        // available, refuse a genuinely new sound-bearing offhand equippable.
+        if(slot==99&&!spectatorMode()&&!sameMenuComponents(inventory.menuSlot(45),next)
+                &&items.effective(next,Component.EQUIPPABLE) instanceof calcite.wire.StockItemEquipmentData.Equippable equip
+                &&equip.slot()==calcite.wire.StockItemEquipmentData.Slot.OFFHAND&&equip.equipSound()!=null)return false;
         return true;
     }
 
@@ -420,14 +428,19 @@ public final class StockPlayInventoryOwner {
     boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98||slot==499))return false;
-        if(slot==499&&!pluginSlotsReady())return false;
-        var next=modifier.apply(slot==499?cursor:inventory.slot(slot,selected));
+        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98||slot==99||slot==499))return false;
+        if((slot==499||slot==99)&&!pluginSlotsReady())return false;
+        var prior=slot==499?cursor:inventory.slot(slot,selected);
+        var next=modifier.apply(prior);
         if(!commandStackFits(slot,next))return false;
         if(slot==499)cursor=next;
         else inventory.setSlot(slot,selected,next);
-        broadcastCommandInventory(output);
+        syncCommandSlot(slot,prior,next,output);
         return true;
+    }
+    private void syncCommandSlot(int slot,Stack prior,Stack next,Consumer<byte[]> output)throws ProtocolException{
+        if(slot==99)syncPluginInventory(!sameMenuStack(prior,next)?1L<<40:0L,output);
+        else broadcastCommandInventory(output);
     }
 
     void broadcastCommandInventory(Consumer<byte[]> output)throws ProtocolException {

@@ -82,6 +82,12 @@ public final class OpenStorageStillTest {
             require(inv.modifyCommandSlot(499,old->{require(old.equals(cursor),"active cursor");return null;},cursorFrames::add),"cursor clear");
             require(cursorFrames.size()==1&&PlayContainerPackets.readCursor(cursorFrames.getFirst(),ScalarItemStacks.builtin().stockMapCodec())==null
                     &&storage.slot(0)==null&&storage.slot(1).count()==3,"cursor clear preserves chest");
+            cursorFrames.clear();
+            require(inv.replaceCommandCopy(99,cut,cursorFrames::add),"offhand copy in open double chest");
+            require(physicalOffhand(cursorFrames).equals(cursor),"double chest hidden offhand packet");
+            cursorFrames.clear();
+            require(inv.modifyCommandSlot(99,old->null,cursorFrames::add)&&physicalOffhand(cursorFrames)==null,"clear chest offhand");
+            require(storage.slot(0)==null&&storage.slot(1).count()==3,"offhand changes only player stock");
             packets.clear();
             for(int i=0;i<64;i++)inv.broadcastTable(packets::add);
             require(packets.isEmpty(),"unchanged double chest ticks");
@@ -137,12 +143,24 @@ public final class OpenStorageStillTest {
                 require(stationInv.modifyCommandSlot(499,old->null,cursorFrames::add),"clear station cursor");
                 require(cursorFrames.size()==1&&PlayContainerPackets.readCursor(cursorFrames.getFirst(),ScalarItemStacks.builtin().stockMapCodec())==null,
                         "station cursor cleared");
+                cursorFrames.clear();
+                require(stationInv.replaceCommandCopy(99,cut,cursorFrames::add)&&physicalOffhand(cursorFrames).equals(cursor),
+                        "station hidden physical offhand");
+                cursorFrames.clear();
+                require(stationInv.modifyCommandSlot(99,old->null,cursorFrames::add)&&physicalOffhand(cursorFrames)==null,
+                        "station hidden offhand cleared");
                 stationInv.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(1),p->{});
                 stationInv.broadcastCommandInventory(p->{throw new AssertionError("equipment or shared slot resent on station close");});
                 System.out.println("Stock stonecutter: visible hotbar and physical boots, no duplicate on close");
             }
         }
         System.out.println("Open storage: 64 quiet owner ticks, double-chest and player deltas, local edits and invalid saves");
+    }
+    private static ScalarItemStacks.Stack physicalOffhand(List<byte[]> frames)throws ProtocolException {
+        require(frames.size()==1,"one hidden update");
+        var r=new calcite.wire.PacketReader(frames.getFirst());
+        require(r.varInt()==calcite.wire.PlayStockInventoryReturns.UPDATE&&r.varInt()==40,"physical offhand id");
+        var stack=ScalarItemStacks.builtin().stockMapCodec().read(r);r.finish();return stack;
     }
     private static ScalarItemStacks.Stack itemStack(String name,int count){
         return new ScalarItemStacks.Stack(StockItemData.id("minecraft:"+name),count,List.of());

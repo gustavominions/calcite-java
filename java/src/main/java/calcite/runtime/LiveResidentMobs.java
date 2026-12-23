@@ -362,6 +362,8 @@ final class LiveResidentMobs {
     private final LiveMobNavigation navigation;
     private final LiveBlazeFireballs fireballs;
     private java.util.function.ToDoubleFunction<BlockPos> sunlight=ignored->0;
+    private IntSupplier magicDarkening=()->0;
+    private float ambientLight;
     private java.util.function.Predicate<LiveItemEntities.NaturalSpawn> breedingGate=ignored->true;
     private java.util.function.BooleanSupplier universalAnger=()->false;
     void universalAnger(java.util.function.BooleanSupplier rule){universalAnger=Objects.requireNonNull(rule);}
@@ -474,6 +476,22 @@ final class LiveResidentMobs {
                 .map(m->new SpawnDensity(m.name,m.pos)).toList();
     }
     void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}
+    void magicDarkening(IntSupplier source){magicDarkening=Objects.requireNonNull(source);}
+    void ambientLight(float ambient){
+        if(!Float.isFinite(ambient)||ambient<0||ambient>1)throw new IllegalArgumentException("mob ambient light");
+        ambientLight=ambient;
+    }
+    static float magicBrightness(int raw,float ambient){
+        float v=raw/15F,curved=v/(4F-3F*v);return curved+ambient*(1F-curved);
+    }
+    private float magicLight(BlockPos eyes,int darkening){
+        if(!world.available(new ChunkPos(eyes.x()>>4,eyes.z()>>4)))return 0F;
+        int raw=eyes.x() < -30000000||eyes.z() < -30000000||eyes.x()>=30000000||eyes.z()>=30000000
+                ?15:Math.max(world.light(eyes,false),world.light(eyes,true)-darkening);
+        return magicBrightness(raw,ambientLight);
+    }
+    private static void brightIdle(Mob mob){mob.noAction=Math.min(mob.noAction,Integer.MAX_VALUE-2)+2;}
+    int idleTicks(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.noAction;}
     boolean overlapsSpawn(Vec3 at,double width,double height){
         double r=width/2;
         var box=new Aabb(at.x()-r,at.y(),at.z()-r,at.x()+r,at.y()+height,at.z()+r);
@@ -695,6 +713,7 @@ final class LiveResidentMobs {
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
+        int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
         for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
             m.growthParticles=List.of();
             m.eggSound=null;
@@ -748,7 +767,13 @@ final class LiveResidentMobs {
                 if(light>.5&&m.aiRandom.nextFloat()*30<(light-.4)*2
                         &&world.fluid(p)!=LiveItemEntities.Fluid.WATER&&!hasHeadCover(m))
                     m.fireTicks=Math.max(m.fireTicks,160);
+                if(darkening==Integer.MIN_VALUE)darkening=magicDarkening.getAsInt();
+                if(magicLight(eyes,darkening)>.5F)brightIdle(m);
+            }else if(m.blaze!=null){
+                // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
+                brightIdle(m);
             }
+            // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
                 if(m.noAction<Integer.MAX_VALUE)m.noAction++;
@@ -1033,6 +1058,12 @@ final class LiveResidentMobs {
         return random.nextBoolean()?a:b;
     }
     private boolean despawn(Mob mob,int difficulty){
+        // These source cases cannot change idle time or consume a draw at any distance.
+        if(difficulty==0&&mob.hostile())return true;
+        if(nearbyPlayers.isEmpty())return false;
+        boolean persistent=mob.persistent()||mob.growth!=null&&!plainLifecycle(mob.original.children());
+        boolean removable=mob.hostile()||mob.jockey;
+        if(mob.noAction==0&&(persistent||!removable))return false;
         double nearest=Double.POSITIVE_INFINITY;
         if(nearbyPlayers.size()>12){
             if(despawnPlayers.empty()){
@@ -1042,10 +1073,6 @@ final class LiveResidentMobs {
             nearest=despawnPlayers.bandDistance(mob.pos);
         }else for(var player:nearbyPlayers.values())
             nearest=Math.min(nearest,distanceSquared(mob.pos,player.position()));
-        boolean persistent=mob.persistent()
-                ||mob.growth!=null&&!plainLifecycle(mob.original.children());
-        // Ordinary animals never remove themselves at a distance. Chicken jockeys do.
-        boolean removable=mob.hostile()||mob.jockey;
         var result=NaturalMobDistance.check(difficulty==0,!mob.hostile(),persistent,removable,
                 mob.noAction,nearest,()->mob.despawnRandom.nextInt(800));
         if(result==NaturalMobDistance.Result.RESET_IDLE)mob.noAction=0;

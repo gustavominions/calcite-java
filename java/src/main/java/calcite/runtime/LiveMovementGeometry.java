@@ -46,6 +46,11 @@ public final class LiveMovementGeometry implements MovementCollisionWorld.Geomet
     }
     @Override public List<Contact> blocks(Snapshot state, Aabb area, MovementCollisionWorld.Query context) {
         var result = new ArrayList<Contact>();
+        anyBlockContact(state,area,context,contact->{result.add(contact);return false;});
+        return List.copyOf(result);
+    }
+    @Override public boolean anyBlockContact(Snapshot state,Aabb area,MovementCollisionWorld.Query context,
+                                              java.util.function.Predicate<Contact> predicate) {
         // Some shapes extend beyond their owning cell, including fences and moving blocks.
         int x0 = floor(area.minX()) - 1, x1 = floor(area.maxX()) + 1;
         int y0 = floor(area.minY()) - 1, y1 = floor(area.maxY()) + 1;
@@ -57,10 +62,9 @@ public final class LiveMovementGeometry implements MovementCollisionWorld.Geomet
             // Unloaded columns are impassable until their authoritative shapes arrive.
             var shape = id.isPresent() ? shapes.byState(id.getAsInt()).move(x, y, z)
                     : ShapeCollision.Shape.of(new Aabb(x, y, z, x + 1, y + 1, z + 1));
-            if (ShapeCollision.meetsBlock(shape,at,area))
-                result.add(new Contact(at, shape));
+            if (ShapeCollision.meetsBlock(shape,at,area)&&predicate.test(new Contact(at,shape)))return true;
         }
-        return List.copyOf(result);
+        return false;
     }
     private static int floor(double n) { return (int)Math.floor(n); }
 }

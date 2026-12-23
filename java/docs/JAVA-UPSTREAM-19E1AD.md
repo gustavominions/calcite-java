@@ -495,3 +495,37 @@ Windows keeps only LLVM tools/resources to retain the native MSVC target,
 as in the upstream installation action. All replay shards record disabled
 JVM perfdata. This configures the new exact Windows validation; it is not a
 claim that the hosted run has succeeded.
+
+#1671 production boolean block collision queries now stop on the first
+qualifying contact using the actual owner traversal; movement requiring
+the full ordered contact set still gathers it. The test observes 27 instead
+of 80 block reads for the first collision, exact old-contact/new-contact
+continuation and full traversal on a miss. Player movement and live fall
+advancement regressions passed. No broad collision or latency claim.
+
+The native heightmap prime loop now uses section-level occupancy and
+uniform fast paths plus pending six-map masks with bounded per-thread
+scratch. 1,024 exact map cases over all 64 mask combinations, >64 sections,
+mixed states, stale unmatched values and nonzero packed padding. Six
+alternating JDK21 fixed-core JVM forks: medians 14,454 to 1,973 ns all-air,
+60,190 to 8,387 ns uniform stone, 11,892 to 6,250 ns mixed, and 10,337
+to 5,724 ns sparse worlds; median allocations 88 to 32 bytes per prime
+in the measured hot runs. Exact output witness
+7993228dd7641264e27f2581545d76c6e6f6ba8a4a1897a34e28fe3106177269.
+Samples varied under shared load; no server TPS claim.
+
+Stock offhand commands now preserve held-slot identity and physical
+menu synchronization for admitted silent equipment. Native per-player
+equipment sound and broader gear/plugin events are outside this scope.
+
+Single-file stock saved-data writes now preflight the existing target,
+refuse stale/read-only replacement, preserve byte-identical files, and
+make the replacement name durable. Actual schedule/map no-op and cold
+journal recovery tests passed; grouped level.dat backup policy remains
+separate.
+
+Native bright-monster idle accounting is now bound to the stock owner:
+64 exact light-formula rows, actual NoAI and active residents, native
+seeded blaze idle expiry with deletion on tick 302, independent movement
+and spawn-light regressions. Complete native AI goal random order is
+not claimed.

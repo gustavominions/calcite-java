@@ -17,6 +17,11 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
     public interface Geometry {
         /** Shapes in the correct order, grouped by a block/contact, in absolute coordinates. */
         List<BodyKinematics.Contact> blocks(Snapshot state, Aabb area, Query context);
+        default boolean anyBlockContact(Snapshot state,Aabb area,Query context,
+                                        java.util.function.Predicate<BodyKinematics.Contact> predicate) {
+            for(var contact:blocks(state,area,context))if(predicate.test(contact))return true;
+            return false;
+        }
         default List<Aabb> entities(Snapshot state, Aabb area) { return List.of(); }
         default BlockRaycast.Border border(Snapshot state) { return null; }
         boolean isAir(Snapshot state, BlockPos cell);
@@ -91,7 +96,7 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
         Vec3 now = simulated.position();
         if (border != null && border.collides(now.x(), now.z(), oldBox)) return false;
         if (!level.factsReady(simulated)) return true;
-        return level.blocks(simulated, oldBox, Query.PHYSICS).isEmpty() && entities(simulated, oldBox).isEmpty();
+        return !level.anyBlockContact(simulated,oldBox,Query.PHYSICS,ignored->true) && entities(simulated, oldBox).isEmpty();
     }
 
     @Override
@@ -104,14 +109,10 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
         for (Aabb box : entities(state, target)) {
             if (!ShapeCollision.meets(box, was)) return true;
         }
-        for (BodyKinematics.Contact contact : level.blocks(state, target, Query.PLACEMENT)) {
-            boolean previouslyMet = false;
-            for (Aabb box : contact.shape().boxes()) {
-                if (ShapeCollision.meets(box, was)) { previouslyMet = true; break; }
-            }
-            if (!previouslyMet) return true;
-        }
-        return false;
+        return level.anyBlockContact(state,target,Query.PLACEMENT,contact->{
+            for(Aabb box:contact.shape().boxes())if(ShapeCollision.meets(box,was))return false;
+            return true;
+        });
     }
 
     @Override
@@ -155,7 +156,7 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
         var b = state.box();
         Aabb under = new Aabb(b.minX() + EPS + dx, b.minY() - height - EPS, b.minZ() + EPS + dz,
                 b.maxX() - EPS + dx, b.minY(), b.maxZ() - EPS + dz);
-        if (!level.blocks(state, under, Query.PHYSICS).isEmpty()) return false;
+        if (level.anyBlockContact(state,under,Query.PHYSICS,ignored->true)) return false;
         var around = under.inflate(EPS, EPS, EPS);
         for (Aabb e : near) if (e.intersects(around)) return false;
         var border = level.border(state);

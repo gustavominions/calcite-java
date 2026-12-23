@@ -264,6 +264,89 @@ public final class StockItemCopyCommandTest {
         assert one.inventory().snapshot(0).equals(before)&&one.inventory().handEpoch()==epoch;
         owner.reset();
     }
+    private static Stack physicalOffhand(Owner owner,UUID recipient)throws Exception{
+        assert owner.sent.size()==1&&owner.sent.getFirst().player().equals(recipient):owner.sent;
+        var reader=new PacketReader(owner.sent.getFirst().body());
+        assert reader.varInt()==PlayStockInventoryReturns.UPDATE&&reader.varInt()==40;
+        var found=ITEMS.stockMapCodec().read(reader);reader.finish();return found;
+    }
+    private static void offhandTargets(StockBlockLoot loot)throws Exception{
+        var owner=new Owner(loot);var one=owner.steve();var other=owner.alice();
+        one.inventory().setSlot(0,0,tool());other.inventory().setSlot(3,3,stack("stick",1));
+        var watched=one.held();owner.seed();long epoch=one.inventory().handEpoch();
+        // Exact native CAL-1457 / plugin_entity_damage command setup.
+        reply(owner.command("item replace entity Steve weapon.offhand with minecraft:totem_of_undying"),
+                "commands.item.entity.replace.success.single.known_item");
+        assert packet(owner,45).stack().equals(stack("totem_of_undying",1));
+        assert one.inventory().menuSlot(45).equals(stack("totem_of_undying",1))&&other.inventory().menuSlot(45)==null;
+        assert one.held().equals(watched)&&one.inventory().handEpoch()==epoch;
+        owner.reset();
+        // Exact native plugin_block_break offhand axe command and damage retained.
+        reply(owner.command("item replace entity Steve weapon.offhand with minecraft:diamond_axe[minecraft:damage=3]"),
+                "commands.item.entity.replace.success.single.known_item");
+        var axe=one.inventory().menuSlot(45);
+        assert axe.item()==StockItemData.id("minecraft:diamond_axe")&&ITEMS.effective(axe,Component.DAMAGE).equals(new NumberValue(3));
+        assert packet(owner,45).stack().equals(axe)&&one.inventory().handEpoch()==epoch;
+        owner.reset();
+        reply(owner.command("item modify entity Steve weapon.offhand {type:set_damage,damage:0.5}"),
+                "commands.item.entity.modify.success.single");
+        var damaged=one.inventory().menuSlot(45);
+        assert ITEMS.effective(damaged,Component.DAMAGE).equals(new NumberValue(780))&&packet(owner,45).stack().equals(damaged);
+        owner.reset();
+        success(owner.command("item replace entity Alice weapon.offhand from entity Steve weapon.offhand"));
+        assert other.inventory().menuSlot(45).equals(damaged)&&one.inventory().menuSlot(45).equals(damaged);
+        assert packet(owner,45).stack().equals(damaged)&&owner.sent.getFirst().player().equals(owner.alice.id());
+        owner.reset();
+        reply(owner.command("item replace entity Steve weapon.offhand with minecraft:air"),"commands.item.entity.replace.success.single.known_item");
+        assert packet(owner,45).stack()==null&&one.inventory().menuSlot(45)==null&&one.inventory().handEpoch()==epoch;
+        owner.reset();
+        // CAL-819: selected bundle passes to offhand, then to another owner, with no wire mark.
+        var bundle=bundle();one.inventory().setSlot(1,0,bundle);one.broadcastCommandInventory(ignored->{});
+        one.receiveInventory(PlayContainerPackets.BUNDLE_SELECT_ID,
+                PlayContainerPackets.writeBundleSelection(new PlayContainerPackets.BundleSelection(37,1)),ignored->{throw new AssertionError("pick output");});
+        success(owner.command("item replace entity Steve weapon.offhand from entity Steve hotbar.1"));
+        assert one.inventory().bundlePick(45)==1&&one.inventory().bundlePick(37)==1&&packet(owner,45).stack().equals(bundle);
+        owner.reset();
+        success(owner.command("item replace entity Alice hotbar.2 from entity Steve weapon.offhand"));
+        assert other.inventory().bundlePick(38)==1&&packet(owner,38).stack().equals(bundle);
+        owner.reset();
+        reply(owner.command("item modify entity Steve weapon.offhand {type:set_count,count:1}"),"commands.item.entity.modify.success.single");
+        assert one.inventory().bundlePick(45)==-1&&owner.sent.isEmpty()&&one.inventory().menuSlot(45).equals(bundle);
+        owner.reset();
+        // Silent subset: a new shield's native seeded equip sound is not yet bound.
+        var mode=new AuthoritativeMovement.Mode[]{AuthoritativeMovement.Mode.SURVIVAL};
+        one.withMode(()->mode[0]);
+        reply(owner.command("item replace entity Steve weapon.offhand with shield"),"commands.item.target.failed.known_item");
+        assert one.inventory().menuSlot(45).equals(bundle)&&owner.sent.isEmpty()&&owner.writes==0;
+        mode[0]=AuthoritativeMovement.Mode.SPECTATOR;
+        reply(owner.command("item replace entity Steve weapon.offhand with shield"),"commands.item.entity.replace.success.single.known_item");
+        assert packet(owner,45).stack().equals(stack("shield",1));
+        mode[0]=AuthoritativeMovement.Mode.SURVIVAL;owner.reset();
+        reply(owner.command("item replace entity Steve weapon.offhand with shield"),"commands.item.entity.replace.success.single.known_item");
+        assert owner.sent.isEmpty()&&owner.writes==1:"same components do not emit equip sound";
+        owner.reset();
+        reply(owner.command("item replace entity Steve weapon.offhand with air"),"commands.item.entity.replace.success.single.known_item");
+        assert packet(owner,45).stack()==null;owner.reset();
+        var live=new boolean[]{true};
+        assert one.openTable(()->live[0],ignored->{});
+        reply(owner.command("item replace entity Steve weapon.offhand with minecraft:stick 4"),"commands.item.entity.replace.success.single.known_item");
+        assert physicalOffhand(owner,owner.steve.id()).equals(stack("stick",4));
+        owner.reset();
+        reply(owner.command("item replace entity Steve weapon.offhand with minecraft:stick 4"),"commands.item.entity.replace.success.single.known_item");
+        assert owner.sent.isEmpty():"unchanged hidden slot";
+        owner.reset();
+        reply(owner.command("item modify entity Steve weapon.offhand {type:set_count,count:2}"),"commands.item.entity.modify.success.single");
+        assert physicalOffhand(owner,owner.steve.id()).equals(stack("stick",2));
+        owner.reset();
+        reply(owner.command("item replace entity Steve weapon.offhand with air"),"commands.item.entity.replace.success.single.known_item");
+        assert physicalOffhand(owner,owner.steve.id())==null;
+        owner.reset();
+        live[0]=false;
+        reply(owner.command("item modify entity Steve weapon.offhand {type:set_count,count:{type:uniform,min:1,max:2}}"),"commands.item.target.failed");
+        assert owner.writes==0&&owner.rng.draws.isEmpty()&&owner.sent.isEmpty();
+        assert one.held().equals(watched)&&one.inventory().handEpoch()==epoch;
+        assert owner.command("item replace entity Steve weapon.offhand with stick",1,true).isEmpty();
+    }
     private static CommandTreePacket.Node child(CommandTreePacket.Tree tree,CommandTreePacket.Node n,String name){
         return n.children().stream().map(tree.nodes()::get).filter(c->c.kind().equals(new CommandTreePacket.Literal(name))).findFirst().orElseThrow();
     }
@@ -280,7 +363,7 @@ public final class StockItemCopyCommandTest {
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
-        handCopy(loot);bundleCopy(loot);orderedAndEmpty(loot);cursorTargets(loot);tree();
+        handCopy(loot);bundleCopy(loot);orderedAndEmpty(loot);cursorTargets(loot);offhandTargets(loot);tree();
         System.out.println("native item source copy: CAL-1308 restoration epoch, CAL-819 bundle pick, exact slot packets, empty/ordered provider and cursor reads");
     }
 }

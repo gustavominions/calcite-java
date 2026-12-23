@@ -17,6 +17,8 @@ public final class WorldChunk {
     public record Counts(int nonEmpty, int ticking, int fluid, int tickingFluid) {}
     private static final Heightmap[] LIVE={Heightmap.MOTION_BLOCKING, Heightmap.MOTION_BLOCKING_NO_LEAVES,
             Heightmap.OCEAN_FLOOR,Heightmap.WORLD_SURFACE};
+    // Scratch belongs to the executing owner thread, never a shared chunk.
+    private static final ThreadLocal<int[]> PRIME_PENDING=ThreadLocal.withInitial(()->new int[256]);
     private final Section[] sections;
     private final BitStorage[] heights;
     private final int minY,maxY,bottomSection;
@@ -156,22 +158,56 @@ public final class WorldChunk {
     /** Vanilla priming overwrites columns with hits; columns without matches keep their old entries. */
     public void primeHeightmaps(Set<Heightmap> kinds) {
         if(kinds.isEmpty()) return;
-        Heightmap[] selected=kinds.toArray(Heightmap[]::new);
-        for(int col=0;col<256;col++) {
-            int outstanding=0;
-            for(Heightmap k : selected) outstanding |= k.mask();
-            for(int by=highestSectionBase()+15; by>=minY && outstanding!=0;) {
-                Section s=sectionFor(by);
-                if(s.nonEmpty==0) { by=(by&~15)-1; continue; }
-                int state=s.blocks.get((by&15)*256+col);
-                for(Heightmap k : selected)
-                    if((outstanding & k.mask())!=0 && properties.height(state,k.mask())) {
-                        map(k).set(col,by+1-minY);
-                        outstanding &= ~k.mask();
+        int selected=0;
+        for(Heightmap kind:kinds)selected|=kind.mask();
+        int top=(highestSectionBase()-minY)>>4;
+        if(sectionOnlyAir(top))return; // Native priming retains old unmatched entries.
+        Section highest=sections[top];
+        // Direct native uniform section fast path. Set the 256 logical cells only;
+        // fill() would also overwrite packed padding bits in saved heightmaps.
+        if(highest.blocks.bits()==0&&(properties.heightMask(highest.blocks.get(0))&selected)==selected){
+            for(int col=0;col<256;col++)setPrimeHits(col,(top+1)*16,selected);
+            return;
+        }
+        int[] left=PRIME_PENDING.get();
+        Arrays.fill(left,selected);
+        int remaining=256;
+        for(int i=top;i>=0&&remaining!=0;i--){
+            Section s=sections[i];
+            if(s.nonEmpty==0)continue;
+            int base=i<<4;
+            if(s.blocks.bits()==0){
+                int mask=properties.heightMask(s.blocks.get(0))&selected;
+                if(mask==0)continue;
+                for(int col=0;col<256;col++){
+                    int pending=left[col];
+                    if(pending==0)continue;
+                    int hit=pending&mask;
+                    if(hit==0)continue;
+                    setPrimeHits(col,base+16,hit);
+                    left[col]=pending&~hit;
+                    if(left[col]==0)remaining--;
+                }
+            }else{
+                for(int col=0;col<256;col++){
+                    int pending=left[col];
+                    if(pending==0)continue;
+                    for(int dy=15;dy>=0&&pending!=0;dy--){
+                        int hit=properties.heightMask(s.blocks.get(dy*256+col))&pending;
+                        if(hit==0)continue;
+                        setPrimeHits(col,base+dy+1,hit);
+                        pending&=~hit;
                     }
-                by--;
+                    left[col]=pending;
+                    if(pending==0)remaining--;
+                }
             }
         }
+    }
+
+    private void setPrimeHits(int column,int height,int hits){
+        for(int bits=hits;bits!=0;bits&=bits-1)
+            heights[Integer.numberOfTrailingZeros(bits)].set(column,height);
     }
 
     /** True only means a block read may be needed; a set can leave a conservative stale bit. */

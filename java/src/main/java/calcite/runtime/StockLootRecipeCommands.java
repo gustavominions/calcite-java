@@ -186,7 +186,7 @@ public final class StockLootRecipeCommands {
             if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
             String slotName=in.take();
             int slot=slotName.equals("player.cursor")||slotName.equals("horse.chest")?499:slot(slotName);
-            if(!(slot>=0&&slot<36||slot==98||slot==499))return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
+            if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499))return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
             java.util.function.UnaryOperator<Stack> modifier=null;
             calcite.game.PlayerInventory.PickedStack<Stack> copied=null;
             Stack known=null;
