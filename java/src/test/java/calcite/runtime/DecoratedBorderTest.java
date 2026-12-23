@@ -127,6 +127,7 @@ public final class DecoratedBorderTest {
                     chunks.advance(handed,false);
                     assert generated.get()==starts+1&&chunks.ready(handed).isPresent();
                 }
+                scatteredHeldBorders(root,storage,generator,generated);
                 reheldWhileFinishing(root,storage,generator,generated);
                 savedSpawnAtBorder(root,storage);
                 overlappingPasses(root,storage,false);
@@ -276,6 +277,67 @@ public final class DecoratedBorderTest {
             assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
             assert starts.get()==original : "withdrawn finish lost its held decorated terrain";
             assert pubs.get()==2&&chunks.ready(at).isPresent()&&disk.load(at).isPresent();
+        }
+    }
+
+    private static void scatteredHeldBorders(Path root,TicketedStockChunks.Storage disk,
+            TicketedStockChunks.Generate generator,AtomicInteger starts)throws Exception {
+        var held=new ChunkPos(240,80);var saved=new ChunkPos(0,-160);var arriving=new ChunkPos(-160,-160);
+        var folder=root.resolve("dimensions/fixture/deep/region");
+        var original=FreshStockLighting.finish(saved,terrain(saved),false,TICKS,0).document();
+        var fields=new LinkedHashMap<>(original.tag().children());
+        fields.put("status",new StringTag("minecraft:spawn"));fields.put("held_marker",new IntTag(1));
+        try(var file=AnvilRegionFile.open(folder,saved.regionX(),saved.regionZ(),true)){
+            original.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,1);
+        }
+        var before=capture(root);var jobs=new Jobs();int first=starts.get();
+        var probes=new java.util.HashMap<ChunkPos,Integer>();
+        var checked=new TicketedStockChunks.Storage(){
+            public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
+                var probe=disk.borderProbe().orElseThrow();
+                return Optional.of(new TicketedStockChunks.BorderProbe(){
+                    public boolean missing(ChunkPos p)throws IOException{return probe.missing(p);}
+                    public TicketedStockChunks.BorderInput inspect(ChunkPos p)throws IOException{
+                        probes.merge(p,1,Integer::sum);return probe.inspect(p);
+                    }
+                });
+            }
+            public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{return disk.load(p);}
+            public TicketedStockChunks.SavedRead readForTicket(ChunkPos p,AtomicBoolean permit,TicketedStockChunks.Generate gen,
+                    TicketedStockChunks.SavedBorder hint)throws IOException{
+                if(p.equals(saved))assert hint==null : "did not release the replaceable saved hint";
+                return disk.readForTicket(p,permit,gen,hint);
+            }
+            public List<ChunkNbtDocument> neighbors(ChunkPos p)throws IOException{return disk.neighbors(p);}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated b,AtomicBoolean permit)throws IOException{
+                return disk.publishIfAbsent(p,b,permit);
+            }
+        };
+        try(var level=new TicketedStockLevel(1,1,checked,generator,jobs,false,TICKS,()->0L,BOUNDS)){
+            var queue=new PlayerChunkWorkQueue(level);
+            var fail=(java.util.function.BiConsumer<ChunkPos,IOException>)(at,e)->{throw new AssertionError(at+": "+e,e);};
+            for(var p:List.of(held,saved))
+                level.restoreTickets(List.of(new TicketSavedData.Restored(p,new Ticket(Type.PREGEN,34))));
+            queue.advance(8,fail);assert jobs.pending.size()==2 && level.inFlight()==2;
+            level.restoreTickets(List.of(new TicketSavedData.Restored(arriving,new Ticket(Type.PREGEN,34))));
+            queue.advance(8,fail);assert jobs.pending.size()==2 : "stole a running slot";
+            jobs.next();jobs.next();queue.advance(8,fail);
+            assert jobs.pending.size()==1 : "held saved terrain starved a distant border";
+            jobs.next();queue.advance(8,fail);queue.advance(8,fail);
+            assert jobs.pending.isEmpty() && probes.equals(Map.of(held,1,saved,1,arriving,1)) : probes;
+            assert starts.get()==first+2 && capture(root).equals(before);
+            // This edit invalidates any stale snapshot of the saved marker.
+            fields.put("held_marker",new IntTag(2));
+            try(var file=AnvilRegionFile.open(folder,saved.regionX(),saved.regionZ(),true)){
+                original.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,2);
+            }
+            for(var p:List.of(held,saved,arriving)){
+                level.restoreTickets(List.of(new TicketSavedData.Restored(p,new Ticket(Type.PREGEN,33))));
+                assert level.startWork(p,true);jobs.next();level.startWork(p,false);
+                assert level.available(p)&&disk.load(p).isPresent();
+            }
+            assert disk.load(saved).orElseThrow().document().tag().children().get("held_marker").equals(new IntTag(2));
+            assert starts.get()==first+2 : "regenerated a still-held cohort";
         }
     }
 

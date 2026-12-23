@@ -59,6 +59,8 @@ public final class WorldgenRandom extends WorldgenRandomBits {
         public static Legacy fromState(State state){
             var source=fromRaw(state.seed());source.restoreGaussian(state.hasGaussian(),state.gaussian());return source;
         }
+        /** Commit a detached trial into the same live source: other body users may share it. */
+        public void restore(State state){seed=state.seed();restoreGaussian(state.hasGaussian(),state.gaussian());}
         public long rawSeed() { return seed; }
         @Override public void setSeed(long seed) { this.seed = (seed ^ MULT) & MASK; clearGaussian(); }
         @Override public int nextBits(int bits) {

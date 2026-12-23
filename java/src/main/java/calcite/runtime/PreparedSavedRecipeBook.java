@@ -19,12 +19,17 @@ public final class PreparedSavedRecipeBook {
     private final Result admitted;
     private final PlayerPlacement.Join placed;
     private final PlayerRecipeBook book;
+    private final Prepared.PlayerSaveOrigin origin;
+    private final boolean ticketed;
 
     private PreparedSavedRecipeBook(Prepared saved, Result admitted, PlayerPlacement.Join placed, PlayerRecipeBook book) {
-        this.saved = saved;
-        this.admitted = admitted;
-        this.placed = placed;
-        this.book = book;
+        this(saved,admitted,placed,book,Prepared.PlayerSaveOrigin.CURRENT,false);
+    }
+
+    private PreparedSavedRecipeBook(Prepared saved,Result admitted,PlayerPlacement.Join placed,PlayerRecipeBook book,
+                                   Prepared.PlayerSaveOrigin origin,boolean ticketed){
+        this.saved=saved;this.admitted=admitted;this.placed=placed;this.book=book;
+        this.origin=origin;this.ticketed=ticketed;
     }
 
     static PreparedSavedRecipeBook restore(Prepared saved, Result admitted, PlayerPlacement.Join placed,
@@ -36,10 +41,29 @@ public final class PreparedSavedRecipeBook {
         return new PreparedSavedRecipeBook(saved, admitted, placed, book);
     }
 
-    PreparedJoinPresentation.Recipes packets(PinnedStockRecipeUpdate update)throws ProtocolException {
-        return new PreparedJoinPresentation.Recipes(update.update(), book.settings(),
-                PlayRecipeBookPackets.packAdd(book.snapshot()));
+    /** Stock online and detached replay both bind the exact admitted player's catalog-backed book. */
+    static PreparedSavedRecipeBook restoreTicketed(Prepared saved,Result admitted,PlayerPlacement.Join placed,
+                                                    PinnedStockRecipeBook catalog)throws ProtocolException{
+        var origin=saved.playerSaveOrigin(admitted,placed);
+        var data=placed.savedData()==null?new CompoundTag(Map.of()):placed.savedData();
+        var restored=PlayerRecipeBook.fromSaved(catalog.catalog(),data);
+        if(restored.isEmpty()&&data.children().containsKey("recipeBook"))
+            throw new ProtocolException("unsupported saved recipe book");
+        // A missing recipeBook starts empty, in both a fresh and a current player file.
+        // The existing recovery-only player write fence remains in SavedWorldStart.
+        var book=restored.orElseGet(()->new PlayerRecipeBook(catalog.catalog()));
+        return new PreparedSavedRecipeBook(saved,admitted,placed,book,origin,true);
     }
+
+    PreparedJoinPresentation.Recipes packets(PinnedStockRecipeUpdate update)throws ProtocolException {
+        return packets(update.update());
+    }
+
+    PreparedJoinPresentation.Recipes packets(calcite.wire.PlayRecipePackets.Update update)throws ProtocolException{
+        return new PreparedJoinPresentation.Recipes(update,book.settings(),PlayRecipeBookPackets.packAdd(book.snapshot()));
+    }
+
+    boolean ticketed(){return ticketed;}
 
     static boolean supports(int id) { return id == SETTINGS || id == SEEN; }
     boolean matches(Result result) { return admitted == result; }
@@ -57,7 +81,7 @@ public final class PreparedSavedRecipeBook {
     /** Same exact placement and owner lane; only the detached book fragment goes to storage. */
     public CompoundTag boundPlayerData(Prepared expected, Result owner)throws ProtocolException {
         if (saved != expected || admitted != owner ||
-                saved.playerSaveOrigin(owner, placed) != Prepared.PlayerSaveOrigin.CURRENT)
+                saved.playerSaveOrigin(owner, placed) != origin)
             throw new ProtocolException("recipe book belongs to another prepared admission");
         return new CompoundTag(Map.of("recipeBook",book.pack()));
     }

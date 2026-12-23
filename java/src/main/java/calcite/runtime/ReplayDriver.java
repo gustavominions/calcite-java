@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Drives a detached world from recorded owner events. No listener or login verifier is created. */
 public final class ReplayDriver {
@@ -47,8 +46,9 @@ public final class ReplayDriver {
             var registries=save.registry(base);
             try(var world=env.openWorld(save);
                 var storage=java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                var ids=new StockEntityIds();
+                world.bindEntityIds(ids);
                 var packets=env.presentation(registries,world);
-                var ids=new AtomicInteger();
                 var peers=new TreeMap<Long,PreparedWorldPlay>();
                 var tracking=new PreparedPeerTracking();
                 var plates=new LivePressurePlates();
@@ -80,7 +80,7 @@ public final class ReplayDriver {
                                 var event=input.nextPlayEvent().orElseThrow();
                                 Result admission=event.admission().orElseThrow();
                                 var peer=PreparedWorldPlay.prepare(save,admission,input::randomLong,
-                                        ()->ids.updateAndGet(Math::incrementExact),packets);
+                                        ids,packets);
                                 try {
                                     peer.withTicketedWorld(world,registries);
                                     peer.withCohortHat(body->peers.values().forEach(viewer->tracking.sendHat(peer.peerId(),viewer,body)));

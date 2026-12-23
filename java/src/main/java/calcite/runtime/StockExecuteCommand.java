@@ -1,6 +1,10 @@
 package calcite.runtime;
 
 import calcite.command.StockPlayerSelectors;
+import calcite.command.StockItemTest;
+import calcite.wire.ScalarItemStacks.Stack;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BlockPos;
 import calcite.game.Vec3;
@@ -40,7 +44,10 @@ public final class StockExecuteCommand {
         Context actor(PreparedCohortService.Player p){return new Context(p,dimension,pos,facing,eyes);}
         Context at(PreparedCohortService.Player p){return new Context(actor,p.dimension(),p.motion().position(),p.motion().facing(),eyes);}
     }
-    private record Op(String kind,List<String> args) {}
+    private record ItemQuery(int[] slots,Predicate<Stack> predicate) {}
+    private record Op(String kind,List<String> args,ItemQuery itemQuery) {
+        Op(String kind,List<String> args){this(kind,args,null);}
+    }
     private record Plan(List<Op> ops,String command,Plan nested) {}
     private static final class Budget {int branches;}
 
@@ -48,13 +55,22 @@ public final class StockExecuteCommand {
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
             PreparedCohortService.TicketedWorld world,Dispatcher dispatcher)throws IOException {
+        return execute(command,permission,feedback,source,players,world,null,dispatcher);
+    }
+    public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,Dispatcher dispatcher)throws IOException {
         if(permission<2||permission>4||!command.startsWith("execute "))return Optional.empty();
         try {
             if(command.length()>4096)throw new IllegalArgumentException();
-            var plan=parse(new Words(command),0);
+            var plan=parse(new Words(command),0,name->{
+                if(world==null)throw new IllegalArgumentException();
+                try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).itemTagIds(name);}
+                catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
+            });
             var context=new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
             var packets=new ArrayList<byte[]>();
-            run(plan,List.of(context),players,world,dispatcher,new Budget(),feedback,packets);
+            run(plan,List.of(context),players,world,access,dispatcher,new Budget(),feedback,packets);
             return Optional.of(List.copyOf(packets));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
         catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
@@ -63,7 +79,7 @@ public final class StockExecuteCommand {
     private static final class UnsupportedSelector extends RuntimeException {}
     private static final class Limit extends RuntimeException {}
 
-    private static Plan parse(Words input,int depth) {
+    private static Plan parse(Words input,int depth,Function<String,Set<Integer>> itemTags) {
         if(depth>MAX_NESTING)throw new IllegalArgumentException();
         if(!input.take().equals("execute"))throw new IllegalArgumentException();
         var ops=new ArrayList<Op>();
@@ -73,7 +89,7 @@ public final class StockExecuteCommand {
             if(kind.equals("run")) {
                 if(!input.more())throw new IllegalArgumentException();
                 if(input.text.startsWith("execute ",input.at))
-                    return new Plan(List.copyOf(ops),null,parse(input,depth+1));
+                    return new Plan(List.copyOf(ops),null,parse(input,depth+1,itemTags));
                 return new Plan(List.copyOf(ops),input.rest(),null);
             }
             var args=new ArrayList<String>();
@@ -114,6 +130,14 @@ public final class StockExecuteCommand {
                         String block=qualified(input.take());
                         if(BLOCKS.blockTypeId(block)<0)throw new IllegalArgumentException();
                         args.add(block);
+                    } else if(type.equals("items")){
+                        if(!input.take().equals("entity"))throw new IllegalArgumentException();
+                        selector(input,args);
+                        int[] slots=querySlots(input.take());
+                        var predicate=StockItemTest.compile(input.take(),itemTags);
+                        ops.add(new Op(kind,List.copyOf(args),new ItemQuery(slots,predicate)));
+                        if(!input.more())return new Plan(List.copyOf(ops),null,null);
+                        continue;
                     } else throw new IllegalArgumentException();
                 }
                 default -> throw new IllegalArgumentException();
@@ -130,6 +154,36 @@ public final class StockExecuteCommand {
             throw new IllegalArgumentException();
         args.add(token);
     }
+    private static int[] querySlots(String name){
+        return switch(name){
+            case "contents"->new int[]{0};
+            case "hotbar.*"->java.util.stream.IntStream.range(0,9).toArray();
+            case "inventory.*"->java.util.stream.IntStream.range(9,36).toArray();
+            case "container.*"->java.util.stream.IntStream.range(0,36).toArray();
+            case "weapon","weapon.mainhand"->new int[]{98};
+            case "weapon.offhand"->new int[]{99};
+            case "weapon.*"->new int[]{98,99};
+            case "armor.feet"->new int[]{100};
+            case "armor.legs"->new int[]{101};
+            case "armor.chest"->new int[]{102};
+            case "armor.head"->new int[]{103};
+            default -> {
+                int dot=name.indexOf('.');
+                if(dot<0)throw new IllegalArgumentException();
+                String suffix=name.substring(dot+1);
+                if(!suffix.matches("0|[1-9][0-9]*"))throw new IllegalArgumentException();
+                int index=Integer.parseInt(suffix);
+                int slot=switch(name.substring(0,dot)){
+                    case "container" -> index<36?index:-1;
+                    case "hotbar" -> index<9?index:-1;
+                    case "inventory" -> index<27?index+9:-1;
+                    default -> -1;
+                };
+                if(slot<0)throw new IllegalArgumentException();
+                yield new int[]{slot};
+            }
+        };
+    }
     private static String qualified(String name){return name.indexOf(':')<0?"minecraft:"+name:name;}
     private static void coordinates(List<String> values,boolean position) {
         boolean local=values.getFirst().startsWith("^");
@@ -143,10 +197,12 @@ public final class StockExecuteCommand {
         }
     }
     private static void run(Plan plan,List<Context> initial,List<PreparedCohortService.Player> players,
-            PreparedCohortService.TicketedWorld world,Dispatcher dispatcher,Budget budget,
+            PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,Dispatcher dispatcher,Budget budget,
             boolean feedback,ArrayList<byte[]> packets)throws IOException {
         List<Context> contexts=initial;
-        for(var op:plan.ops) {
+        for(int step=0;step<plan.ops.size();step++) {
+            var op=plan.ops.get(step);
+            boolean terminal=plan.command==null&&plan.nested==null&&step==plan.ops.size()-1;
             var next=new ArrayList<Context>();
             for(var c:contexts) {
                 var a=op.args;
@@ -185,7 +241,28 @@ public final class StockExecuteCommand {
                     }
                     case "if","unless" -> {
                         boolean pass;
-                        if(a.getFirst().equals("entity"))pass=!select(a.get(1),c,players).isEmpty();
+                        if(op.itemQuery!=null){
+                            if(access==null)throw new IllegalArgumentException();
+                            var targets=select(a.get(1),c,players);
+                            if(targets.isEmpty())throw new UnsupportedSelector();
+                            int count=0;
+                            for(var target:targets){
+                                var cut=access.commandItems(target.id(),op.itemQuery.slots);
+                                if(cut.isEmpty()||cut.orElseThrow().size()!=op.itemQuery.slots.length)throw new UnsupportedSelector();
+                                for(var stack:cut.orElseThrow())if(op.itemQuery.predicate.test(stack))count+=stack.count();
+                            }
+                            pass=count>0;
+                            if(terminal){
+                                if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                boolean positive=op.kind.equals("if");
+                                var result=positive?(pass?reply(feedback,false,"commands.execute.conditional.pass_count",number(count)):
+                                        reply(true,true,"commands.execute.conditional.fail")):
+                                        (pass?reply(true,true,"commands.execute.conditional.fail_count",number(count)):
+                                                reply(feedback,false,"commands.execute.conditional.pass"));
+                                packets.addAll(result.orElseThrow());
+                                continue;
+                            }
+                        }else if(a.getFirst().equals("entity"))pass=!select(a.get(1),c,players).isEmpty();
                         else {
                             var pos=position(a.subList(1,4),c,true);
                             var hooks=world.liveHooks(c.dimension);
@@ -200,12 +277,13 @@ public final class StockExecuteCommand {
                 }
                 if(next.size()>MAX_BRANCHES)throw new Limit();
             }
+            if(terminal)return;
             contexts=next;
         }
         for(var c:contexts) {
             if(++budget.branches>MAX_BRANCHES)throw new Limit();
             if(plan.nested!=null) {
-                run(plan.nested,List.of(c),players,world,dispatcher,budget,feedback,packets);
+                run(plan.nested,List.of(c),players,world,access,dispatcher,budget,feedback,packets);
             } else {
                 var result=dispatcher.run(plan.command,c.source(),players);
                 if(result.isPresent())packets.addAll(result.orElseThrow());

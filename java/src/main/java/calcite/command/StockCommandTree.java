@@ -183,7 +183,7 @@ public final class StockCommandTree {
     }
 
     private static final java.util.Set<Integer> EXECUTE_NODES=java.util.Set.of(
-            51,52,53,54,55,89,90,124,125,126,127,161,162,
+            51,52,53,54,55,89,90,108,109,110,111,112,124,125,126,127,161,162,180,181,182,183,184,
             196,197,198,199,307,308,309,310,313,314,315,316,322,323,324,325,326,327);
 
     private static CommandTreePacket.Kind projectedKind(CommandGrammar.Node spec) {
@@ -198,6 +198,7 @@ public final class StockCommandTree {
             case "float" -> 15;
             case "int_range" -> 23;
             case "integer" -> 24;
+            case "item_predicate" -> 25;
             case "item_stack" -> 28;
             case "loot_modifier" -> 30;
             case "loot_table" -> 32;

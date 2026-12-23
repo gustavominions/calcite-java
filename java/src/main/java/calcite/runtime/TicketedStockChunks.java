@@ -141,7 +141,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private sealed interface BorderBody permits Decorated,SavedBorder {}
     private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
                              List<ChunkNbtDocument> inputs,List<StockWorldGeneration.LateDecoration> late) implements BorderBody {}
-    private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,Future<BorderBody> job) {}
+    private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,CompletableFuture<BorderBody> job) {}
 
     private static final class Work {
         ChunkDistanceManager.Demand demand;
@@ -163,7 +163,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final ChunkDistanceManager tickets;
     private final Storage storage;
     private final Optional<BorderProbe> borderProbe;
-    private final Map<ChunkPos,Border> borders=new HashMap<>();
+    private final Map<ChunkPos,Border> borders=new java.util.LinkedHashMap<>();
     private final Map<ChunkPos,ChunkDistanceManager.Demand> deferredBorders=new HashMap<>();
     private final Generate generate;
     private final ExecutorService workers;
@@ -372,6 +372,25 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return true;
     }
 
+    // A completed read of a saved stage is just a hint for the next FULL read,
+    // which must validate the on-disk bytes anyway. Under pressure discard such
+    // a hint before refusing new land. Never discard an in-flight job, unsaved
+    // decoration or a resumed terrain cohort: those would have to be made again.
+    private boolean borderSlotAvailable() {
+        if(borders.size()<flightLimit())return true;
+        for(var it=borders.entrySet().iterator();it.hasNext();){
+            var entry=it.next();
+            var border=entry.getValue();
+            if(!border.job.isDone()||border.job.isCompletedExceptionally())continue;
+            var body=border.job.getNow(null);
+            if(body instanceof Decorated||body instanceof ResumedTerrain)continue;
+            deferredBorders.put(entry.getKey(),border.demand);
+            it.remove();
+            return true;
+        }
+        return false;
+    }
+
     private boolean advanceBorder(ChunkPos at,boolean canStart)throws IOException{
         if(borderProbe.isEmpty())return false;
         var demand=tickets.borderDemand(at.pack()).orElse(null);
@@ -394,7 +413,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
         }
         var withdrawn=withdrawing.get(at);
-        if(!canStart||withdrawn!=null&&!withdrawn.isDone()||borders.size()>=flightLimit())return false;
+        if(!canStart||withdrawn!=null&&!withdrawn.isDone()||!borderSlotAvailable())return false;
         withdrawing.remove(at);
         var permit=new AtomicBoolean(true);
         var job=decorations.<BorderBody>submit(()->{

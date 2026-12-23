@@ -184,6 +184,7 @@ public final class HistoricalEraPipeline {
     public static Stage chunkWithItems(CompoundTag root,int from,int to,String dimension,String generator) {
         if (to < from || to > MinecraftProtocol.DATA_VERSION)
             throw new IllegalArgumentException("outside typed save field stages");
+        HistoricalChunkBudget.before(root,from,to);
         CompoundTag fixed = root;
         int start = from;
         if (from < 1343) {

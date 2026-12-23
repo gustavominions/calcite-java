@@ -112,7 +112,11 @@ final class LiveResidentMobs {
                   UUID residentAttacker,Vec3 projectileMotion) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
-                 calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie, calcite.world.StockMobSpawn blaze) {
+                 calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie, calcite.world.StockMobSpawn blaze,ResidentBodyRandom birth) {
+        Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
+                 calcite.world.StockFarmSpawn farm,calcite.world.StockZombieSpawn zombie,calcite.world.StockMobSpawn blaze){
+            this(entity,uuid,type,position,yaw,color,baby,variant,ground,farm,zombie,blaze,null);
+        }
         Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground){
             this(entity,uuid,type,position,yaw,color,baby,variant,ground,null,null,null);
         }
@@ -130,9 +134,10 @@ final class LiveResidentMobs {
         final boolean zombieBaby;
         List<calcite.wire.PlayEquipmentPackets.Slot> equipment;
         Set<String> droppedSlots=Set.of();
-        final Random growthRandom;
+        final java.util.random.RandomGenerator growthRandom;
         ResidentLookControl look;
-        final Random despawnRandom;
+        final java.util.random.RandomGenerator despawnRandom;
+        final boolean nativeBodyRandom;
         final SheepGrazing grazing;
         final Appearance appearance;
         Presentation presentation;
@@ -170,7 +175,7 @@ final class LiveResidentMobs {
         UUID parent,tempting;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
-        Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color){
+        Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color,ResidentBodyRandom birth){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.color=color;
             home=hostile()?calcite.world.StockMobHome.read(original):null;
@@ -179,10 +184,12 @@ final class LiveResidentMobs {
             equipment=readEquipment(original);
             protection=ResidentProtection.read(original);
             meleeReach=name.equals("minecraft:zombie")?ResidentMeleeReach.from(original):ResidentMeleeReach.DEFAULT;
-            growthRandom=growth==null?null:new Random(uuid.getMostSignificantBits());
-            despawnRandom=growthRandom==null?new Random(uuid.getMostSignificantBits()):growthRandom;
+            nativeBodyRandom=birth!=null;
+            var shared=birth==null?null:WorldgenRandom.Legacy.fromState(birth.state());
+            growthRandom=growth==null?null:shared!=null?shared:new Random(uuid.getMostSignificantBits());
+            despawnRandom=shared!=null?shared:growthRandom==null?new Random(uuid.getMostSignificantBits()):growthRandom;
             grazing=name.equals("minecraft:sheep")?new SheepGrazing():null;
-            if(grazing!=null)sheepRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
+            if(grazing!=null)sheepRandom=shared!=null?shared:new WorldgenRandom.Legacy(uuid.getLeastSignificantBits());
             sheared=grazing!=null&&EntityNumbers.byteOr(original.children().get("Sheared"),0)!=0;
             var fields=original.children();
             mushroomType=name.equals("minecraft:mooshroom")&&fields.get("Type") instanceof StringTag t
@@ -218,10 +225,10 @@ final class LiveResidentMobs {
             jockey=chickenEgg!=null&&EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0;
             presentation=Presentation.load(fields);
             blaze=name.equals("minecraft:blaze")?new LiveBlazeBehavior():null;
-            aiRandom=new WorldgenRandom.Legacy(uuid.getLeastSignificantBits() ^ uuid.getMostSignificantBits());
+            aiRandom=shared!=null?shared:new WorldgenRandom.Legacy(uuid.getLeastSignificantBits() ^ uuid.getMostSignificantBits());
             float cap=(float)defense.maxHealth();
             this.health=SavedPlayerPosition.number(fields.get("Health"))==null?cap:Math.min(health,cap);
-            if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),6000+growthRandom.nextInt(6000));
+            if(chickenEgg!=null)eggTime=EntityNumbers.intOr(fields.get("EggLayTime"),birth!=null?birth.eggTime():6000+growthRandom.nextInt(6000));
         }
         private ChunkPos currentColumn;
         ChunkPos column(){
@@ -359,6 +366,13 @@ final class LiveResidentMobs {
     private java.util.function.BooleanSupplier universalAnger=()->false;
     void universalAnger(java.util.function.BooleanSupplier rule){universalAnger=Objects.requireNonNull(rule);}
     private long serial;
+    private java.util.function.IntToLongFunction bodySeeds;
+    void bindBodySeeds(java.util.function.IntToLongFunction seeds){
+        if(bodySeeds!=null||!mobs.isEmpty())throw new IllegalStateException("body seed source already in use");bodySeeds=Objects.requireNonNull(seeds);
+    }
+    Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
+        var mob=mobs.get(uuid);return mob!=null&&mob.nativeBodyRandom?Optional.of(mob.aiRandom.snapshot()):Optional.empty();
+    }
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
         this.fireballs=new LiveBlazeFireballs(world,ids,uuids,dirty,this);
@@ -372,29 +386,32 @@ final class LiveResidentMobs {
     }
     private Spawn reserve(String name,Vec3 pos,float yaw,int color,boolean baby,String variant,boolean ground)throws IOException{
         var identity=constructor(name);
-        return identity==null?null:new Spawn(identity.entity(),identity.uuid(),name,pos,yaw,color,baby,variant,ground);
+        return identity==null?null:new Spawn(identity.entity(),identity.uuid(),name,pos,yaw,color,baby,variant,ground,null,null,null,identity.birth());
     }
-    record NaturalMob(int entity,UUID uuid,String type){
+    record NaturalMob(int entity,UUID uuid,String type,ResidentBodyRandom birth){
+        NaturalMob(int entity,UUID uuid,String type){this(entity,uuid,type,null);}
         Spawn finish(Vec3 pos,float yaw,calcite.world.StockFarmSpawn farm,calcite.world.StockZombieSpawn zombie,
                      calcite.world.StockMobSpawn blaze){
             boolean baby=farm!=null?farm.baby():zombie!=null&&zombie.baby();
             return new Spawn(entity,uuid,type,pos,yaw,farm==null?0:farm.color(),baby,
-                    farm==null?null:farm.variant(),false,farm,zombie,blaze);
+                    farm==null?null:farm.variant(),false,farm,zombie,blaze,birth);
         }
     }
     NaturalMob constructor(String name)throws IOException{
         if(type(name)==null)return null;
+        if(bodySeeds!=null){int id=ids.getAsInt();long seed=bodySeeds.applyAsLong(id);var r=new WorldgenRandom.Legacy(seed);
+            var uuid=ResidentBodyRandom.uuid(r);return checkedIdentity(name,id,uuid,ResidentBodyRandom.afterUuid(name,r.snapshot()));}
         UUID uuid=uuids.get();int id=ids.getAsInt();
-        return checkedIdentity(name,id,uuid);
+        return checkedIdentity(name,id,uuid,null);
     }
     /** Regional constructor draws IDs/seeds in its own stride even if later rejected. */
     NaturalMob constructor(String name,RegionalSpawnDraws.Slot draws)throws IOException{
         if(type(name)==null)return null;
-        var identity=draws.take();return checkedIdentity(name,identity.entity(),identity.uuid());
+        var identity=draws.take();return checkedIdentity(name,identity.entity(),identity.uuid(),ResidentBodyRandom.afterUuid(name,identity.afterUuid()));
     }
-    private NaturalMob checkedIdentity(String name,int id,UUID uuid)throws IOException{
+    private NaturalMob checkedIdentity(String name,int id,UUID uuid,ResidentBodyRandom birth)throws IOException{
         if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
-        return new NaturalMob(id,uuid,name);
+        return new NaturalMob(id,uuid,name,birth);
     }
     boolean chickenNear(Vec3 p){
         var near=new Aabb(p.x()-.49F/2-5,p.y()-3,p.z()-.49F/2-5,p.x()+.49F/2+5,p.y()+.98F+3,p.z()+.49F/2+5);
@@ -435,7 +452,7 @@ final class LiveResidentMobs {
             }
             if(!slots.isEmpty())fields.put("equipment",new CompoundTag(slots));
         }
-        var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color);
+        var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color,spawn.birth());
         m.rotation(yaw,0);m.ground=spawn.ground();
         add(m);dirty.add(m.column());return true;
     }
@@ -522,7 +539,7 @@ final class LiveResidentMobs {
         int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("duplicate resident mob");
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
-        var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color);
+        var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color,bodySeeds==null?null:ResidentBodyRandom.fromSeed(name.value(),bodySeeds.applyAsLong(id)));
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
@@ -646,12 +663,13 @@ final class LiveResidentMobs {
     Optional<WorldgenRandom.Legacy> shearingRandom(Target target){
         var mob=shearable(target);
         if(mob==null)return Optional.empty();
-        return Optional.of(WorldgenRandom.Legacy.fromRaw(mob.sheepRandom.rawSeed()));
+        return Optional.of(WorldgenRandom.Legacy.fromState(mob.sheepRandom.snapshot()));
     }
     void shear(Target target,WorldgenRandom.Legacy random){
         var mob=shearable(target);
         if(mob==null)throw new IllegalStateException("reserved sheep is no longer shearable");
-        mob.sheepRandom=random;mob.sheared=true;dirty.add(mob.column());
+        if(mob.nativeBodyRandom)mob.sheepRandom.restore(random.snapshot());else mob.sheepRandom=random;
+        mob.sheared=true;dirty.add(mob.column());
     }
     private Mob shearable(Target target){
         var mob=mobs.get(target.uuid());
@@ -1000,7 +1018,7 @@ final class LiveResidentMobs {
         }
         return true;
     }
-    private static int offspringColor(int a,int b,Random random){
+    private static int offspringColor(int a,int b,java.util.random.RandomGenerator random){
         if(a==b)return a;
         int lo=Math.min(a,b),hi=Math.max(a,b);
         // Vanilla two-dye recipes for common sheep colors.
@@ -1270,19 +1288,20 @@ final class LiveResidentMobs {
     }
     ResidentDeathEquipment.Plan deathEquipment(Strike strike,Vec3 source,boolean credited,int looting){
         var m=mobs.get(strike.target().uuid());
-        long before=m.aiRandom.rawSeed();
-        var rng=WorldgenRandom.Legacy.fromRaw(before);
+        var witness=m.aiRandom.snapshot();long before=witness.seed();
+        var rng=WorldgenRandom.Legacy.fromState(witness);
         // A vertical projectile can draw its knockback direction before the lethal drops are rolled.
         knocked(m,strike,source,rng);
-        return ResidentDeathEquipment.roll(m.equipment,m.original.children().get("drop_chances"),m.name,m.baby(),m.jockey,credited,looting,before,rng);
+        var plan=ResidentDeathEquipment.roll(m.equipment,m.original.children().get("drop_chances"),m.name,m.baby(),m.jockey,credited,looting,before,rng);
+        return m.nativeBodyRandom?plan.withWitness(witness):plan;
     }
     void checkEquipmentDeath(Target target,ResidentDeathEquipment.Plan gear){
         var m=mobs.get(target.uuid());
-        if(m==null||m.aiRandom.rawSeed()!=gear.before())throw new IllegalStateException("resident loot roll changed");
+        if(m==null||m.aiRandom.rawSeed()!=gear.before()||gear.witness()!=null&&!m.aiRandom.snapshot().equals(gear.witness()))throw new IllegalStateException("resident loot roll changed");
     }
     void applyEquipmentDeath(Target target,ResidentDeathEquipment.Plan gear){
         var m=mobs.get(target.uuid());
-        m.aiRandom=gear.random();
+        if(m.nativeBodyRandom)m.aiRandom.restore(gear.random().snapshot());else m.aiRandom=gear.random();
         if(!gear.dropped().isEmpty()){
             var cleared=new HashSet<String>();for(var slot:gear.dropped())cleared.add(slot.kind().saveKey());
             m.droppedSlots=Set.copyOf(cleared);m.equipment=gear.kept();

@@ -297,6 +297,19 @@ public final class LiveItemEntities {
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
     }
+    private RegionCounters.Seeds bodySeedCounter;
+    /** Opt-in native body draw source; saved UUIDs still override the constructor UUID. */
+    void bindBodySeeds(RegionCounters.Seeds seeds,java.util.function.LongSupplier now){
+        check();if(!columns.isEmpty())throw new IllegalStateException("bind body seeds before loading");
+        Objects.requireNonNull(seeds);Objects.requireNonNull(now);
+        mobs.bindBodySeeds(id->seeds.take(id,now.getAsLong()));bodySeedCounter=seeds;
+    }
+    Optional<calcite.world.WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){check();return mobs.bodyRandomState(uuid);}
+    RegionalSpawnDraws.Batch beginRegionalDraws(RegionalSpawnDraws draws,Collection<Long> active,RegionCounters.Seeds seeds,long now){
+        check();if(!(ids instanceof StockEntityIds allocator))throw new IllegalStateException("no reserver for shared entity IDs");
+        if(bodySeedCounter!=null&&bodySeedCounter!=seeds)throw new IllegalArgumentException("regional seeds must share the level entity source");
+        return draws.begin(active,allocator,seeds,now);
+    }
     /** Load a held entity section. Unsupported records remain in the sidecar unchanged. */
     public void activate(ChunkPos pos) throws IOException {
         check();

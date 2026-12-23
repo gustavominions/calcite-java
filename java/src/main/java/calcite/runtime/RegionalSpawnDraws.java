@@ -30,6 +30,14 @@ final class RegionalSpawnDraws {
     /** Advance the coordinator seed once if any actual spawn slot needs its initial fork.
      * The caller must reserve the global entity ID counter until finish returns the highest
      * taken stride ID. `now` is the recorded tick clock, not the worker's clock. */
+    Batch begin(Collection<Long> active,StockEntityIds allocator,RegionCounters.Seeds base,long now){
+        check();if(pending!=null||ids.isEmpty()||base.snapshot().idle())throw new IllegalStateException("invalid entity draw wave");
+        var wanted=new HashSet<>(active);
+        if(wanted.size()!=active.size()||!activeIds.containsAll(wanted))throw new IllegalArgumentException("invalid active spawn slots");
+        var reserved=allocator.reserve();
+        try{var batch=begin(active,reserved.last(),base,now);batch.reserved=reserved;return batch;}
+        catch(RuntimeException|Error failure){reserved.close();throw failure;}
+    }
     Batch begin(Collection<Long> active,int last,RegionCounters.Seeds base,long now){
         check();if(pending!=null||ids.isEmpty()||last<0||base.snapshot().idle())throw new IllegalStateException("invalid entity draw wave");
         var wanted=new HashSet<>(active);
@@ -76,7 +84,7 @@ final class RegionalSpawnDraws {
             int id=ids.take();if(id!=(int)expected)throw new IllegalStateException("entity stride mismatch");taken++;
             long seed=seeds.take(id,now);var random=new Legacy(seed);
             // world/body.calx Body.made creates the entity's own random, then insecure_uuid.
-            var uuid=new UUID((random.nextLong()&-61441L)|16384L,(random.nextLong()&4611686018427387903L)|Long.MIN_VALUE);
+            var uuid=ResidentBodyRandom.uuid(random);
             return new Identity(id,seed,uuid,random.snapshot());
         }
         Receipt finish(){check();done=true;return new Receipt(this,ids.lastOnStride().orElse(last),seeds.snapshot());}
@@ -92,6 +100,7 @@ final class RegionalSpawnDraws {
         private final Map<Long,Slot> slots;
         private final Map<Long,Receipt> returned=new HashMap<>();
         private int highest;
+        private StockEntityIds.Reservation reserved;
         private boolean completed;
         private Batch(RegionalSpawnDraws coordinator,int last,Map<Long,Slot> slots){this.coordinator=coordinator;this.highest=last;this.slots=slots;}
         List<Slot> slots(){check();return List.copyOf(slots.values());}
@@ -104,13 +113,14 @@ final class RegionalSpawnDraws {
         int finish(){
             check();if(returned.size()!=slots.size())throw new IllegalStateException("spawn draws still lent");
             for(var slot:slots.values())coordinator.retained.put(slot.actor,returned.get(slot.actor).seeds);
+            if(reserved!=null)reserved.commit(highest);
             completed=true;coordinator.pending=null;return highest;
         }
         private void check(){coordinator.check();if(completed||coordinator.pending!=this)throw new IllegalStateException("spawn draw wave ended");}
         /** After partially constructed mobs or a consumed base seed the host cannot retry
          * this wave as though nothing happened. Fail closed if the wave did not finish. */
         @Override public void close(){
-            if(completed)return;check();completed=true;coordinator.pending=null;coordinator.failed=true;
+            if(completed)return;check();completed=true;coordinator.pending=null;coordinator.failed=true;if(reserved!=null)reserved.close();
         }
     }
     private void check(){if(Thread.currentThread()!=owner||failed)throw new IllegalStateException("entity draw owner scope or failed wave");}

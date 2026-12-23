@@ -129,7 +129,7 @@ public final class RegionalSpawnOriginDispatchTest {
             var layout=open(level);var serial=scenario(level,layout,settings,workers,false,false);var planned=scenario(level,layout,settings,workers,true,false);
             eq(serial,planned);eq(serial,"317 mobs 49d5d13867b8ae02169e510b46a46e7719e73d1dbec16442b67314c334f9254e");System.out.println("64 paired regional cuts with independent workers and owner mob admission: "+planned);
             var directDraws=scenario(level,layout,settings,workers,false,true);var plannedDraws=scenario(level,layout,settings,workers,true,true);
-            eq(directDraws,plannedDraws);eq(directDraws,"229 mobs 2b29ff4c9d007710dedd675d14e0a0819491ca4944491ecb7e48d6609bb27bfc");System.out.println("64 paired cuts with native entity seeds, stride IDs and rejected constructors: "+plannedDraws);
+            eq(directDraws,plannedDraws);eq(directDraws,"229 mobs 452f266423244dfd84cbfc42e41adebb95fc0400b0b6716f47e77fe4d6937123");System.out.println("64 paired cuts with native entity seeds, stride IDs and rejected constructors: "+plannedDraws);
         }
     }
 }

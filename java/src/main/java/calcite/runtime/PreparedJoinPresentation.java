@@ -28,7 +28,10 @@ import java.util.Optional;
 /** Composes a bounded fresh join from this saved world and its owner's explicit presentation state. */
 public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPackets {
     public record Recipes(PlayRecipePackets.Update update,PlayRecipePackets.BookSettings settings,
-                          PlayRecipePackets.BookAdd book) {
+                          PlayRecipePackets.BookAdd book,PinnedStockRecipeBook liveCatalog) {
+        public Recipes(PlayRecipePackets.Update update,PlayRecipePackets.BookSettings settings,PlayRecipePackets.BookAdd book){
+            this(update,settings,book,null);
+        }
         public Recipes {
             Objects.requireNonNull(update);Objects.requireNonNull(settings);Objects.requireNonNull(book);
             if(!book.replace())throw new IllegalArgumentException("initial recipe book must replace the previous book");
@@ -112,6 +115,11 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
         var commands=StockCommandTree.player(owner.permissionLevel());
         var permission=new PlayJoinBootstrap.EntityEvent(placed.entityId(),(byte)(24+owner.permissionLevel()));
         var recipes=owner.recipes();
+        // The initial packet and all later mutations must come from the same book.
+        // Legacy bounded presentations do not supply a full authenticated stock catalog.
+        var liveBook=recipes.liveCatalog()==null?null:
+                PreparedSavedRecipeBook.restoreTicketed(saved,acknowledged,placed,recipes.liveCatalog());
+        if(liveBook!=null)recipes=liveBook.packets(recipes.update());
         var bootstrap=new PlayJoinBootstrap.Bootstrap(prefix,recipes.update(),permission,commands,
                 recipes.settings(),recipes.book(),position,display.serverData());
         var tick=owner.ticking();
@@ -120,7 +128,7 @@ public final class PreparedJoinPresentation implements PreparedWorldPlay.JoinPac
                 level.defaultSpawn(),joiningWeather(owner.weather()),new PlayLevelInfoPackets.TickingState(tick.rate(),tick.frozen()),
                 tick.stepsRemaining(),new PlayWorldPackets.ChunkCenter(center.x(),center.z()),owner.effects().active(),
                 owner.effects().post(),owner.inventory());
-        return new PreparedWorldPlay.Presentation(bootstrap,tail,owner.initialState());
+        return new PreparedWorldPlay.Presentation(bootstrap,tail,owner.initialState(),liveBook);
     }
 
     static List<PlayLevelInfoPackets.GameEvent> joiningWeather(PreparedOverworldEnvironment.Levels weather) {

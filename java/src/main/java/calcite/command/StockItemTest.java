@@ -1,0 +1,181 @@
+package calcite.command;
+
+import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ScalarItemStacks.Component;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.wire.StockItemLock;
+import calcite.world.StockItemData;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/** Native item-test grammar and the supported live component predicates. Unsupported tests
+ * must be rejected before negation/alternatives can turn their absence into a match.
+ */
+public final class StockItemTest {
+    private static final ScalarItemStacks ITEMS=ScalarItemStacks.builtin();
+    private static final Set<Component> EXACT=Set.of(Component.CUSTOM_NAME,Component.ITEM_NAME,Component.LORE,
+            Component.CUSTOM_DATA,Component.DAMAGE,Component.REPAIR_COST,Component.MAX_DAMAGE,Component.MAX_STACK_SIZE);
+    private static final Map<String,Component> COMPONENTS=java.util.Arrays.stream(Component.values())
+            .collect(java.util.stream.Collectors.toUnmodifiableMap(Component::key,c->c));
+    private static final String COUNT="minecraft:count";
+    private StockItemTest(){}
+    public static Predicate<Stack> compile(String text,Function<String,Set<Integer>> itemTags){
+        if(text.isEmpty()||text.length()>4096)throw bad();
+        try{
+            // Same native item/term/alternatives/conditions syntax, with a deliberately
+            // narrower executable codec domain: unsupported terms fail before evaluation.
+            var reader=new CommandReader(text,0);space(reader);
+            Predicate<Stack> item;
+            if(take(reader,'*'))item=stack->true;
+            else if(take(reader,'#')){
+                var ids=Set.copyOf(itemTags.apply(identifier(reader)));
+                item=stack->ids.contains(stack.item());
+            }else{
+                int id=StockItemData.id(identifier(reader));
+                item=stack->stack.item()==id;
+            }
+            var clauses=new ArrayList<Predicate<Stack>>();
+            if(take(reader,'[')){
+                if(!take(reader,']')){
+                    do{
+                        var terms=new ArrayList<Predicate<Stack>>();
+                        do{terms.add(term(reader));}while(take(reader,'|'));
+                        var alternatives=List.copyOf(terms);
+                        clauses.add(stack->{for(var test:alternatives)if(test.test(stack))return true;return false;});
+                    }while(take(reader,','));
+                    if(!take(reader,']'))throw bad();
+                }
+            }
+            space(reader);
+            if(reader.more())throw bad();
+            var all=List.copyOf(clauses);
+            return stack->{
+                if(stack==null||stack.item()==0||stack.count()<=0||!item.test(stack))return false;
+                for(var test:all)if(!test.test(stack))return false;
+                return true;
+            };
+        }catch(CommandReader.Syntax|CommandParser.UnsupportedArgument invalid){throw bad();}
+    }
+    private static Predicate<Stack> term(CommandReader reader){
+        boolean negate=take(reader,'!');
+        String name=identifier(reader);
+        Predicate<Stack> test;
+        if(take(reader,'=')){
+            space(reader);Tag value=reader.snbt(false);
+            if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
+            else{
+                validateExact(name,value);
+                test=lock(Map.of("components",new CompoundTag(Map.of(name,value))));
+            }
+        }else if(take(reader,'~')){
+            space(reader);Tag value=reader.snbt(false);
+            if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
+            else{
+                validatePartial(name,value,0);
+                test=lock(Map.of("predicates",new CompoundTag(Map.of(name,value))));
+            }
+        }else if(name.equals(COUNT))test=stack->true;
+        else{
+            var c=COMPONENTS.get(name);
+            if(c==null||c.wireOnly())throw bad();
+            test=stack->ITEMS.effective(stack,c)!=null;
+        }
+        return negate?test.negate():test;
+    }
+    private static Predicate<Stack> lock(Map<String,Tag> fields){
+        var test=StockItemLock.fromFields(fields);
+        if(test==null)throw bad();
+        return test::matches;
+    }
+    private static void validateExact(String name,Tag value){
+        var c=COMPONENTS.get(name);
+        if(c==null||!EXACT.contains(c))throw bad();
+        switch(c){
+            case CUSTOM_NAME,ITEM_NAME -> validateText(value);
+            case LORE -> {for(var line:list(value))validateText(line);}
+            case CUSTOM_DATA -> compound(value);
+            case DAMAGE,REPAIR_COST -> {var n=number(value);if(n==null||n<0)throw bad();}
+            case MAX_DAMAGE -> {var n=number(value);if(n==null||n<1)throw bad();}
+            case MAX_STACK_SIZE -> {var n=number(value);if(n==null||n<1||n>99)throw bad();}
+            default -> throw bad();
+        }
+    }
+    private static void validateText(Tag value){
+        try{
+            var text=BlockSavedText.read(value);
+            if(text.tag()==null||text.error()!=null)throw bad();
+        }catch(UnsupportedOperationException unsupported){throw bad();}
+    }
+    private static void validatePartial(String name,Tag value,int depth){
+        if(depth>12)throw bad();
+        var fields=compound(value);
+        switch(name){
+            case "minecraft:written_book_content" -> {
+                if(!Set.of("pages").containsAll(fields.keySet()))throw bad();
+                if(fields.containsKey("pages"))validateCollection(fields.get("pages"),StockItemTest::validateText);
+            }
+            case "minecraft:container" -> {
+                if(!Set.of("items").containsAll(fields.keySet()))throw bad();
+                if(fields.containsKey("items"))validateCollection(fields.get("items"),item->validateNested(item,depth+1));
+            }
+            default -> throw bad();
+        }
+    }
+    private static void validateNested(Tag raw,int depth){
+        var fields=compound(raw);
+        if(!Set.of("items","count","components","predicates").containsAll(fields.keySet()))throw bad();
+        if(fields.containsKey("items")){
+            var items=fields.get("items");
+            for(var ref:items instanceof ListTag?list(items):List.of(items)){
+                if(!(ref instanceof StringTag name)||name.value().startsWith("#"))throw bad();
+                StockItemData.id(qualify(name.value()));
+            }
+        }
+        if(fields.containsKey("count"))validateRange(fields.get("count"));
+        if(fields.containsKey("components"))compound(fields.get("components")).forEach((k,v)->validateExact(qualify(k),v));
+        if(fields.containsKey("predicates"))
+            compound(fields.get("predicates")).forEach((k,v)->validatePartial(qualify(k),v,depth+1));
+    }
+    private static void validateCollection(Tag raw,java.util.function.Consumer<Tag> validate){
+        var fields=compound(raw);
+        // Native count-of-tests requires the full nested codec. A missing nested evaluator
+        // is never treated as a zero match.
+        if(!Set.of("contains","size").containsAll(fields.keySet()))throw bad();
+        if(fields.containsKey("contains"))for(var item:list(fields.get("contains")))validate.accept(item);
+        if(fields.containsKey("size"))validateRange(fields.get("size"));
+    }
+    private static void validateRange(Tag raw){
+        if(number(raw)!=null)return;
+        var fields=compound(raw);
+        if(!Set.of("min","max").containsAll(fields.keySet()))throw bad();
+        Integer low=number(fields.get("min")),high=number(fields.get("max"));
+        if(fields.containsKey("min")&&low==null||fields.containsKey("max")&&high==null||low!=null&&high!=null&&low>high)throw bad();
+    }
+    private static Integer number(Tag raw){
+        return switch(raw){
+            case ByteTag n->(int)n.value();case ShortTag n->(int)n.value();case IntTag n->n.value();
+            case LongTag n->(int)n.value();case FloatTag n->(int)n.value();case DoubleTag n->(int)n.value();
+            case null,default->null;
+        };
+    }
+    private static Map<String,Tag> compound(Tag raw){if(raw instanceof CompoundTag c)return c.children();throw bad();}
+    private static List<Tag> list(Tag raw){
+        if(raw instanceof ListTag l)return l.elements().stream().map(BlockSavedText::unwrap).toList();
+        throw bad();
+    }
+    private static String qualify(String name){return name.indexOf(':')<0?"minecraft:"+name:name;}
+    private static String identifier(CommandReader r){
+        space(r);int start=r.at;String id=r.identifier();
+        if(start==r.at)throw bad();return id;
+    }
+    private static boolean take(CommandReader r,char c){
+        space(r);if(r.peek()!=c)return false;r.at++;return true;
+    }
+    private static void space(CommandReader r){while(r.more()&&Character.isWhitespace(r.peek()))r.at++;}
+    private static IllegalArgumentException bad(){return new IllegalArgumentException("unsupported stock item predicate");}
+}

@@ -498,6 +498,13 @@ public final class BoundedPlayTranscript {
             savedRecipes=Objects.requireNonNull(book);
         }
 
+        void withTicketedRecipes(PreparedSavedRecipeBook book)throws ProtocolException{
+            if(view.layout().isPresent()||savedRecipes!=null||ticketLevel==null||stockOwner==null||realm==null
+                    ||!Objects.requireNonNull(book).ticketed())
+                throw new ProtocolException("recipe book does not belong to this ticketed player");
+            savedRecipes=book;
+        }
+
         void withPreparedStatistics(VerifiedFinish finish, PlayerPlacement.Join joined, PlayerStatistics loaded)
                 throws ProtocolException {
             if (statistics!=null||realm==null||realm.entity()!=joined.entityId()||

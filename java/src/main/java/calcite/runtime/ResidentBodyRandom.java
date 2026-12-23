@@ -1,0 +1,18 @@
+package calcite.runtime;
+
+import calcite.world.WorldgenRandom.Legacy;
+import java.util.UUID;
+
+/** Native Body.made, Living.made_drawing and the ordinary Chicken constructor.
+ * Level spawn finalization draws are not part of this entity stream. */
+record ResidentBodyRandom(float constructorYaw,int eggTime,Legacy.State state) {
+    static UUID uuid(Legacy r){return new UUID((r.nextLong()&-61441L)|16384L,(r.nextLong()&4611686018427387903L)|Long.MIN_VALUE);}
+    static ResidentBodyRandom afterUuid(String type,Legacy.State state){
+        var random=Legacy.fromState(state);float yaw=random.nextFloat()*360F;
+        int egg=type.equals("minecraft:chicken")?6000+random.nextInt(6000):0;
+        return new ResidentBodyRandom(yaw,egg,random.snapshot());
+    }
+    static ResidentBodyRandom fromSeed(String type,long seed){
+        var random=new Legacy(seed);uuid(random);return afterUuid(type,random.snapshot());
+    }
+}

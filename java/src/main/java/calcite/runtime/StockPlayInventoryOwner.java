@@ -24,6 +24,7 @@ import calcite.world.StockItemData;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Optional;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -298,6 +299,17 @@ public final class StockPlayInventoryOwner {
         return items.effective(stack,Component.MAX_DAMAGE)==null
                 ||items.effective(stack,Component.UNBREAKABLE)!=null
                 ||!(items.effective(stack,Component.DAMAGE) instanceof NumberValue damage)||damage.value()<=0;
+    }
+
+    /** Only admitted physical slots, captured without mutation or menu synchronization. */
+    Optional<List<Stack>> queryCommandSlots(int[] slots){
+        check();
+        var values=new ArrayList<Stack>(slots.length);
+        for(int slot:slots){
+            if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot>=98&&slot<=103))return Optional.empty();
+            values.add(inventory.slot(slot,selected));
+        }
+        return Optional.of(java.util.Collections.unmodifiableList(values));
     }
 
     /** Physical inventory slots, including an empty slot. Resolve and publish on the same owner. */

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Selected 1904–2537 entity, player, block-entity and item-tag rules.
@@ -219,9 +220,19 @@ public final class HistoricalVillageEraFix {
         }
         if (crosses(from, to, 2501) && List.of("minecraft:furnace","minecraft:blast_furnace","minecraft:smoker").contains(kind)) {
             int size = integer(fields.remove("RecipesUsedSize"), 0);
-            if (size > 65536) throw new IllegalArgumentException("historical furnace recipe count exceeds budget");
+            // Visit only present canonical recipe indices, in native numeric order.
+            var indices = new TreeSet<Integer>();
+            for (String key : fields.keySet()) {
+                String prefix = key.startsWith("RecipeLocation") ? "RecipeLocation"
+                        : key.startsWith("RecipeAmount") ? "RecipeAmount" : null;
+                if (prefix == null || size <= 0) continue;
+                try {
+                    int index = Integer.parseInt(key.substring(prefix.length()));
+                    if (index >= 0 && index < size && key.equals(prefix + index)) indices.add(index);
+                } catch (NumberFormatException ignored) { }
+            }
             var used = new LinkedHashMap<String,Tag>();
-            for (int i = 0; i < size; i++) {
+            for (int i : indices) {
                 int amount = integer(fields.remove("RecipeAmount" + i), 0);
                 String recipe = string(fields.remove("RecipeLocation" + i), "");
                 if (amount > 0 && !recipe.isEmpty()) used.put(id(recipe), new IntTag(amount));

@@ -156,7 +156,10 @@ public final class StockItemLock implements ScalarItemStacks.Value {
         var f=fields.children();
         if(f.containsKey("contains")){
             if(!(f.get("contains") instanceof ListTag wanted))return false;
-            for(Tag each:wanted.elements())if(actual.stream().noneMatch(v->matches.test(each,v)))return false;
+            for(Tag rawItem:wanted.elements()){
+                Tag each=calcite.command.BlockSavedText.unwrap(rawItem);
+                if(actual.stream().noneMatch(v->matches.test(each,v)))return false;
+            }
         }
         return !f.containsKey("size")||inRange(actual.size(),f.get("size"));
     }

@@ -196,3 +196,33 @@ Actual two-region planned cuts and owner admission of 229 mobs (including
 rejected constructor IDs) match direct execution, canonical SHA256
 2b29ff4c9d007710dedd675d14e0a0819491ca4944491ecb7e48d6609bb27bfc.
 The production global allocator/body RNG binding and actual split dispatch remain separate.
+
+Stock owner integration now passes native item predicates into actual
+`execute if/unless items entity` evaluation. Thirteen native command rows,
+counting, nested execution and real read-only owner slots are exercised;
+mixed-page saved ingress and unsupported predicates remain excluded.
+Stock locator colors use the native team fallback, including dark gray for
+a black team while an explicitly black player icon remains black, in a
+two-peer encrypted ticketed world.
+
+The active stock recipe owner now receives the same authenticated catalog
+as initial presentation. Two encrypted synthetic peers exercised native
+learned-to-seen packets and a real command grant; independent existing and
+fresh player recipe-book NBT survived save and reopen. This does not claim
+official-client or complete gameplay replay.
+
+Native regional construction now binds the shared cohort/replay allocator
+and an explicitly seeded resident body source. 3,584 independent constructor
+vectors, 229 region-born mobs and native chicken save/reopen were tested.
+Canonical regional SHA256
+452f266423244dfd84cbfc42e41adebb95fc0400b0b6716f47e77fe4d6937123;
+default seed binding and active live region dispatch remain work in progress.
+
+Follow-on main: `fc845b6f` includes #1492 and #1732. Java's bounded held
+border admission now advances three distant real tickets without discarding
+unsaved work; it is not the native renewable terrain scheduler. Historical
+save admission now bounds migration expansion before allocating expanded
+records, and furnace migration visits the canonical present keys in numeric
+order rather than scanning empty indices. Exact migration diagnostics and
+the whole native recovery path remain unaudited. Main subsequently advanced
+to `297bdf2d` (#1733); Java motion/block-update changes are under review.

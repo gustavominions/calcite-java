@@ -20,7 +20,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
@@ -94,6 +93,10 @@ public final class PreparedCohortService {
         }
         default int editRecipes(List<UUID> players,boolean give,String key)throws IOException {return -1;}
         default Optional<calcite.wire.ScalarItemStacks.Stack> commandHand(UUID player,boolean offhand)throws IOException {
+            return Optional.empty();
+        }
+        /** One read-only physical inventory cut; null elements represent empty slots. */
+        default Optional<List<calcite.wire.ScalarItemStacks.Stack>> commandItems(UUID player,int[] slots)throws IOException {
             return Optional.empty();
         }
         /** Apply a compiled direct modifier to one actual physical inventory slot on its owner. */
@@ -229,6 +232,8 @@ public final class PreparedCohortService {
         default LiveItemEntities.HealDecision playerHeal(Player player,float amount,String reason)throws IOException {
             return new LiveItemEntities.HealDecision(false,amount);
         }
+        /** The saved/live scoreboard's RGB fallback for player locator icons, or -1. */
+        default int locatorTeamColor(String profile){return -1;}
         /** Resolve stock player display names once for the ordered shutdown list. */
         default StockSignedMessageCommands.Names shutdownNames(List<Player> players) {
             return player->Optional.of(plainDisplayName(player));
@@ -572,7 +577,7 @@ public final class PreparedCohortService {
             throw new IllegalArgumentException("online cohort accepts recording tapes only");
         var gates=new Gates();
         var permits=new Semaphore(policy.capacity());
-        var ids=new AtomicInteger();
+        var ids=new StockEntityIds();
         var acceptFailure=new AtomicReference<IOException>();
         var tickFailure=new AtomicReference<IOException>();
         var loop=new AtomicReference<TickLoop>();
@@ -662,9 +667,10 @@ public final class PreparedCohortService {
                             var factory=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->{
                                 if(worldFactory!=null)storageResult(ticketed);
                                 var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
-                                        ()->ids.updateAndGet(Math::incrementExact),packets);
+                                        ids,packets);
                                 var playPeer=slot.directPeer(policy.compressionThreshold()).inPlay();
                                 owner.withCohortConnection(playPeer);
+                                owner.withLocatorTeamColors(afterTick::locatorTeamColor);
                                 if(afterTick.hasPlayChannels())owner.withCohortChannels(new BoundedPlayTranscript.PlayChannels(){
                                     public List<String> names(){return afterTick.playChannelNames();}
                                     public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{
@@ -903,6 +909,11 @@ public final class PreparedCohortService {
                                             var target=owners.get(id);
                                             return target==null?Optional.empty():target.commandHand(offhand);
                                         }
+                                        @Override public Optional<List<calcite.wire.ScalarItemStacks.Stack>> commandItems(UUID id,int[] slots) {
+                                            check();
+                                            var target=owners.get(id);
+                                            return target==null?Optional.empty():target.commandItems(slots);
+                                        }
                                         @Override public boolean modifyItem(UUID id,int slot,
                                                 java.util.function.UnaryOperator<calcite.wire.ScalarItemStacks.Stack> modifier)throws IOException {
                                             check();
@@ -1039,7 +1050,7 @@ public final class PreparedCohortService {
                             try{
                                 var opened=Objects.requireNonNull(worldFactory.open(world));
                                 try{
-                                    opened.bindEntityIds(()->ids.updateAndGet(Math::incrementExact));
+                                    opened.bindEntityIds(ids);
                                     opened.bindPlayerPushUp((dimension,pos)->{
                                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
                                             slot.owner.liftFromBlock(dimension,pos);

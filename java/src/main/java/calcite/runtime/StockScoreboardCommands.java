@@ -24,6 +24,9 @@ public final class StockScoreboardCommands {
     private static final Set<String> READ_ONLY=Set.of("health","food","air","armor","xp","level");
     private static final List<String> COLORS=List.of("black","dark_blue","dark_green","dark_aqua","dark_red","dark_purple",
             "gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+    private static final int[] LOCATOR_COLORS={0x303030,0x0000aa,0x00aa00,0x00aaaa,0xaa0000,0xaa00aa,
+            0xffaa00,0xaaaaaa,0x555555,0x5555ff,0x55ff55,0x55ffff,0xff5555,0xff55ff,0xffff55,0xffffff};
+    private final Map<String,Integer> locatorColors;
     private final Path file;
     private final Map<String,CompoundTag> objectives=new LinkedHashMap<>();
     private record ScoreKey(String holder,String objective) {}
@@ -53,7 +56,26 @@ public final class StockScoreboardCommands {
                         slots.put(slot,value.value());
                 }
         }
+        // The stock scoreboard currently retains saved Teams without mutating team membership.
+        // Parse once when the owner opens it; no NBT copy or linear team scan on a locator tick.
+        locatorColors=locatorColors(other.get("Teams"));
     }
+
+    private static Map<String,Integer> locatorColors(Tag teams){
+        var result=new LinkedHashMap<String,Integer>();
+        for(var tag:list(teams))if(tag instanceof CompoundTag team){
+            int color=COLORS.indexOf(str(team,"TeamColor",""));
+            for(var member:list(team.children().get("Players")))if(member instanceof StringTag player){
+                if(color<0)result.remove(player.value());
+                else result.put(player.value(),LOCATOR_COLORS[color]);
+            }
+        }
+        return Map.copyOf(result);
+    }
+
+    /** Native team fallback uses dark gray for black; -1 means no configured team color. */
+    public int locatorTeamColor(String profile){return locatorColors.getOrDefault(profile,-1);}
+
     private static List<Tag> list(Tag tag){return tag instanceof ListTag l?l.elements():List.of();}
     private static String str(CompoundTag tag,String name,String fallback){
         return tag.children().get(name) instanceof StringTag s?s.value():fallback;

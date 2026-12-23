@@ -11,7 +11,10 @@ import java.util.ArrayList;
 
 /** Ordinary Mob.dropCustomDeathLoot, followed by getBaseExperienceReward. */
 final class ResidentDeathEquipment {
-    record Plan(List<Slot> kept,List<Slot> dropped,int reward,long before,WorldgenRandom.Legacy random){}
+    record Plan(List<Slot> kept,List<Slot> dropped,int reward,long before,WorldgenRandom.Legacy random,WorldgenRandom.Legacy.State witness){
+        Plan(List<Slot> kept,List<Slot> dropped,int reward,long before,WorldgenRandom.Legacy random){this(kept,dropped,reward,before,random,null);}
+        Plan withWitness(WorldgenRandom.Legacy.State state){return new Plan(kept,dropped,reward,before,random,state);}
+    }
     static Plan roll(List<Slot> worn,Tag chances,String species,boolean baby,boolean jockey,boolean credited,long before,WorldgenRandom.Legacy random){
         return roll(worn,chances,species,baby,jockey,credited,0,before,random);
     }

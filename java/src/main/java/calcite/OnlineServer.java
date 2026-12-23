@@ -393,6 +393,9 @@ final class OnlineServer {
                         }
                         return !stopping.get() && tick < opts.ticks;
                     }
+                    public int locatorTeamColor(String profile){
+                        var scores=scoreboard.get();return scores==null?-1:scores.locatorTeamColor(profile);
+                    }
                     public calcite.runtime.StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players) {
                         return calcite.runtime.StockChatNames.context(
                                 java.util.Objects.requireNonNull(scoreboard.get()).chatData(),players,p->Optional.empty());
@@ -452,7 +455,7 @@ final class OnlineServer {
                                 (target,path)->dataCommands.functionArguments(target,path,player,players));
                         if(function.isPresent())return function;
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
-                                player,players,world,(nested,source,online)->dispatch(source,nested,online,access,permission));
+                                player,players,world,access,(nested,source,online)->dispatch(source,nested,online,access,permission));
                         if(execute.isPresent())return execute;
                         var mode=StockPlayerCommands.gameMode(command,permission,commandFeedback.get(),
                                 player,players,access::changeModes);
@@ -578,7 +581,7 @@ final class OnlineServer {
         if (book.isEmpty() && data.children().containsKey("recipeBook")) throw new ProtocolException("unsupported saved recipe book");
         var restored = book.orElseGet(() -> PlayerRecipeBook.fromDecoded(catalog.catalog(), List.of(), List.of(), settings));
         var recipes = new PreparedJoinPresentation.Recipes(update.update(), restored.settings(),
-                calcite.wire.PlayRecipeBookPackets.packAdd(restored.snapshot()));
+                calcite.wire.PlayRecipeBookPackets.packAdd(restored.snapshot()),catalog);
         var effects = PlayerEffectPresentation.capture(PlayerEffects.read(data), List.of(), false, false);
         return new PreparedJoinPresentation.OwnerView(advertised, permission, 2, 0,
                 rate.snapshot(), recipes, effects, new PreparedOverworldEnvironment.Levels(0,0,0,0),

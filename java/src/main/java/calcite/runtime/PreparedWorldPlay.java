@@ -143,8 +143,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                               PlayJoinBootstrap.PlayerPosition position) throws IOException;
     }
 
-    public record Presentation(PlayJoinBootstrap.Bootstrap bootstrap, PlayPreChunkJoin tail,List<byte[]> initialState) {
-        public Presentation(PlayJoinBootstrap.Bootstrap bootstrap,PlayPreChunkJoin tail){this(bootstrap,tail,List.of());}
+    public record Presentation(PlayJoinBootstrap.Bootstrap bootstrap,PlayPreChunkJoin tail,List<byte[]> initialState,
+                               PreparedSavedRecipeBook liveBook) {
+        public Presentation(PlayJoinBootstrap.Bootstrap bootstrap,PlayPreChunkJoin tail){this(bootstrap,tail,List.of(),null);}
+        public Presentation(PlayJoinBootstrap.Bootstrap bootstrap,PlayPreChunkJoin tail,List<byte[]> initialState){
+            this(bootstrap,tail,initialState,null);
+        }
         public Presentation { Objects.requireNonNull(bootstrap); Objects.requireNonNull(tail);initialState=List.copyOf(initialState); }
     }
 
@@ -609,6 +613,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var position = PlayJoinBootstrap.readPosition(PlayMotionBinding.encodeTeleport(teleport));
         var presentation = Objects.requireNonNull(packets.snapshot(source, prepared, joined, position));
         var bootstrap = presentation.bootstrap();
+        if(presentation.liveBook()!=null){
+            if(ticketWorld==null||(finalized.get()==null&&replayFinal==null)||savedRecipes!=null||freshRecipes!=null
+                    ||!presentation.liveBook().ticketed()||!presentation.liveBook().matches(source))
+                throw new ProtocolException("live recipe book requires the same ticketed admission");
+            savedRecipeBook=presentation.liveBook();
+        }
         if(ticketWorld!=null) {
             var difficulty=ticketWorld.difficulty(joined.dimension());
             if(difficulty.isPresent()) {
@@ -828,7 +838,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if (acknowledged != null && acknowledged.input() == VerifiedInput.CLIENT_OPTIONS)
                 session.withPreparedClientOptions(acknowledged.finish(), joined);
             if (entry.ordinaryHelp() != null) session.withPreparedOrdinaryHelp(entry.ordinaryHelp());
-            if (savedRecipeBook != null) session.withPreparedSavedRecipes(savedRecipeBook);
+            if(savedRecipeBook!=null){
+                if(savedRecipeBook.ticketed())session.withTicketedRecipes(savedRecipeBook);
+                else session.withPreparedSavedRecipes(savedRecipeBook);
+            }
             if (ticketLevel == null) chunks.seedPrepared(center);
             if (stagedRegeneration != null) {
                 session.withPreparedRegeneration(stagedRegeneration.status(),regeneration.tracker());
@@ -1936,6 +1949,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return changed;
     }
 
+    Optional<List<Stack>> commandItems(int[] slots) {
+        bindOwner();
+        return stockInventory==null?Optional.empty():stockInventory.queryCommandSlots(slots);
+    }
+
     boolean modifyCommandItem(int slot,java.util.function.UnaryOperator<Stack> modifier)throws IOException {
         bindOwner();
         if(stockInventory==null)return false;
@@ -2368,6 +2386,28 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private StockLocator.Settings locatorSettings;
+    private java.util.function.ToIntFunction<String> locatorTeamColors=profile->-1;
+    private calcite.wire.PlayWaypointPackets.Icon locatorResolvedIcon;
+    private int locatorTeamColor=Integer.MIN_VALUE;
+
+    void withLocatorTeamColors(java.util.function.ToIntFunction<String> colors){
+        if(peerUsed.get()||locatorSettings!=null)throw new IllegalStateException("locator owner already started");
+        locatorTeamColors=Objects.requireNonNull(colors);
+    }
+
+    private calcite.wire.PlayWaypointPackets.Icon locatorIcon(){
+        var own=locatorSettings.icon();
+        // An explicit saved RGB, including black, always takes precedence over team color.
+        if(own.rgb().isPresent())return own;
+        int color=locatorTeamColors.applyAsInt(entry.tail().self().name());
+        if(color<0||color>0xffffff)return own;
+        if(locatorResolvedIcon==null||locatorTeamColor!=color){
+            locatorTeamColor=color;
+            locatorResolvedIcon=new calcite.wire.PlayWaypointPackets.Icon(own.style(),java.util.OptionalInt.of(color));
+        }
+        return locatorResolvedIcon;
+    }
+
     private java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> locatorEquipment;
     private double locatorTransmit,locatorReceive;
     StockLocator.Beacon locatorBeacon(){
@@ -2386,7 +2426,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean spectator=motion.profile().mode()==AuthoritativeMovement.Mode.SPECTATOR;
         return new StockLocator.Beacon(entry.join().entityId(),entry.join().player(),currentDimension(entry.join().dimension()),
                 motion.position(),layout.center(),layout.radius(),spectator,motion.tick()>0,
-                hide?0:locatorTransmit,locatorReceive,locatorSettings.icon());
+                hide?0:locatorTransmit,locatorReceive,locatorIcon());
     }
 
     Optional<PeerState> peerState(){

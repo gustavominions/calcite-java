@@ -35,10 +35,17 @@ search, real `TicketedStockLevel` tickets/player moves and transfers, and the JF
    return the highest actually used ID, including rejected constructors. Draw each
    UUID from the entity's legacy seed as `Body.made` does, retaining the post-UUID
    RNG state. The explicit `LiveNaturalSpawning` regional owner-admission seam is
-   tested with two independent origin workers, including refused entities. Binding
-   the actual server ID/seed allocator, the entity's later body RNG, recorder lines
-   and live `LiveNaturalSpawning.tick` (presently `ThreadLocalRandom`) remains. This
-   is not a production tick dispatch.
+   tested with two independent origin workers, including refused entities. The
+   actual server ID allocator now uses one reservation-aware `StockEntityIds`
+   source in live and replay cohorts; regional batches return the highest consumed
+   stride before ordinary IDs resume. The explicit seeded resident constructor now
+   consumes native yaw and chicken timer draws after UUID, shares its body source
+   across existing supported AI/growth/despawn/grazing and staged loot draws, and
+   recreates that constructor on seeded load before overlaying the saved UUID/timer.
+   No extra random-state field is written to vanilla NBT. Binding the native global
+   seed stream and recorded clock to default stock initialization, complete entity
+   AI/random draw parity, recorder lines and live regional `LiveNaturalSpawning.tick`
+   (presently `ThreadLocalRandom`) remain. This is not a production tick dispatch.
 3. **Immutable worker terrain and local spawn ledgers.** Native `lay_out_spawning` and
    `terrain_loan.calx` build a stable ownership/terrain view at the barrier. Java must loan
    held block/biome/light/structure facts and count populations at the cut, admit no worker

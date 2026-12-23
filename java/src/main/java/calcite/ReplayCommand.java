@@ -68,7 +68,8 @@ final class ReplayCommand {
 
     private static final Set<String> SUPPORTED=Set.of("accept_teleportation","chunk_batch_received","keep_alive",
             "move_player_pos","move_player_pos_rot","move_player_rot","move_player_status_only","player_abilities",
-            "player_input","client_information","custom_payload","player_loaded","client_tick_end");
+            "player_input","client_information","custom_payload","player_loaded","client_tick_end",
+            "recipe_book_change_settings","recipe_book_seen_recipe");
     private static void preflight(Path recording)throws IOException{
         var log=CalciteInputLog.decode(Files.readAllBytes(recording));
         if(log.torn()!=0)throw new IOException("recording has a truncated tail");

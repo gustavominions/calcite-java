@@ -125,6 +125,7 @@ public final class CalciteV1ModerationHost {
                 barrier(publisher);
                 return next.continuePlaying(tick, players);
             }
+            @Override public int locatorTeamColor(String profile){return next.locatorTeamColor(profile);}
             @Override public calcite.runtime.StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players) {
                 return next.shutdownNames(players);
             }
