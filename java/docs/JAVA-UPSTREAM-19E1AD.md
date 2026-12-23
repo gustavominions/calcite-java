@@ -644,3 +644,23 @@ queue mutation/unpack, rather than allocating a hash table at registration.
 The cold-chunk benchmark preserves all 64,000 saved tick entries and
 measures 6,310,968 to 1,631,708 allocated bytes (74.1% reduction).
 [Benchmark](../tools/benchmarks/saved_tick_membership).
+
+Native static fluid-face packing is now used in actual live fluid wall
+queries, only for checksum-pinned geometry and registry identities;
+52 dynamic offset states retain the positional geometry. All 677,376
+static shape-pair/direction cases match the original geometry, and
+dynamic fallbacks are checked in both orders and positions. The
+100,000-query isolated A/B replay measured 46.705→0.533 ms median CPU
+(87.7x), 133,590,576→56 allocated bytes; identical checksum.
+[Evidence](../tools/benchmarks/fluid_faces).
+
+Stock thermal random ticks use native block-light thresholds for ice
+and snow with the actual realm's stock evaporation rule, ordinary loot
+reservation and fluid update path; the native game-event callback is
+not claimed. Stock zombie sunburn uses the pinned dimension environment
+and native f32 random threshold after travel, including burning-time
+attribute scaling; damageable helmet and full freezing transitions
+remain separate. Loaded ordinary chests and barrels now support the
+stock item-command range and source/target operations through actual
+owners, with exact saves and open menu updates. Stock scoreboard data
+is published through the same durable saved-world journal owner.

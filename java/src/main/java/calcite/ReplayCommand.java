@@ -107,7 +107,7 @@ final class ReplayCommand {
                 return new ReplayDriver.Environment(){
                     private StockScoreboardCommands scoreboard;
                     @Override public PreparedCohortService.TicketedWorld openWorld(SavedWorldStart save)throws IOException{
-                        scoreboard=StockScoreboardCommands.open(privateWorld);return factory.open(save);
+                        scoreboard=StockScoreboardCommands.open(save);return factory.open(save);
                     }
                     @Override public PreparedJoinPresentation presentation(PinnedVanillaRegistrySnapshot registries,
                             PreparedCohortService.TicketedWorld world){return new PreparedJoinPresentation(registries,

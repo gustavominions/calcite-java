@@ -152,6 +152,7 @@ public final class LiveItemEntities {
         }
         default boolean residentInLava(Aabb body){return false;}
         default boolean residentInWater(Aabb body){return false;}
+        default boolean residentPowderEndpoint(Aabb body,double fall){return false;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
@@ -611,6 +612,7 @@ public final class LiveItemEntities {
     List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
     List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
     void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
+    void sunBurning(java.util.function.BooleanSupplier source){check();mobs.sunBurning(source);}
     void residentRain(java.util.function.Predicate<calcite.game.BlockPos> source){check();mobs.rain(source);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}

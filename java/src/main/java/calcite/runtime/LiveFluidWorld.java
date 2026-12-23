@@ -29,6 +29,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     private final LivePlayWorld world;
     private final MovementShapeCatalog shapes;
     private final StockFluidFacts facts;
+    private final boolean staticStockFaces;
     private final Effects effects;
     private final RandomGenerator random;
     private final int water, lava;
@@ -46,6 +47,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
                           int water, int lava, boolean fastLava, boolean waterSources, boolean lavaSources) {
         this.world = Objects.requireNonNull(world); this.shapes = Objects.requireNonNull(shapes);
         this.facts = facts;
+        this.staticStockFaces = shapes.pinnedStock() && StockRegistryPin.MATCH;
         this.effects = Objects.requireNonNull(effects); this.random = Objects.requireNonNull(random);
         if (water <= 0 || lava <= 0 || water == lava) throw new IllegalArgumentException("invalid fluid IDs");
         this.water = water; this.lava = lava;
@@ -103,7 +105,31 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         if (fluid != water && fluid != lava) throw new IllegalArgumentException("unknown fluid");
         return property(id(fluid == water ? "water" : "lava"), "level", Integer.toString(level));
     }
+    private static final class StockRegistryPin {
+        private static final boolean MATCH = matches();
+        private static boolean matches() {
+            try (var in = VanillaWorldRegistries.class.getResourceAsStream("registries-26.4.1.bin")) {
+                return in != null && java.util.HexFormat.of().formatHex(java.security.MessageDigest
+                        .getInstance("SHA-256").digest(in.readAllBytes()))
+                        .equals("5c0d0e8c45ad3ead1230d3d7c5c8f7ebd2112233a775e40c7e071478ba6eb083");
+            } catch (IOException failure) {
+                return false;
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+    }
+
     @Override public boolean passesWall(FlowingFluid.Direction direction, BlockPos from, int here, int there) {
+        if (staticStockFaces && here >= 0 && here < shapes.stateCount()
+                && there >= 0 && there < shapes.stateCount()
+                && !StockFluidFaces.moving(here) && !StockFluidFaces.moving(there)) {
+            return StockFluidFaces.passes(direction.ordinal(), shapes.shapeId(here), shapes.shapeId(there));
+        }
+        return passesWallGeometry(direction, from, here, there);
+    }
+
+    boolean passesWallGeometry(FlowingFluid.Direction direction, BlockPos from, int here, int there) {
         // Fluid faces are slices of the collision shapes at the block boundary. Offset
         // collision shapes must be evaluated at each block's own position.
         int axis = switch (direction) { case DOWN, UP -> 1; case NORTH, SOUTH -> 2; default -> 0; };

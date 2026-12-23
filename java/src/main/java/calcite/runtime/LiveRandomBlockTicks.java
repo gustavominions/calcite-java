@@ -25,6 +25,8 @@ final class LiveRandomBlockTicks {
     private static final java.util.BitSet DECAYING=decayingStates();
     @FunctionalInterface interface LeafDecay { void remove(BlockPos pos,int before,int next,RandomGenerator random); }
     private LeafDecay leafDecay=(pos,before,next,random)->{};
+    private LiveThermalMelt thermalMelt;
+    void thermalMelt(LiveThermalMelt melt){thermalMelt=Objects.requireNonNull(melt);}
     private Predicate<BlockPos> rainingAt = pos -> false;
     private IntSupplier skyDarken = () -> 0;
     private Consumer<BlockPos> pushUp = pos -> {};
@@ -73,6 +75,7 @@ final class LiveRandomBlockTicks {
             return;
         }
         try {
+            if(thermalMelt!=null&&thermalMelt.tick(before,pos,random))return;
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
             if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
             if(LiveVineGrowth.vine(before)){LiveVineGrowth.tick(before,pos,level,world,fluids,vineSpread.getAsBoolean(),random);return;}

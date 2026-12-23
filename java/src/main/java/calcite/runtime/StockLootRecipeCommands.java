@@ -182,12 +182,19 @@ public final class StockLootRecipeCommands {
             String operation=in.take();
             if(!java.util.Set.of("modify","replace","fill","override").contains(operation))return Optional.empty();
             boolean modify=operation.equals("modify");
-            if(!in.take().equals("entity"))return Optional.empty();
-            var targets=select(in.take(),source,players);
-            if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+            String targetKind=in.take();
+            List<PreparedCohortService.Player> targets=List.of();
+            BlockPos blockTarget=null;LiveSimulationHooks targetHooks=null;
+            if(targetKind.equals("entity")){
+                targets=select(in.take(),source,players);
+                if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+            }else if(targetKind.equals("block")){
+                blockTarget=in.position(source);
+                targetHooks=loadedItemBlock(world,source.dimension(),blockTarget);
+            }else return Optional.empty();
             String slotName=in.take();
-            int[] destinations=physicalRange(slotName);
-            if(destinations==null){
+            int[] destinations=blockTarget==null?physicalRange(slotName):null;
+            if(blockTarget==null&&destinations==null){
                 int slot=slotName.equals("player.cursor")||slotName.equals("horse.chest")?499:
                         slotName.matches("player\\.crafting\\.[0-3]")?copySlot(slotName):slot(slotName);
                 if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499||slot>=500&&slot<504))
@@ -206,16 +213,17 @@ public final class StockLootRecipeCommands {
             }else{
                 String method=in.take();
                 if(method.equals("from")){
-                    if(!in.take().equals("entity"))return Optional.empty();
-                    var sources=select(in.take(),source,players);
-                    if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                    String sourceKind=in.take();
+                    List<PreparedCohortService.Player> sources=List.of();
+                    BlockPos blockSource=null;LiveSimulationHooks sourceHooks=null;
+                    if(sourceKind.equals("entity")){
+                        sources=select(in.take(),source,players);
+                        if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                    }else if(sourceKind.equals("block")){
+                        blockSource=in.position(source);
+                        sourceHooks=loadedItemBlock(world,source.dimension(),blockSource);
+                    }else return Optional.empty();
                     String sourceSlotName=in.take();
-                    int[] from=physicalRange(sourceSlotName);
-                    if(from==null)from=switch(sourceSlotName){
-                        case "player.crafting.*"->new int[]{500,501,502,503};
-                        case "weapon.*"->new int[]{98,99};
-                        default->new int[]{copySlot(sourceSlotName)};
-                    };
                     if(in.remaining()>1)return reply(true,true,"command.unknown.argument");
                     StockBlockLoot.CommandModifier change=null;
                     java.util.random.RandomGenerator random=null;
@@ -227,10 +235,31 @@ public final class StockLootRecipeCommands {
                     // Native items_from reads every source before any destination writes.
                     // An empty source is a copied empty stack, not a missing slot.
                     var copies=new ArrayList<calcite.game.PlayerInventory.PickedStack<Stack>>();
-                    for(var player:sources)for(int slot:from){
-                        var read=access.readCommandCopy(player.id(),slot);
-                        if(read.isEmpty())return reply(true,true,"commands.item.source.no_such_slot",text(sourceSlotName));
-                        copies.add(read.orElseThrow());
+                    if(blockSource!=null){
+                        var storage=commandBlockStorage(sourceHooks,blockSource,true);
+                        int[] from=blockRange(sourceSlotName,storage.size());
+                        if(from.length==0)return reply(true,true,"commands.item.source.no_such_slot",text(sourceSlotName));
+                        for(int slot:from){
+                            Stack stack=storage.slot(slot);
+                            // A block's stack-local selected bundle item is not yet owned by
+                            // this projection. Never claim to copy a potentially marked bundle.
+                            if(stack!=null&&ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.BUNDLE_CONTENTS)
+                                    instanceof ScalarItemStacks.BundleValue bundle&&!bundle.contents().isEmpty())
+                                return reply(true,true,"commands.generic.failed");
+                            copies.add(new calcite.game.PlayerInventory.PickedStack<>(stack,-1));
+                        }
+                    }else{
+                        int[] from=physicalRange(sourceSlotName);
+                        if(from==null)from=switch(sourceSlotName){
+                            case "player.crafting.*"->new int[]{500,501,502,503};
+                            case "weapon.*"->new int[]{98,99};
+                            default->new int[]{copySlot(sourceSlotName)};
+                        };
+                        for(var player:sources)for(int slot:from){
+                            var read=access.readCommandCopy(player.id(),slot);
+                            if(read.isEmpty())return reply(true,true,"commands.item.source.no_such_slot",text(sourceSlotName));
+                            copies.add(read.orElseThrow());
+                        }
                     }
                     // A modifier runs over every gathered stack in source order, even if a
                     // single-slot replacement ultimately consumes only the first.
@@ -265,6 +294,32 @@ public final class StockLootRecipeCommands {
                 }else return Optional.empty();
             }
             Tag shown=known!=null&&feedback?shownStack(known):null;
+            if(blockTarget!=null){
+                var storage=commandBlockStorage(targetHooks,blockTarget,false);
+                int[] slots=blockRange(slotName,storage.size());
+                if(slots.length==0)return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
+                int count=modify?slots.length:providerCount(operation,slots.length,provider.size());
+                int total=0;
+                // Native put_slot saves/touches this container part per accepted slot.
+                // Refresh between slots so comparator-driven changes are not overwritten.
+                for(int i=0;i<count;i++){
+                    if(i>0)storage=commandBlockStorage(targetHooks,blockTarget,false);
+                    int slot=slots[i];
+                    if(slot>=storage.size())continue;
+                    var copy=modify?new calcite.game.PlayerInventory.PickedStack<>(modifier.apply(storage.slot(slot)),-1):
+                            providerNext(operation,provider,i);
+                    if(copy.index()>=0)continue; // external stack-local pick owner is out of scope
+                    if(!commandBlockWrite(storage,slot,copy.stack()))continue;
+                    targetHooks.blocks().analogChanged(blockTarget);
+                    total++;
+                }
+                if(total==0)return itemFailed(known);
+                var args=new ArrayList<TranslatableText.Argument>();
+                args.add(number(total));args.add(number(blockTarget.x()));args.add(number(blockTarget.y()));args.add(number(blockTarget.z()));
+                if(shown!=null)args.add(new TranslatableText.Text(shown));
+                return reply(feedback,false,"commands.item.block."+(modify?"modify":"replace")+".success"+(known!=null?".known_item":""),
+                        args.toArray(TranslatableText.Argument[]::new));
+            }
             var changed=new ArrayList<PreparedCohortService.Player>();
             int total=0;
             if(destinations.length==1){
@@ -283,13 +338,9 @@ public final class StockLootRecipeCommands {
                 // The native provider restarts at its first source for each player.
                 // replace consumes each once, fill cycles (including empty entries),
                 // override consumes each once then explicitly writes empty stacks.
-                int count=operation.equals("replace")?Math.min(destinations.length,provider.size()):destinations.length;
+                int count=providerCount(operation,destinations.length,provider.size());
                 var writes=new ArrayList<calcite.game.PlayerInventory.PickedStack<Stack>>(count);
-                for(int i=0;i<count;i++){
-                    if(operation.equals("fill"))writes.add(provider.get(i%provider.size()));
-                    else if(i<provider.size())writes.add(provider.get(i));
-                    else writes.add(new calcite.game.PlayerInventory.PickedStack<>(null,-1));
-                }
+                for(int i=0;i<count;i++)writes.add(providerNext(operation,provider,i));
                 var slots=count==destinations.length?destinations:java.util.Arrays.copyOf(destinations,count);
                 var cut=List.copyOf(writes);
                 for(var p:targets){
@@ -297,11 +348,7 @@ public final class StockLootRecipeCommands {
                     if(n>0){changed.add(p);total+=n;}
                 }
             }
-            if(changed.isEmpty()){
-                if(known!=null)return reply(true,true,"commands.item.target.failed.known_item",
-                        text((known.item()==0?0:known.count())+" "+calcite.world.StockItemData.name(known.item())));
-                return reply(true,true,"commands.item.target.failed");
-            }
+            if(changed.isEmpty())return itemFailed(known);
             if(!feedback)return Optional.of(List.of());
             String key="commands.item.entity."+(modify?"modify":"replace")+".success."+(changed.size()==1?"single":"multiple");
             var args=new ArrayList<TranslatableText.Argument>();
@@ -309,6 +356,8 @@ public final class StockLootRecipeCommands {
             else args.add(number(changed.size()));
             if(known!=null){key+=".known_item";args.add(new TranslatableText.Text(shown));}
             return reply(true,false,key,args.toArray(TranslatableText.Argument[]::new));
+        }catch(BlockItemFailure invalid){
+            return reply(true,true,invalid.key,invalid.args);
         }catch(StockGiveArguments.Failure invalid){
             return Optional.of(List.of(new PlayChatPresentation.SystemMessage(invalid.text(),false).encode()));
         }catch(StockPlayerSelectors.UnsupportedOption invalid){
@@ -316,6 +365,68 @@ public final class StockLootRecipeCommands {
         }catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid){
             return reply(true,true,"commands.generic.failed");
         }
+    }
+
+    private static Optional<List<byte[]>> itemFailed(Stack known)throws IOException {
+        return known==null?reply(true,true,"commands.item.target.failed"):
+                reply(true,true,"commands.item.target.failed.known_item",
+                        text((known.item()==0?0:known.count())+" "+calcite.world.StockItemData.name(known.item())));
+    }
+    private static int providerCount(String operation,int destinations,int sources){
+        return operation.equals("replace")?Math.min(destinations,sources):destinations;
+    }
+    private static calcite.game.PlayerInventory.PickedStack<Stack> providerNext(String operation,
+            List<calcite.game.PlayerInventory.PickedStack<Stack>> provider,int i){
+        if(operation.equals("fill"))return provider.get(i%provider.size());
+        return i<provider.size()?provider.get(i):new calcite.game.PlayerInventory.PickedStack<>(null,-1);
+    }
+    private static final class BlockItemFailure extends RuntimeException {
+        final String key;final TranslatableText.Argument[] args;
+        BlockItemFailure(String key,TranslatableText.Argument... args){this.key=key;this.args=args;}
+    }
+    private static LiveSimulationHooks loadedItemBlock(PreparedCohortService.TicketedWorld world,String dimension,BlockPos pos)throws IOException{
+        var hooks=world.liveHooks(dimension).orElseThrow(()->new BlockItemFailure("argument.pos.unloaded"));
+        if(hooks.world().state(pos).isEmpty())throw new BlockItemFailure("argument.pos.unloaded");
+        return hooks;
+    }
+    /** Ordinary resolved chest/barrel part. Other actual block entities are not
+     * misreported as non-containers just because their native owner is not ported.
+     */
+    private static StockStorageMenu commandBlockStorage(LiveSimulationHooks hooks,BlockPos pos,boolean source)throws IOException {
+        var live=hooks.world();var state=live.state(pos);
+        if(state.isEmpty())throw new BlockItemFailure("argument.pos.unloaded");
+        String block=BLOCKS.commandText(state.getAsInt()).split("\\[",2)[0];
+        var kind=switch(block){
+            case "minecraft:chest","minecraft:trapped_chest"->StockStorageMenu.Kind.CHEST;
+            case "minecraft:barrel"->StockStorageMenu.Kind.BARREL;
+            default->null;
+        };
+        if(kind==null){
+            if(live.blockEntity(pos).isPresent())throw new BlockItemFailure("commands.generic.failed");
+            throw new BlockItemFailure("commands.item."+(source?"source":"target")+".not_a_container",
+                    number(pos.x()),number(pos.y()),number(pos.z()));
+        }
+        try{return new StockStorageMenu(live,List.of(pos),kind,null,true);}
+        catch(calcite.wire.ProtocolException unsupported){throw new BlockItemFailure("commands.generic.failed");}
+    }
+    /** The block owner has only its half/part slots, not the player's inventory range. */
+    private static int[] blockRange(String name,int size){
+        var ids=physicalRange(name);
+        if(ids==null)ids=new int[]{copySlot(name)};
+        return java.util.Arrays.stream(ids).filter(id->id>=0&&id<size).toArray();
+    }
+    private static boolean commandBlockWrite(StockStorageMenu storage,int slot,Stack stack)throws IOException{
+        if(stack!=null){
+            var items=ScalarItemStacks.builtin();
+            int maximum=items.effective(stack,ScalarItemStacks.Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
+            if(maximum<1||stack.count()<1)return false;
+            int count=Math.min(stack.count(),Math.min(99,maximum));
+            if(count!=stack.count())stack=new Stack(stack.item(),count,stack.patch());
+            if(calcite.world.StockItemData.encodingError(stack)!=null)return false;
+            try{if(calcite.world.StockItemData.toSavedPlay(stack)==null)return false;}
+            catch(calcite.wire.ProtocolException|IllegalArgumentException invalid){return false;}
+        }
+        storage.set(slot,stack);storage.save();return true;
     }
 
     /** Native range slots filtered by player_has_slot. Other slot-source expressions stay out. */

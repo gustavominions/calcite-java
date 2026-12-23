@@ -420,10 +420,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     /** Natural stock leaf decay: ordinary block loot, then native update and fluid restoration. */
     void decayLeaf(calcite.game.BlockPos pos,int before,int replacement,StockBlockLoot loot,
                    java.util.random.RandomGenerator random) {
+        removeNaturalBlock(pos,before,replacement,loot,random);
+    }
+
+    /** Natural removal with the ordinary stock loot, reserved before the block edit. */
+    boolean removeNaturalBlock(calcite.game.BlockPos pos,int before,int replacement,StockBlockLoot loot,
+                               java.util.random.RandomGenerator random) {
         check();
-        if(!(hooks instanceof LiveSimulationHooks live)||items==null)return;
+        if(!(hooks instanceof LiveSimulationHooks live)||items==null)return false;
         var world=live.world();
-        if(world.state(pos).orElse(-1)!=before)return;
+        if(world.state(pos).orElse(-1)!=before)return false;
         try{
             var drops=loot.drops(before,null,random,new StockBlockLoot.BlockContext(false,
                     (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz))));
@@ -432,11 +438,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 drops=List.of();
             }
             var reserved=drops.isEmpty()?null:items.prepareBlockDrops(pos,drops,random).orElse(null);
-            if(!drops.isEmpty()&&reserved==null)return;
-            if(world.replace(pos,replacement,3).isEmpty())return;
+            if(!drops.isEmpty()&&reserved==null)return false;
+            if(world.replace(pos,replacement,3).isEmpty())return false;
             if(reserved!=null)reserved.commit();
+            return true;
         }catch(UnsupportedOperationException unsupported){
             // A stock state without an admitted loot rule must remain in place.
+            return false;
         }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
@@ -529,10 +537,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 var spawn=save.worldSpawn().pos();
                 world.items.spawnArea(pos->world.border.bounds().contains(pos.x()+.5,pos.z()+.5),
                         spawn.dimension().equals(realm.name())?new calcite.game.BlockPos(spawn.pos().x(),spawn.pos().y(),spawn.pos().z()):null);
-                java.util.function.IntSupplier skyDarkening=()->{
+                java.util.function.LongSupplier clockTicks=()->{
                     var clocks=timeline.clocks.effective(realm.name()).clocks();
                     String clock=realm.type().equals("minecraft:the_end")?"minecraft:the_end":"minecraft:overworld";
-                    long ticks=clocks.stream().filter(c->c.name().equals(clock)).findFirst().orElseThrow().totalTicks();
+                    return clocks.stream().filter(c->c.name().equals(clock)).findFirst().orElseThrow().totalTicks();
+                };
+                java.util.function.IntSupplier skyDarkening=()->{
+                    long ticks=clockTicks.getAsLong();
                     var levels=weather.levels(realm.name()).orElse(null);
                     return environment.skyDarken(realm.type(),ticks,levels==null?0:levels.rainLevel(),
                             levels==null?0:levels.thunderLevel());
@@ -548,18 +559,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
                 };
                 world.items.residentRain(rains);
-                world.items.sunlight(pos->{
-                    int dark=skyDarkening.getAsInt();
-                    if(dark>=4||!world.level.skyExposed(pos))return 0;
+                world.items.sunBurning(()->{
+                    long ticks=clockTicks.getAsLong();
                     var levels=weather.levels(realm.name()).orElse(null);
-                    if(levels!=null&&levels.raining()){
-                        var biome=world.level.biome(pos);
-                        if(biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel()))
-                            return 0;
-                    }
-                    int raw=Math.max(world.level.light(pos,false),world.level.light(pos,true)-dark);
-                    double x=Math.clamp(raw,0,15)/15.0;
-                    return x/(4-3*x);
+                    return environment.monstersBurn(realm.type(),ticks,levels==null?0:levels.rainLevel(),
+                            levels==null?0:levels.thunderLevel());
                 });
                 if(world.hooks instanceof LiveSimulationHooks live) {
                     live.randomEnvironment(pos->{

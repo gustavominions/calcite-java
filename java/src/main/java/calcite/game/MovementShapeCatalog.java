@@ -13,12 +13,14 @@ public final class MovementShapeCatalog {
     private final ShapeCollision.Shape[] shapes;
     private final int[] factorBlocks;
     private final float[] factors;
+    private final boolean pinnedStock;
 
-    private MovementShapeCatalog(int[] states, ShapeCollision.Shape[] shapes, int[] factorBlocks, float[] factors) {
+    private MovementShapeCatalog(int[] states, ShapeCollision.Shape[] shapes, int[] factorBlocks, float[] factors, boolean pinnedStock) {
         this.states = states;
         this.shapes = shapes;
         this.factorBlocks = factorBlocks;
         this.factors = factors;
+        this.pinnedStock = pinnedStock;
     }
 
     public record BlockFactors(float friction, float speedFactor, float jumpFactor,
@@ -29,11 +31,25 @@ public final class MovementShapeCatalog {
     public static MovementShapeCatalog builtin() throws IOException {
         try (InputStream in = MovementShapeCatalog.class.getResourceAsStream(RESOURCE)) {
             if (in == null) throw new IOException("Movement catalog missing: " + RESOURCE);
-            return read(in);
+            byte[] bytes = in.readAllBytes();
+            return read(new java.io.ByteArrayInputStream(bytes), pinned(bytes));
+        }
+    }
+
+    private static boolean pinned(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+                    .equals("ffd8ab62e87601c401773316837ae726fbc33acf0ece86b5a02c9d67e4a81250");
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
     }
 
     public static MovementShapeCatalog read(InputStream in) throws IOException {
+        return read(in, false);
+    }
+
+    private static MovementShapeCatalog read(InputStream in, boolean pinnedStock) throws IOException {
         var input = new DataInputStream(in);
         if (input.readInt() != 0x43474D31) throw new IOException("Movement catalog has invalid identifier");
         int[] states = shorts(input);
@@ -72,7 +88,7 @@ public final class MovementShapeCatalog {
         }
         var values = new float[factorBits.length];
         for (int i = 0; i < values.length; i++) values[i] = Float.intBitsToFloat(factorBits[i]);
-        return new MovementShapeCatalog(states, shapes, blocks, values);
+        return new MovementShapeCatalog(states, shapes, blocks, values, pinnedStock);
     }
 
     private static void starts(int[] start, int expectedLast) throws IOException {
@@ -100,6 +116,7 @@ public final class MovementShapeCatalog {
     private static int[] ints(DataInputStream in) throws IOException { return read(in, 4); }
     private static double units(int encoded) { return (encoded - 16) / 32.0; }
 
+    public boolean pinnedStock() { return pinnedStock; }
     public int stateCount() { return states.length; }
     public int shapeCount() { return shapes.length; }
     public int shapeId(int state) { return states[state]; }

@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.command.StockPlayerSelectors;
 import calcite.world.CommandSnbtPrefix;
+import calcite.world.SavedWorldStart;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayScoreboardPackets.*;
 import calcite.wire.TranslatableText;
@@ -27,38 +28,50 @@ public final class StockScoreboardCommands {
     private static final int[] LOCATOR_COLORS={0x303030,0x0000aa,0x00aa00,0x00aaaa,0xaa0000,0xaa00aa,
             0xffaa00,0xaaaaaa,0x555555,0x5555ff,0x55ff55,0x55ffff,0xff5555,0xff55ff,0xffff55,0xffffff};
     private final Map<String,Integer> locatorColors;
-    private final Path file;
+    @FunctionalInterface private interface Writer { void write(CompoundTag before,CompoundTag next)throws IOException; }
+    private final Writer writer;
+    private CompoundTag durable,committed;
     private final Map<String,CompoundTag> objectives=new LinkedHashMap<>();
     private record ScoreKey(String holder,String objective) {}
     private final Map<ScoreKey,CompoundTag> scores=new LinkedHashMap<>();
     private final Map<DisplaySlot,String> slots=new LinkedHashMap<>();
     private final Map<String,Tag> other=new LinkedHashMap<>();
 
+    /** Detached fixture projection; production opens the exclusive SavedWorldStart instead. */
     public static StockScoreboardCommands open(Path world)throws IOException {
-        return new StockScoreboardCommands(StockCommandFiles.directory(world).resolve("scoreboard.dat"));
-    }
-    private StockScoreboardCommands(Path file)throws IOException {
-        this.file=file;
+        var file=StockCommandFiles.directory(world).resolve("scoreboard.dat");
         var root=StockCommandFiles.read(file);
-        if(root.children().get("data") instanceof CompoundTag data) {
-            other.putAll(data.children());
-            for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
-                String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
-            }
-            for(Tag tag:list(data.children().get("PlayerScores")))if(tag instanceof CompoundTag score) {
-                var key=new ScoreKey(str(score,"Name",""),str(score,"Objective",""));
-                if(objectives.containsKey(key.objective))scores.put(key,score);
-            }
-            if(data.children().get("DisplaySlots") instanceof CompoundTag displays)
-                for(var e:displays.children().entrySet()) {
-                    var slot=slot(e.getKey());
-                    if(slot!=null&&e.getValue() instanceof StringTag value&&objectives.containsKey(value.value()))
-                        slots.put(slot,value.value());
-                }
-        }
+        var data=root.children().get("data") instanceof CompoundTag tag?tag:new CompoundTag(Map.of());
+        return new StockScoreboardCommands(data,(before,next)->StockCommandFiles.write(file,StockCommandFiles.root(next)));
+    }
+    public static StockScoreboardCommands open(SavedWorldStart world)throws IOException{
+        var save=world.stockScoreboard();
+        return new StockScoreboardCommands(save.data(),save::checkpoint);
+    }
+    private StockScoreboardCommands(CompoundTag data,Writer writer){
+        this.writer=writer;
+        restore(data);
+        durable=data;committed=packed();
         // The stock scoreboard currently retains saved Teams without mutating team membership.
         // Parse once when the owner opens it; no NBT copy or linear team scan on a locator tick.
         locatorColors=locatorColors(other.get("Teams"));
+    }
+    private void restore(CompoundTag data){
+        objectives.clear();scores.clear();slots.clear();other.clear();
+        other.putAll(data.children());
+        for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
+            String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
+        }
+        for(Tag tag:list(data.children().get("PlayerScores")))if(tag instanceof CompoundTag score) {
+            var key=new ScoreKey(str(score,"Name",""),str(score,"Objective",""));
+            if(objectives.containsKey(key.objective))scores.put(key,score);
+        }
+        if(data.children().get("DisplaySlots") instanceof CompoundTag displays)
+            for(var e:displays.children().entrySet()) {
+                var slot=slot(e.getKey());
+                if(slot!=null&&e.getValue() instanceof StringTag value&&objectives.containsKey(value.value()))
+                    slots.put(slot,value.value());
+            }
     }
 
     private static Map<String,Integer> locatorColors(Tag teams){
@@ -132,14 +145,27 @@ public final class StockScoreboardCommands {
                     Optional.ofNullable(e.getValue().children().get("display")),formatOnWire(e.getValue().children().get("format"))).encode());
         return List.copyOf(packets);
     }
-    private void save()throws IOException {
+    private CompoundTag packed(){
         var fields=new LinkedHashMap<>(other);
         fields.put("Objectives",new ListTag(objectives.isEmpty()?0:10,new ArrayList<>(objectives.values())));
         fields.put("PlayerScores",new ListTag(scores.isEmpty()?0:10,new ArrayList<>(scores.values())));
         var displays=new LinkedHashMap<String,Tag>();
         slots.forEach((slot,name)->displays.put(slotName(slot),new StringTag(name)));
         fields.put("DisplaySlots",new CompoundTag(displays));
-        StockCommandFiles.write(file,StockCommandFiles.root(new CompoundTag(fields)));
+        return new CompoundTag(fields);
+    }
+    private void save()throws IOException {
+        var next=packed();
+        if(next.equals(committed))return;
+        try{
+            writer.write(durable,next);
+        }catch(IOException|RuntimeException failure){
+            // Never publish a speculative mutation after a refused save. A possibly
+            // partial physical write also fences further saves of the entire world.
+            restore(committed);
+            throw failure;
+        }
+        durable=next;committed=next;
     }
     private void publish(Set<String> previous,PreparedCohortService.CommandAccess access)throws IOException {
         save();
@@ -245,7 +271,7 @@ public final class StockScoreboardCommands {
         }
         boolean changed=after!=before||!java.util.Objects.equals(score.children().get("display"),updated.children().get("display"));
         scores.put(key,updated);
-        try{save();}catch(IOException failure){scores.put(key,score);throw failure;}
+        save();
         if(changed&&tracked().contains(name))
             access.broadcast(List.of(new SetScore(source.name(),name,after,
                     Optional.ofNullable(updated.children().get("display")),formatOnWire(updated.children().get("format"))).encode()));

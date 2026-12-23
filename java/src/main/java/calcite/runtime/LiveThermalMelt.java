@@ -1,0 +1,42 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.StringTag;
+import calcite.world.LightStates;
+import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
+import java.util.Objects;
+import java.util.function.ObjIntConsumer;
+import java.util.random.RandomGenerator;
+
+/** Stock ice and snow layer random melt, not scheduled frosted/brittle ice. */
+final class LiveThermalMelt {
+    private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
+    private static final int ICE=R.blockStates().decode(new StringTag("minecraft:ice")),
+            WATER=R.blockStates().decode(new StringTag("minecraft:water")),
+            SNOW=R.blockTypeId("minecraft:snow");
+    @FunctionalInterface interface SnowRemoval { boolean remove(BlockPos pos,int state,RandomGenerator random); }
+    private final TicketedStockLevel level;
+    private final LivePlayWorld world;
+    private final boolean evaporates;
+    private final SnowRemoval snow;
+    private final ObjIntConsumer<BlockPos> waterChanged;
+
+    LiveThermalMelt(TicketedStockLevel level,LivePlayWorld world,boolean evaporates,SnowRemoval snow,
+                    ObjIntConsumer<BlockPos> waterChanged){
+        this.level=Objects.requireNonNull(level);this.world=Objects.requireNonNull(world);
+        this.evaporates=evaporates;this.snow=Objects.requireNonNull(snow);
+        this.waterChanged=Objects.requireNonNull(waterChanged);
+    }
+    boolean tick(int state,BlockPos pos,RandomGenerator random)throws IOException{
+        if(state==ICE){
+            if(level.light(pos,false)<=11-LightStates.vanilla26_4_1().dampening(state))return true;
+            int next=evaporates?0:WATER;
+            if(world.replace(pos,next,3).isPresent()&&!evaporates)waterChanged.accept(pos,WATER);
+            return true;
+        }
+        if(R.blockType(state)!=SNOW)return false;
+        if(level.light(pos,false)>11)snow.remove(pos,state,random);
+        return true;
+    }
+}

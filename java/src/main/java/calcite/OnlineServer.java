@@ -560,7 +560,7 @@ final class OnlineServer {
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{
-                            scoreboard.set(StockScoreboardCommands.open(opts.world));
+                            scoreboard.set(StockScoreboardCommands.open(save));
                             dataCommands.bind(save);
                             commandFeedback.set(save.commandFeedback());
                             commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));

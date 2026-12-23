@@ -99,13 +99,14 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockClockSave stockClockSave;
     private calcite.runtime.StockMapScaling stockMapScaling;
     private StockCommandStorage stockCommandStorage;
+    private StockScoreboardSave stockScoreboardSave;
     private StockWorldRescue rescue;
     private record RescueSetup(Path directory,String level,long maxBytes) {}
 
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -118,6 +119,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case CHUNK_TICKETS -> "chunk ticket write may be partial; inspect chunk_tickets.dat before reopening";
                 case MAP_DATA -> "map index or map write may be partial; inspect or recover saved maps before reopening";
                 case COMMAND_STORAGE -> "command storage write may be partial; inspect or recover saved data before reopening";
+                case SCOREBOARD -> "scoreboard write may be partial; inspect or recover saved scoreboard before reopening";
             },cause);
             this.part=part;
         }
@@ -479,6 +481,56 @@ public final class SavedWorldStart implements AutoCloseable {
                         rescueStages(stages);
                     });
                     namespaces.put(namespace,new Namespace(image,next,contents));
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;
+                    throw uncertain;
+                }
+            }
+        }
+    }
+
+    /** Native scoreboard save data belongs to the same exclusive world as its commands (CAL-164). */
+    public synchronized StockScoreboardSave stockScoreboard()throws IOException{
+        active();requireUnfencedSave();
+        if(lock.isShared())throw new IOException("scoreboard requires its exclusive world owner");
+        if(stockScoreboardSave==null){
+            var image=WorldTimeFiles.Image.capture(directory("data/minecraft",true).resolve("scoreboard.dat"));
+            var data=image.bytes()==null?new CompoundTag(Map.of()):readData(image.path(),true,"scoreboard");
+            image.verify();
+            stockScoreboardSave=new StockScoreboardSave(image,data);
+        }
+        return stockScoreboardSave;
+    }
+
+    public final class StockScoreboardSave {
+        private final Thread owner=Thread.currentThread();
+        private WorldTimeFiles.Image image;
+        private CompoundTag data;
+        private StockScoreboardSave(WorldTimeFiles.Image image,CompoundTag data){
+            this.image=image;this.data=data;
+        }
+        private void check()throws IOException{
+            active();requireUnfencedSave();
+            if(lock.isShared()||Thread.currentThread()!=owner)
+                throw new IOException("scoreboard requires its world owner");
+        }
+        public CompoundTag data()throws IOException{
+            synchronized(SavedWorldStart.this){check();return data;}
+        }
+        public void checkpoint(CompoundTag before,CompoundTag next)throws IOException{
+            synchronized(SavedWorldStart.this){
+                check();requireKnownSave();
+                if(!data.equals(before))throw new IOException("scoreboard owner snapshot changed");
+                if(next.equals(data))return;
+                var publication=new SavePublication();
+                try{
+                    image=WorldTimeFiles.writeSavedData(image,next,stages->{
+                        publication.part=SaveWriteUncertain.Part.SCOREBOARD;
+                        rescueStages(stages);
+                    });
+                    data=next;
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);
@@ -3229,9 +3281,12 @@ public final class SavedWorldStart implements AutoCloseable {
         SaveWriteUncertain.Part part;
     }
 
-    private void requireKnownSave()throws IOException{
+    private void requireUnfencedSave()throws IOException{
         var failed=uncertainSave;
         if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
+    }
+    private void requireKnownSave()throws IOException{
+        requireUnfencedSave();
         if(!level.initialized()&&!initializingStockSpawn)throw new IOException("world requires stock spawn initialization");
     }
 

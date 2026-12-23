@@ -79,6 +79,12 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         randomBlocks.leafDecay((pos,before,next,random)->owner.decayLeaf(pos,before,next,loot,random));
     }
 
+    /** The stock dimension type's water_evaporates attribute, independent of lava speed. */
+    public void bindNaturalMelting(TicketedStockWorld owner,StockBlockLoot loot,boolean evaporates){
+        randomBlocks.thermalMelt(new LiveThermalMelt(level,world,evaporates,
+                (pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random),blocks::fluidPlaced));
+    }
+
     public void randomTick(BlockPos pos, RandomGenerator random) { randomBlocks.tick(pos, random); }
     void vineSpread(java.util.function.BooleanSupplier enabled){randomBlocks.vineSpread(enabled);}
 

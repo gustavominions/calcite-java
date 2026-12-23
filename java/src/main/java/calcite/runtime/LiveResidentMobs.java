@@ -362,7 +362,9 @@ final class LiveResidentMobs {
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
     private final LiveMobNavigation navigation;
     private final LiveBlazeFireballs fireballs;
+    // Detached owner fixtures can observe the legacy sun sample; production binds the dimension rule.
     private java.util.function.ToDoubleFunction<BlockPos> sunlight=ignored->0;
+    private java.util.function.BooleanSupplier sunBurning;
     private java.util.function.Predicate<BlockPos> rain=ignored->false;
     private IntSupplier magicDarkening=()->0;
     private float ambientLight;
@@ -478,6 +480,7 @@ final class LiveResidentMobs {
                 .map(m->new SpawnDensity(m.name,m.pos)).toList();
     }
     void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}
+    void sunBurning(java.util.function.BooleanSupplier source){sunBurning=Objects.requireNonNull(source);}
     void rain(java.util.function.Predicate<BlockPos> source){rain=Objects.requireNonNull(source);}
     void magicDarkening(IntSupplier source){magicDarkening=Objects.requireNonNull(source);}
     void ambientLight(float ambient){
@@ -717,6 +720,7 @@ final class LiveResidentMobs {
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner)throws IOException{
         var ticking=Set.copyOf(active);
         int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
+        Boolean burns=null;
         for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
             m.growthParticles=List.of();
             m.eggSound=null;
@@ -765,13 +769,22 @@ final class LiveResidentMobs {
             boolean blazeWet=m.blaze!=null&&world.residentInWater(m.box());
             // detectEquipmentUpdates runs after baseTick effects, before AI and movement.
             m.defense=m.equippedDefense;if(m.absorption!=null)m.absorption.equip();
+            boolean sunDue=false,wetAtEntry=false;
+            Aabb sunEntry=null;double fallAtEntry=0;
             if(m.name.equals("minecraft:zombie")){
-                var p=m.pos;
-                var eyes=new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+(m.zombieBaby?.775F:1.74F)),(int)Math.floor(p.z()));
-                double light=sunlight.applyAsDouble(eyes);
-                if(light>.5&&m.aiRandom.nextFloat()*30<(light-.4)*2
-                        &&world.fluid(p)!=LiveItemEntities.Fluid.WATER&&!hasHeadCover(m))
-                    m.fireTicks=Math.max(m.fireTicks,160);
+                var eyes=eyesAt(m);
+                if(sunBurning==null){
+                    float light=(float)sunlight.applyAsDouble(eyes);
+                    if(sunRoll(m,light)&&world.fluid(m.pos)!=LiveItemEntities.Fluid.WATER&&!hasHeadCover(m))
+                        m.fireTicks=Math.max(m.fireTicks,m.defense.burning(160));
+                }else{
+                    if(burns==null)burns=sunBurning.getAsBoolean();
+                    sunDue=burns;
+                    if(sunDue){
+                        sunEntry=m.box();fallAtEntry=m.fallDistance;
+                        wetAtEntry=world.residentInWater(sunEntry);
+                    }
+                }
                 if(darkening==Integer.MIN_VALUE)darkening=magicDarkening.getAsInt();
                 if(magicLight(eyes,darkening)>.5F)brightIdle(m);
             }else if(m.blaze!=null){
@@ -800,6 +813,7 @@ final class LiveResidentMobs {
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
                 if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
+                else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
                 tickAnimal(m,owner);
                 m.endTurn();m.age++;dirty.add(from);
                 if(m.pos.y()<world.minY()-64)remove(m);
@@ -817,7 +831,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);tickAnimal(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -841,6 +855,7 @@ final class LiveResidentMobs {
                 }
             }
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
+            else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner);
             finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
@@ -848,16 +863,33 @@ final class LiveResidentMobs {
         fireballs.tick(ticking,relisted,activate,owner);
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();
     }
+    private static BlockPos eyesAt(Mob m){
+        var p=m.pos;
+        return new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()+m.eyeHeight()),(int)Math.floor(p.z()));
+    }
+    private boolean inRain(Mob mob){
+        var p=mob.pos;int x=(int)Math.floor(p.x()),z=(int)Math.floor(p.z());
+        return rain.test(new BlockPos(x,(int)Math.floor(p.y()),z))
+                ||rain.test(new BlockPos(x,(int)Math.floor(p.y()+mob.height()),z));
+    }
+    private static boolean sunRoll(Mob mob,float light){
+        return light>.5F&&mob.aiRandom.nextFloat()*30F<(light-.4F)*2F;
+    }
+    // Mob.burnUndead, after travel: draw before shelter checks; the level's
+    // environment attribute owns the gate, not a hard-coded day/night cutoff.
+    private void burnUndead(Mob mob,int darkening,boolean wet,Aabb entry,double fallAtEntry){
+        if(mob.health<=0)return;
+        var eyes=eyesAt(mob);
+        if(!sunRoll(mob,magicLight(eyes,darkening)))return;
+        if(wet||inRain(mob)||world.residentPowderEndpoint(entry,fallAtEntry)
+                ||world.residentPowderEndpoint(mob.box(),mob.fallDistance))return;
+        if(world.light(eyes,true)<15||hasHeadCover(mob))return;
+        mob.fireTicks=Math.max(mob.fireTicks,mob.defense.burning(160));
+    }
     // Blaze.isSensitiveToWater, after travel even when NoAI. Rain tests the block
     // of the feet and then the top of the body, not the eyes.
     private void blazeWaterHurt(Mob mob,boolean wet,LiveItemEntities owner)throws IOException{
-        if(mob.health<=0)return;
-        if(!wet){
-            var p=mob.pos;int x=(int)Math.floor(p.x()),z=(int)Math.floor(p.z());
-            wet=rain.test(new BlockPos(x,(int)Math.floor(p.y()),z))
-                    ||rain.test(new BlockPos(x,(int)Math.floor(p.y()+mob.height()),z));
-        }
-        if(wet)owner.mobDrowned(targetRow(mob));
+        if(mob.health>0&&(wet||inRain(mob)))owner.mobDrowned(targetRow(mob));
     }
     private static double snapSmall(double v){return Math.abs(v)<.003?0:v;}
     private static boolean hasHeadCover(Mob mob){

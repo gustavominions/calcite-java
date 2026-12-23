@@ -13,6 +13,7 @@ public final class EnvironmentOracle {
     private static final int LIMIT = 32 << 20;
     private final EnvironmentAssets assets;
     private final Map<String,EnvironmentAttributes.Sampler> skySamplers=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,EnvironmentAttributes.Sampler> burnSamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private EnvironmentOracle(EnvironmentAssets assets) { this.assets=assets; }
 
     public static EnvironmentOracle open(Path verifiedLocalBundle) throws IOException {
@@ -37,6 +38,16 @@ public final class EnvironmentOracle {
                     dimension.timelines(),true,assets::validClock);
         });
         return (int)(15f-sampler.at(ticks,rain,thunder).number());
+    }
+
+    /** Whether the current dimension's gameplay environment enables undead sun burning. */
+    public boolean monstersBurn(String type,long ticks,float rain,float thunder) {
+        var sampler=burnSamplers.computeIfAbsent(type,key->{
+            var dimension=assets.dimension(key);
+            return EnvironmentAttributes.compile("minecraft:gameplay/monsters_burn",dimension.attributes(),
+                    dimension.timelines(),true,assets::validClock);
+        });
+        return sampler.at(ticks,rain,thunder).flag();
     }
 
     public BundledJsonTree componentJson() { return assets.componentJson(); }

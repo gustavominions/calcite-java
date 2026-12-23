@@ -141,6 +141,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 live.bindShulkerFeedback(publications,dimension,levelRandom,soundSeeds);
                 live.bindStations(crafting.stations());
                 live.bindNaturalLeafDecay(owner,liveLoot);
+                live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));
                 return live;
             }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
                     runsNormally, time -> schedule.runDue(time,runFunction)));

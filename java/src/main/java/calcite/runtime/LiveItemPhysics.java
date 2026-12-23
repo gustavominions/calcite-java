@@ -66,6 +66,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean residentInWater(calcite.game.Aabb body){
         return residentFluids!=null&&calcite.game.FluidCurrents.at(residentFluids,body,true,null).waterDepth()>0;
     }
+    private static final int POWDER_SNOW=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:powder_snow");
+    /** Endpoint portion of the powder-snow inside check; ordinary residents do not yet own the full swept freeze state. */
+    @Override public boolean residentPowderEndpoint(Aabb body,double fall){
+        var inner=body.deflate((double)1.0e-5F);
+        for(int x=floor(inner.minX());x<=floor(inner.maxX());x++)
+            for(int y=Math.max(minY,floor(inner.minY()));y<=Math.min(maxY-1,floor(inner.maxY()));y++)
+                for(int z=floor(inner.minZ());z<=floor(inner.maxZ());z++){
+                    var state=level.block(new BlockPos(x,y,z));
+                    if(state.isPresent()&&registry.blockType(state.getAsInt())==POWDER_SNOW
+                            &&(fall<=2.5||body.minY()<y+(double).9F))return true;
+                }
+        return false;
+    }
     void residentFluids(calcite.game.FluidCurrents.Blocks cells){residentFluids=Objects.requireNonNull(cells);}
     @Override public calcite.game.BodyKinematics.Fall residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
         return residentFluids==null?LiveItemEntities.World.super.residentFall(box,ask,moved,prior,land)
