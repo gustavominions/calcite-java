@@ -30,6 +30,7 @@ public final class ClimateBiomeSource {
     private final List<String> names;
     private final List<Point> points;
     private final Node tree;
+    private final DepthIndex depthIndex;
 
     record Point(long[] lo,long[] hi,String biome) {}
 
@@ -39,6 +40,7 @@ public final class ClimateBiomeSource {
         this.biomeRegistry=biomeRegistry;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
         tree=points.isEmpty()?null:parameterTree(this.points);
+        depthIndex=null;
     }
 
     private static Node parameterTree(List<Point> points) {
@@ -46,9 +48,9 @@ public final class ClimateBiomeSource {
     }
 
     // Only the immutable search structure is shared. Resolver history still belongs to this source.
-    private ClimateBiomeSource(Preset preset,ChunkSectionNbt.Registry registry) {
+    private ClimateBiomeSource(Preset preset,DepthIndex index,ChunkSectionNbt.Registry registry) {
         kind=Kind.MULTI_NOISE; shift=0; biomeRegistry=registry;
-        names=preset.names; points=preset.points; tree=preset.tree;
+        names=preset.names; points=preset.points; tree=preset.tree; depthIndex=index;
     }
 
     static final class History {
@@ -76,6 +78,7 @@ public final class ClimateBiomeSource {
         private final long[] target=new long[6];
         private final Closest closest=new Closest(null,Long.MAX_VALUE);
         private Node last;
+        private final DepthColumn[] columns=depthIndex==null?null:new DepthColumn[64];
         private int endX,endZ;
         private String endBiome;
         private Resolver(ClimateRouter climate) {
@@ -97,7 +100,13 @@ public final class ClimateBiomeSource {
                 case END -> end(qx,qy,qz);
                 case MULTI_NOISE -> {
                     climate.stockBiomeTargetAtQuart(context,qx,qy,qz,target);
-                    yield findTarget();
+                    if(columns==null||!bounded(target)) yield findTarget();
+                    int key=(qx&7)|((qz&7)<<3);
+                    DepthColumn column=columns[key];
+                    if(column==null) columns[key]=column=new DepthColumn(depthIndex.roots.length);
+                    if(!column.matches(target)) column.fill(depthIndex,target,closest);
+                    last=column.choose(target,last);
+                    yield last.biome;
                 }
             };
         }
@@ -221,7 +230,7 @@ public final class ClimateBiomeSource {
                         case "minecraft:nether" -> Nether.PRESET;
                         default -> throw new IllegalArgumentException("unknown climate preset");
                     };
-                    yield new ClimateBiomeSource(selected,biomeRegistry);
+                    yield new ClimateBiomeSource(selected,name.equals("minecraft:overworld")?Overworld.INDEX:null,biomeRegistry);
                 }
                 yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points,biomeRegistry);
             }
@@ -236,9 +245,85 @@ public final class ClimateBiomeSource {
     }
     private static final class Overworld {
         static final Preset PRESET=new Preset(Presets.LISTS.get("minecraft:overworld"));
+        static final DepthIndex INDEX=new DepthIndex(PRESET.tree);
     }
     private static final class Nether {
         static final Preset PRESET=new Preset(Presets.LISTS.get("minecraft:nether"));
+    }
+
+    // The stock tree has four distinct depth intervals. For a fixed set of horizontal
+    // coordinates, moving vertically adds the same cost to every leaf in a group.
+    // Use the original DFS order within each group and also to break ties across groups.
+    private record Depth(long low,long high) {}
+    private static final class DepthIndex {
+        final java.util.IdentityHashMap<Node,Integer> ranks=new java.util.IdentityHashMap<>();
+        final Node[] roots;
+        DepthIndex(Node tree) {
+            var depths=new LinkedHashSet<Depth>();
+            index(tree,depths);
+            roots=depths.stream().map(depth->filter(tree,depth)).toArray(Node[]::new);
+        }
+        private void index(Node node,LinkedHashSet<Depth> depths) {
+            if(node.children.length==0) {
+                ranks.put(node,ranks.size());
+                depths.add(new Depth(node.lo[4],node.hi[4]));
+            } else for(var child:node.children) index(child,depths);
+        }
+        private Node filter(Node node,Depth depth) {
+            if(node.children.length==0)
+                return node.lo[4]==depth.low&&node.hi[4]==depth.high?node:null;
+            var kept=new ArrayList<Node>();
+            for(var child:node.children) {
+                var match=filter(child,depth);
+                if(match!=null) kept.add(match);
+            }
+            return kept.isEmpty()?null:kept.size()==1?kept.getFirst():branch(kept);
+        }
+    }
+
+    // Keep the original signed-overflow behavior for extreme custom targets.
+    private static boolean bounded(long[] target) {
+        for(long value:target) if(value < -100_000_000L || value > 100_000_000L) return false;
+        return true;
+    }
+
+    private static final class DepthColumn {
+        final long[] key=new long[6];
+        final Node[] winners;
+        final long[] costs;
+        final int[] ranks;
+        DepthColumn(int size) {
+            winners=new Node[size]; costs=new long[size]; ranks=new int[size];
+        }
+        boolean matches(long[] t) {
+            return winners[0]!=null && t[0]==key[0] && t[1]==key[1] && t[2]==key[2]
+                    && t[3]==key[3] && t[5]==key[5];
+        }
+        void fill(DepthIndex index,long[] t,Closest closest) {
+            System.arraycopy(t,0,key,0,key.length);
+            for(int i=0;i<winners.length;i++) {
+                Node root=index.roots[i];
+                if(root.children.length==0) winners[i]=root;
+                else {
+                    closest.distance=Long.MAX_VALUE;
+                    root.search(t,closest);
+                    winners[i]=closest.node;
+                }
+                Node winner=winners[i];
+                ranks[i]=index.ranks.get(winner);
+                costs[i]=winner.distance(t)-winner.distanceAxis(4,t[4]);
+            }
+        }
+        Node choose(long[] t,Node last) {
+            int best=0;
+            long cost=costs[0]+winners[0].distanceAxis(4,t[4]);
+            for(int i=1;i<winners.length;i++) {
+                long d=costs[i]+winners[i].distanceAxis(4,t[4]);
+                if(d<cost||d==cost&&ranks[i]<ranks[best]) { cost=d; best=i; }
+            }
+            // The last leaf wins even if it was a different equal-cost leaf in the same group.
+            return last!=null&&last.distance(t)<=cost?last:winners[best];
+        }
     }
 
     private static final class Presets {
