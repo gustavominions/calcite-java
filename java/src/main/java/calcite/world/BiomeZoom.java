@@ -61,38 +61,58 @@ public final class BiomeZoom {
             qyEnd=((top-2)>>2)+1; // the surface sample may include top
             populated=new boolean[(qyEnd-qy0+1)*PLANE];
             jitter=new double[populated.length*3];
+            choices=new byte[(qyEnd-qy0)*25][];
         }
 
-        // Return the selected corner's index in the local quart lattice.
-        // A negative result means the caller must use the wrapped-coordinate path.
+        private final byte[][] choices;
+        private final double[] squared=new double[96];
+
+        // A quart cell contains 4^3 block positions. Reuse each axis's squared
+        // displacement across the cell while retaining the original addition order.
         int cornerIndex(int x,int y,int z) {
             int ax=x-2, ay=y-2, az=z-2, px=ax>>2, py=ay>>2, pz=az>>2;
             int lx=px-qx0, lz=pz-qz0;
             if(lx<0||lx>=SPAN-1||lz<0||lz>=SPAN-1||py<qy0||py>=qyEnd)
                 return -1;
             int base=(py-qy0)*PLANE+lz*SPAN+lx;
-            double fx=(ax&3)*0.25, fy=(ay&3)*0.25, fz=(az&3)*0.25;
-            int best=0;
-            double minimum=Double.POSITIVE_INFINITY;
+            int cell=((py-qy0)*5+lz)*5+lx;
+            byte[] selected=choices[cell];
+            if(selected==null) choices[cell]=selected=select(base,px,py,pz);
+            int best=selected[((ay&3)<<4)|((az&3)<<2)|(ax&3)];
+            return base+((best>>2)&1)+((best>>1)&1)*PLANE+(best&1)*SPAN;
+        }
+
+        private byte[] select(int base,int px,int py,int pz) {
             for(int i=0;i<8;i++) {
-                int rx=(i>>2)&1, ry=(i>>1)&1, rz=i&1;
-                int index=base+rx+ry*PLANE+rz*SPAN;
-                int at=index*3;
+                int rx=(i>>2)&1,ry=(i>>1)&1,rz=i&1;
+                int index=base+rx+ry*PLANE+rz*SPAN,at=index*3;
                 if(!populated[index]) {
                     int qx=px+rx,qy=py+ry,qz=pz+rz;
                     long state=mix(seed,qx);
-                    state=mix(state,qy); state=mix(state,qz);
-                    state=mix(state,qx); state=mix(state,qy); state=mix(state,qz);
+                    state=mix(state,qy);state=mix(state,qz);
+                    state=mix(state,qx);state=mix(state,qy);state=mix(state,qz);
                     jitter[at]=fiddle(state);
-                    state=mix(state,seed); jitter[at+1]=fiddle(state);
-                    state=mix(state,seed); jitter[at+2]=fiddle(state);
+                    state=mix(state,seed);jitter[at+1]=fiddle(state);
+                    state=mix(state,seed);jitter[at+2]=fiddle(state);
                     populated[index]=true;
                 }
-                double dx=fx-rx+jitter[at], dy=fy-ry+jitter[at+1], dz=fz-rz+jitter[at+2];
-                double distance=dx*dx+dy*dy+dz*dz;
-                if(distance<minimum) { best=i; minimum=distance; }
+                for(int f=0;f<4;f++) {
+                    double d=f*.25-rx+jitter[at];squared[i*12+f]=d*d;
+                    d=f*.25-ry+jitter[at+1];squared[i*12+4+f]=d*d;
+                    d=f*.25-rz+jitter[at+2];squared[i*12+8+f]=d*d;
+                }
             }
-            return base+((best>>2)&1)+((best>>1)&1)*PLANE+(best&1)*SPAN;
+            byte[] result=new byte[64];
+            for(int y=0;y<4;y++) for(int z=0;z<4;z++) for(int x=0;x<4;x++) {
+                int best=0;double minimum=Double.POSITIVE_INFINITY;
+                for(int i=0;i<8;i++) {
+                    int at=i*12;
+                    double distance=squared[at+x]+squared[at+4+y]+squared[at+8+z];
+                    if(distance<minimum) {best=i;minimum=distance;}
+                }
+                result[(y<<4)|(z<<2)|x]=(byte)best;
+            }
+            return result;
         }
 
         int quartX(int index) { return qx0+index%SPAN; }
