@@ -84,7 +84,8 @@ public final class PlacedFeatureOracle {
                 for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
                     var k=new ChunkPos(cx+dx,cz+dz);
                     if(shared) chunks.add(retained.computeIfAbsent(k,p->{
-                        var chunk=new FeatureRegion.Chunk(generate.apply(p));
+                        var generated=generate.apply(p);
+                        var chunk=withStructures?new FeatureRegion.Chunk(generated):FeatureRegion.Chunk.owned(generated);
                         if(retainedBiomes!=null)retainedBiomes.retain(p,biomeView);
                         return chunk;
                     }));

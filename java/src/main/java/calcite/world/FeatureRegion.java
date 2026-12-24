@@ -84,9 +84,14 @@ final class FeatureRegion {
         final Map<TickKey,Tick> blocksScheduled=new LinkedHashMap<>(),fluidsScheduled=new LinkedHashMap<>();
         final List<Tag> entities=new ArrayList<>();
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
-        Chunk(NoiseTerrain.Chunk base) {
+        Chunk(NoiseTerrain.Chunk base) { this(base,false); }
+
+        /** Consume a fresh, unshared terrain result. Memoized results must be expanded first. */
+        static Chunk owned(NoiseTerrain.Chunk base) { return new Chunk(base,true); }
+
+        private Chunk(NoiseTerrain.Chunk base,boolean take) {
             level=base.level();
-            blocks=base.copyStates(); nonAir=new int[level.height()/16];
+            blocks=take?base.takeStates():base.copyStates(); nonAir=new int[level.height()/16];
             for(int section=0;section<nonAir.length;section++)
                 nonAir[section]=PROPERTIES.countNonAir(blocks,section<<12);
             base.copyGenerationHeights(baseFloor,baseSurface);

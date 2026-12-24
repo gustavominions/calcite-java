@@ -49,7 +49,8 @@ public final class NoiseTerrain {
     /** Detached pre-surface chunk. Blocks use Y/Z/X; neither carving nor post-processing ran. */
     public static final class Chunk {
         private final Level level;
-        private final int[] states, oceanFloor, worldSurface;
+        private int[] states;
+        private final int[] oceanFloor, worldSurface;
         private final List<List<Integer>> marks;
         Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks) {
             this.level=level; this.states=states; this.oceanFloor=oceanFloor; this.worldSurface=worldSurface;
@@ -57,6 +58,15 @@ public final class NoiseTerrain {
         }
 
         int[] copyStates() { return states.clone(); }
+
+        // Transfer only a freshly generated, exclusively owned chunk to surface
+        // processing. Heights and fluid marks remain available on the wrapper.
+        int[] takeStates() {
+            if(states==null) throw new IllegalStateException("chunk states already transferred");
+            int[] owned=states;
+            states=null;
+            return owned;
+        }
 
         /** Immutable Y/Z/X-order run pairs for the terrain frame. No per-block
          * coordinate checks, temporary pair objects, or exposure of states. */

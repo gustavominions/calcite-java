@@ -122,8 +122,9 @@ public final class SurfaceTerrain {
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
         if(oreCorners!=null) oreCorners.select(cx<<4,cz<<4);
-        // The base chunk is detached. Copy its contiguous Y/Z/X storage once.
-        int[] blocks=from.copyStates(), floor=new int[256], surface=new int[256];
+        // Both generation and the noise memo return an exclusively owned chunk.
+        // Keep its storage and only retain the wrapper for heights and fluid marks.
+        int[] blocks=from.takeStates(), floor=new int[256], surface=new int[256];
         Arrays.fill(floor,level.minY()); Arrays.fill(surface,level.minY());
         int fluidWords=(level.height()+63)>>>6;
         long[] needsFluid=new long[256*fluidWords];

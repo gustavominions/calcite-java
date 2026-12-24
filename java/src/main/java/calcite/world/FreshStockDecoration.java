@@ -211,7 +211,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     else if(retro!=null) base=terrain.blendedRetrogen(pos.x(),pos.z(),level,retro,null,filter,blender,this::biome);
                     else base=terrain.blendedChunk(pos.x(),pos.z(),level,null,filter,blender,this::biome);
                 }
-                chunks.put(pos,new FeatureRegion.Chunk(base));
+                chunks.put(pos,saved.isEmpty()&&!placesStructures()
+                        ?FeatureRegion.Chunk.owned(base):new FeatureRegion.Chunk(base));
                 terrainNext++;
                 return true;
             }
