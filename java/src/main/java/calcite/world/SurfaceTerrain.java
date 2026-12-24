@@ -122,16 +122,15 @@ public final class SurfaceTerrain {
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
         if(oreCorners!=null) oreCorners.select(cx<<4,cz<<4);
-        int n=level.height()*256;
-        int[] blocks=new int[n], floor=new int[256], surface=new int[256];
+        // The base chunk is detached. Copy its contiguous Y/Z/X storage once.
+        int[] blocks=from.copyStates(), floor=new int[256], surface=new int[256];
         Arrays.fill(floor,level.minY()); Arrays.fill(surface,level.minY());
-        for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++)
-            blocks[((y-level.minY())<<8)|(z<<4)|x]=from.state(x,y,z);
-        boolean[] needsFluid=new boolean[n];
+        int fluidWords=(level.height()+63)>>>6;
+        long[] needsFluid=new long[256*fluidWords];
         for(int section=level.minY()>>4;section<level.topExclusive()>>4;section++)
             for(int off:from.fluidUpdates(section)) {
                 int y=(section<<4)+(off>>4&15);
-                needsFluid[((y-level.minY())<<8)|((off>>8&15)<<4)|(off&15)]=true;
+                markFluid(needsFluid,fluidWords,((off>>8&15)<<4)|(off&15),y-level.minY());
             }
         // As the original material run does, read block biomes through the quart zoom.
         var context=density.context();
@@ -175,7 +174,7 @@ public final class SurfaceTerrain {
                         if(removed!=STONE) {
                             carvedTop|=c.above==1;
                             blocks[idx]=removed;
-                            if(removed!=AIR&&carvedFluids.marks()) needsFluid[idx]=true;
+                            if(removed!=AIR&&carvedFluids.marks()) markFluid(needsFluid,fluidWords,at,y-level.minY());
                             continue;
                         }
                     }
@@ -188,7 +187,7 @@ public final class SurfaceTerrain {
                     }
                     if(next==NONE) next=AIR;
                     blocks[idx]=next;
-                    if(BLOCKS.fluid(next)) needsFluid[idx]=true;
+                    if(BLOCKS.fluid(next)) markFluid(needsFluid,fluidWords,at,y-level.minY());
                 }
             }
             if(topBiome.equals("minecraft:frozen_ocean")||topBiome.equals("minecraft:deep_frozen_ocean"))
@@ -207,14 +206,26 @@ public final class SurfaceTerrain {
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x;
             for(int y=level.topExclusive()-1;y>=level.minY();y--) {
-                int offset=((y-level.minY())<<8)|at;
-                int id=blocks[offset];
+                int id=blocks[((y-level.minY())<<8)|at];
                 if(surface[at]==level.minY() && BLOCKS.height(id,WS)) surface[at]=y+1;
                 if(floor[at]==level.minY() && BLOCKS.height(id,OF)) floor[at]=y+1;
-                if(needsFluid[offset]) marks.get((y-level.minY())>>4).add(x|((y&15)<<4)|(z<<8));
+                if(surface[at]!=level.minY() && floor[at]!=level.minY()) break;
+            }
+            for(int word=fluidWords-1;word>=0;word--) {
+                long bits=needsFluid[at*fluidWords+word];
+                while(bits!=0) {
+                    int bit=63-Long.numberOfLeadingZeros(bits);
+                    int y=level.minY()+(word<<6)+bit;
+                    marks.get((y-level.minY())>>4).add(x|((y&15)<<4)|(z<<8));
+                    bits&=~(1L<<bit);
+                }
             }
         }
         return new NoiseTerrain.Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
+    }
+
+    private static void markFluid(long[] bits,int words,int column,int y) {
+        bits[column*words+(y>>>6)]|=1L<<(y&63);
     }
 
     private int badlands(int[] blocks,int column,int x,int z,int height,int lo,int hi,NoiseTerrain.Level level) {
