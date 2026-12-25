@@ -259,6 +259,7 @@ public final class PlayerReconnectTest {
     private static final class Peer implements ConfigSpawnBridge.Host,BoundedPlayTranscript.Host {
         final Fixture f;
         final LoginPackets.Profile profile;
+        String initialBrand;
         final ConfigSpawnBridge spawn=new ConfigSpawnBridge(this,1,Duration.ofSeconds(4));
         final BoundedPlayTranscript play=new BoundedPlayTranscript(this,24,4,Duration.ofSeconds(3));
         final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
@@ -451,13 +452,13 @@ public final class PlayerReconnectTest {
             expected.f.peers.add(expected);
             completion=pipe.submit(()->{try(var server=listener.accept()){return expected.serve(server);}});
             socket.connect(listener.getLocalSocketAddress(),5000);socket.setSoTimeout(9000);
-            in=socket.getInputStream();out=socket.getOutputStream();join(expected.profile,loaded);
+            in=socket.getInputStream();out=socket.getOutputStream();join(expected.profile,loaded,expected.initialBrand);
         }
         byte[] read()throws IOException{
             byte[] p=frames.read(in);if(p==null)throw new EOFException("missing expected packet");return p;
         }
         void send(byte[] body)throws IOException{frames.write(out,body);out.flush();}
-        void join(LoginPackets.Profile profile,boolean loaded)throws Exception{
+        void join(LoginPackets.Profile profile,boolean loaded,String brand)throws Exception{
             send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),CLAIMED)));
             var challenge=LoginPackets.readServerKey(read());var key=SessionCrypto.generateKey();
             var crypto=SessionCrypto.derive(779,challenge.salt(),true,false,key,profile.name(),challenge.publicKey(),challenge.serverId());
@@ -470,6 +471,7 @@ public final class PlayerReconnectTest {
             ConfigurationPackets.readCustomPayload(CLIENTBOUND,read());ConfigurationPackets.readEnabledFeatures(read());
             eq(ConfigurationPackets.readKnownPacks(CLIENTBOUND,read()),List.of(CORE));
             send(modProperty(MinecraftProtocol.State.CONFIGURATION,"version"));
+            if(brand!=null)send(ConfigurationPackets.writeBrand(SERVERBOUND,brand));
             send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of(CORE)));ConfigurationPackets.readTags(read());
             require(Arrays.equals(read(),ConfigurationPackets.finish()),"configuration ready only after spawn gate");
             send(ConfigurationPackets.acceptedFinish());
@@ -839,6 +841,45 @@ public final class PlayerReconnectTest {
                 .string("test:"+key,64).string("v1",128);
         return ConfigurationPackets.writeCustomPayload(phase,SERVERBOUND,"minecraft:mod_list",fields.toByteArray());
     }
+    private static byte[] playBrand(String brand)throws ProtocolException{
+        return ConfigurationPackets.writeCustomPayload(PLAY,SERVERBOUND,"minecraft:brand",new PacketWriter().string(brand,32767).toByteArray());
+    }
+    static void connectionBrand(Path folder)throws Exception{
+        withPeers(folder,(f,listener,pipe)->{
+            f.holdFirstSave.set(false);
+            var first=new Peer(f,A);first.initialBrand="vanilla";
+            var other=new Peer(f,B);
+            try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
+                first.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                // Ordinary owner ordering: earlier turn applies, duplicate brand is
+                // terminal, later input cannot execute on the same connection.
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(21,2,1)));
+                a.send(playBrand("other"));
+                a.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(99,2,1)));
+                var why=(NbtCodec.CompoundTag)ConnectionPackets.readDisconnect(PLAY,a.read());
+                eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
+                until(()->first.closed.get()==1);
+                eq(first.latest.get().facing().yaw(),21f);
+                // An independent peer which didn't send CONFIG brand can send one in Play.
+                b.send(playBrand(""));
+                b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(15,-2,1)));
+                until(()->other.latest.get().facing().yaw()==15);
+                other.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                b.send(playBrand(""));
+                why=(NbtCodec.CompoundTag)ConnectionPackets.readDisconnect(PLAY,b.read());
+                eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
+                until(()->other.closed.get()==1);
+            }
+            var fresh=new Peer(f,A);
+            try(var again=new Client(listener,pipe,fresh)){
+                again.send(playBrand("vanilla"));
+                again.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(32,3,1)));
+                until(()->fresh.latest.get().facing().yaw()==32);
+                again.leave(A);
+            }
+        });
+    }
+
     private static void connectionModList(Path folder)throws Exception{
         withPeers(folder,(f,listener,pipe)->{
             f.holdFirstSave.set(false);
@@ -907,6 +948,7 @@ public final class PlayerReconnectTest {
             for(var orbCase:OrbReplay.values())runRegistry(dir.resolve("registry-"+orbCase),orbCase);
             reloadWithoutAcknowledgement(dir.resolve("registry-timeout"));
             connectionModList(dir.resolve("mod-list"));
+            connectionBrand(dir.resolve("brand"));
         }
         finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}}
         System.out.println("Two-peer reconnect: independent verified fixture identities, real TCP/Anvil/GZIP, persisted authoritative pose and isolated cleanup passed");

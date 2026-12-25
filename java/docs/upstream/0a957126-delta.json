@@ -65,7 +65,8 @@
         "src/worldgen/generator.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Detached stock normal generator CLI actual generated, lit and private Anvil map/slice; pinned six Overworld density roots. 6144 native pixels and 900 density colors exact. Plugin generators and scheduler checker remain unsupported."
     },
     {
       "commit": "6addbeff2b90dceba73998da65446c65e329cf85",
@@ -168,7 +169,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Saved-world terrain slice CLI, 7 native line fixtures, 32 cases, 20,348 exact pixels; generator terrain rendering remains separate."
+      "java_evidence": "Saved and stock-normal generator terrain slice CLI, 7 native line fixtures, 32 saved cases, 20348 exact saved pixels and 6144 actual independent native generator pixels. Custom generators remain outstanding."
     },
     {
       "commit": "99be0fd5d0e65fadec18208a8cbab46b7aa5e8ef",
@@ -480,7 +481,8 @@
         "src/test/cal_3121.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Genuine missing-primary replacement cut with valid old metadata and matching journal pending level write. Real marked startup, private copy, corrupt sibling preservation and refusal controls passed. Broader native unreadable-primary and time/retry/provider cases remain unsupported."
     },
     {
       "commit": "b727b1a1c94d6534490511c0e0de05d441256c07",
@@ -1603,7 +1605,8 @@
         "src/test/commands.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Native 17 coordinate suggestion text/ranges and local coordinate raw bits exact. Five real owner edits including eyes, feet, nested positioning and actual Anvil reopen. Other command completions tracked separately."
     },
     {
       "commit": "0ff104d70107a79d7009747598dc5f6367e918cc",
@@ -1776,7 +1779,8 @@
         "src/test/world_store.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "External chunk sidecars forced even non-durable; actual denied POSIX directory fence after rename propagates and writer refuses reuse; 3145728 bytes preserved. Global native journal/LRU sync=false machinery remains absent."
     },
     {
       "commit": "4ca2141d776c92c7dfd1d10efcda788a175299e4",
@@ -2425,7 +2429,8 @@
         "src/test/plugin_reload.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Duplicate client brand refused in local configuration/play epoch, fresh registry reentry accepted, prior empty allowed once; synthetic local regression, unchanged mod list handling and auth. Native tick-side brand/mod batching not fully implemented."
     },
     {
       "commit": "b0b0308ef14fcdeed7b58a838fd0bb0849c01271",

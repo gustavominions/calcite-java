@@ -1,0 +1,173 @@
+package calcite.world;
+
+// Detached stock subset of Calcite CAL-2493, render/generate.calx and render/generator.calx (MIT).
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.world.SavedMapRenderer.*;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+/** Standalone stock generator pictures, using the ordinary fresh stock generation owner. */
+public final class StockGeneratorRenderer {
+    public static final Area HERE=new Area(-256,-256,255,255);
+    private static final int MOST_CHUNKS=262144,MOST_PIXELS=67108864;
+    private StockGeneratorRenderer(){}
+    /** Same verified local exports the stock server accepts, never a download or live plugin. */
+    public record Inputs(Path surfaces,Path carvers,Path features,Path structures,Path vanillaBundle) {
+        public Inputs {Objects.requireNonNull(surfaces);Objects.requireNonNull(carvers);Objects.requireNonNull(features);Objects.requireNonNull(structures);Objects.requireNonNull(vanillaBundle);}
+        public static Inputs in(Path dir){return new Inputs(dir.resolve("surface.json.gz"),dir.resolve("carvers.json.gz"),
+                dir.resolve("features.gz"),dir.resolve("structures.json.gz"),dir.resolve("server-26.4.1.jar"));}
+    }
+    public record Drawn(BufferedImage image,Area area,Cut cut,int chunks,int requested){}
+    public record DensityDrawn(BufferedImage image,float least,float most,Area area,Cut cut,int y){}
+    private static HeightRange stockHeights(String dimension){
+        return switch(dimension){
+            case "minecraft:overworld"->new HeightRange(-64,319);
+            case "minecraft:the_nether","minecraft:the_end"->new HeightRange(0,255);
+            default->throw new IllegalArgumentException("there's no stock dimension "+dimension);
+        };
+    }
+    private static void scale(int scale){if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");}
+    private static void fits(long w,long h){if(w<1||h<1||w>MOST_PIXELS||h>MOST_PIXELS||w*h>MOST_PIXELS)
+        throw new IllegalArgumentException("picture of "+w+" × "+h+" exceeds "+MOST_PIXELS+" pixels");}
+    private static void count(long n){if(n>MOST_CHUNKS)throw new IllegalArgumentException("that takes "+n+" chunks, and the most is "+MOST_CHUNKS);}
+    private static List<Integer> axis(int start,int width,int scale,boolean northern){
+        var values=new LinkedHashSet<Integer>();
+        for(int p=0;p<width;p++){
+            int at=start+p*scale;
+            if(northern&&(at&15)==0)values.add((at-1)>>4);
+            values.add(at>>4);
+            count(values.size());
+        }
+        return List.copyOf(values);
+    }
+    /** Exact sampled output chunks; a block map additionally reads the immediate north row
+     * where a sampled column starts a chunk. A slice asks only its sampled line's chunks. */
+    static List<ChunkPos> plan(View view,Area area,Cut cut,int scale){
+        scale(scale);
+        if(cut!=null){
+            if(view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
+            fits(cut.width(scale),cut.height(scale));
+            var positions=new LinkedHashSet<ChunkPos>();
+            for(long i=0;i<cut.width(scale);i++){
+                positions.add(cut.line().at(i*scale).chunk());count(positions.size());
+            }
+            return List.copyOf(positions);
+        }
+        int w=area.width(scale),h=area.height(scale);
+        fits(w,h);
+        // Native validates this lower-cost preflight before generation/packing.
+        count((long)Math.min(w,(area.x2()>>4)-(area.x1()>>4)+1)*Math.min(h,(area.z2()>>4)-(area.z1()>>4)+1));
+        var xs=axis(area.x1(),w,scale,false);var zs=axis(area.z1(),h,scale,view==View.BLOCKS);
+        count((long)xs.size()*zs.size());
+        var positions=new ArrayList<ChunkPos>(xs.size()*zs.size());
+        for(int z:zs)for(int x:xs)positions.add(new ChunkPos(x,z));
+        positions.sort(Comparator.comparingInt(ChunkPos::regionZ).thenComparingInt(ChunkPos::regionX).thenComparingInt(ChunkPos::regionIndex));
+        return List.copyOf(positions);
+    }
+    private static StockWorldGeneration generator(Inputs in,String dimension,long seed)throws IOException{
+        var surfaces=SurfaceAssets.open(in.surfaces);
+        var carvers=CarverAssets.open(in.carvers);
+        var structures=new StockWorldGeneration.Structures(StructureAssets.open(in.structures,in.vanillaBundle),
+                JigsawPools.openStock(in.vanillaBundle),StockStructureTemplates.open(in.vanillaBundle));
+        return StockWorldGeneration.open(StockWorldInitializer.settings(seed,false,false),dimension,surfaces,carvers,in.features,structures);
+    }
+    /** Generate each requested fresh center with its independent ordinary dependency cohort,
+     * light and persist the terrain into a disposable region folder, then use the saved renderer.
+     * No active world, plugin loader, sockets or player sessions. */
+    public static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale)throws IOException{
+        Objects.requireNonNull(in);Objects.requireNonNull(view);
+        dimension=ClimateRouter.qualified(dimension);
+        var heights=stockHeights(dimension);scale(scale);
+        if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
+        if(line==null&&y!=null)throw new IllegalArgumentException("--y only goes with --slice");
+        var cut=line==null?null:new Cut(line,y==null?heights:y);
+        if(cut!=null&&!cut.heights().meets(heights))throw new IllegalArgumentException(dimension+" has no blocks at the requested heights");
+        Area map=area==null?HERE:area;
+        var positions=plan(view,map,cut,scale);
+        var generator=generator(in,dimension,seed);
+        var level=generator.level();
+        if(level.minY()!=heights.low()||level.topExclusive()-1!=heights.high())throw new IOException("stock generator height differs from pinned bounds");
+        Path temp=Files.createTempDirectory("calcite-render-generator-");
+        try{
+            Path region=Files.createDirectories(temp.resolve("region"));
+            for(var pos:positions){
+                var cohort=generator.begin(pos);
+                while(cohort.advance()){}
+                var decorated=cohort.take().orElseThrow(()->new IOException("chunk generation did not complete at "+pos));
+                if(!cohort.lateDecorations().isEmpty())throw new IOException("fresh generator unexpectedly prepared late saved writes");
+                var full=FreshStockLighting.finishStorage(pos,decorated,generator.sky(),SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
+                try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
+                    if(!file.diagnostics().isEmpty()||file.hasChunk(pos))throw new IOException("unexpected scratch Anvil slot "+pos);
+                    full.document().writeTo(file,AnvilCompression.DEFLATE,0);
+                }
+            }
+            if(cut!=null){
+                var drawn=SavedMapRenderer.drawSlice(region,dimension,view,line,cut.heights(),scale);
+                if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated slice could not be read");
+                return new Drawn(drawn.image(),null,drawn.cut(),drawn.chunks(),positions.size());
+            }
+            var drawn=SavedMapRenderer.draw(region,dimension,view,map,scale);
+            if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated map could not be read");
+            return new Drawn(drawn.image(),drawn.area(),null,drawn.chunks(),positions.size());
+        }finally{
+            try(var files=Files.walk(temp)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}
+        }
+    }
+
+    // The six names are the literal roots in the verified 26.4.1 Overworld
+    // noise_router. Use point-mode sampling, rather than terrain volume interpolation.
+    private static int field(String function){
+        return switch(ClimateRouter.qualified(function)){
+            case "minecraft:overworld/temperature"->0;
+            case "minecraft:overworld/vegetation"->1;
+            case "minecraft:overworld/continents"->2;
+            case "minecraft:overworld/erosion"->3;
+            case "minecraft:overworld/depth"->4;
+            case "minecraft:overworld/ridges"->5;
+            default->throw new IllegalArgumentException("density function outside the pinned Overworld roots: "+function);
+        };
+    }
+    static int densityColor(float v,float farthest){
+        if(Float.isNaN(v))return 0;
+        int part=(int)(Math.min(Math.abs(v),farthest)/farthest*1000f+0.5f);
+        return 0xff000000|SavedMapColors.between(0xf7f7f7,v<0?0x174a8c:0x7a3e0a,part,1000);
+    }
+    /** CAL-2493 point density picture for the six existing stock Overworld graph roots. */
+    public static DensityDrawn density(long seed,String dimension,String function,Area area,Line line,HeightRange y,int scale){
+        if(!ClimateRouter.qualified(dimension).equals("minecraft:overworld"))
+            throw new IllegalArgumentException("density render is limited to the pinned Overworld graph");
+        int field=field(function);scale(scale);
+        if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
+        if(line==null&&y!=null&&y.low()!=y.high())throw new IllegalArgumentException("map density takes a single height");
+        Area map=area==null?HERE:area;
+        Cut cut=line==null?null:new Cut(line,y==null?stockHeights("minecraft:overworld"):y);
+        int inY=y==null?64:y.low();
+        long width=cut==null?map.width(scale):cut.width(scale),height=cut==null?map.height(scale):cut.height(scale);
+        fits(width,height);
+        int w=(int)width,h=(int)height;
+        var graph=new ClimateRouter("minecraft:overworld",seed);
+        float[] values=new float[w*h];float min=Float.POSITIVE_INFINITY,max=Float.NEGATIVE_INFINITY;
+        for(int row=0;row<h;row++){
+            var ctx=graph.context();
+            for(int col=0;col<w;col++){
+                final int x,z,atY;
+                if(cut==null){x=map.x1()+col*scale;z=map.z1()+row*scale;atY=inY;}
+                else {var point=line.at((long)col*scale);x=point.x();z=point.z();atY=(int)((long)cut.heights().low()+(long)(h-1-row)*scale);}
+                float v=graph.terrainValue(ctx,field,x,atY,z,false);
+                values[row*w+col]=v;
+                if(Float.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}
+            }
+        }
+        if(min>max)min=max=0;
+        float farthest=Math.max(Math.max(max,-min),Float.MIN_NORMAL);
+        var image=new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);
+        int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
+        for(int i=0;i<values.length;i++)pixels[i]=densityColor(values[i],farthest);
+        return new DensityDrawn(image,min,max,cut==null?map:null,cut,inY);
+    }
+}

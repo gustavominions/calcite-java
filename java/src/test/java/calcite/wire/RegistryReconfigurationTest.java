@@ -73,7 +73,19 @@ public final class RegistryReconfigurationTest {
         var resume=machine.receive(r.get(9)).resume().orElseThrow();
         check(resume.connection().profile().id().equals(new UUID(0,2))&&resume.connection().clientBrand().orElseThrow().equals("original brand")
                 &&resume.connection().acceptedAllKnownPacks(),"resume original identity and metadata");
+        check(!machine.clientBrandSeen(),"a reload without brand keeps the next Play brand available");
         expectIllegal(()->machine.receive(r.get(9)));
+
+        var brand=state(alive,r);brand.begin();brand.receive(r.get(1));
+        check(brand.receive(ConfigurationPackets.writeBrand(SERVERBOUND,"new listener")).closeKey().isEmpty()
+                &&brand.clientBrandSeen(),"old listener brand doesn't forbid a new registry leg");
+        var repeated=brand.receive(ConfigurationPackets.writeBrand(SERVERBOUND,"new listener"));
+        check(repeated.closeKey().orElseThrow().equals("disconnect.packetError"),"duplicate registry leg brand refused");
+        var reentered=state(alive,r);reentered.begin();reentered.receive(r.get(1));
+        reentered.receive(ConfigurationPackets.writeBrand(SERVERBOUND,"new listener"));
+        reentered.receive(r.get(3));
+        check(reentered.receive(r.get(9)).resume().orElseThrow().connection().clientBrand().orElseThrow().equals("new listener")
+                &&reentered.clientBrandSeen(),"registry brand follows into new Play listener");
 
         var malformed=state(alive,r); malformed.begin();
         reject(()->malformed.receive(Arrays.copyOf(r.get(1),r.get(1).length+1)));

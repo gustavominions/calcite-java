@@ -34,6 +34,9 @@ public final class ServerMain {
         Saved map: java -jar calcite-java.jar --render WORLD [--view blocks|biomes|heights]
             [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2 [--y LOW,HIGH]]
             [--dimension ID] [--scale N] [--out FILE.png]
+        Generator picture: java -jar calcite-java.jar --render-generator vanilla --assets DIR
+            [--seed N] [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2] [--view blocks|biomes|heights]
+            [--view density --function OVERWORLD_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]
         Defaults: 127.0.0.1:25565, ./calcite-data, unlimited ticks, no plugins.
         Port 0 selects a free port. --ticks stops gracefully after COUNT completed ticks.
         Only point --trusted-plugin at locally trusted code; Java plugins are not sandboxed.
@@ -160,6 +163,7 @@ public final class ServerMain {
         if(args.length==1&&(args[0].equals("--help")||args[0].equals("-h"))){System.out.print(HELP);return 0;}
         if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
         if(args.length>0&&args[0].equals("--render"))return RenderCommand.run(args);
+        if(args.length>0&&args[0].equals("--render-generator"))return GeneratorRenderCommand.run(args);
         Options opts;
         try{opts=options(args);}catch(IllegalArgumentException e){System.err.println("Invalid options: "+e.getMessage());return 2;}
         try(var service=new Service(opts)){

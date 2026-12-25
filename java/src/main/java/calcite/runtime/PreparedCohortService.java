@@ -55,7 +55,16 @@ public final class PreparedCohortService {
         }
     }
     public record Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
-                         int food,float saturation,int selectedSlot,float health,calcite.plugin.CalciteV1AdmissionView.Net connection) {
+                         int food,float saturation,int selectedSlot,float health,calcite.plugin.CalciteV1AdmissionView.Net connection,
+                         double commandLocalAnchorLift) {
+        public Player {
+            if(!Double.isFinite(commandLocalAnchorLift)||commandLocalAnchorLift<0)
+                throw new IllegalArgumentException("invalid command-local anchor");
+        }
+        public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
+                      int food,float saturation,int selectedSlot,float health,calcite.plugin.CalciteV1AdmissionView.Net connection){
+            this(id,name,entity,dimension,motion,level,food,saturation,selectedSlot,health,connection,0);
+        }
         public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
                       int food,float saturation,int selectedSlot,float health){
             this(id,name,entity,dimension,motion,level,food,saturation,selectedSlot,health,null);

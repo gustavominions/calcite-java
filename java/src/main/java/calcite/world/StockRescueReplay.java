@@ -232,7 +232,7 @@ final class StockRescueReplay implements AutoCloseable {
                                     boolean verifiedAttempt,boolean fingerprint)throws IOException {
         requireDirectory(world);
         StorageProviderPin.requireAnvil(world);
-        var plan = RescueJournalPlan.plan(level, read(world.resolve("level.dat")), journals,fingerprint);
+        var plan = RescueLevelIdentity.plan(world,level,journals,fingerprint);
         var files = new ArrayList<FileTarget>();
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());

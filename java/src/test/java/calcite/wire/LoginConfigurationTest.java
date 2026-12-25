@@ -58,6 +58,7 @@ public final class LoginConfigurationTest {
         authenticatedChatPlay();
         registryReloadPlay();
         registryModList();
+        duplicateInitialBrand();
         nativeConductCodecs();
         conductsAndBenignConfig();
         nativeResourcePackCodecs();
@@ -87,6 +88,21 @@ public final class LoginConfigurationTest {
                 List.of(new LoginConfigurationSession.Registry("minecraft:worldgen/biome", List.of(
                         new LoginConfigurationSession.RegistryValue("minecraft:plains", DATA, VANILLA),
                         new LoginConfigurationSession.RegistryValue("demo:custom", DATA, null)))), TAGS, conduct,pack);
+    }
+
+    static void duplicateInitialBrand()throws Exception{
+        var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),configuration(),
+                SERVER_SESSION_ID,TcpFrameCodec.DISABLED,true);
+        try(var f=new Fixture(flow)){
+            var c=f.client;
+            c.begin(false);c.awaitEncryption();c.awaitConfiguration(TcpFrameCodec.DISABLED);
+            c.send(ConfigurationPackets.writeBrand(SERVERBOUND,""));
+            c.send(ConfigurationPackets.writeBrand(SERVERBOUND,"other"));
+            var reason=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(c.receive());
+            check(reason.children().get("translate").equals(new NbtCodec.StringTag("disconnect.packetError")),"duplicate CONFIG brand disconnect");
+            try{f.result.get(4,TimeUnit.SECONDS);throw new AssertionError("duplicate brand admitted");}
+            catch(ExecutionException expected){check(expected.getCause() instanceof ProtocolException,"duplicate brand protocol failure");}
+        }
     }
 
     private static void successful(List<ConfigurationPackets.KnownPack> response, boolean expectsKnown, int threshold)

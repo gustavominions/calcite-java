@@ -118,8 +118,7 @@ final class NativeRecoveryAttempt {
         }
 
         StorageProviderPin.requireAnvil(world);
-        var levelPath=world.resolve("level.dat");
-        var plan=RescueJournalPlan.plan(level,read(levelPath,AnvilCompression.MAX_COMPRESSED_BYTES),journals,true);
+        var plan=RescueLevelIdentity.plan(world,level,journals,true);
         if(plan.batches()==0||!marker.plan.equals(plan.fingerprint()))
             throw new IOException("attempt plan differs from its marker");
         var stores=new HashSet<String>();

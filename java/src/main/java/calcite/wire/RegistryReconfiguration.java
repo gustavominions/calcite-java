@@ -51,7 +51,7 @@ public final class RegistryReconfiguration {
     private volatile Phase phase=Phase.NEW;
     private Resume committed;
     private ConfigurationPackets.ClientInformation information;
-    private Optional<String> brand;
+    private final ClientBrand brand;
     private boolean accepted;
     private int seen;
     private ConnectionKeepAlive keepAlive;
@@ -68,7 +68,7 @@ public final class RegistryReconfiguration {
         this.mods=Objects.requireNonNull(mods);
         this.original=original; this.knownPacks=knownPacks; this.offer=offer; this.compact=compact;
         this.full=full; this.tags=tags; this.packRequired=packRequired;this.alive=alive;this.unchangedVanilla=unchangedVanilla;
-        this.information=original.clientInformation(); this.brand=original.clientBrand();
+        this.information=original.clientInformation(); this.brand=new ClientBrand(original.clientBrand(),false);
     }
 
     /** Strict typed encoders for each side of the otherwise-empty Play transition. */
@@ -78,6 +78,8 @@ public final class RegistryReconfiguration {
     public static void readAck(byte[] p) throws ProtocolException { PlayPacketSupport.expect(p,ACK).finish(); }
 
     public Phase phase() { return phase; }
+    /** Whether this registry leg accepted a fresh brand, independently of retained metadata. */
+    public boolean clientBrandSeen(){return brand.seen();}
     /** Policy to apply once this registry configuration has resumed Play. */
     public boolean resourcePackRequired() { return packRequired; }
     /** No registry index changed, and this ticket belongs to this exact active Play admission object. */
@@ -166,7 +168,7 @@ public final class RegistryReconfiguration {
             case "finish_configuration" -> {
                 ConfigurationPackets.readAcceptedFinish(body);
                 if(phase!=Phase.WAIT_CONFIGURATION_ACK) throw new ProtocolException("configuration finished before registry synchronization");
-                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand,accepted,original.forwardedAddress(),keepAlive.latencyMillis());
+                var kept=new LoginConfigurationSession.Result(original.profile(),information,brand.value(),accepted,original.forwardedAddress(),keepAlive.latencyMillis());
                 committed=new Resume(kept);
                 phase=Phase.COMPLETE;
                 return new Step(List.of(),Optional.of(committed),Optional.empty());
@@ -177,7 +179,8 @@ public final class RegistryReconfiguration {
             case "custom_payload" -> {
                 var message=ConfigurationPackets.readCustomPayload(SERVERBOUND,body);
                 if(message.channel().equals("minecraft:brand")) {
-                    brand=Optional.of(new PacketReader(message.bytes()).string(32767));
+                    try{brand.accept(message.bytes());}
+                    catch(ProtocolException invalid){return close("disconnect.packetError");}
                 }else if(message.channel().equals("minecraft:mod_list")){
                     try{mods.append(message.bytes());}
                     catch(ProtocolException invalid){return close("disconnect.packetError");}

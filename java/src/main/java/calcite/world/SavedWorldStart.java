@@ -268,7 +268,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(!preflight)markExclusiveLock(lockPath,channel,created);
             // A rescue journal owns publication of its world files. Convert legacy metadata
             // in a separate exclusive open before attaching that journal.
-            if(setup!=null)WorldMetadataMigration.open(root,true);
+            if(setup!=null)RescueLevelIdentity.preflight(root);
             if(setup!=null)rescue=StockWorldRescue.open(root,setup.directory(),setup.level(),setup.maxBytes(),held);
             WorldMetadataMigration.open(root,preflight);
             var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,stockStartup);

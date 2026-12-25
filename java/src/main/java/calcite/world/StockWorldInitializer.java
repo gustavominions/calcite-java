@@ -127,7 +127,7 @@ public final class StockWorldInitializer {
         return cohort.take().orElseThrow(() -> new IOException("flat generation did not complete"));
     }
 
-    private static CompoundTag settings(long seed, boolean flatWorld, boolean bonusChest) {
+    static CompoundTag settings(long seed, boolean flatWorld, boolean bonusChest) {
         var layers = new ArrayList<Tag>();
         layers.add(layer(1, "minecraft:bedrock"));
         layers.add(layer(2, "minecraft:dirt"));

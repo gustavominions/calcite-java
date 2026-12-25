@@ -609,6 +609,7 @@ public final class BoundedPlayTranscript {
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
         final LoginConfigurationSession.ModListReceiver mods;
+        calcite.wire.ClientBrand brand;
         SwingViewer viewer;
         boolean closing, reloadRequested, reconfiguring;
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
@@ -616,6 +617,7 @@ public final class BoundedPlayTranscript {
                  java.util.function.Consumer<byte[]> outputObserver){
             authenticated=auth;chatVisibility=auth.clientInformation().chatVisibility();this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
             this.outputObserver=outputObserver;mods=channel.modList();
+            brand=new calcite.wire.ClientBrand(auth.clientBrand(),auth.clientBrand().isPresent());
             inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
         }
         void stopInput(IOException e){
@@ -1188,7 +1190,13 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(id==CUSTOM_PAYLOAD){
                     var message=calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
-                    if(message.channel().equals("minecraft:mod_list")){
+                    if(message.channel().equals("minecraft:brand")){
+                        try{e.brand.accept(message.bytes());}
+                        catch(ProtocolException invalid){
+                            endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
+                            return;
+                        }
+                    }else if(message.channel().equals("minecraft:mod_list")){
                         try{e.mods.append(message.bytes());}
                         catch(ProtocolException invalid){
                             endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
@@ -1459,6 +1467,7 @@ public final class BoundedPlayTranscript {
             var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
             e.emit(output.withPairings(pairs));
             e.authenticated=resumed;e.chatVisibility=resumed.clientInformation().chatVisibility();
+            e.brand=new calcite.wire.ClientBrand(resumed.clientBrand(),machine.clientBrandSeen());
             e.liveness=new ConnectionKeepAlive(now,resumed.latencyMillis());e.reconfiguring=false;
             announcePlayChannels(e);
             return; // Preserve any pipelined new-Play body for the next ordinary owner tick.

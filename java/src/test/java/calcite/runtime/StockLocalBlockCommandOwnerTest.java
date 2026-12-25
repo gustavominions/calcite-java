@@ -1,0 +1,141 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.game.MovementShapeCatalog;
+import calcite.game.Vec3;
+import calcite.wire.*;
+import calcite.wire.NbtCodec.*;
+import calcite.world.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.zip.GZIPInputStream;
+
+/** Actual saved-chunk owner, local setblock, ordinary save/publication, reopened Anvil. */
+public final class StockLocalBlockCommandOwnerTest {
+    private static final String DIM="minecraft:overworld";
+    private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+    private static final ChunkPos CENTER=new ChunkPos(0,0);
+    private static final BlockPos FIRST=new BlockPos(8,64,10),SECOND=new BlockPos(6,64,9),
+            EYES=new BlockPos(8,65,11),WORLD_RELATIVE=new BlockPos(8,64,12),
+            RESET=new BlockPos(8,64,7);
+    private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
+    private static final SavedChunkTicks TICKS=new SavedChunkTicks(new SavedChunkTicks.Names(){
+        public String name(int id){String s=REG.commandText(id);int n=s.indexOf('[');return n<0?s:s.substring(0,n);}
+        public int id(String name){return REG.blockStates().decode(new StringTag(name));}
+    },new SavedChunkTicks.Names(){
+        public String name(int id){return switch(id){case 1->"minecraft:water";case 2->"minecraft:lava";default->throw new IllegalArgumentException();};}
+        public int id(String name){return switch(name){case "minecraft:water","minecraft:flowing_water"->1;case "minecraft:lava","minecraft:flowing_lava"->2;default->-1;};}
+    });
+    public static void main(String[] args)throws Exception {
+        String path=System.getenv("CALCITE_TEST_FEATURE_FACTS");
+        if(path==null){calcite.test.StandaloneSkip.missing("CALCITE_TEST_FEATURE_FACTS");return;}
+        var facts=StockFluidFacts.open(Path.of(path));
+        var root=Files.createTempDirectory("stock-local-block-command");
+        try {
+            SavedWorldStartTest.setUp(root);
+            seed(root);
+            var pubs=new LiveBlockPublications();
+            var random=new Random(42);
+            var spec=new TicketedStockWorld.Spec(DIM,settings(root),TICKS,
+                    at->{throw new IOException("fixture unexpectedly generated "+at);},
+                    owner->new LiveSimulationHooks(owner,true,MovementShapeCatalog.builtin(),facts,TICKS,
+                            name->REG.blockStates().decode(new StringTag(name)),family->family==1||family==2?family:0,
+                            1,2,false,true,false,random,new LiveFluidWorld.Effects(){
+                        public void destroyWithDrops(BlockPos at,int limit){throw new AssertionError();}
+                        public void event(BlockPos at,int type,int data){}
+                        public void sound(BlockPos at,String key){}
+                        public void blockChanged(BlockPos at){}
+                    },pubs.sink(DIM)),
+                    2,2,true,1,1,()->false,ignored->{});
+            try(var save=SavedWorldStart.open(root);var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))) {
+                var level=owner.level(DIM);
+                var holds=new ArrayList<AutoCloseable>();
+                try {
+                    // Only already-saved FULL neighbors. The normal generator is forbidden.
+                    for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)holds.add(level.holdSpawn(new ChunkPos(dx,dz)));
+                    for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)load(level,new ChunkPos(dx,dz));
+                    var live=owner.liveHooks(DIM).orElseThrow().world();
+                    var p=StockLocalCommandInputTest.player(new Vec3(8.5,64,8.5),0,0);
+                    var q=StockLocalCommandInputTest.player(new Vec3(8.5,64,8.5),90,0);
+                    if(live.state(FIRST).orElseThrow()!=0||live.state(SECOND).orElseThrow()!=0)throw new AssertionError("fixture not empty");
+                    if(StockWorldCommands.execute("setblock ^ ^ ^2 minecraft:stone",1,true,p,owner).isPresent())
+                        throw new AssertionError("permission changed");
+                    checkReply(StockWorldCommands.execute("setblock ^ ^ ^2 minecraft:stone",2,true,p,owner).orElseThrow());
+                    checkReply(StockWorldCommands.execute("setblock ^1 ^ ^2 minecraft:dirt",2,true,q,owner).orElseThrow());
+                    // An anchored nested command carries local eye lift only. Relative world
+                    // coordinates still use feet; positioned resets the anchor.
+                    var dispatcher=(StockExecuteCommand.Dispatcher)(command,source,players)->
+                            StockWorldCommands.execute(command,2,true,source,owner);
+                    checkReply(StockExecuteCommand.execute("execute anchored eyes run setblock ^ ^ ^3 minecraft:stone",
+                            2,true,p,List.of(p),owner,dispatcher).orElseThrow());
+                    checkReply(StockExecuteCommand.execute("execute anchored eyes run setblock ~ ~ ~4 minecraft:dirt",
+                            2,true,p,List.of(p),owner,dispatcher).orElseThrow());
+                    checkReply(StockExecuteCommand.execute("execute anchored eyes positioned ~ ~ ~ run setblock ^ ^ ^-1 minecraft:stone",
+                            2,true,p,List.of(p),owner,dispatcher).orElseThrow());
+                    if(live.state(FIRST).orElseThrow()!=id("stone")||live.state(SECOND).orElseThrow()!=id("dirt")
+                            ||live.state(EYES).orElseThrow()!=id("stone")||live.state(WORLD_RELATIVE).orElseThrow()!=id("dirt")
+                            ||live.state(RESET).orElseThrow()!=id("stone")||live.state(new BlockPos(8,64,11)).orElseThrow()!=0)
+                        throw new AssertionError("wrong local-world or eye-anchored block positions");
+                    if(StockWorldCommands.execute("setblock ^ ~ ^ minecraft:stone",2,true,p,owner).isPresent())
+                        throw new AssertionError("mixed local/world accepted");
+                    var updates=pubs.drain();
+                    if(updates.isEmpty())throw new AssertionError("no owner publication");
+                    System.out.println("owner block publications="+updates.size());
+                }finally {for(var hold:holds)hold.close();}
+            }
+            Path region=root.resolve("dimensions/minecraft/overworld/region");
+            try(var file=AnvilRegionFile.openReadOnly(region,CENTER.regionX(),CENTER.regionZ())){
+                var doc=ChunkNbtDocument.readFrom(file,CENTER).orElseThrow();
+                var states=doc.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates()).orElseThrow();
+                if(states.get(FIRST.x()&15,FIRST.y()&15,FIRST.z()&15)!=id("stone")||
+                        states.get(SECOND.x()&15,SECOND.y()&15,SECOND.z()&15)!=id("dirt")||
+                        states.get(EYES.x()&15,EYES.y()&15,EYES.z()&15)!=id("stone")||
+                        states.get(WORLD_RELATIVE.x()&15,WORLD_RELATIVE.y()&15,WORLD_RELATIVE.z()&15)!=id("dirt")||
+                        states.get(RESET.x()&15,RESET.y()&15,RESET.z()&15)!=id("stone"))
+                    throw new AssertionError("local/anchor edits not preserved in reopened save");
+            }
+        }finally {try(var walk=Files.walk(root)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+        System.out.println("local block commands: five real saved-world edits, nested eyes/feet and anchor reset, rejection, Anvil reopen");
+    }
+
+    static void checkReply(List<byte[]> packets)throws Exception {
+        if(packets.size()!=1)throw new AssertionError("reply count");
+        var n=(CompoundTag)PlayChatPresentation.decodeSystem(packets.getFirst()).content();
+        if(!new StringTag("commands.setblock.success").equals(n.children().get("translate")))throw new AssertionError(n);
+    }
+    static void load(TicketedStockLevel level,ChunkPos pos)throws Exception{
+        long end=System.nanoTime()+30_000_000_000L;
+        while(!level.available(pos)){
+            level.settleBetweenTicks();level.startWork(pos,true);level.startWork(pos,false);
+            if(System.nanoTime()>end)throw new IOException("saved fixture unavailable "+pos);
+            Thread.sleep(1);
+        }
+    }
+    static CompoundTag settings(Path root)throws IOException{
+        try(var in=new GZIPInputStream(Files.newInputStream(root.resolve("data/minecraft/world_gen_settings.dat")))){
+            var tag=(CompoundTag)NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
+            return (CompoundTag)tag.children().get("data");
+        }
+    }
+    static void seed(Path root)throws Exception {
+        var sections=new ArrayList<Tag>();
+        for(int y=-5;y<=20;y++)
+            sections.add(ChunkSectionNbt.create(y).withLight(true,new NibbleLayer(15)).withLight(false,new NibbleLayer(0)).tag());
+        var chunk=new WorldChunk(-64,24,ChunkProperties.vanilla26_4_1());
+        var heights=new LinkedHashMap<String,Tag>();
+        for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES))
+            heights.put(kind.name(),new LongArrayTag(chunk.heightWords(kind)));
+        Path region=Files.createDirectories(root.resolve("dimensions/minecraft/overworld/region"));
+        for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){
+            var at=new ChunkPos(x,z);var doc=ChunkNbtDocument.createFull(at,-4);
+            var fields=new LinkedHashMap<>(doc.tag().children());
+            fields.put("sections",new ListTag(10,sections));fields.put("Heightmaps",new CompoundTag(heights));
+            fields.put("isLightOn",new ByteTag((byte)1));
+            try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
+                doc.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,1);
+            }
+        }
+    }
+}

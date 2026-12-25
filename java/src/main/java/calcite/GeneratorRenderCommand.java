@@ -1,0 +1,102 @@
+package calcite;
+
+import calcite.world.StockGeneratorRenderer;
+import calcite.world.SavedMapRenderer.*;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+import javax.imageio.ImageIO;
+
+/** Offline stock generator picture. Plugin source and active server worlds are not loaded. */
+final class GeneratorRenderCommand {
+    private record Job(Path assets,long seed,String dimension,View view,boolean density,String function,Area area,Line line,
+                       HeightRange y,int scale,Path out){}
+    static long seed(String value){
+        String trimmed=value.trim();if(trimmed.isEmpty())return 0;
+        try{return Long.parseLong(trimmed);}catch(NumberFormatException nonNumeric){return trimmed.hashCode();}
+    }
+    private static int[] numbers(String text,int... lengths){
+        String[] parts=text.split(",",-1);
+        if(Arrays.stream(lengths).noneMatch(n->n==parts.length))throw new IllegalArgumentException("wrong number of coordinates");
+        int[] out=new int[parts.length];for(int i=0;i<parts.length;i++)out[i]=Integer.parseInt(parts[i].trim());
+        return out;
+    }
+    private static Job parse(String[] args){
+        if(args.length<2||!args[1].equals("vanilla"))throw new IllegalArgumentException("only the stock vanilla generator is available");
+        Path assets=null,out=null;long seed=0;String dimension="minecraft:overworld",function=null;
+        View view=View.BLOCKS;boolean density=false;Area area=null;Line line=null;HeightRange y=null;int scale=1;
+        for(int i=2;i<args.length;i++){
+            String option=args[i];if(++i>=args.length)throw new IllegalArgumentException("missing value for "+option);
+            String value=args[i];
+            switch(option){
+                case "--assets"->assets=Path.of(value);
+                case "--seed"->seed=seed(value);
+                case "--dimension"->dimension=value.contains(":")?value:"minecraft:"+value;
+                case "--view"->{density=value.equals("density");view=density?View.BLOCKS:View.valueOf(value.toUpperCase(Locale.ROOT));}
+                case "--function"->function=value;
+                case "--area"->{
+                    int[] a=numbers(value,4);for(int n:a)if(Math.abs((long)n)>30000000)throw new IllegalArgumentException("area exceeds world border");
+                    area=new Area(Math.min(a[0],a[2]),Math.min(a[1],a[3]),Math.max(a[0],a[2]),Math.max(a[1],a[3]));
+                }
+                case "--slice"->{int[] a=numbers(value,4);line=new Line(a[0],a[1],a[2],a[3]);}
+                case "--y"->{int[] a=numbers(value,1,2);int other=a[a.length-1];
+                    if(a[0]==Integer.MIN_VALUE||other==Integer.MIN_VALUE)throw new IllegalArgumentException("height out of range");
+                    y=new HeightRange(Math.min(a[0],other),Math.max(a[0],other));}
+                case "--scale"->{scale=Integer.parseInt(value);if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");}
+                case "--out"->{if(!value.endsWith(".png"))throw new IllegalArgumentException("expected .png path");out=Path.of(value);}
+                default->throw new IllegalArgumentException("unknown generator render option "+option);
+            }
+        }
+        if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension))
+            throw new IllegalArgumentException("there's no stock dimension "+dimension);
+        if(!density&&assets==null)throw new IllegalArgumentException("--assets DIR is required for stock generation");
+        if(density&&function==null)throw new IllegalArgumentException("density needs --function");
+        if(!density&&function!=null)throw new IllegalArgumentException("--function only goes with --view density");
+        if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
+        if(line!=null&&!density&&view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
+        if(line==null&&y!=null&&(!density||y.low()!=y.high()))throw new IllegalArgumentException("--y needs --slice or a single density height");
+        return new Job(assets,seed,dimension,view,density,function,area,line,y,scale,out);
+    }
+    private static Path output(Job j){
+        if(j.out!=null)return j.out;
+        String name="vanilla"+(j.dimension.equals("minecraft:overworld")?"":"-"+j.dimension.substring(10))
+                +"-"+(j.density?"density":j.view.name().toLowerCase(Locale.ROOT))+(j.line==null?"":"-slice");
+        Path path=Path.of(name+".png");for(int i=2;Files.exists(path,LinkOption.NOFOLLOW_LINKS);i++)path=Path.of(name+"-"+i+".png");
+        return path;
+    }
+    private static String place(Area area,Cut cut){
+        if(cut!=null)return "from "+cut.line().x1()+", "+cut.line().z1()+" to "+cut.line().x2()+", "+cut.line().z2()
+                +" and height "+cut.heights().low()+" to "+cut.heights().high();
+        return "from "+area.x1()+", "+area.z1()+" to "+area.x2()+", "+area.z2();
+    }
+    static int run(String[] args){
+        Job job;
+        try{job=parse(args);}catch(IllegalArgumentException invalid){System.err.println("Invalid generator render options: "+invalid.getMessage());return 2;}
+        try{
+            final BufferedImage image;final String result;String range=null;
+            if(job.density){
+                var drawn=StockGeneratorRenderer.density(job.seed,job.dimension,job.function,job.area,job.line,job.y,job.scale);
+                image=drawn.image();
+                String function=job.function.contains(":")?job.function:"minecraft:"+job.function;
+                result=(drawn.cut()==null?"Drew "+function+" at height "+drawn.y():"Drew a slice of "+function)
+                        +", "+place(drawn.area(),drawn.cut());
+                range="Its values go from "+drawn.least()+" to "+drawn.most()+": blue below 0, brown above 0, and white at 0";
+            }else{
+                var drawn=StockGeneratorRenderer.render(StockGeneratorRenderer.Inputs.in(job.assets),job.seed,job.dimension,job.view,job.area,job.line,job.y,job.scale);
+                image=drawn.image();
+                result=(drawn.cut()==null?"Drew ":"Drew a slice through ")+drawn.chunks()+(drawn.chunks()==1?" chunk of ":" chunks of ")
+                        +job.dimension+", "+place(drawn.area(),drawn.cut());
+            }
+            Path output=output(job).toAbsolutePath();
+            Path temp=Files.createTempFile(output.getParent(),".calcite-render-", ".tmp");
+            try{
+                if(!ImageIO.write(image,"png",temp.toFile()))throw new IOException("PNG writer unavailable");
+                Files.move(temp,output,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            }finally{Files.deleteIfExists(temp);}
+            System.out.printf("%s, into %s (%d × %d pixels)%n",result,output,image.getWidth(),image.getHeight());
+            if(range!=null)System.out.println(range);
+            return 0;
+        }catch(IOException|RuntimeException failure){System.err.println("Generator render failed: "+failure.getMessage());return 1;}
+    }
+}

@@ -450,6 +450,8 @@ final class OnlineServer {
                             var watch=calcite.runtime.StockStopwatchCommand.suggestions(request,operatorLevel(player.id()),world.stopwatches());
                             if(watch.isPresent())return watch.orElseThrow();
                         }
+                        var coordinates=calcite.command.StockCoordinateSuggestions.suggestions(request,operatorLevel(player.id()));
+                        if(coordinates.isPresent())return coordinates.orElseThrow();
                         return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,

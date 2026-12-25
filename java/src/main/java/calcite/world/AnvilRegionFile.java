@@ -395,9 +395,10 @@ public final class AnvilRegionFile implements AutoCloseable {
             long oldEnd = file.size();
             for (var write : writes) if (write.external())
                 stageExternal(write.chunk().position(), write.chunk().packed(), sidecars);
+            // A failed body write may still have written part of the region.
+            dirty = true;
             writeBatchBodies(writes, compression.id(), oldEnd);
             pad();
-            dirty = true;
             if (durable) file.force(true);
             for (var write : writes) {
                 locations[write.slot()] = (write.start() << 8) | write.sectors();
@@ -438,9 +439,9 @@ public final class AnvilRegionFile implements AutoCloseable {
         scanSidecars();
         try (var sidecars = new Sidecars()) {
             if (external) stageExternal(pos, packed, sidecars);
+            dirty = true;
             writeRecord(packed, compressionId, start, external);
             pad();
-            dirty = true;
             if (durable) file.force(true);
             // Old sectors stay allocated through publication of the new header.
             locations[slot] = (start << 8) | n;
@@ -576,15 +577,25 @@ public final class AnvilRegionFile implements AutoCloseable {
         if (closed) return;
         closed = true;
         try (FileChannel closingFile = file) {
-            // A clear publishes the header without going through the normal payload padding.
-            if (!failedWrite && (dirty || fixtureDiagnostics != null) && file.size() % SECTOR_BYTES != 0) {
-                pad();
-                dirty = true;
-            }
-            if (!failedWrite&&(dirty||newNamePending)) {
+            IOException failure=null;
+            // A clear publishes the header without going through normal payload padding.
+            // CAL-2864: failure to pad must not prevent fencing earlier writes.
+            if(!failedWrite)try{
+                if((dirty||fixtureDiagnostics!=null)&&file.size()%SECTOR_BYTES!=0){
+                    dirty=true;
+                    pad();
+                }
+            }catch(IOException e){failure=e;}
+            // A failed non-durable write abandons the in-memory header, not the writes
+            // made before it. There may be no further open of this region to sync them.
+            // Never rewrite/repair a failed header on close.
+            if((!failedWrite&&(dirty||newNamePending))||(failedWrite&&!durable&&dirty))try{
                 closingFile.force(true);
-                syncCreatedName();
+                if(!failedWrite)syncCreatedName();
+            }catch(IOException e){
+                if(failure==null)failure=e;else failure.addSuppressed(e);
             }
+            if(failure!=null)throw failure;
         }
     }
     private int checkedSlot(ChunkPos pos) {
@@ -692,7 +703,8 @@ public final class AnvilRegionFile implements AutoCloseable {
             staged.add(new Move(temp, destination));
             try (var out = FileChannel.open(temp, StandardOpenOption.WRITE)) {
                 writeFully(out, ByteBuffer.wrap(bytes), 0);
-                if (durable) out.force(true);
+                // CAL-2864: forcing the MCA later never forces this independent file.
+                out.force(true);
             }
         }
 
@@ -707,7 +719,9 @@ public final class AnvilRegionFile implements AutoCloseable {
                 } catch (AtomicMoveNotSupportedException ignored) {
                     Files.move(move.temp(), move.destination(), StandardCopyOption.REPLACE_EXISTING);
                 }
-                if (durable) RescueFilesystem.syncDirectory(regionDirectory);
+                // Sync the renamed sidecar's directory entry even with ordinary
+                // region sync disabled. A later MCA force cannot persist this name.
+                RescueFilesystem.syncDirectory(regionDirectory);
             }
             staged.clear();
         }

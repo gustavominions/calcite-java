@@ -968,7 +968,7 @@ public final class LoginConfigurationSession {
         }
         channel.send(configuration.opening.get(offer));
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
-        String brand = null;
+        var brand = new ClientBrand(Optional.empty(),false);
         boolean replied = false, accepted = false;
         boolean awaitingConduct = false, awaitingPack = false;
         for (int i = 0; i < CONFIGURATION_PACKETS_MAX; i++) {
@@ -990,7 +990,11 @@ public final class LoginConfigurationSession {
                 case "custom_payload" -> {
                     var message = ConfigurationPackets.readCustomPayload(SERVERBOUND, packet);
                     if (message.channel().equals("minecraft:brand")) {
-                        brand = new PacketReader(message.bytes()).string(32767);
+                        try { brand.accept(message.bytes()); }
+                        catch (ProtocolException invalid) {
+                            disconnect(channel,"disconnect.packetError");
+                            throw invalid;
+                        }
                     } else if (message.channel().equals("minecraft:mod_list")) {
                         try { channel.debugInfo.append(message.bytes()); }
                         catch (ProtocolException invalid) {
@@ -1026,7 +1030,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address,channel.alive.latencyMillis()));
+                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
                     }
                 }
                 case "resource_pack" -> {
@@ -1041,7 +1045,7 @@ public final class LoginConfigurationSession {
                     // UUID. Reports outside that task are observed by plugins in the original.
                     if (awaitingPack && reply.action().isTerminal()) {
                         awaitingPack = false;
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address,channel.alive.latencyMillis()));
+                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
                     }
                 }
                 case "select_known_packs" -> {
@@ -1062,7 +1066,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
-                        finishConfiguration(channel,prepared,new Result(profile,information,Optional.ofNullable(brand),accepted,address,channel.alive.latencyMillis()));
+                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
                     }
                 }
                 case "finish_configuration" -> {
@@ -1070,7 +1074,7 @@ public final class LoginConfigurationSession {
                     // The upstream logs an out-of-order JoinWorld completion while this task is
                     // pending and keeps serving configuration.
                     if (!channel.sentFinish) continue;
-                    return new Result(profile, information, Optional.ofNullable(brand), accepted, address,channel.alive.latencyMillis());
+                    return new Result(profile, information, brand.value(), accepted, address,channel.alive.latencyMillis());
                 }
                 default -> throw new ProtocolException("unsupported configuration packet " + name);
             }

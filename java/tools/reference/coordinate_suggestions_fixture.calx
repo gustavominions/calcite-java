@@ -1,0 +1,34 @@
+module rig.port_coordinate_witness
+import command.coordinates.{Coordinates}
+import command.dispatcher.{Builder, Known, Suggestions, create, merge, entity_types, parse_from, suggest_node, suggestion_context}
+import nbt.snbt.{units_of}
+import server.commands.{full_tree}
+
+fn listed(input: str) -> String {
+    let t = full_tree()
+    let command = String(input)
+    let types = entity_types()
+    let p = parse_from(t,command.copy(),1,2,types)
+    let (parent,start)=suggestion_context(p,units_of(command).len())
+    let known=Known {players:[],level:2,selectors:true,objectives:[],types:types.copy()}
+    var parts=List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b=Builder.new(command.copy(),start)
+        suggest_node(t,child,mut b,known)
+        parts.push(create(command.copy(),b.list.copy()))
+    }
+    let found=merge(command,parts)
+    let only=found.list.filter(|x|x.text.contains("~") or x.text.contains("^")).map(|x|x.text.copy()).join("|")
+    return "{found.start}..{found.end} {only}"
+}
+
+pub fn main() {
+    for input in ["/setblock ","/setblock 1","/setblock 1 ","/setblock 1 2","/setblock 1 2 3",
+                  "/setblock ^","/setblock 1.5","/teleport 1.5","/spreadplayers ","/forceload add 1","/forceload add x",
+                  "/fill 1 2 3 ","/clone 1 2 3 4 5 6 ","/item replace block ^","/execute positioned 1.5",
+                  "/execute if block 1 2","/execute unless block ^"] {
+        println("{input}: {listed(input)}")
+    }
+    let (x,y,z)=Coordinates.Local(1.5,0.75,-2.0).position(10.0,64.0,-3.0,25.0f32,40.0f32)
+    println("local {x.to_bits():x} {y.to_bits():x} {z.to_bits():x}")
+}

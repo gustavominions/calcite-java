@@ -155,12 +155,7 @@ public final class OfflineWorldRecovery {
         try (var channel = openSourceLock(source); var held = readLock(channel)) {
             requireFinishedCopy(source);
             var logs = journals(journal);
-            requireRegular(source.resolve("level.dat"));
-            byte[] levelBytes;
-            try (var in = Files.newInputStream(source.resolve("level.dat"), NOFOLLOW_LINKS)) {
-                levelBytes = AnvilCompression.readBounded(in, AnvilCompression.MAX_COMPRESSED_BYTES);
-            }
-            if (RescueJournalPlan.plan(level, levelBytes, logs).batches() == 0)
+            if (RescueLevelIdentity.plan(source,level,logs,false).batches() == 0)
                 throw new IOException("no complete stock journal batches to replay");
 
             createPrivateDirectory(copy);

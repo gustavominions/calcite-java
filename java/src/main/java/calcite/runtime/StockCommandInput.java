@@ -44,14 +44,26 @@ final class StockCommandInput {
     BlockPos position(PreparedCohortService.Player source) {
         var p=source.motion().position();
         String a=take(),b=take(),c=take();
-        if(a.startsWith("^")||b.startsWith("^")||c.startsWith("^"))
-            throw new IllegalArgumentException("local coordinates unavailable for block commands");
+        if(a.startsWith("^")||b.startsWith("^")||c.startsWith("^")) {
+            var angles=source.motion().facing();
+            var origin=new calcite.game.Vec3(p.x(),p.y()+source.commandLocalAnchorLift(),p.z());
+            var local=calcite.command.CommandLocalCoordinates.position(origin,angles.pitch(),angles.yaw(),
+                    localOffset(a),localOffset(b),localOffset(c));
+            return new BlockPos(floor(local.x()),floor(local.y()),floor(local.z()));
+        }
         return new BlockPos(axis(a,p.x()),axis(b,p.y()),axis(c,p.z()));
     }
     private static int axis(String text,double origin) {
         double value;
         if(text.startsWith("~"))value=origin+(text.length()==1?0:Double.parseDouble(text.substring(1)));
         else value=Double.parseDouble(text);
+        return floor(value);
+    }
+    private static double localOffset(String token) {
+        if(!token.startsWith("^"))throw new IllegalArgumentException("mixed local coordinates");
+        return token.length()==1?0:Double.parseDouble(token.substring(1));
+    }
+    private static int floor(double value) {
         if(!Double.isFinite(value)||value<Integer.MIN_VALUE||value>Integer.MAX_VALUE)
             throw new IllegalArgumentException("invalid coordinate");
         return (int)Math.floor(value);

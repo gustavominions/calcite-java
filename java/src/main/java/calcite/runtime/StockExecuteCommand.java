@@ -40,7 +40,10 @@ public final class StockExecuteCommand {
                     m.knownMovement(),m.tick(),m.movePackets(),m.knownPackets(),m.floating(),m.floatingTicks(),
                     m.loaded(),m.awaitingTeleport());
             return new PreparedCohortService.Player(actor.id(),actor.name(),actor.entity(),dimension,motion,
-                    actor.level(),actor.food(),actor.saturation(),actor.selectedSlot(),actor.health(),actor.connection());
+                    actor.level(),actor.food(),actor.saturation(),actor.selectedSlot(),actor.health(),actor.connection(),anchorLift());
+        }
+        double anchorLift() {
+            return eyes?actor.motion().profile().body().pose().eyeHeight(actor.motion().profile().body().scale()):0;
         }
         Context actor(PreparedCohortService.Player p){return new Context(p,dimension,pos,facing,eyes);}
         Context at(PreparedCohortService.Player p){return new Context(actor,p.dimension(),p.motion().position(),p.motion().facing(),eyes);}
@@ -79,7 +82,7 @@ public final class StockExecuteCommand {
             // It can run stopwatch-only conditions without constructing a fictitious player.
             if(source==null&&!stopwatchOnly(plan))return Optional.empty();
             var context=source==null?new Context(null,null,null,null,false):
-                    new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),false);
+                    new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),source.commandLocalAnchorLift()!=0);
             var packets=new ArrayList<byte[]>();
             run(plan,List.of(context),players,world,access,dispatcher,new Budget(),feedback,false,packets);
             return Optional.of(List.copyOf(packets));
@@ -352,11 +355,8 @@ public final class StockExecuteCommand {
     private static Vec3 position(List<String> a,Context c,boolean block) {
         if(a.getFirst().startsWith("^")) {
             double left=local(a.get(0)),up=local(a.get(1)),forward=local(a.get(2));
-            double yaw=Math.toRadians(c.facing.yaw()),pitch=Math.toRadians(c.facing.pitch());
-            double sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
-            double eye=c.eyes?c.actor.motion().profile().body().pose().eyeHeight(c.actor.motion().profile().body().scale()):0;
-            return new Vec3(c.pos.x()+left*cy-up*sy*sp-forward*sy*cp,
-                    c.pos.y()+eye+up*cp-forward*sp,c.pos.z()+left*sy+up*cy*sp+forward*cy*cp);
+            var origin=new Vec3(c.pos.x(),c.pos.y()+c.anchorLift(),c.pos.z());
+            return calcite.command.CommandLocalCoordinates.position(origin,c.facing.pitch(),c.facing.yaw(),left,up,forward);
         }
         double x=axis(a.get(0),c.pos.x()),y=axis(a.get(1),c.pos.y()),z=axis(a.get(2),c.pos.z());
         if(!block) {

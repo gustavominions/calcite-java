@@ -102,3 +102,22 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   physical FEATURES-stage restart. Broader neighbor lifecycle remains open.
 - #1741 and #1753 are explicitly audited gaps in absent live creaking,
   sculk and mount/passenger owners, not successful ports.
+
+## Fifth validated slices
+
+- CAL-2493 (#1742) and CAL-2497 (#1744): offline stock-normal generator
+  map/slice and bounded six-root Overworld density render; 6,144
+  independent native pixels and 900 density colors, actual generated,
+  lit and temporary Anvil owner. Plugin generators and scheduler checker
+  remain separate.
+- #1780: 17 native coordinate completion cases, local-coordinate exact
+  raw doubles, five actual saved-world owner edits and Anvil reopen.
+- CAL-3121 (#1751): missing primary metadata recovered only from a valid
+  matching backup and pending journal level replacement. Marked startup
+  and private-copy paths tested; conservative refusal for unknown data.
+- CAL-2864 (#1779): external chunk durability before reporting success;
+  real denied directory fence reproduced, 3,145,728 bytes preserved.
+  Full non-durable region-cache journal lifecycle remains unported.
+- CAL-3047 (#1797): one client brand per local configuration/play epoch,
+  duplicate rejection and fresh reentry. No authentication, external
+  network, or native tick-side mod-list batching changes.
