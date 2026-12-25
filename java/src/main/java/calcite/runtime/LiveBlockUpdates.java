@@ -961,6 +961,32 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         };
     }
     private boolean sculkSensor(int s) { return is(s,"sculk_sensor")||is(s,"calibrated_sculk_sensor"); }
+    /** TargetBlock.updateRedstoneOutput for the existing stock snowball collision owner. */
+    void snowballTargetHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
+        if(hit==null||hit.missed()||hit.border())return;
+        BlockPos pos=hit.block();
+        var current=state(pos);
+        if(current.isEmpty()||!is(current.getAsInt(),"target"))return;
+        int s=current.getAsInt(),kind=blockKind(s);
+        if(world.hasBlockTick(kind,pos))return;
+        int power=targetStrength(hit.face(),hit.point()),next=with(s,"power",Integer.toString(power));
+        // Native queues a pulse even when the computed strength didn't change.
+        // Do not queue a write for a Java column that refused a real change.
+        if(next!=s&&world.replace(pos,next,3).isEmpty())return;
+        world.scheduleBlock(kind,pos,8,0);
+    }
+    static int targetStrength(Direction face,calcite.game.Vec3 point){
+        double dx=Math.abs(point.x()-Math.floor(point.x())-.5);
+        double dy=Math.abs(point.y()-Math.floor(point.y())-.5);
+        double dz=Math.abs(point.z()-Math.floor(point.z())-.5);
+        double far=switch(face){
+            case UP,DOWN->Math.max(dx,dz);
+            case NORTH,SOUTH->Math.max(dx,dy);
+            case EAST,WEST->Math.max(dy,dz);
+        };
+        double share=Math.clamp((.5-far)/.5,0.,1.);
+        return Math.max(1,(int)Math.ceil(15.*share));
+    }
     private int targetPower(int s) {
         return Integer.parseInt(prop(s,"power"));
     }

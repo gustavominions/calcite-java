@@ -192,6 +192,17 @@ public final class PlayerSaveFiles {
         return new PreparedSave(player,compressed);
     }
 
+    /** Decode an already prepared in-memory save through the bounded current
+     * player-file reader, with no disk fallback. The caller must retain the
+     * same world/UUID reservation; a prepared document conveys no admission. */
+    public static CompoundTag readPrepared(UUID player,PreparedSave snapshot)throws IOException{
+        if(!Objects.requireNonNull(player).equals(Objects.requireNonNull(snapshot).player))
+            throw new IOException("prepared player document belongs to another UUID");
+        var data=decodeCurrent(snapshot.compressed);
+        requireCheckpointUuid(player,data);
+        return data;
+    }
+
     /** Immutable storage baseline. A live owner must hold its world lease and reserve this UUID. */
     public static final class CheckpointSource {
         private final Path folder;
@@ -383,8 +394,12 @@ public final class PlayerSaveFiles {
         if(version!=VERSION)throw new VersionMismatch(version);
     }
     private static CompoundTag read(Path f)throws IOException {
-        var c=decode(storedBytes(f));
-        requireVersion(c);return c;
+        return decodeCurrent(storedBytes(f));
+    }
+    private static CompoundTag decodeCurrent(byte[] stored)throws IOException{
+        var data=decode(stored);
+        requireVersion(data);
+        return data;
     }
     private static CompoundTag decode(byte[] stored)throws IOException {
         return (CompoundTag)decodeNamed(stored).tag();

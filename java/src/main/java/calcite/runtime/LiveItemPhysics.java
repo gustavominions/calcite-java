@@ -167,12 +167,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(heldAirRows(bounds))return java.util.List.of();
         var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
         java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
-        for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
-            for(int x=bounds.x0;x<=bounds.x1;x++){
-                if(y<minY||y>=maxY)continue;
-                var pos=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
-                collectColliders(pos,area,aside,bounds.edges(x,y,z),missingSolid,hit);
-            }
+        collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit);
         return java.util.List.copyOf(out);
     }
     /** A read-only full-row proof, never a load or ticket. Check the whole
@@ -241,10 +236,25 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 Math.min(z0,floor(area.minZ()-1e-7)-1),Math.max(x1,floor(area.maxX()+1e-7)+1),
                 Math.max(y1,floor(area.maxY()+1e-7)+1),Math.max(z1,floor(area.maxZ()+1e-7)+1));
     }
-    private void collectColliders(BlockPos pos,Aabb area,boolean aside,int edges,boolean missingSolid,
+    private void collectShell(Aabb area,int x0,int y0,int z0,int x1,int y1,int z1,ColliderBounds bounds,
+                              boolean missingSolid,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
+        // Keep native no-load FULL slot reads inside this synchronous geometry
+        // query. The only internal sinks append contacts or shapes; no owner
+        // mutation/dispatch runs while a column is remembered. Unverified
+        // shape catalogs retain the prior scalar reader.
+        try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level):null){
+            for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
+                for(int x=bounds.x0;x<=bounds.x1;x++){
+                    if(y<minY||y>=maxY)continue;
+                    var pos=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
+                    collectColliders(reads,pos,area,aside,bounds.edges(x,y,z),missingSolid,hit);
+                }
+        }
+    }
+    private void collectColliders(HeldCollisionReads reads,BlockPos pos,Aabb area,boolean aside,int edges,boolean missingSolid,
                                   java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
         if(aside&&edges==3)return;
-        var state=level.block(pos);int x=pos.x(),y=pos.y(),z=pos.z();
+        var state=reads==null?level.block(pos):reads.state(pos);int x=pos.x(),y=pos.y(),z=pos.z();
         if(state.isEmpty()){
             if(missingSolid&&!aside)offerCollider(ShapeCollision.Shape.of(new Aabb(x,y,z,x+1,y+1,z+1)),pos,area,hit);
             return;
@@ -372,12 +382,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         int x0=floor(search.minX()),x1=floor(search.maxX()),y0=floor(search.minY()),y1=floor(search.maxY()),z0=floor(search.minZ()),z1=floor(search.maxZ());
         var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
         java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->shapesHere.add(shape);
-        if(!heldAirRows(bounds))for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
-            for(int x=bounds.x0;x<=bounds.x1;x++){
-                if(y<minY||y>=maxY)continue;
-                var at=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
-                collectColliders(at,area,aside,bounds.edges(x,y,z),missingSolid,hit);
-            }
+        if(!heldAirRows(bounds))collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit);
         Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
         boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
         boolean hitX=Math.abs(moved.x()-velocity.x())>=1.0e-5F,
@@ -445,6 +450,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     }
         }
         return result;
+    }
+    private LiveBlockUpdates blockImpacts;
+    void blockImpacts(LiveBlockUpdates blocks){blockImpacts=Objects.requireNonNull(blocks);}
+    @Override public void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
+        if(blockImpacts!=null)blockImpacts.snowballTargetHit(hit);
     }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){

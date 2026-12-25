@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.*;
+import calcite.game.BlockPos;
 import calcite.game.ChunkTickets.*;
 import calcite.wire.NbtCodec.*;
 import calcite.world.*;
@@ -26,6 +27,54 @@ public final class ResidentHeldAirRowsTest {
         var flags=new LinkedHashMap<>(document.tag().children());flags.put("isLightOn",new ByteTag((byte)1));
         return new FreshStockLighting.Full(ChunkPacket.fromWorld(pos,chunk,ChunkPacket.Light.fromLayers(List.of(),List.of()),List.of()),
                 new SavedChunkTicks.Queues(List.of(),List.of()),document.withTag(new CompoundTag(flags)));
+    }
+    private static BlockPos at(ChunkPos c,int y){return new BlockPos(c.x()*16+7,y,c.z()*16+9);}
+    private static List<ChunkPos> keys(HeldCollisionReads reads){
+        return reads.slots().stream().map(HeldCollisionReads.Slot::position).toList();
+    }
+    private static void slots(TicketedStockLevel level,List<ChunkPos> square,ExecutorService pool)throws Exception{
+        var a=square.get(0);var b=square.get(1);var c=square.get(2);var d=square.get(3);var miss=new ChunkPos(-7,-23);
+        var reads=new HeldCollisionReads(level);
+        try(reads){
+            for(var p:square)eq(reads.state(at(p,2)).orElseThrow()==id("stone"),"held floor "+p);
+            eq(keys(reads).equals(List.of(d,c,b,a)),"four native slots");
+            reads.state(at(a,2));reads.state(at(b,2));
+            eq(keys(reads).equals(List.of(d,c,b,a)),"native hits must not promote");
+            eq(reads.state(at(miss,2)).isEmpty(),"remember missing");
+            eq(keys(reads).equals(List.of(miss,d,c,b))&&!reads.slots().getFirst().held(),"fifth miss evicts oldest");
+            reads.state(at(c,2));reads.state(at(miss,2));
+            eq(keys(reads).equals(List.of(miss,d,c,b)),"missing hits also do not promote");
+            reads.state(at(a,2));eq(keys(reads).equals(List.of(a,miss,d,c)),"re-read evicted chunk");
+            try{
+                pool.submit(()->reads.state(at(a,2))).get(10,TimeUnit.SECONDS);
+                throw new AssertionError("foreign thread cache hit");
+            }catch(ExecutionException refused){eq(refused.getCause() instanceof IllegalStateException,"owner check");}
+        }
+        try{reads.state(at(a,2));throw new AssertionError("closed scope reused");}
+        catch(IllegalStateException expected){}
+        try(var next=new HeldCollisionReads(level)){
+            eq(next.slots().isEmpty(),"new synchronous query starts empty");
+            // Direct ordered non-LRU reference of the source's four slots.
+            var expected=new ArrayList<ChunkPos>();
+            var random=new Random(3242);
+            var probes=new ArrayList<>(square);probes.addAll(List.of(miss,new ChunkPos(3,-1),new ChunkPos(-1,2)));
+            for(int i=0;i<4096;i++){
+                ChunkPos key=probes.get(random.nextInt(probes.size()));
+                var pos=new BlockPos(key.x()*16+random.nextInt(16),random.nextInt(35)-1,key.z()*16+random.nextInt(16));
+                eq(next.state(pos).equals(level.block(pos)),"native FULL no-load result "+pos);
+                if(!expected.contains(key)){expected.addFirst(key);if(expected.size()>4)expected.removeLast();}
+                eq(keys(next).equals(expected),"native slot order "+i);
+                for(var slot:next.slots())eq(slot.held()==square.contains(slot.position()),"slot holds or missing");
+            }
+        }
+        // A remembered owner is not kept across scans. The new query sees
+        // edits immediately; no retained live body or epoch-spanning miss.
+        var first=level.editable(a).orElseThrow().world();
+        first.setBlock(7,12,9,id("stone"));
+        try(var next=new HeldCollisionReads(level)){eq(next.state(at(a,12)).orElseThrow()==id("stone"),"new query sees edit");}
+        first.setBlock(7,12,9,0);
+        try(var next=new HeldCollisionReads(level)){eq(next.state(at(a,12)).orElseThrow()==0,"new query sees clearing");}
+        System.out.println("HeldCollisionReads: 4096 ordered stock FULL slot/result comparisons, exact hit/miss eviction, missing observations and scope expiry");
     }
     public static void main(String[] args)throws Exception{
         var square=List.of(COL,new ChunkPos(1,0),new ChunkPos(0,1),new ChunkPos(1,1));
@@ -86,6 +135,7 @@ public final class ResidentHeldAirRowsTest {
             corner.setBlock(0,6,0,0);
             eq(a.blocks(shell).isEmpty(),"neighbor clear must restore");
             cases+=3;
+            slots(level,square,pool);
             eq(loads.get()==before,"new load or ticket work");
             System.out.println("ResidentHeldAirRowsTest: "+cases+" live scalar-vs-row collision and movement comparisons; stale-proof edits, missing shells, no added loads");
         }

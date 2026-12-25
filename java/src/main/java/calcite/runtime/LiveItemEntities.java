@@ -115,6 +115,7 @@ public final class LiveItemEntities {
         /** A witnessed ordinary grounded corpse travel; absent outside the supported stock case. */
         default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
+        default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}

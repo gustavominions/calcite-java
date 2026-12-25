@@ -33,6 +33,7 @@ public final class CompletePlayerCheckpointTest {
             failedDeparture(Files.createDirectory(scratch.resolve("failed-departure")));
             indexedSparseFamily(Files.createDirectory(scratch.resolve("indexed-sparse")));
             outOfOrderFamily(Files.createDirectory(scratch.resolve("out-of-order")));
+            malformedPendingRead(Files.createDirectory(scratch.resolve("invalid-pending")));
             var direct=departing(Files.createDirectory(scratch.resolve("direct")),false);
             var queued=departing(Files.createDirectory(scratch.resolve("queued")),true);
             assert direct.keySet().equals(queued.keySet());
@@ -81,6 +82,8 @@ public final class CompletePlayerCheckpointTest {
                     vitals,book,null,stats(8).saveJson(),adv("2026-12-23 11:00:01 +0000"));
             var release=new java.util.concurrent.CountDownLatch(1);
             var between=new java.util.concurrent.CountDownLatch(1);
+            SavedWorldStart.PendingDepartureRead pendingRead=null;
+            SavedWorldStart.PendingDepartureDocuments kept=null;
             storage.execute(()->{try{release.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
             try{
                 java.util.concurrent.Future<Void> earlier;
@@ -96,6 +99,7 @@ public final class CompletePlayerCheckpointTest {
                     var initial=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
                     assert initial.tick()==50&&!initial.departing()&&!initial.writing();
                     for(var key:SavedWorldStart.PendingPlayerFile.values())assert version(lease,key).equals(initial);
+                    assert lease.openPendingDepartureRead(VERIFIED).isEmpty();
                     denied(()->lease.queueCheckpoint(first,storage));
                     storage.execute(()->{try{between.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
                 }else earlier=storage.submit(()->{lease.writeCheckpoint(first);return null;});
@@ -117,6 +121,21 @@ public final class CompletePlayerCheckpointTest {
                     var successor=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
                     assert successor.sequence()>initial.sequence()&&successor.tick()==72&&successor.departing()&&!successor.writing();
                     for(var key:SavedWorldStart.PendingPlayerFile.values())assert version(lease,key).equals(successor);
+                    pendingRead=lease.openPendingDepartureRead(VERIFIED).orElseThrow();
+                    kept=pendingRead.read();
+                    assert kept.sequence()==successor.sequence()&&kept.tick()==72;
+                    assert SavedPlayerPosition.read(kept.data()).position().orElseThrow().x()==8.875;
+                    assert kept.data().children().get("SelectedItemSlot").equals(new IntTag(1));
+                    var encoded=PlayerSaveFiles.prepare(ID,kept.data());
+                    denied(()->PlayerSaveFiles.readPrepared(new UUID(506,203),encoded));
+                    var wrongFields=new LinkedHashMap<>(kept.data().children());
+                    wrongFields.put("UUID",new IntArrayTag(new int[]{0,506,0,203}));
+                    denied(()->PlayerSaveFiles.readPrepared(ID,PlayerSaveFiles.prepare(ID,new CompoundTag(wrongFields))));
+                    var statsData=kept.statistics().orElseThrow();
+                    assert statsData.data().equals(calcite.data.JsonReader.parseDocument(stats(13).saveJson()));
+                    var impostor=new LoginConfigurationSession.Result(VERIFIED.profile(),VERIFIED.clientInformation(),Optional.empty(),true);
+                    denied(()->lease.openPendingDepartureRead(impostor));
+                    assert kept.advancements().isPresent();
                     assert !(terminal instanceof Runnable);
                     assert !terminal.isDone()&&!terminal.cancel(true);
                     denied(()->lease.queueOrdinaryDeparture(storage));
@@ -138,11 +157,32 @@ public final class CompletePlayerCheckpointTest {
                     }
                     // Predecessor acknowledgement retired only its own sequence.
                     assert read(f).batches().size()==1;
+                    assert pendingRead.read().equals(kept);
                     denied(()->owner.reservePlayer(VERIFIED));
-                    between.countDown();
+                    // The serial writer has begun its terminal publication but
+                    // cannot obtain the world I/O monitor. The kept snapshot
+                    // still reads without consulting that writer's disk.
+                    synchronized(owner){
+                        between.countDown();
+                        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                        while(!version(lease,SavedWorldStart.PendingPlayerFile.DATA).writing()&&System.nanoTime()<deadline)
+                            Thread.sleep(1);
+                        assert version(lease,SavedWorldStart.PendingPlayerFile.DATA).writing();
+                        assert pendingRead.read().equals(kept);
+                        assert !terminal.isDone();
+                    }
                 }
                 assert terminal.get();
                 assertEmptyVersions(lease);
+                if(queue){
+                    denied(pendingRead::read);
+                    denied(()->lease.openPendingDepartureRead(VERIFIED));
+                    var data=new PlayerSaveFiles(f.world.resolve("players/data"),Clock.systemUTC()).load(ID).orElseThrow().data();
+                    assert Arrays.equals(NbtCodec.writeNetwork(kept.data()),NbtCodec.writeNetwork(data));
+                    var progressFiles=new PlayerProgressFiles(f.world);
+                    assert kept.statistics().equals(progressFiles.load(PlayerProgressFiles.Kind.STATISTICS,ID));
+                    assert kept.advancements().equals(progressFiles.load(PlayerProgressFiles.Kind.ADVANCEMENTS,ID));
+                }
             }finally{release.countDown();between.countDown();}
             var batches=read(f).batches();
             assert batches.size()==2;
@@ -185,18 +225,26 @@ public final class CompletePlayerCheckpointTest {
             var snapshot=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
                     new StockPlayVitals(joined.savedData()),null,null,stats(8).saveJson(),null);
             var gate=new java.util.concurrent.CountDownLatch(1);
+            var between=new java.util.concurrent.CountDownLatch(1);
             storage.execute(()->{try{gate.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
             try{
                 var earlier=lease.queueCheckpoint(snapshot,storage);
+                storage.execute(()->{try{between.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
                 lease.drained(VERIFIED,close(joined,anchor,8.875));
+                lease.stageStatistics(VERIFIED,stats(11).saveJson());
                 var terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                var pending=lease.openPendingDepartureRead(VERIFIED).orElseThrow();
+                assert pending.read().statistics().isPresent();
                 Path statsPath=fixture.world.resolve(STATS);
                 Files.delete(statsPath);Files.createDirectory(statsPath);
                 gate.countDown();
-                for(var future:List.of(earlier,terminal)){
-                    try{future.get();throw new AssertionError("published after an invalid progress target");}
-                    catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
-                }
+                try{earlier.get();throw new AssertionError("published after an invalid progress target");}
+                catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+                denied(pending::read); // successor still queued, predecessor failed
+                denied(()->lease.openPendingDepartureRead(VERIFIED));
+                between.countDown();
+                try{terminal.get();throw new AssertionError("published after an invalid predecessor");}
+                catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
                 assertEmptyVersions(lease);
                 denied(()->owner.reservePlayer(VERIFIED));
                 var peer=new LoginConfigurationSession.Result(
@@ -205,7 +253,7 @@ public final class CompletePlayerCheckpointTest {
                 assert Arrays.equals(fixture.oldNbt,Files.readAllBytes(fixture.world.resolve(NBT)));
                 assert Arrays.equals(fixture.oldAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
                 assert read(fixture).batches().isEmpty();
-            }finally{gate.countDown();}
+            }finally{gate.countDown();between.countDown();}
         }
     }
 
@@ -242,10 +290,15 @@ public final class CompletePlayerCheckpointTest {
                 var next=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
                 assert next.departing()&&next.tick()==8&&next.sequence()>prior.sequence();
                 assert version(lease,SavedWorldStart.PendingPlayerFile.STATISTICS).equals(prior);
+                denied(()->lease.openPendingDepartureRead(VERIFIED));
                 gate.countDown();earlier.get();
                 assert lease.pendingPlayerVersion(SavedWorldStart.PendingPlayerFile.STATISTICS).isEmpty();
                 assert version(lease,SavedWorldStart.PendingPlayerFile.DATA).equals(next);
+                var kept=lease.openPendingDepartureRead(VERIFIED).orElseThrow();
+                var docs=kept.read();
+                assert docs.statistics().isEmpty()&&docs.advancements().isEmpty();
                 between.countDown();assert terminal.get();assertEmptyVersions(lease);
+                denied(kept::read);
             }finally{gate.countDown();between.countDown();}
         }
         try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
@@ -307,6 +360,35 @@ public final class CompletePlayerCheckpointTest {
             assert Arrays.equals(fixture.oldNbt,Files.readAllBytes(fixture.world.resolve(NBT)));
             assert Arrays.equals(fixture.oldStats,Files.readAllBytes(fixture.world.resolve(STATS)));
             assert Arrays.equals(fixture.oldAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
+        }
+    }
+
+    /** A bad kept document is never replaced by valid but older disk data. */
+    private static void malformedPendingRead(Path folder)throws Exception{
+        var f=setup(folder);
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();var joined=joined(prepared);
+            var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var gate=new java.util.concurrent.CountDownLatch(1);
+            storage.execute(()->{try{gate.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+            try{
+                lease.drained(VERIFIED,close(joined,anchor,8.875));
+                // Actual writer rejects current-version invalid progress; the
+                // pending loader must likewise refuse, not consult the old file.
+                lease.stageAdvancements(VERIFIED,new byte[]{(byte)0xff});
+                var future=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                var receipt=lease.openPendingDepartureRead(VERIFIED).orElseThrow();
+                denied(receipt::read);
+                assert Arrays.equals(f.oldAdv,Files.readAllBytes(f.world.resolve(ADV)));
+                gate.countDown();
+                try{future.get();throw new AssertionError("invalid pending snapshot published");}
+                catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+                denied(receipt::read);
+                assert read(f).batches().isEmpty();
+                assert Arrays.equals(f.oldNbt,Files.readAllBytes(f.world.resolve(NBT)));
+                assert Arrays.equals(f.oldStats,Files.readAllBytes(f.world.resolve(STATS)));
+            }finally{gate.countDown();}
         }
     }
 

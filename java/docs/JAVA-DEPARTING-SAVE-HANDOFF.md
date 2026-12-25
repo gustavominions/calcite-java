@@ -62,3 +62,30 @@ stock, recipe and death persistence.
 read/admission lane, legacy progress alias waiting and any reconnect served
 before its previous write completes. The present admission remains deliberately
 fenced. Do not label this full CAL-2894 parity or a rejoin speedup.
+
+## kept departure source
+
+Port the kept UUID branch of native waiting_player/waiting_progress through
+the actual indexed departing family. The world owner can privately issue
+an exact-generation read receipt only to its original verified reservation.
+The receipt uses the bounded current NBT reader and the same strictly
+validated current progress codecs as the physical writer; it never locates
+a legacy filename or substitutes older on-disk data for malformed held bytes.
+The receipt is checked both before and after decoding, and becomes invalid on
+retirement, lease closure or any failure fence. An unfinished predecessor's
+unkept progress rejects the receipt until that key is done, as native
+wait_player must wait before it can read an unkept document. Empty progress
+means the departing family did not keep that document, not that the file
+is absent on disk.
+
+CompletePlayerCheckpointTest holds both actual serial writes and verifies
+the latest receipt while the terminal writer is already blocked on the
+world I/O monitor. It compares the redecoded NBT and both progress trees to
+the later physical file reads; same-UUID alternate results, foreign
+prepared NBT, embedded UUID mismatch, stale and failed receipts, malformed
+held progress and sparse earlier progress are refused. Exact direct/queued
+journal payloads, old files and interrupted cold restore still match.
+No new login path calls this receipt and it does no publication: separate
+read/admission ownership and a chain of same-UUID reconnect generations are
+still required. No admission, legacy migration, save timing or performance
+change is asserted here.

@@ -175,6 +175,7 @@ final class LiveSnowballs {
                     cachedViews=null;
                     ball.pos=hit==null?block.point():hit.point();
                     if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
+                    if(hit==null)world.snowballBlockHit(block);
                     impact(ball,from,gameTime);continue;
                 }
             }

@@ -668,3 +668,20 @@ supervisor support is claimed beyond the tested owner slices.
   multi-column callbacks and independent terminal RNGs. Native detached
   DistanceManager/scalar fixture and Java owner agree across all 335
   lines and 33,604 bytes. No regional worker or shared spawning activation.
+
+## Thirty-fifth implementation slice
+
+- #1829 actual synchronous ordinary collider now uses native four-slot
+  newest-miss FULL/load=false lookup, remembers absent result and does
+  not promote hits; scope ends with the scan. 4,096 ordered direct read
+  and slot comparisons plus previous 1,923 owner movements; no new
+  load, UNKNOWN or cross-turn body retention.
+- #1773 private lease-bound reader of actual pending departing UUID
+  family, same bounded codecs, double generation and failure fences,
+  sparse unresolved progress refused, physical NBT/progress equality
+  after publication. No early admission.
+- Additional actual stock projectile gameplay: target block redstone
+  activation uses accepted snowball block ray, native source-derived
+  face-distance/strength and existing 8-tick release. 3,468 strength
+  checks, 11 actual collision rays, guards and physical queue reopen.
+  No arrow, advancement/stat or vibration attribution claim.

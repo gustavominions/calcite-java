@@ -409,6 +409,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         physics.mobFarmlandDraw(simulation::mobFarmlandFall);
         if(hooks instanceof LiveSimulationHooks live){
             physics.residentFluids(live.currents());
+            physics.blockImpacts(live.blocks());
             physics.residentSoilPushUp(live::residentSoilPushUp);
             physics.honeySound(live::itemHoneySound);
             physics.rocketHoneySound(live::rocketHoneySound);

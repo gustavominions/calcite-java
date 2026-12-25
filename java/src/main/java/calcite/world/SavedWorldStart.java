@@ -2127,6 +2127,56 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
+    // The documents are redecoded from the actual kept family, not from the
+    // old file or a fabricated admission. Empty progress means not kept in
+    // this family; it is not a statement that the corresponding file is absent.
+    record PendingDepartureDocuments(long sequence,long tick,CompoundTag data,
+            Optional<HistoricalPlayerProgress.Loaded> statistics,
+            Optional<HistoricalPlayerProgress.Loaded> advancements) {}
+
+    final class PendingDepartureRead {
+        private final PendingPlayerSave family;
+        private PendingDepartureRead(PendingPlayerSave family){this.family=family;}
+
+        private void requireCurrent()throws IOException{
+            synchronized(playerSessions){
+                if(closed||!lock.isValid())throw new IOException("pending departure world lease ended");
+                requireKnownSave();
+                var owner=family.owner;
+                UUID id=owner.verified.profile().id();
+                var queued=pendingPlayerSaves.get(id);
+                var phase=owner.phase.get();
+                if(playerSessions.get(id)!=owner||failedPlayerSessions.contains(id)||failedPlayerMigrations.contains(id)
+                        ||queued==null||queued.isEmpty()||queued.getLast()!=family
+                        ||family.departure==null||(phase!=PlayerSessionPhase.QUEUED&&phase!=PlayerSessionPhase.FLUSHING))
+                    throw new IOException("pending departure read is stale or failed");
+                // Native wait_player waits for unkept earlier files (statistics
+                // that haven't been handed with the departure, for example).
+                // Do not return old disk data in place of an unresolved key.
+                if(queued.size()>1){
+                    var prior=queued.getFirst();
+                    if((!family.has(PendingPlayerFile.STATISTICS)&&prior.has(PendingPlayerFile.STATISTICS))
+                            ||(!family.has(PendingPlayerFile.ADVANCEMENTS)&&prior.has(PendingPlayerFile.ADVANCEMENTS)))
+                        throw new IOException("previous progress must finish before pending departure can be read");
+                }
+            }
+        }
+
+        /** Bound to one extant generation; an acknowledgement racing with a
+         * read invalidates the receipt. Never consult the old physical file. */
+        PendingDepartureDocuments read()throws IOException{
+            requireCurrent();
+            UUID id=family.owner.verified.profile().id();
+            var data=PlayerSaveFiles.readPrepared(id,PlayerSaveFiles.prepare(id,family.departure.data));
+            var statistics=family.statistics==null?Optional.<HistoricalPlayerProgress.Loaded>empty():
+                    Optional.of(PlayerStatisticsFiles.readPendingSnapshot(id,family.statistics));
+            var advancements=family.advancements==null?Optional.<HistoricalPlayerProgress.Loaded>empty():
+                    Optional.of(PlayerProgressFiles.readPendingAdvancements(family.advancements));
+            requireCurrent();
+            return new PendingDepartureDocuments(family.sequence,family.tick,data,statistics,advancements);
+        }
+    }
+
     private PendingPlayerSave registerPendingPlayer(PlayerSession owner,java.util.concurrent.ExecutorService lane,
             PlayerCheckpoint checkpoint,PlayerPoseWrite departure,String statistics,byte[] advancements)throws IOException {
         synchronized(playerSessions){
@@ -2332,6 +2382,24 @@ public final class SavedWorldStart implements AutoCloseable {
                                 pending.departure!=null,pending.writing));
                 }
                 return Optional.empty();
+            }
+        }
+
+        // The original authenticated result and reservation must still own the
+        // departing generation. This private-world read receipt is not a new
+        // login, and cannot be used by a subsequent generation of this UUID.
+        Optional<PendingDepartureRead> openPendingDepartureRead(Result authenticated)throws IOException{
+            synchronized(playerSessions){
+                if(closed||!lock.isValid())throw new IOException("pending departure world lease ended");
+                requireKnownSave();
+                UUID id=verified.profile().id();
+                if(authenticated!=verified||playerSessions.get(id)!=this||failedPlayerSessions.contains(id)
+                        ||failedPlayerMigrations.contains(id))
+                    throw new IOException("pending departure read requires its exact original owner");
+                var queued=pendingPlayerSaves.get(id);
+                if(queued==null||queued.isEmpty()||queued.getLast().departure==null)return Optional.empty();
+                var receipt=new PendingDepartureRead(queued.getLast());
+                receipt.requireCurrent();return Optional.of(receipt);
             }
         }
 

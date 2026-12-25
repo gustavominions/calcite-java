@@ -122,13 +122,7 @@ public final class PlayerProgressFiles {
         var file=folder.resolve(Objects.requireNonNull(player)+".json");
         if(bytes.length>BYTES_LIMIT)throw new IOException("advancement snapshot exceeds limit");
         bytes=bytes.clone();
-        Object parsed;
-        try{
-            parsed=JsonReader.parseDocument(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
-            if(!Objects.equals(HistoricalPlayerProgress.version(parsed),MinecraftProtocol.DATA_VERSION))
-                throw new IllegalArgumentException("invalid advancement version");
-            SavedAdvancementProgress.read(parsed);
-        }catch(IllegalArgumentException bad){throw new IOException("invalid advancement snapshot",bad);}
+        checkedAdvancements(bytes);
         prepareFolder(world,players,folder);
         var before=readJson(file);
         if(before.isPresent()){
@@ -141,6 +135,23 @@ public final class PlayerProgressFiles {
         }
 
         return new PreparedSnapshot(folder,file,before,bytes);
+    }
+
+    private static Object checkedAdvancements(byte[] bytes)throws IOException{
+        if(bytes.length>BYTES_LIMIT)throw new IOException("advancement snapshot exceeds limit");
+        try{
+            Object parsed=JsonReader.parseDocument(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+            if(!Objects.equals(HistoricalPlayerProgress.version(parsed),MinecraftProtocol.DATA_VERSION))
+                throw new IllegalArgumentException("invalid advancement version");
+            SavedAdvancementProgress.read(parsed);
+            return parsed;
+        }catch(IllegalArgumentException bad){throw new IOException("invalid advancement snapshot",bad);}
+    }
+
+    /** Parse an immutable kept advancement document with the same exact input
+     * validation used by the writer, rather than a disk or legacy fallback. */
+    public static HistoricalPlayerProgress.Loaded readPendingAdvancements(byte[] bytes)throws IOException{
+        return HistoricalPlayerProgress.load(false,checkedAdvancements(Objects.requireNonNull(bytes)));
     }
 
     /** A detached exact before/after image. Publication still rechecks the target under the world lease. */

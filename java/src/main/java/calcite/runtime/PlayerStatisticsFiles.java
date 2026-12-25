@@ -54,18 +54,30 @@ public final class PlayerStatisticsFiles {
     /** Keep exact formatted bytes and a validated primary before the player's coupled journal write. */
     public synchronized PlayerProgressFiles.PreparedSnapshot prepareSnapshot(UUID verifiedPlayer,String json)throws IOException {
         Path file = file(verifiedPlayer);
-        byte[] data = Objects.requireNonNull(json).getBytes(StandardCharsets.UTF_8);
-        Object parsed;
-        try { parsed=JsonReader.parseDocument(json); }
-        catch(IllegalArgumentException invalid){throw new IOException("invalid statistics snapshot",invalid);}
-        if(!Objects.equals(PlayerStatistics.dataVersion(parsed),MinecraftProtocol.DATA_VERSION)
-                || !PlayerStatistics.fromTree(parsed,file.getFileName().toString(),false).diagnostics().isEmpty())
-            throw new IOException("invalid statistics snapshot");
-        if (data.length > BYTES_LIMIT) throw new IOException("statistics document exceeds write limit");
+        byte[] data = checkedSnapshot(verifiedPlayer,json).bytes();
         PlayerProgressFiles.prepareFolder(world,players,stats);
         var before=PlayerProgressFiles.readJson(file);
         if(before.isPresent())validate(file,before.orElseThrow(),false);
         return new PlayerProgressFiles.PreparedSnapshot(stats,file,before,data);
+    }
+
+    private static PlayerProgressFiles.Document checkedSnapshot(UUID verifiedPlayer,String json)throws IOException{
+        String name=Objects.requireNonNull(verifiedPlayer)+".json";
+        byte[] data=Objects.requireNonNull(json).getBytes(StandardCharsets.UTF_8);
+        if(data.length>BYTES_LIMIT)throw new IOException("statistics document exceeds write limit");
+        Object parsed;
+        try{parsed=JsonReader.parseDocument(json);}
+        catch(IllegalArgumentException invalid){throw new IOException("invalid statistics snapshot",invalid);}
+        if(!Objects.equals(PlayerStatistics.dataVersion(parsed),MinecraftProtocol.DATA_VERSION)
+                ||!PlayerStatistics.fromTree(parsed,name,false).diagnostics().isEmpty())
+            throw new IOException("invalid statistics snapshot");
+        return new PlayerProgressFiles.Document(parsed,data);
+    }
+
+    /** Decode a kept UUID-bound current snapshot, without locating or migrating
+     * any legacy name file. The same validation is used by prepareSnapshot. */
+    public static HistoricalPlayerProgress.Loaded readPendingSnapshot(UUID verifiedPlayer,String json)throws IOException{
+        return HistoricalPlayerProgress.load(true,checkedSnapshot(verifiedPlayer,json).value());
     }
 
     private Path file(UUID verifiedPlayer) { return stats.resolve(Objects.requireNonNull(verifiedPlayer) + ".json"); }

@@ -1559,7 +1559,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Actual normal disconnect/shutdown freezes ordinary UUID family before enqueue; resident autosave and departing writes now use UUID-indexed pending family, one-use ordered publication with rejection/retirement and same-lane fencing. Separate admission lane and rejoin from pending registry still absent; no nonblocking rejoin claim."
+      "java_evidence": "Actual normal disconnect/shutdown freezes ordinary UUID family before enqueue; resident autosave and departing writes now use UUID-indexed pending family, one-use ordered publication with rejection/retirement and same-lane fencing. Lease-bound reader now consumes the held departure family via same bounded NBT/progress codecs with double generation/failure fences, exact subsequent physical NBT/progress and sparse refusal. Separate admission lane and early rejoin absent."
     },
     {
       "commit": "68c7139d5529347288dde38791e3277468d7ade9",
@@ -3156,7 +3156,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual ResidentFallContact uses native directional traversal; eight authored groups, 256 traces and historical native wet/dry regressions. Held all-air row proof embedded in actual stock movement; 8568 row ranges and 1923 owner comparisons, missing/custom fallback. No new native executable receipt, four-slot read-air cache, UNKNOWN ticket emission or fast slime path."
+      "java_evidence": "Actual ResidentFallContact uses native directional traversal; eight authored groups, 256 traces and historical native wet/dry regressions. Held all-air row proof and synchronous scan-local native newest-miss four-slot FULL/load=false cache integrated into actual stock movement; 8568 row ranges, 1923 owner comparisons, 4096 ordered slot and direct read checks, missing/custom fallback. No new native executable receipt, load=true/UNKNOWN ticket emission or fast slime path."
     },
     {
       "commit": "f2ce3fc59e32a2294672710dffb0290f64434d77",
