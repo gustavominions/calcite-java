@@ -54,6 +54,32 @@ final class PlayerChunkWorkQueue {
         }
         int slots=Math.min(budget,Math.max(0,level.flightLimit()-level.inFlight()));
         if(slots==0)return full;
+        int groupCapacity=Math.min(slots,level.groupCapacity());
+        if(groupCapacity>=2) {
+            // An experimental group is a prefix of the exact existing total order.
+            // Don't skip an earlier independent/unsupported candidate to fill a box.
+            if(!ordered(candidates))candidates.sort(null);
+            var group=new ArrayList<ChunkPos>(groupCapacity);
+            int minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
+            for(var row:candidates) {
+                var at=row.position();
+                if(group.size()==groupCapacity||!level.groupCandidate(at))break;
+                int loX=Math.min(minX,at.x()),hiX=Math.max(maxX,at.x());
+                int loZ=Math.min(minZ,at.z()),hiZ=Math.max(maxZ,at.z());
+                if((long)hiX-loX>4||(long)hiZ-loZ>4)break;
+                minX=loX;maxX=hiX;minZ=loZ;maxZ=hiZ;group.add(at);
+            }
+            try {
+                if(group.size()>=2&&level.startGroup(group)) {
+                    candidates.subList(0,group.size()).clear();
+                    slots=Math.min(budget-group.size(),Math.max(0,level.flightLimit()-level.inFlight()));
+                    if(slots==0)return full;
+                }
+            }catch(IOException failure){
+                unavailable.accept(group.getFirst(),failure);
+                return full;
+            }
+        }
         // Distance is the settled player graph's Chebyshev distance. Ties preserve
         // the holder registration order, and non-player demands retain load priority.
         admit(candidates,slots,candidate->attempt(candidate,unavailable));

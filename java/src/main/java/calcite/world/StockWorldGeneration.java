@@ -160,12 +160,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&sky&&!structures&&hasTemplates&&source!=null&&source.stockOverworldSource();
     }
 
-    Optional<FreshBatchInputs> freshBatchInputs()throws IOException {
-        if(kind!=Kind.NOISE)return Optional.empty();
+    /** Cheap exact shape gate for an experimental owner admission; no asset load on the tick owner. */
+    public boolean supportsFreshBatchShape() {
+        if(kind!=Kind.NOISE)return false;
         var stem=compound(compound(settings.children().get("dimensions")).children().get(dimension));
         String type=string(stem.children().get("type"));
-        if(!freshBatchShape(dimension,type,noise,level,source,sky,structures,structureAssets!=null))
-            return Optional.empty();
+        return freshBatchShape(dimension,type,noise,level,source,sky,structures,structureAssets!=null);
+    }
+
+    Optional<FreshBatchInputs> freshBatchInputs()throws IOException {
+        if(!supportsFreshBatchShape())return Optional.empty();
         return Optional.of(new FreshBatchInputs(this,source,surfaces,carvers,featureFacts(),structureAssets.templates()));
     }
 

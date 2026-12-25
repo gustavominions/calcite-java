@@ -12,11 +12,18 @@ import calcite.world.LiveChunkLighting;
 import calcite.world.LiveChunkEditor;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -127,6 +134,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Storage storage;
     private final Generate generate;
     private final ExecutorService workers;
+    private final StockWorldGeneration sealedStock;
+    private Future<?> groupWorker;
     private final boolean sky;
     private final SavedChunkFeed.Dimension dimension;
     private final SavedChunkTicks tickCodec;
@@ -157,10 +166,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime,
                         SavedChunkFeed.Dimension dimension,java.util.function.Consumer<ChunkPos> becameFull,
                         java.util.function.Consumer<LiveChunkEditor.Edit> lightPublished){
+        this(tickets,storage,generate,workers,sky,tickCodec,gameTime,dimension,becameFull,lightPublished,false);
+    }
+    TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
+                        ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime,
+                        SavedChunkFeed.Dimension dimension,java.util.function.Consumer<ChunkPos> becameFull,
+                        java.util.function.Consumer<LiveChunkEditor.Edit> lightPublished,boolean sealedFreshGroups){
         this.tickets=Objects.requireNonNull(tickets);this.storage=Objects.requireNonNull(storage);
         this.generate=Objects.requireNonNull(generate);this.workers=Objects.requireNonNull(workers);this.sky=sky;
         this.tickCodec=Objects.requireNonNull(tickCodec);this.gameTime=Objects.requireNonNull(gameTime);
         this.dimension=Objects.requireNonNull(dimension);
+        this.sealedStock=sealedFreshGroups&&generate instanceof StockWorldGeneration stock&&stock.supportsFreshBatchShape()
+                &&sky&&dimension.minY()==-64&&dimension.sections()==24&&dimension.hasSky()?stock:null;
         this.becameFull=Objects.requireNonNull(becameFull);
         this.lightPublished=Objects.requireNonNull(lightPublished);
         lighting=new LiveChunkLighting(dimension);
@@ -213,7 +230,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
         }
         if(current==null){
-            if(!canStart)return false;
+            if(!canStart||groupActive()&&inFlight()>=physicalWorkers())return false;
             var previous=withdrawing.get(position);
             if(previous!=null){
                 if(!previous.isDone())return false;
@@ -221,22 +238,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             var created=new Work(demand);
             long time=gameTime.getAsLong();
-            created.job=workers.submit(()->{
-                if(!created.permitted.get())return Optional.empty();
-                var existing=storage.load(position,created.permitted,generate);
-                if(!created.permitted.get())return Optional.empty();
-                if(existing.isPresent())return prepareHalo(position,existing,created);
-                var neighbors=storage.neighbors(position);
-                if(!created.permitted.get())return Optional.empty();
-                var cohort=generate.begin(position,neighbors);
-                while(created.permitted.get()&&cohort.advance()){}
-                if(!created.permitted.get())return Optional.empty();
-                var decorated=cohort.take().orElseThrow(()->new IOException("stock decoration did not complete"));
-                if(!created.permitted.get())return Optional.empty();
-                var full=FreshStockLighting.finish(position,decorated,sky,tickCodec,time);
-                if(!created.permitted.get())return Optional.empty();
-                return prepareHalo(position,storage.publishIfAbsent(position,full,created.permitted),created);
-            });
+            created.job=workers.submit(()->ordinary(position,created,time));
             work.put(position,created);
             return true;
         }else if(current.full==null&&current.job.isDone()){
@@ -269,6 +271,154 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             flushLighting();
         } else if(current.full!=null&&current.readyOrder==0)flushLighting();
         return startedHalo;
+    }
+
+    private Optional<FreshStockLighting.Full> ordinary(ChunkPos position,Work created,long time)throws IOException {
+        if(!created.permitted.get())return Optional.empty();
+        var existing=storage.load(position,created.permitted,generate);
+        if(!created.permitted.get())return Optional.empty();
+        if(existing.isPresent())return prepareHalo(position,existing,created);
+        var neighbors=storage.neighbors(position);
+        if(!created.permitted.get())return Optional.empty();
+        var cohort=generate.begin(position,neighbors);
+        while(created.permitted.get()&&cohort.advance()){}
+        if(!created.permitted.get())return Optional.empty();
+        var decorated=cohort.take().orElseThrow(()->new IOException("stock decoration did not complete"));
+        if(!created.permitted.get())return Optional.empty();
+        var full=FreshStockLighting.finish(position,decorated,sky,tickCodec,time);
+        if(!created.permitted.get())return Optional.empty();
+        return prepareHalo(position,storage.publishIfAbsent(position,full,created.permitted),created);
+    }
+
+    private record Reserved(ChunkPos position,Work work,long time,Storage.FreshLane lane,
+                            CompletableFuture<Optional<FreshStockLighting.Full>> result) {}
+    private static final class StopGroup extends RuntimeException {
+        private static final long serialVersionUID=1L;
+    }
+
+    /** Only an empty frontier of outstanding jobs can prove simultaneous physical slots. */
+    int groupCapacity() {
+        check();
+        if(sealedStock==null||stopping||groupActive()||inFlight()!=0||physicalWorkers()<2)return 0;
+        return Math.min(25,physicalWorkers());
+    }
+
+    boolean groupCandidate(ChunkPos position) {
+        check();
+        var old=withdrawing.get(position);
+        return !stopping&&!work.containsKey(position)&&(old==null||old.isDone())&&tickets.fullDemand(position.pack()).isPresent();
+    }
+
+    /** Reserve exact individual demands before submission, never wait to fill a group. */
+    boolean startGroup(List<ChunkPos> positions)throws IOException {
+        check();
+        var requested=List.copyOf(positions);
+        if(requested.size()<2||requested.size()>groupCapacity()||new HashSet<>(requested).size()!=requested.size())return false;
+        int minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
+        for(var at:requested) {
+            if(!groupCandidate(at))return false;
+            minX=Math.min(minX,at.x());maxX=Math.max(maxX,at.x());
+            minZ=Math.min(minZ,at.z());maxZ=Math.max(maxZ,at.z());
+        }
+        if((long)maxX-minX>4||(long)maxZ-minZ>4)return false;
+        flushLighting();
+        if(requested.size()>groupCapacity())return false;
+        for(var at:requested)if(!groupCandidate(at))return false;
+        var lanes=new ArrayList<Reserved>(requested.size());
+        for(var at:requested) {
+            var demand=tickets.fullDemand(at.pack()).orElseThrow();
+            withdrawing.remove(at);
+            var member=new Work(demand);
+            var result=new CompletableFuture<Optional<FreshStockLighting.Full>>();
+            member.job=result;
+            var reserved=new Reserved(at,member,gameTime.getAsLong(),new Storage.FreshLane(at,member.permitted),result);
+            lanes.add(reserved);
+        }
+        for(var lane:lanes)work.put(lane.position(),lane.work());
+        try {
+            groupWorker=workers.submit(()->runGroup(List.copyOf(lanes)));
+        }catch(RejectedExecutionException rejected) {
+            for(var lane:lanes) {
+                lane.work().permitted.set(false);
+                work.remove(lane.position(),lane.work());
+                lane.result().completeExceptionally(rejected);
+            }
+            throw new IOException("experimental group submission rejected",rejected);
+        }
+        return true;
+    }
+
+    private void runGroup(List<Reserved> lanes) {
+        try {
+            // Capture and generate off owner. Each output completes only its own future;
+            // holder/lighting/ready order remain the existing owner-side path.
+            Optional<Storage.SealedFreshReadSet> captured;
+            try {
+                captured=storage.captureSealedFreshReadSets(lanes.stream().map(Reserved::lane).toList(),lanes.size());
+            }catch(IOException|RuntimeException unsafe) {
+                // A declined proof can fall back; a storage diagnostic is a real failure,
+                // not authority to ignore the unsafe observation through another path.
+                for(var lane:lanes)lane.result().completeExceptionally(unsafe);
+                return;
+            }
+            try {
+                if(captured.isPresent()) {
+                    var engine=sealedStock.beginFreshBatch(lanes.stream().map(Reserved::position).toList());
+                    if(engine.isPresent()) {
+                        var byPos=new LinkedHashMap<ChunkPos,Reserved>();
+                        var times=new LinkedHashMap<ChunkPos,Long>();
+                        for(var lane:lanes) {
+                            byPos.put(lane.position(),lane);times.put(lane.position(),lane.time());
+                        }
+                        engine.orElseThrow().generate(tickCodec,Map.copyOf(times),(at,generated)->{
+                            var lane=byPos.get(at);
+                            if(lane==null||lane.result().isDone())throw new IllegalStateException("unexpected experimental batch output");
+                            if(!lane.work().permitted.get())lane.result().complete(Optional.empty());
+                            else {
+                                Storage.FreshPublication publication;
+                                try {
+                                    publication=storage.publishSealedFresh(captured.orElseThrow(),lane.lane(),generated);
+                                }catch(IOException|RuntimeException failure) {
+                                    lane.result().completeExceptionally(failure);
+                                    throw new StopGroup();
+                                }
+                                if(publication.status()==Storage.FreshStatus.STALE)throw new StopGroup();
+                                try {
+                                    lane.result().complete(prepareHalo(at,publication.body(),lane.work()));
+                                }catch(IOException|RuntimeException failure) {
+                                    lane.result().completeExceptionally(failure);
+                                    throw new StopGroup();
+                                }
+                            }
+                            if(lanes.stream().noneMatch(l->!l.result().isDone()&&l.work().permitted.get()))
+                                throw new StopGroup();
+                        });
+                    }
+                }
+            }catch(StopGroup discarded) {
+                // A stale or declined lane must not publish through the sealed group again.
+            }catch(IOException|RuntimeException declined) {
+                // Detached generation may be unsupported. Ordinary read/validation
+                // is the authoritative fallback for every never-published live lane.
+            }
+            // Once the group is abandoned, re-read every remaining lane independently,
+            // in admission order. Never reuse its old empty snapshot after a sibling write.
+            for(var lane:lanes) if(!lane.result().isDone()) {
+                if(!lane.work().permitted.get())lane.result().complete(Optional.empty());
+                else try {
+                    lane.result().complete(ordinary(lane.position(),lane.work(),lane.time()));
+                }catch(IOException|RuntimeException failure){lane.result().completeExceptionally(failure);}
+            }
+        }catch(Throwable failure) {
+            for(var lane:lanes)if(!lane.result().isDone())lane.result().completeExceptionally(failure);
+            if(failure instanceof Error error)throw error;
+        }
+    }
+
+    private boolean groupActive(){return groupWorker!=null&&!groupWorker.isDone();}
+    private int physicalWorkers(){
+        return workers instanceof ThreadPoolExecutor pool&&pool.getCorePoolSize()==pool.getMaximumPoolSize()
+                ?pool.getCorePoolSize():1;
     }
 
     private static boolean lit(ChunkNbtDocument document) {
@@ -316,6 +466,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Admit the detached halo to this owner. Halo bodies are never exposed without a demand. */
     private void installHalo(ChunkPos at,Work current)throws IOException {
         if(staleHalo(current)) {
+            // An old detached halo still has to be refreshed at the owner, but
+            // not by borrowing an active slot reserved to a sealed member.
+            if(groupActive()&&inFlight()>=physicalWorkers())return;
             current.halo=Map.of();
             current.haloPreparing=true;
             var body=current.full;
@@ -414,6 +567,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     int flightLimit(){
         check();
         int count=workers instanceof java.util.concurrent.ThreadPoolExecutor pool?pool.getMaximumPoolSize():1;
+        // A group occupies its original logical worker width even though it runs on
+        // one physical thread. Do not start queued jobs early into hypothetical slots.
+        if(groupActive())return physicalWorkers();
         return (int)Math.clamp((long)count*2,1,128);
     }
 

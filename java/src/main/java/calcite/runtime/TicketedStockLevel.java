@@ -67,11 +67,16 @@ public final class TicketedStockLevel implements AutoCloseable {
     TicketedStockLevel(int view,int simulation,TicketedStockChunks.Storage storage,
             TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,
             SavedChunkTicks ticks,LongSupplier gameTime,SavedChunkFeed.Dimension bounds){
+        this(view,simulation,storage,generation,workers,sky,ticks,gameTime,bounds,false);
+    }
+    TicketedStockLevel(int view,int simulation,TicketedStockChunks.Storage storage,
+            TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,
+            SavedChunkTicks ticks,LongSupplier gameTime,SavedChunkFeed.Dimension bounds,boolean sealedFreshGroups){
         if(view<1||view>8||simulation<1||simulation>8)throw new IllegalArgumentException("unsupported ticket range");
         simulationDistance=simulation;
         graph.viewDistance(view);graph.simulationDistance(simulation);
         chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull,
-                edit->lightPublished.accept(edit));
+                edit->lightPublished.accept(edit),sealedFreshGroups);
     }
 
     /** Capture the ticket owner's current player and non-player simulation anchors. */
@@ -292,6 +297,9 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
     int inFlight(){check();return chunks.inFlight();}
     int flightLimit(){check();return chunks.flightLimit();}
+    int groupCapacity(){check();return chunks.groupCapacity();}
+    boolean groupCandidate(ChunkPos at){check();return chunks.groupCandidate(at);}
+    boolean startGroup(List<ChunkPos> at)throws IOException{check();return chunks.startGroup(at);}
     int playerDistance(ChunkPos at){check();return graph.playerDistance(at.pack());}
     int loadingLevel(ChunkPos at){check();return graph.loadingLevel(at.pack());}
     void pin(ChunkPos at){check();chunks.pin(at);}

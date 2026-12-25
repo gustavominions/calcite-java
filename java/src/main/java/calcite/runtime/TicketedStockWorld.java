@@ -31,7 +31,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     public record Spec(String dimension, CompoundTag settings, SavedChunkTicks ticks,
                        TicketedStockChunks.Generate generation, HookFactory hooks,
                        int view, int simulation, boolean sky, int workers, int workPerTick,
-                       BooleanSupplier runsNormally, LongConsumer dueFunctions) {
+                       BooleanSupplier runsNormally, LongConsumer dueFunctions,boolean sealedFreshGroups) {
+        /** Ordinary worlds preserve the existing independent-worker path. */
+        public Spec(String dimension,CompoundTag settings,SavedChunkTicks ticks,TicketedStockChunks.Generate generation,
+                    HookFactory hooks,int view,int simulation,boolean sky,int workers,int workPerTick,
+                    BooleanSupplier runsNormally,LongConsumer dueFunctions) {
+            this(dimension,settings,ticks,generation,hooks,view,simulation,sky,workers,workPerTick,runsNormally,dueFunctions,false);
+        }
+        /** Explicit experiment; ordinary callers and the command-line server remain unchanged. */
+        public Spec withSealedFreshGroups() {
+            return new Spec(dimension,settings,ticks,generation,hooks,view,simulation,sky,workers,workPerTick,
+                    runsNormally,dueFunctions,true);
+        }
         /** Bind the storage comparison, generator and skylight to the same saved settings. */
         public Spec(StockWorldGeneration generation,SavedChunkTicks ticks,HookFactory hooks,
                     int view,int simulation,int workers,int workPerTick,BooleanSupplier runsNormally,
@@ -181,7 +192,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         workers = Executors.newFixedThreadPool(spec.workers(), Thread.ofPlatform().name("calcite-stock-worker-", 0).factory());
         try {
             level = new TicketedStockLevel(spec.view(), spec.simulation(), storage, spec.generation(), workers,
-                    spec.sky(), spec.ticks(), this::gameTime,bounds(spec));
+                    spec.sky(), spec.ticks(), this::gameTime,bounds(spec),spec.sealedFreshGroups());
             hooks = Objects.requireNonNull(spec.hooks().open(this));
             simulation = new TicketedStockSimulation(level, clock.metadata(), clock.clocks().global(),
                     hooks,()->timeline.gameTime);
