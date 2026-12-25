@@ -393,7 +393,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Live sculk vibration/shrieker shooter attribution, cushion/passenger and horse/donkey menu owner flows are not supported by current implementation. No completed behavior claimed."
+      "java_evidence": "Actual stock scheduled sensor active/cooldown/inactive and ordinary shrieker shutoff, 5760 directional checks, six edits and physical queue reopen. Removed-arrow attribution, warden warning and cushion/passenger/mount menu flows remain unsupported."
     },
     {
       "commit": "b9a5dd9416b8813280bfd9293e8626e6e60f9518",
@@ -1559,7 +1559,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native pending player snapshot registry and ordered asynchronous saves absent; existing UUID reservation and save fence retained."
+      "java_evidence": "Actual normal disconnect/shutdown freezes ordinary UUID save family before serial writer enqueue; six exact ordered journal payloads, cold restore and existing UUID reservation/fences. Separate admission lane and pending registry lookup still absent; no nonblocking rejoin claim."
     },
     {
       "commit": "68c7139d5529347288dde38791e3277468d7ade9",
@@ -2348,8 +2348,8 @@
         "src/test/velocity.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native regional split owner remains absent. Native initial level RNG and independent low32 BlockRandom, exact native candidate tracker/full Level sequence, resident owner prepare/turn one-use cut physical save/motion exact. Actual simulation owner prepare/scheduled/block entities/weather/finish split, exact before/after Java trace and frozen queue persistence. Candidate consumer tested; native phase reorder, live phase binding and ordered worker publication still unimplemented."
+      "functional_port_audit": "partial",
+      "java_evidence": "Native regional split owner remains absent. Actual scheduled block/fluid work now precedes ticket aging and fresh chunk admission in live Java world; expiry and fresh worker tests, including physical Anvil reopen. Exact native candidate and RNG prerequisites; entity readiness, later source phase order, live spawn and ordered worker publication remain unimplemented."
     },
     {
       "commit": "d088dd20291efd9f2ebb2d8d19b4fc814d20580e",
@@ -3155,8 +3155,8 @@
         "src/world/entities.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native flat motion fast cache/read-air/ticket order has no equivalent current Java ordinary geometry owner. No fake performance parity."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual ResidentFallContact reads cell groups in native directional traversal order; eight authored groups, 256 traces and historical native wet/dry regressions. No new native executable receipt, four-slot read-air cache, UNKNOWN ticket emission or fast slime path."
     },
     {
       "commit": "f2ce3fc59e32a2294672710dffb0290f64434d77",

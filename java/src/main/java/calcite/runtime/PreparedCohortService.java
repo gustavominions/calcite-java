@@ -1325,7 +1325,7 @@ public final class PreparedCohortService {
                             if(slot.write==null){
                                 var owner=slot.owner;
                                 boolean allowed=!slot.ownerFailed&&(slot.failure==null||slot.failure instanceof IOException);
-                                slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
+                                slot.write=owner==null?CompletableFuture.completedFuture(false):owner.submitVerifiedPose(storage,allowed);
                             }
                             if(slot.write.isDone()){
                                 try{collect(slot,exits,saveLines);}
@@ -1715,7 +1715,7 @@ public final class PreparedCohortService {
                 // Native saves these players before sending the shutdown notification.
                 boolean allowed=publishPlayers&&owner!=null&&!slot.ownerFailed&&
                         (slot.failure==null||slot.failure instanceof IOException||owner.hasVerifiedOwnerShutdownSnapshot());
-                slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
+                slot.write=owner==null?CompletableFuture.completedFuture(false):owner.submitVerifiedPose(storage,allowed);
             }
             shutdown.enter("player storage lane");
             collect(slot,exits,saveLines);

@@ -601,3 +601,19 @@ supervisor support is claimed beyond the tested owner slices.
   weather and callback trace. This retains existing order, not yet native
   regional ordering; shared spawn binding and owner worker publication
   remain outstanding.
+
+## Thirtieth implementation slice
+
+- #1800 scheduled work now precedes aging and ready-worker admission in
+  the actual world, including physical last-ticket-turn and Anvil queue
+  reopen. Fresh work cannot enter the already-drained due phase.
+- #1829 native directional resident cell traversal on the ordinary
+  movement path, eight authored groups and 256 traces; historical
+  wet/dry native regressions retained. Native fast slime, UNKNOWN tickets
+  and read-air cache absent.
+- #1773 departing UUID family immutable handoff before serial enqueue;
+  six exact ordered journal payloads and physical recovery, fences
+  unchanged. Nonblocking rejoin not implemented.
+- #1753 real scheduled sensor/shrieker stock behavior, 5,760 directional
+  source checks and physical queue reopen; missing attribution, warning
+  and mount/cushion live flows remain.

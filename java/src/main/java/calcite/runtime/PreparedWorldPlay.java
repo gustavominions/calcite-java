@@ -2682,9 +2682,24 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     boolean hasVerifiedOwnerShutdownSnapshot(){return verifiedOwnerShutdownSnapshot;}
 
-    boolean flushVerifiedPose(boolean allowed) throws IOException {
-        boolean save=allowed&&(verifiedTransportFailureSnapshot||verifiedPlayDrained||verifiedPeerEofSnapshot||hasVerifiedOwnerShutdownSnapshot())
+    private boolean shouldSaveVerifiedDeparture(boolean allowed){
+        return allowed&&(verifiedTransportFailureSnapshot||verifiedPlayDrained||verifiedPeerEofSnapshot||hasVerifiedOwnerShutdownSnapshot())
                 &&lease.hasDetachedWrite();
+    }
+
+    java.util.concurrent.Future<Boolean> submitVerifiedPose(java.util.concurrent.ExecutorService storage,boolean allowed){
+        if(shouldSaveVerifiedDeparture(allowed)){
+            try{
+                var pending=lease.queueOrdinaryDeparture(storage);
+                if(pending.isPresent())return pending.orElseThrow();
+            }catch(IOException invalid){return java.util.concurrent.CompletableFuture.failedFuture(invalid);}
+        }
+        // Unsuccessful, empty, editable or coupled-entity departures retain their older gates.
+        return storage.submit(()->flushVerifiedPose(allowed));
+    }
+
+    boolean flushVerifiedPose(boolean allowed) throws IOException {
+        boolean save=shouldSaveVerifiedDeparture(allowed);
         if(save)lease.flush();
         else if(lease.hasDrained())lease.discardDrained();
         else lease.close();

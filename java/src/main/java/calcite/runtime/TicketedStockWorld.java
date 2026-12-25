@@ -361,11 +361,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     private void tickAt(boolean normal)throws IOException {
         if(normal)border.tick();
-        level.ageTickets(normal);
-        // Preserve the present direct order while giving this actual owner
-        // explicit phase boundaries for the future source-ordered chunk cut.
-        var turn=simulation.prepareTurn(normal,timeline.gameTime,spec.workPerTick());
+        // Native scheduled callbacks consume the held cut before aging or
+        // admitting tickets; newly available work is acknowledged afterwards.
+        var turn=simulation.prepareBeforeTickets(normal,timeline.gameTime);
         simulation.drainScheduled(turn);
+        simulation.advanceChunkPhase(turn,spec.workPerTick());
         simulation.runBlockEntities(turn);
         simulation.runWeather(turn);
         simulation.finishTurn(turn);

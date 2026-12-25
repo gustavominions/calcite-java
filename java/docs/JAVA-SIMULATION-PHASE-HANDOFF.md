@@ -62,22 +62,22 @@ StockNativeRandomTickScanTest, StockRandomCellGroupsTest, ResidentSheepColorTest
 (529 native scalar/seed rows plus real physical three-realm factory
 first-weather timers and close/reopen through the new live world caller).
 
-## Source ordering still to port
+## Source ordering: scheduled before ticket aging
 
-Native `server/network.calx` runs due block/fluid ticks and raid/drop work
-before aging/processing chunk tickets, then natural spawning and chunk
-weather, chunk broadcasts and storage upkeep, block events, ordinary
-entities, and finally block entities. The Java owner still ages its tickets
-and admits chunk work before scheduled callbacks, ticks block entities
-before weather, and runs the unbound natural-spawn consumer inside the
-resident turn. This handoff preserves that existing behavior; neither
-earlier ticket/admission timing nor later block-entity order is declared
-native-correct. The next owner milestone needs an actual pre-ticket
-scheduled/full check versus post-ticket chunk admission cut, then the
-native spawn→weather→events→entity→block-entity route with coherent
-resident admissions, including fresh listing/withdrawal and level queue
-receipts. Only bind the native ordered candidate/consumer to the
-authoritative level RNG with an actual whole-phase trace, including
-disabled/no-eligible shuffle draws, cap/structure/plugin/thunder fallback
-gates, ordered publication and physical save/reopen. Do not turn on the
-regional mode or claim this handoff is the native worker stage.
+Native `server/network.calx` runs due block/fluid callbacks before
+aging/processing chunk tickets. The live Java world now opens its held
+cut before consuming scheduled work; it ages tickets, advances ready
+workers, settles block bodies and refreshes queues afterwards. The
+legacy direct simulation entry still delegates in its former order.
+The expiry test executes the due block and fluid on the last valid
+ENDER_PEARL turn, and a completed but not accepted worker cannot
+contribute to that turn's due callbacks. The physical live world test
+also freezes two turns, drains exactly the two scheduled callbacks on
+expiry, and reopens Anvil with the one future block delay preserved.
+
+Native ticking readiness also checks resident entity admission and has
+plugin/postprocessing-driven arrivals; these are not yet equivalent.
+The later spawn → weather → broadcasts/storage → block events → ordinary
+entities → block entities sequence still needs the native owner order.
+Shared RNG and candidate binding, regional workers and ordered worker
+publication are not activated or claimed.

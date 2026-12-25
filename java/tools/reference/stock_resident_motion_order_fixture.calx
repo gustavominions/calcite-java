@@ -1,0 +1,37 @@
+module rig.port_resident_motion_order
+
+import rig.registries.{load_vanilla}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{Movement, inside_told}
+import worldgen.facts.{Facts}
+
+struct Air {}
+impl CollisionBlocks for Air {
+    fn collision_state(self, x: i32, y: i32, z: i32) -> u32? { return some(0u32) }
+}
+
+pub fn main() {
+    let r = load_vanilla()!.registries
+    let b = r.find_builtin(String("block"))!
+    let l = r.find_builtin(String("fluid"))!
+    let f = Facts.new(r.builtin[b].copy(), r.builtin[l].copy(), BlockStates.new([1], [1], 1))!
+    for i in 0..256 {
+        // Dyadic centres/deltas span all directions around signed chunk/section boundaries.
+        let x = f64((i * 5) % 19 - 9) / 16.0 + f64(i % 3 - 1) * 16.0
+        let y = -48.0 + f64((i * 3) % 19 - 9) / 16.0
+        let z = f64((i * 7) % 17 - 8) / 16.0 - f64(i % 3 - 1) * 16.0
+        let dx = if i % 7 == 0 { 0.0 } else { f64((i * 29) % 101 - 50) / 16.0 }
+        let dy = if i % 7 == 0 { 0.0 } else { f64((i * 31) % 101 - 50) / 16.0 }
+        let dz = if i % 7 == 0 { 0.0 } else { f64((i * 37) % 101 - 50) / 16.0 }
+        let w = [0.25f32, 0.98f32, 2.04f32][usize.wrap(i % 3)]
+        let h = [1.4f32, 0.98f32, 2.04f32][usize.wrap(i % 3)]
+        let (_, told) = inside_told(f, Air {}, [Movement { from: (x, y, z), to: (x + dx, y + dy, z + dz), asked: some((dx, dy, dz)) }], w, h, 0.0, true)
+        var row = "{i}:"
+        for (p, k) in told.met {
+            assert(k == 2, "only air expected")
+            row.push_str(" {p.x},{p.y},{p.z}")
+        }
+        println("{row}")
+    }
+}

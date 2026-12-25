@@ -78,17 +78,31 @@ final class ResidentFallContact {
             return false;
         }
         boolean group(Aabb body,int axis,double delta,Aabb candidates,HashSet<BlockPos> seen){
-            for(int x=floor(candidates.minX());x<=floor(candidates.maxX());x++)
-                for(int z=floor(candidates.minZ());z<=floor(candidates.maxZ());z++)
-                    for(int y=floor(candidates.minY());y<=floor(candidates.maxY());y++){
-                        var p=new BlockPos(x,y,z);
-                        if(seen!=null&&!seen.add(p))continue;
-                        var fluid=cells.fluid(cells.state(p));
-                        if(!cells.water(fluid.id())||!visited.add(p))continue;
-                        double top=FluidCurrents.height(cells,p,fluid);
-                        if(crosses(body,axis,delta,new Aabb(x,y,z,x+1.0,y+top,z+1.0)))return true;
-                    }
+            int lx=floor(candidates.minX()),ly=floor(candidates.minY()),lz=floor(candidates.minZ());
+            int nx=floor(candidates.maxX())-lx,ny=floor(candidates.maxY())-ly,nz=floor(candidates.maxZ())-lz;
+            // A stationary segment uses BlockPos.betweenClosed order. The moving iterator
+            // instead uses corners_toward: y outside, the major horizontal axis in the
+            // middle, advancing each coordinate in its signed direction of travel.
+            if(seen==null){
+                for(int iz=0;iz<=nz;iz++)for(int iy=0;iy<=ny;iy++)for(int ix=0;ix<=nx;ix++)
+                    if(cell(body,axis,delta,lx+ix,ly+iy,lz+iz,null))return true;
+            }else{
+                int wx=axis==0&&delta<0?-1:1,wy=axis==1&&delta<0?-1:1,wz=axis==2&&delta<0?-1:1;
+                int sx=wx<0?lx+nx:lx,sy=wy<0?ly+ny:ly,sz=wz<0?lz+nz:lz;
+                boolean zMajor=axis==2;
+                int outer=zMajor?nz:nx,inner=zMajor?nx:nz;
+                for(int iy=0;iy<=ny;iy++)for(int a=0;a<=outer;a++)for(int b=0;b<=inner;b++)
+                    if(cell(body,axis,delta,sx+(zMajor?b:a)*wx,sy+iy*wy,sz+(zMajor?a:b)*wz,seen))return true;
+            }
             return false;
+        }
+        boolean cell(Aabb body,int axis,double delta,int x,int y,int z,HashSet<BlockPos> seen){
+            var p=new BlockPos(x,y,z);
+            if(seen!=null&&!seen.add(p))return false;
+            var fluid=cells.fluid(cells.state(p));
+            if(!cells.water(fluid.id())||!visited.add(p))return false;
+            double top=FluidCurrents.height(cells,p,fluid);
+            return crosses(body,axis,delta,new Aabb(x,y,z,x+1.0,y+top,z+1.0));
         }
     }
     private static boolean crosses(Aabb body,int axis,double delta,Aabb fluid){

@@ -30,7 +30,12 @@ public final class CompletePlayerCheckpointTest {
             var success=Files.createDirectory(scratch.resolve("success"));
             completed(success);
             refusal(Files.createDirectory(scratch.resolve("refusal")));
-            System.out.println("CompletePlayerCheckpointTest: real reserved player recipe, statistics and advancements, grouped journal, cold restore and preflight refusal");
+            failedDeparture(Files.createDirectory(scratch.resolve("failed-departure")));
+            var direct=departing(Files.createDirectory(scratch.resolve("direct")),false);
+            var queued=departing(Files.createDirectory(scratch.resolve("queued")),true);
+            assert direct.keySet().equals(queued.keySet());
+            for(var key:direct.keySet())assert Arrays.equals(direct.get(key),queued.get(key)):key;
+            System.out.println("CompletePlayerCheckpointTest: real reserved player recipe, statistics and advancements, grouped journal, cold restore, preflight refusal and held departing save family");
         }finally{
             try(var files=Files.walk(scratch)){
                 for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
@@ -50,6 +55,125 @@ public final class CompletePlayerCheckpointTest {
         new PlayerStatisticsFiles(world).save(ID,stats(3));
         new PlayerProgressFiles(world).saveAdvancementsSnapshot(ID,adv("2026-12-23 11:00:00 +0000"),bytes->{});
         return new Fixture(world,journals,Files.readAllBytes(world.resolve(NBT)),Files.readAllBytes(world.resolve(STATS)),Files.readAllBytes(world.resolve(ADV)));
+    }
+
+    @FunctionalInterface private interface Checked{void run()throws Exception;}
+    private static void denied(Checked action)throws Exception{
+        try{action.run();throw new AssertionError("operation was accepted");}catch(IOException expected){}
+    }
+
+    /** A held earlier resident write and its final departure: raw file bytes, previous
+     * root, ordered journal key/payload and tick must match direct serialized saves. */
+    private static Map<String,byte[]> departing(Path folder,boolean queue)throws Exception{
+        var f=setup(folder);
+        var results=new LinkedHashMap<String,byte[]>();
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);
+            var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var vitals=new StockPlayVitals(joined.savedData());
+            var book=recipeBook(prepared,joined);
+            owner.rescueTick(50);
+            var first=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    vitals,book,null,stats(8).saveJson(),adv("2026-12-23 11:00:01 +0000"));
+            var release=new java.util.concurrent.CountDownLatch(1);
+            storage.execute(()->{try{release.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+            try{
+                var earlier=storage.submit(()->{lease.writeCheckpoint(first);return null;});
+                owner.rescueTick(72);
+                lease.drainedLiveStockWithBook(VERIFIED,close(joined,anchor,8.875),new PlayerInventory<>(),null,1,vitals,book,null);
+                var progress=adv("2026-12-23 11:00:02 +0000");
+                lease.stageStatistics(VERIFIED,stats(13).saveJson());
+                lease.stageAdvancements(VERIFIED,progress);
+                Arrays.fill(progress,(byte)0); // caller bytes are never the writer's bytes
+                java.util.concurrent.Future<Boolean> terminal;
+                if(queue){
+                    try(var dead=Executors.newSingleThreadExecutor()){
+                        dead.shutdown();
+                        try{lease.queueOrdinaryDeparture(dead);throw new AssertionError("accepted on closed lane");}
+                        catch(java.util.concurrent.RejectedExecutionException expected){}
+                    }
+                    assert lease.hasDetachedWrite();
+                    terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                    assert !(terminal instanceof Runnable);
+                    assert !terminal.isDone()&&!terminal.cancel(true);
+                    denied(()->lease.queueOrdinaryDeparture(storage));
+                    denied(()->lease.stageStatistics(VERIFIED,stats(99).saveJson()));
+                    denied(()->lease.stageAdvancements(VERIFIED,new byte[]{1,2,3}));
+                    denied(lease::discardDrained);
+                    denied(()->owner.reservePlayer(VERIFIED));
+                    assert read(f).batches().isEmpty();
+                    assert Arrays.equals(f.oldNbt,Files.readAllBytes(f.world.resolve(NBT)));
+                    assert Arrays.equals(f.oldStats,Files.readAllBytes(f.world.resolve(STATS)));
+                    assert Arrays.equals(f.oldAdv,Files.readAllBytes(f.world.resolve(ADV)));
+                }else terminal=storage.submit(()->{lease.flush();return true;});
+                owner.rescueTick(100);
+                release.countDown();earlier.get();
+                assert terminal.get();
+            }finally{release.countDown();}
+            var batches=read(f).batches();
+            assert batches.size()==2;
+            assert batches.get(0).tick()==50&&batches.get(1).tick()==72;
+            for(var b:batches){
+                assert b.records().stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT,STATS,ADV));
+                for(var r:b.records()){
+                    assert r.tick()==b.tick();
+                    results.put(r.tick()+"/"+r.key(),r.payload());
+                }
+            }
+            for(var key:List.of(NBT,STATS,ADV,NBT+"_old"))results.put(key,Files.readAllBytes(f.world.resolve(key)));
+            assert Arrays.equals(results.get(NBT+"_old"),results.get("50/"+NBT));
+            for(var key:List.of(NBT,STATS,ADV))assert Arrays.equals(results.get(key),results.get("72/"+key));
+            // The held snapshot did not release the UUID early; a fresh session after
+            // the actual commit still uses the normal verified admission and disk data.
+            try(var next=owner.reservePlayer(VERIFIED)){
+                var after=storage.submit(next::prepare).get();
+                var newJoin=joined(after);
+                assert newJoin.position().x()==8.875;
+                next.closeAfterPlayShutdown();
+            }
+        }
+        Files.write(f.world.resolve(NBT),f.oldNbt);
+        Files.write(f.world.resolve(STATS),f.oldStats);Files.write(f.world.resolve(ADV),f.oldAdv);
+        try(var recovered=SavedWorldStart.openWithRescueJournal(f.world,f.journals,"world",16<<20)){
+            for(var key:List.of(NBT,STATS,ADV))assert Arrays.equals(results.get(key),Files.readAllBytes(f.world.resolve(key)));
+        }
+        return results;
+    }
+
+    /** An earlier checkpoint failing after handoff must also fence the final save,
+     * without publishing partial family data or losing another player's reservation. */
+    private static void failedDeparture(Path folder)throws Exception{
+        var fixture=setup(folder);
+        try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var snapshot=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    new StockPlayVitals(joined.savedData()),null,null,stats(8).saveJson(),null);
+            var gate=new java.util.concurrent.CountDownLatch(1);
+            storage.execute(()->{try{gate.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+            try{
+                var earlier=storage.submit(()->{lease.writeCheckpoint(snapshot);return null;});
+                lease.drained(VERIFIED,close(joined,anchor,8.875));
+                var terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                Path statsPath=fixture.world.resolve(STATS);
+                Files.delete(statsPath);Files.createDirectory(statsPath);
+                gate.countDown();
+                for(var future:List.of(earlier,terminal)){
+                    try{future.get();throw new AssertionError("published after an invalid progress target");}
+                    catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+                }
+                denied(()->owner.reservePlayer(VERIFIED));
+                var peer=new LoginConfigurationSession.Result(
+                        new LoginPackets.Profile(new UUID(506,203),"Unrelated",List.of()),ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
+                try(var unrelated=owner.reservePlayer(peer)){assert !unrelated.hasDetachedWrite();}
+                assert Arrays.equals(fixture.oldNbt,Files.readAllBytes(fixture.world.resolve(NBT)));
+                assert Arrays.equals(fixture.oldAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
+                assert read(fixture).batches().isEmpty();
+            }finally{gate.countDown();}
+        }
     }
 
     private static void completed(Path folder)throws Exception{

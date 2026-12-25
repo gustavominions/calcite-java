@@ -728,6 +728,32 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        // SculkSensorBlock.tick (world/sources.calx): retain the sensor's other
+        // properties and its live block entity. An arbitrary saved cooldown
+        // can still carry power, so only the active transition clears it.
+        if(sculkSensor(s)) {
+            String phase=prop(s,"sculk_sensor_phase");
+            if("active".equals(phase)) {
+                set(pos,with(with(s,"sculk_sensor_phase","cooldown"),"power","0"));
+                world.scheduleBlock(kind,pos,10,0);
+                neighbors.around(pos,kind,pos,null,null);
+                neighbors.around(Direction.DOWN.move(pos),kind,pos,null,null);
+            } else if("cooldown".equals(phase)) {
+                set(pos,with(s,"sculk_sensor_phase","inactive"));
+                if(!flag(s,"waterlogged")) {
+                    float pitch=fluids.random().nextFloat()*.2f+.8f;
+                    fluids.waterSound(pos,"block.sculk_sensor.clicking_stop",1f,pitch);
+                }
+            }
+            return;
+        }
+        // Ordinary non-summoning shriekers have no server-side warden response.
+        // Leave the summoning branch to a future implementation of tryRespond.
+        if(is(s,"sculk_shrieker")) {
+            if(!flag(s,"can_summon")&&flag(s,"shrieking"))
+                set(pos,with(s,"shrieking","false"));
+            return;
+        }
         if(LiveSoilCover.handles(s)){
             // Farmland rechecks survival at execution; a queued path tick always converts.
             if(!LiveSoilCover.path(s)){
@@ -928,6 +954,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             default -> false;
         };
     }
+    private boolean sculkSensor(int s) { return is(s,"sculk_sensor")||is(s,"calibrated_sculk_sensor"); }
     private int targetPower(int s) {
         return Integer.parseInt(prop(s,"power"));
     }
@@ -1033,7 +1060,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
-                || is(s,"target") || is(s,"trapped_chest") || lightningRod(s);
+                || is(s,"target") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s);
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
@@ -1041,7 +1068,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (is(s,"redstone_block")) return 15;
         if (is(s,"trapped_chest"))return Math.clamp(world.containers.count(pos),0,15);
         if (is(s,"lever") || lightningRod(s)) return flag(s,"powered") ? 15 : 0;
-        if (is(s,"target")) return targetPower(s);
+        if (is(s,"target")||is(s,"sculk_sensor")) return targetPower(s);
+        if (is(s,"calibrated_sculk_sensor")) return facing(s)==d?0:targetPower(s);
         if (is(s,"redstone_wire")) {
             if(!wires||d==Direction.DOWN)return 0;
             if(d==Direction.UP)return wirePower(s);
@@ -1055,6 +1083,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     public int strong(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return d==Direction.UP?platePower(s):0;
+        if (sculkSensor(s)) return d==Direction.UP?targetPower(s):0;
         if (is(s,"trapped_chest"))return d==Direction.UP?weak(s,pos,d,wires):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if (is(s,"repeater") || is(s,"comparator") || is(s,"observer")) return weak(s,pos,d,wires);

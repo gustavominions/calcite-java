@@ -55,6 +55,8 @@ public final class TicketedStockReadinessTest {
         savedDelaysStartAtBlockBodyPreparation();
         tickingWithdrawalKeepsFullBody();
         fluidsRecheckAfterBlockCallbacks();
+        preTicketScheduledCut();
+        physicalPreTicketOwner();
         releaseUsesTheCurrentDimensionTime();
         closedQueuesAttemptIndependentColumns();
         portalTimersStayExpiredOnDisk();
@@ -131,6 +133,101 @@ public final class TicketedStockReadinessTest {
             level.restoreTickets(List.of(ticking));
             assert level.blocksTicking(CENTER)&&!initial.equals(level.blockBodies().get(CENTER));
         }
+    }
+
+    private static void preTicketScheduledCut()throws Exception {
+        var pos=new BlockPos(0,64,0);
+        var saved=new SavedChunkTicks.Queues(List.of(new ScheduledBlockTicks.Saved(1,pos,0,0)),List.of(new ScheduledBlockTicks.Saved(2,pos,0,0)));
+        for(boolean fresh:List.of(false,true))try(var level=level(saved)){
+            var all=new ArrayList<TicketSavedData.Restored>();
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)all.add(new TicketSavedData.Restored(new ChunkPos(x,z),new Ticket(Type.PREGEN,33)));
+            all.add(new TicketSavedData.Restored(CENTER,new Ticket(fresh?Type.FORCED:Type.ENDER_PEARL,32)));
+            level.restoreTickets(all);
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){
+                var at=new ChunkPos(x,z);if(!fresh||!at.equals(CENTER))install(level,at);
+            }
+            if(fresh){assert level.startWork(CENTER,true);assert !level.available(CENTER);}
+            level.settleBetweenTicks();
+            if(!fresh)for(int n=0;n<Type.ENDER_PEARL.timeout;n++)level.ageTickets(true);
+            assert level.blocksTicking(CENTER)==!fresh;
+            var trace=new ArrayList<String>();
+            var hooks=new TicketedStockSimulation.Hooks(){
+                public void beforeUnpack(BlockPos.ChunkPos at){if(at.equals(pos.chunk()))trace.add("unpack");}
+                public void block(ScheduledBlockTicks.Owned t){assert level.blocksTicking(CENTER);trace.add("b:"+t.tick().trigger());}
+                public void fluid(ScheduledBlockTicks.Owned t){assert level.blocksTicking(CENTER);trace.add("f:"+t.tick().trigger());}
+                public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues q,long time){}
+            };
+            try(var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),hooks)){
+                sim.bindRandomTicks(()->0,new java.util.Random(42));
+                var turn=sim.prepareBeforeTickets(true,100);
+                if(fresh)assert !level.available(CENTER);
+                sim.drainScheduled(turn);
+                assert trace.equals(fresh?List.of():List.of("unpack","b:100","f:100")):trace;
+                try{sim.runWeather(turn);throw new AssertionError("premature phase");}catch(IllegalStateException expected){}
+                sim.advanceChunkPhase(turn,0);
+                assert level.available(CENTER)&&level.blocksTicking(CENTER)==fresh;
+                assert trace.equals(fresh?List.of("unpack"):List.of("unpack","b:100","f:100")):trace;
+                try{sim.advanceChunkPhase(turn,0);throw new AssertionError("duplicate ticket phase");}catch(IllegalStateException expected){}
+                sim.runBlockEntities(turn);sim.runWeather(turn);sim.finishTurn(turn);
+                var next=sim.prepareBeforeTickets(true,101);sim.drainScheduled(next);sim.advanceChunkPhase(next,0);sim.runBlockEntities(next);sim.runWeather(next);sim.finishTurn(next);
+                assert trace.equals(List.of("unpack","b:100","f:100")):trace;
+            }
+        }
+    }
+
+    private static void physicalPreTicketOwner()throws Exception{
+        Path root=Files.createTempDirectory("pre-ticket-owner");
+        try{
+            SavedWorldStartTest.setUp(root);
+            StockLocalBlockCommandOwnerTest.seed(root);
+            var ticks=SavedChunkTicks.stockOwner();
+            var normal=new AtomicBoolean(false);
+            var trace=new ArrayList<String>();
+            var spec=new TicketedStockWorld.Spec("minecraft:overworld",StockLocalBlockCommandOwnerTest.settings(root),ticks,
+                    at->{throw new AssertionError("unexpected generation "+at);},
+                    owner->new TicketedStockSimulation.Hooks(){
+                        public void block(ScheduledBlockTicks.Owned t){assert owner.level().blocksTicking(CENTER);trace.add("block");}
+                        public void fluid(ScheduledBlockTicks.Owned t){assert owner.level().blocksTicking(CENTER);trace.add("fluid");}
+                        public void save(BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long time)throws IOException{
+                            var at=new ChunkPos(p.x(),p.z());
+                            var source=owner.level().full(at).orElseThrow();
+                            var fields=new java.util.LinkedHashMap<>(source.document().tag().children());
+                            fields.putAll(ticks.pack(time,q).children());
+                            owner.level().save(at,new FreshStockLighting.Full(source.packet(),q,source.document().withTag(new CompoundTag(fields))));
+                        }
+                    },2,2,true,1,1,normal::get,t->{});
+            int kind=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
+            var later=new BlockPos(1,64,0);
+            try(var save=SavedWorldStart.open(root);var world=new TicketedStockWorld(save,spec)){
+                var level=world.level();
+                var all=new ArrayList<TicketSavedData.Restored>();
+                for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)all.add(new TicketSavedData.Restored(new ChunkPos(x,z),new Ticket(Type.PREGEN,33)));
+                all.add(new TicketSavedData.Restored(CENTER,new Ticket(Type.ENDER_PEARL,32)));
+                level.restoreTickets(all);
+                for(var at:level.fullDemand())StockLocalBlockCommandOwnerTest.load(level,at);
+                level.settleBetweenTicks();
+                for(int n=0;n<Type.ENDER_PEARL.timeout;n++)level.ageTickets(true);
+                assert level.blocksTicking(CENTER);
+                var sim=world.simulation();
+                sim.bindRandomTicks(()->0,new java.util.Random(32));
+                world.tick();
+                assert level.blocksTicking(CENTER)&&trace.isEmpty();
+                long due=world.gameTime()+1;
+                assert sim.scheduleBlock(new ScheduledBlockTicks.Tick(kind,new BlockPos(0,64,0),due,0,1));
+                assert sim.scheduleFluid(new ScheduledBlockTicks.Tick(1,new BlockPos(0,64,0),due,0,2));
+                assert sim.scheduleBlock(new ScheduledBlockTicks.Tick(kind,later,due+5,0,3));
+                world.tick();
+                assert level.blocksTicking(CENTER)&&trace.isEmpty();
+                normal.set(true);world.tick();
+                assert trace.equals(List.of("block","fluid")):trace;
+                assert world.gameTime()==due&&level.available(CENTER)&&!level.blocksTicking(CENTER);
+            }
+            try(var file=calcite.world.AnvilRegionFile.openReadOnly(root.resolve("dimensions/minecraft/overworld/region"),0,0)){
+                var queues=ticks.read(CENTER,ChunkNbtDocument.readFrom(file,CENTER).orElseThrow().tag());
+                assert queues.blocks().equals(List.of(new ScheduledBlockTicks.Saved(kind,later,5,0))):queues;
+                assert queues.fluids().isEmpty():queues;
+            }
+        }finally{try(var walk=Files.walk(root)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
     private static void fluidsRecheckAfterBlockCallbacks()throws Exception {

@@ -92,7 +92,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         private final boolean normal;
         private final long gameTime;
         private PreparedTickChecks.Work work;
-        private boolean ready,busy,scheduled,blockEntities,weather;
+        private boolean ready,busy,scheduled,chunkPhase,blockEntities,weather;
         private PreparedTurn(boolean normal,long gameTime){this.normal=normal;this.gameTime=gameTime;}
     }
     private PreparedTurn pendingTurn;
@@ -142,40 +142,61 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
 
     PreparedTurn prepareTurn(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
+        return openTurn(runsNormally,gameTime,newWorkBudget,false);
+    }
+
+    PreparedTurn prepareBeforeTickets(boolean runsNormally,long gameTime)throws IOException{
+        return openTurn(runsNormally,gameTime,0,true);
+    }
+
+    private PreparedTurn openTurn(boolean runsNormally,long gameTime,int newWorkBudget,boolean beforeTickets)throws IOException{
         requireIdleTurn();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
         var turn=new PreparedTurn(runsNormally,gameTime);
         pendingTurn=turn;
         turn.busy=true;
         try{
             hooks.beginTick();
-            var full=new LinkedHashSet<ChunkPos>();
-            for(var at:chunkWork.advance(newWorkBudget,hooks::unavailable))
-                full.add(new ChunkPos(at.x(),at.z()));
-            level.promoteWaitingBodies();
-            for(var old:List.copyOf(registered))if(!full.contains(old))release(old,gameTime);
-            for(var at:full)if(!registered.contains(at))checks.note(at);
-            var bodies=level.blockBodies();
-            prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
-            bodies.forEach((at,demand)->{
-                var key=new ChunkPos(at.x(),at.z());
-                if(!demand.equals(prepared.put(key,demand)))checks.note(key);
-            });
-            var work=new PreparedTickChecks.Work(){
-                public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
-                    return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
-                }
-                public boolean sendable(ChunkPos at){return full.contains(at)&&prepared.containsKey(at);}
-                public void registered(ChunkPos at){
-                    level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
-                }
-                public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
-            };
-            checks.check(gameTime,work);
-            turn.work=work;
+            turn.work=refreshQueues(gameTime,beforeTickets?heldFull():advanceFull(newWorkBudget));
+            turn.chunkPhase=!beforeTickets;
             turn.ready=true;
             return turn;
         }catch(IOException|RuntimeException|Error failure){failTurn();throw failure;}
         finally{turn.busy=false;}
+    }
+
+    private Set<ChunkPos> heldFull(){
+        var full=new LinkedHashSet<ChunkPos>();
+        for(var at:level.fullDemand())if(level.available(at))full.add(new ChunkPos(at.x(),at.z()));
+        return full;
+    }
+    private Set<ChunkPos> advanceFull(int budget){
+        var full=new LinkedHashSet<ChunkPos>();
+        for(var at:chunkWork.advance(budget,hooks::unavailable))
+            full.add(new ChunkPos(at.x(),at.z()));
+        level.promoteWaitingBodies();
+        return full;
+    }
+    private PreparedTickChecks.Work refreshQueues(long gameTime,Set<ChunkPos> full)throws IOException{
+        for(var old:List.copyOf(registered))if(!full.contains(old))release(old,gameTime);
+        for(var at:full)if(!registered.contains(at))checks.note(at);
+        var bodies=level.blockBodies();
+        prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
+        bodies.forEach((at,demand)->{
+            var key=new ChunkPos(at.x(),at.z());
+            if(!demand.equals(prepared.put(key,demand)))checks.note(key);
+        });
+        var work=new PreparedTickChecks.Work(){
+            public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
+                return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
+            }
+            public boolean sendable(ChunkPos at){return full.contains(at)&&prepared.containsKey(at);}
+            public void registered(ChunkPos at){
+                level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
+            }
+            public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
+        };
+        checks.check(gameTime,work);
+        return work;
     }
 
     void drainScheduled(PreparedTurn turn)throws IOException{
@@ -191,21 +212,34 @@ public final class TicketedStockSimulation implements AutoCloseable {
         turn.work=null;
         turn.scheduled=true;
     }
+    void advanceChunkPhase(PreparedTurn turn,int budget)throws IOException{
+        requireTurn(turn);
+        if(!turn.scheduled||turn.chunkPhase)throw new IllegalStateException("chunk phase out of order or consumed");
+        if(budget<0)throw new IllegalArgumentException("negative chunk work budget");
+        runPart(turn,()->{
+            level.ageTickets(turn.normal);
+            advanceFull(budget);
+            level.settleBetweenTicks();
+            refreshQueues(turn.gameTime,heldFull());
+        });
+        turn.chunkPhase=true;
+    }
+
     void runBlockEntities(PreparedTurn turn)throws IOException{
         requireTurn(turn);
-        if(!turn.scheduled||turn.blockEntities)throw new IllegalStateException("block entity part out of order or consumed");
+        if(!turn.scheduled||!turn.chunkPhase||turn.blockEntities)throw new IllegalStateException("block entity part out of order or consumed");
         runPart(turn,()->{if(turn.normal)hooks.blockEntities(tickingNow());});
         turn.blockEntities=true;
     }
     void runWeather(PreparedTurn turn)throws IOException{
         requireTurn(turn);
-        if(!turn.scheduled||turn.weather)throw new IllegalStateException("weather part out of order or consumed");
+        if(!turn.scheduled||!turn.chunkPhase||turn.weather)throw new IllegalStateException("weather part out of order or consumed");
         runPart(turn,()->{if(turn.normal)randomTicks(tickingNow());});
         turn.weather=true;
     }
     void finishTurn(PreparedTurn turn){
         requireTurn(turn);
-        if(!turn.scheduled||!turn.blockEntities||!turn.weather)
+        if(!turn.scheduled||!turn.chunkPhase||!turn.blockEntities||!turn.weather)
             throw new IllegalStateException("simulation turn parts still outstanding");
         pendingTurn=null;
     }

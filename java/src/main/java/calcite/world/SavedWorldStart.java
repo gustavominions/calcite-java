@@ -2047,7 +2047,7 @@ public final class SavedWorldStart implements AutoCloseable {
         CompoundTag capture(Prepared prepared, Result authenticated)throws ProtocolException;
     }
 
-    private enum PlayerSessionPhase { RESERVED, PREPARING, PREPARED, LIVE, DRAINED, FLUSHING, FAILED, RELEASED }
+    private enum PlayerSessionPhase { RESERVED, PREPARING, PREPARED, LIVE, DRAINED, QUEUED, FLUSHING, FAILED, RELEASED }
 
     /** All current player documents captured on one owner turn, bound to its exact reservation. */
     public final class PlayerCheckpoint {
@@ -2061,6 +2061,20 @@ public final class SavedWorldStart implements AutoCloseable {
             this.owner=owner;this.data=pose.data;this.statistics=statistics;
             this.advancements=advancements==null?null:advancements.clone();
             this.savedTick=pose.savedTick;
+        }
+    }
+
+    /** A wait-only receipt; neither cancelling the waiter nor running the work ahead of
+     * earlier checkpoints may bypass the established writer order. */
+    private record SaveReceipt(java.util.concurrent.FutureTask<Boolean> write)
+            implements java.util.concurrent.Future<Boolean>{
+        @Override public boolean cancel(boolean interrupt){return false;}
+        @Override public boolean isCancelled(){return false;}
+        @Override public boolean isDone(){return write.isDone();}
+        @Override public Boolean get()throws InterruptedException,java.util.concurrent.ExecutionException{return write.get();}
+        @Override public Boolean get(long n,java.util.concurrent.TimeUnit unit)
+                throws InterruptedException,java.util.concurrent.ExecutionException,java.util.concurrent.TimeoutException{
+            return write.get(n,unit);
         }
     }
 
@@ -2220,7 +2234,8 @@ public final class SavedWorldStart implements AutoCloseable {
                 try{
                     active();requireKnownSave();
                     var state=phase.get();
-                    if(editing||checkpointFailed||(state!=PlayerSessionPhase.LIVE&&state!=PlayerSessionPhase.DRAINED))
+                    if(editing||checkpointFailed||(state!=PlayerSessionPhase.LIVE&&state!=PlayerSessionPhase.DRAINED
+                            &&state!=PlayerSessionPhase.QUEUED))
                         throw new IOException("resident player checkpoint is unavailable");
                     if(prepared.original.isPresent()&&prepared.original.orElseThrow().from()!=PlayerSaveFiles.From.CURRENT)
                         throw new IOException("checkpoint cannot replace a recovered player file");
@@ -2288,18 +2303,62 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new IllegalStateException("verified player drain changed phase");
         }
 
-        public void stageAdvancements(Result authenticated,byte[] snapshot)throws IOException {
+        public synchronized void stageAdvancements(Result authenticated,byte[] snapshot)throws IOException {
             if(authenticated!=verified||phase.get()!=PlayerSessionPhase.DRAINED||detached.isEmpty()
                     ||advancementSnapshot!=null)throw new IOException("advancements require this player's drained save");
             advancementSnapshot=Objects.requireNonNull(snapshot).clone();
         }
 
         /** Attach the immutable statistics view captured by this verified player's owner. */
-        public void stageStatistics(Result authenticated,String snapshot)throws IOException {
+        public synchronized void stageStatistics(Result authenticated,String snapshot)throws IOException {
             if(authenticated!=verified||phase.get()!=PlayerSessionPhase.DRAINED||detached.isEmpty()
                     ||statisticsSnapshot!=null)
                 throw new IOException("statistics require this player's drained save");
             statisticsSnapshot=Objects.requireNonNull(snapshot);
+        }
+
+        /**
+         * Hand the ordinary departing player's complete captured family to the stock serial
+         * storage lane. No encoding, I/O or wait on the writer on the tick owner. While
+         * queued neither a later progress attachment nor a discard can change this family.
+         * Earlier resident writes on the same lane still precede it. The UUID remains
+         * reserved through publication: held bytes do not authorize a second admission.
+         */
+        public synchronized Optional<java.util.concurrent.Future<Boolean>> queueOrdinaryDeparture(
+                java.util.concurrent.ExecutorService storage)throws IOException {
+            Objects.requireNonNull(storage);
+            if(phase.get()!=PlayerSessionPhase.DRAINED)throw new IOException("player has no drained departure to queue");
+            var pose=detached.orElse(null);
+            if(editing||orbSection!=null||pose==null||pose.terrain!=null||pose.entities!=null)return Optional.empty();
+            if(prepared.coordinator.get()!=Thread.currentThread())throw new IOException("player save handoff requires the tick owner");
+            // stageAdvancements copied its caller's bytes; these references never escape the
+            // writer. A failed submission below does not spend a handoff or release the UUID.
+            var stats=statisticsSnapshot;
+            var progress=advancementSnapshot;
+            if(!phase.compareAndSet(PlayerSessionPhase.DRAINED,PlayerSessionPhase.QUEUED))
+                throw new IOException("player save handoff was already used");
+            var write=new java.util.concurrent.FutureTask<Boolean>(()->{
+                if(!phase.compareAndSet(PlayerSessionPhase.QUEUED,PlayerSessionPhase.FLUSHING))
+                    throw new IOException("stale player save handoff");
+                try{
+                    if(prepared.coordinator.get()==Thread.currentThread())throw new IOException("player pose flush requires the storage lane");
+                    active();
+                    pose.write(stats,progress);
+                    phase.set(PlayerSessionPhase.RELEASED);
+                    remove();
+                    return true;
+                }catch(IOException|RuntimeException failure){
+                    phase.set(PlayerSessionPhase.FAILED);
+                    fenceFailedSession();
+                    throw failure;
+                }
+            });
+            try{storage.execute(write);}
+            catch(java.util.concurrent.RejectedExecutionException rejected){
+                phase.compareAndSet(PlayerSessionPhase.QUEUED,PlayerSessionPhase.DRAINED);
+                throw rejected;
+            }
+            return Optional.of(new SaveReceipt(write));
         }
 
         /**
