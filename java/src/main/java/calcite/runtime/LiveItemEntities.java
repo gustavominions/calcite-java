@@ -232,6 +232,7 @@ public final class LiveItemEntities {
     private static final class Column {
         ItemEntityAnvil.Snapshot saved;
         final List<CompoundTag> untouched = new ArrayList<>();
+        FixedFrameSignals frames;
         Column(ItemEntityAnvil.Snapshot saved) { this.saved=saved; }
     }
     private final Thread owner = Thread.currentThread();
@@ -358,8 +359,15 @@ public final class LiveItemEntities {
                 throw new IOException("duplicate item UUID in entity section");
             loaded.add(item);
         }
+        // Read-only projection; the original rows remain untouched in the sidecar.
+        column.frames=FixedFrameSignals.read(pos,column.untouched);
         columns.put(pos,column);
         for (var item : loaded) admit(item);
+    }
+    java.util.OptionalInt frameSignal(calcite.game.BlockPos pos,calcite.game.FlowingFluid.Direction dir){
+        check();
+        var column=columns.get(new ChunkPos(pos.x()>>4,pos.z()>>4));
+        return column==null||column.frames==null?java.util.OptionalInt.empty():column.frames.get(pos,dir);
     }
     /** Create an ordinary physical item. The caller decrements the source in the same owner turn. */
     public Optional<View> drop(UUID thrower, Stack stack, Vec3 position, Vec3 velocity, int pickupDelay) throws IOException {

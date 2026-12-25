@@ -45,6 +45,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final SignalQueries signals;
     private final ComparatorLogic comparators;
     private final LiveAnalogOutputs analog;
+    private java.util.function.BiFunction<BlockPos,Direction,OptionalInt> frames=(p,d)->OptionalInt.empty();
+    void bindFrameSignals(TicketedStockLevel level,LiveItemEntities items){
+        Objects.requireNonNull(level);Objects.requireNonNull(items);
+        frames=(p,d)->level.entitiesListed(new calcite.world.ChunkPos(p.x()>>4,p.z()>>4))
+                ?items.frameSignal(p,d):OptionalInt.empty();
+    }
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
@@ -67,7 +73,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             public int strong(int s, BlockPos p, Direction d, boolean wires) { return LiveBlockUpdates.this.strong(s,p,d,wires); }
             public int wirePower(int s) { return LiveBlockUpdates.this.wirePower(s); }
             public OptionalInt analogOutput(BlockPos p,int s,Direction d) { return analog.output(p,s,d); }
-            public OptionalInt frameSignal(BlockPos p,Direction d) { return OptionalInt.empty(); }
+            public OptionalInt frameSignal(BlockPos p,Direction d) { return frames.apply(p,d); }
         };
         signals = new SignalQueries(signalWorld);
         comparators = new ComparatorLogic(signalWorld);

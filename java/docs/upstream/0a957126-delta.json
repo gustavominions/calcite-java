@@ -241,8 +241,8 @@
         "src/worldgen/locate.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native /locate search/replay owner is absent from Java actual live command dispatcher. No disconnected synthetic replay claim."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Live /locate command and search scheduler remain absent."
     },
     {
       "commit": "ac5b32c37c1967189c8e9b8adb200a8fbc70b87b",
@@ -2228,7 +2228,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native live item frame map owner absent; Java saved map/packet code not equivalent to frame trackers."
+      "java_evidence": "Stock fixed frame signals in actual loaded Anvil comparator owner; 384 native signal values exact. No mutable per-map patches/tracker, map pairing or live map update owner."
     },
     {
       "commit": "ce444328b8e85de3e410f1525b72fa3137758473",
@@ -2245,7 +2245,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native live item frame resident ticking owner absent; no stock frame optimization claim."
+      "java_evidence": "Loaded fixed frame index projects comparator output, conflicts/orientation, unload and relist, physical Anvil unchanged. Nonfixed survival/removal and frame tracker ticking remain absent; no optimization claim."
     },
     {
       "commit": "840ed1ac1582827c157a9dac815695f54b538d29",

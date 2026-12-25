@@ -408,6 +408,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             physics.rocketHoneySound(live::rocketHoneySound);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        if(hooks instanceof LiveSimulationHooks live)live.blocks().bindFrameSignals(level,items);
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.sunWearRandom(simulation::nextSunWearFloat);
         items.bindOrbRoster(timeline.orbRoster,spec.dimension());

@@ -1,0 +1,27 @@
+module rig.locate_tape_fixture
+
+import nbt.tag.{Tag}
+import server.link.{Link, LocateCame, LocateStage}
+import server.log.{Entry}
+import std.bytes.{hex}
+import std.net.{Net}
+import storage.regions.{StartsScan}
+import worldgen.locate.{Nearest}
+
+pub fn main() {
+    var tape = Link.record(Net.new()!)
+    tape.tick(600)
+    _ = tape.locate_came(LocateStage.Asked(1), some(LocateCame.Late))
+    _ = tape.locate_came(LocateStage.Answered(200), none)
+    tape.tick(650)
+    let found = Nearest {
+        at: some((-1, 64, 30000000)), chunk: some((3, -4)), structure: "minecraft:fortress",
+        biome: 7, invalid: true, placed: true, stopped_at: some(5000000000),
+        missing: ["one", "two"], problems: ["three"], nanos: 12345678901, logged: [Entry.warn(String("a start"))],
+        reads: [(1, -2), (-3, 4)],
+        scans: [(5, 6, StartsScan { stored: true, structures: some(Tag.Int(9)) }), (-7, 8, StartsScan { failed: true, unavailable: true })],
+    }
+    _ = tape.locate_came(LocateStage.Answered(200), some(LocateCame.Found(found)))
+    _ = tape.locate_came(LocateStage.Reads(2), some(LocateCame.Found(Nearest { reads: [(8, 9)] })))
+    println(hex(tape.take_log()))
+}

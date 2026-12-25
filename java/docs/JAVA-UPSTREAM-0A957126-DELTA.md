@@ -617,3 +617,15 @@ supervisor support is claimed beyond the tested owner slices.
 - #1753 real scheduled sensor/shrieker stock behavior, 5,760 directional
   source checks and physical queue reopen; missing attribution, warning
   and mount/cushion live flows remain.
+
+## Thirty-first implementation slice
+
+- #1749 actual replay input tape supports native tag 80, ordered locate
+  reply/scan/read records, three exact native serialized bodies and
+  malformed/out-of-stage rejection. Replay refuses unsupported live
+  search before copying a world. Live locate scheduler not implemented.
+- #1791/#1793 loaded fixed stock frames now provide their real comparator
+  output through Anvil-backed owner indexing. 384 native directional
+  results exact, physical comparator/relist/withdrawal and unchanged
+  frame storage. Nonfixed simulation, map updates and entity tracking
+  remain absent.

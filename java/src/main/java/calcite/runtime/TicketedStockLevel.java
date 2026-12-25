@@ -292,6 +292,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return entityList.keySet().stream().map(ChunkPos::unpack).filter(this::entitiesTicking).toList();
     }
 
+    boolean entitiesListed(ChunkPos pos){check();return entityList.containsKey(pos.pack());}
     Map<ChunkPos,Long> entityListing() {
         check();
         var listed=new LinkedHashMap<ChunkPos,Long>();

@@ -1,0 +1,31 @@
+module rig.port_fixed_frame_signals
+import nbt.snbt.{parse}
+import world.entities.{Entities}
+import world.hanging.{FRAME, GLOW_FRAME, Hanging}
+pub fn main() {
+    let stick = parse(String("\{id:\"minecraft:stick\",count:1\}"))!
+    for kind in [FRAME, GLOW_FRAME] {
+        for face in 0..6 {
+            for rotation in 0..8 {
+                var es = Entities.new()
+                let at = (5, 64, 3)
+                var frame = Hanging.frame(1, 1i64, kind, at, i32.wrap(i64(face)))
+                frame.fixed = true
+                frame.set_rotation(i32.wrap(i64(rotation)))
+                es.add_hanging(frame.copy())
+                let empty = es.frame_output(at, i32.wrap(i64(face))) ?? -1
+                var full = Entities.new()
+                frame.set_item(some(stick.copy()), List<u8>())
+                full.add_hanging(frame.copy())
+                let value = full.frame_output(at, i32.wrap(i64(face))) ?? -1
+                let other = Hanging.frame(2, 2i64, kind, at, (i32.wrap(i64(face)) + 1) % 6)
+                full.add_hanging(other)
+                let opposite = full.frame_output(at, i32.wrap(i64(face))) ?? -1
+                let duplicate = Hanging.frame(3, 3i64, kind, at, i32.wrap(i64(face)))
+                full.add_hanging(duplicate)
+                let ambiguous = full.frame_output(at, i32.wrap(i64(face))) ?? -1
+                println("{kind} {face} {rotation} {empty} {value} {opposite} {ambiguous}")
+            }
+        }
+    }
+}

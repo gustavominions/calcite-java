@@ -25,7 +25,7 @@ import java.util.function.LongSupplier;
 /** Owner-thread input and output tape using the Calx version 9 framing. */
 public final class ReplayInputTape implements AutoCloseable {
     public static final int ACCEPTED=1, RECEIVED=2, CLOSED=3, TICK=4, SWEEP=5,
-            CLOCK=6, COMMAND=7, HALT=8, SAVED=11, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33;
+            CLOCK=6, COMMAND=7, HALT=8, SAVED=11, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33, LOCATED=80;
     /** Java extension for a decoded Play body consumed by the world owner. */
     public static final int JAVA_PLAY_PACKET=240;
     public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242, JAVA_PLAY_ADMISSION=243,
@@ -65,6 +65,7 @@ public final class ReplayInputTape implements AutoCloseable {
     private final List<CalciteInputLog.PlayerFile> playerFiles;
     private final int torn;
     private final boolean recordedParallelRegions;
+    private final boolean recordedLocateAnswers;
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
@@ -79,11 +80,14 @@ public final class ReplayInputTape implements AutoCloseable {
         playerFiles=read==null?List.of():read.playerFiles();
         torn=read==null?0:read.torn();
         recordedParallelRegions=read!=null&&read.parallelRegions();
+        boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
+            if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==SENT)packets.add(record);
             else if(record.tag()==LOGGED)lines.add(record);
             else inputs.add(record);
         }
+        recordedLocateAnswers=hasLocates;
     }
 
     public static ReplayInputTape live(){return new ReplayInputTape(Mode.LIVE,null,null);}
@@ -171,6 +175,23 @@ public final class ReplayInputTape implements AutoCloseable {
             catch(java.nio.charset.CharacterCodingException bad){throw new ProtocolException("invalid replay command",bad);}
         }else r.finish();
         return Optional.of(new Input(tag,connection,time,command));
+    }
+
+    public boolean recordedLocateAnswers(){return recordedLocateAnswers;}
+
+    /** Optional native worker result at this exact position. A different stage, earlier answer
+     * or earlier tick stays at the front; an old recording without tag 80 returns empty. */
+    public Optional<LocateSearchTape.Came> locateCame(LocateSearchTape.Stage stage,int index,
+            Optional<LocateSearchTape.Came> live)throws IOException {
+        owner();Objects.requireNonNull(live);byte[] key=LocateSearchTape.key(stage,index);
+        if(mode==Mode.REPLAY){
+            var record=inputs.peek();
+            if(record==null||record.tag()!=LOCATED||!record.startsWith(key))return Optional.empty();
+            var came=LocateSearchTape.decode(record.body(),key.length);inputs.remove();
+            return Optional.of(came);
+        }
+        if(mode==Mode.RECORD&&live.isPresent())add(LOCATED,LocateSearchTape.encode(key,live.get()));
+        return live;
     }
 
     /** Wall-clock milliseconds, sampled only in live/record mode. */

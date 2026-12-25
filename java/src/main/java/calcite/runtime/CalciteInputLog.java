@@ -26,6 +26,10 @@ public final class CalciteInputLog {
             if (tag < 0 || tag > 255) throw new IllegalArgumentException("not an input-log tag");
             body = body.clone();
         }
+        /** Compare a stage key without copying a potentially large saved-starts answer for each poll. */
+        boolean startsWith(byte[] key) {
+            return body.length>=key.length && Arrays.equals(body,0,key.length,key,0,key.length);
+        }
         @Override public byte[] body() { return body.clone(); }
     }
 
