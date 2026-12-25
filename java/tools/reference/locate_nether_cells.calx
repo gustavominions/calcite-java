@@ -1,0 +1,15 @@
+module locate_nether_cells
+import random.legacy.{LegacyRandom}
+import random.worldgen.{WorldgenRandom}
+
+pub fn main() {
+    for x in -1..2 {
+        for z in -1..2 {
+            var random = WorldgenRandom.new(LegacyRandom.new(0))
+            random.set_large_feature_with_salt(42, x, z, 30084232)
+            let a = x * 27 + random.next_int_below(23)
+            let b = z * 27 + random.next_int_below(23)
+            println("{x} {z} {a} {b}")
+        }
+    }
+}

@@ -249,7 +249,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     void runWeather(PreparedTurn turn)throws IOException{
         requireTurn(turn);
         if(!turn.scheduled||!turn.chunkPhase||turn.weather)throw new IllegalStateException("weather part out of order or consumed");
-        runPart(turn,()->{if(turn.normal)randomTicks(tickingNow());});
+        runPart(turn,()->{if(turn.normal)randomTicks(turn.sourceOrder?level.weatherColumns():tickingNow());});
         turn.weather=true;
     }
     void finishTurn(PreparedTurn turn){
@@ -263,7 +263,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         return ticking;
     }
-    private void randomTicks(Set<ChunkPos> columns)throws IOException {
+    private void randomTicks(Iterable<ChunkPos> columns)throws IOException {
         int speed=randomTickSpeed.getAsInt();
         if(speed<=0)return;
         var properties=calcite.world.ChunkProperties.vanilla26_4_1();

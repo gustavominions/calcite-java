@@ -3,9 +3,11 @@ package calcite.world;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** Structure geometry visible after a stock full chunk loads, not a scan of an unloaded region. */
@@ -39,6 +41,19 @@ public final class SavedStructureIndex {
         this.starts=starts;this.refs=refs;referenceNames=List.copyOf(refs.keySet());
     }
 
+    /** Valid starts in a loaded column; native StructureCheck distinguishes these from raw disk keys. */
+    public Set<String> startNames() { return Set.copyOf(starts.keySet()); }
+
+    /** Raw saved-start compound keys, even when their pieces would not load; the search filters its registry. */
+    public static Optional<Set<String>> rawStartNames(CompoundTag structures) {
+        if(!(structures.children().get("starts") instanceof CompoundTag all))return Optional.empty();
+        var names=new HashSet<String>();
+        for(var entry:all.children().entrySet()){
+            String id=BlockEntitySaveOracle.parseId(entry.getKey()).id();
+            if(id!=null&&entry.getValue() instanceof CompoundTag)names.add(id);
+        }
+        return Optional.of(Set.copyOf(names));
+    }
     public List<String> referenceNames() { return referenceNames; }
     public List<Long> references(String name) { return refs.getOrDefault(name,List.of()); }
     public boolean contains(String name,int x,int y,int z,boolean byPiece) {

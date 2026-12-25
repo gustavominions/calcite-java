@@ -242,7 +242,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Live /locate command and search scheduler remain absent."
+      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Actual stock-level known-starts two-pass proof: physical Nether six ordered scans and 9 native placement cells exact; no new writes/tickets. Live /locate command and unknown starts scheduler remain absent."
     },
     {
       "commit": "ac5b32c37c1967189c8e9b8adb200a8fbc70b87b",
@@ -2349,7 +2349,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Native regional split owner remains absent. Actual scheduled block/fluid work precedes ticket aging and fresh chunk admission; live weather, block events and resident movement precede block entities, then lids/storage. Physical note/campfire receipt and entity age/reopen. Player interleaving, full entity readiness, live spawn and regional worker publication remain unimplemented."
+      "java_evidence": "Native regional split owner remains absent. Actual scheduled block/fluid work precedes ticket aging and fresh chunk admission; live weather, block events and resident movement precede block entities, then lids/storage. Physical note/campfire receipt and entity age/reopen. Native level31 simulation hash-table weather order and held-ready filtering; 335 lines/33604 bytes of tracker histories and actual selected callback/RNG trace exact against native DM+scalar selector. Player interleaving, full entity readiness, live spawn and regional worker publication remain unimplemented."
     },
     {
       "commit": "d088dd20291efd9f2ebb2d8d19b4fc814d20580e",

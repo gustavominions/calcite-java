@@ -278,6 +278,10 @@ public final class ChunkDistanceManager {
     /** Distance from the nearest player ticket, after the distance pass settles. */
     public int playerDistance(long chunk) { return playerLevels.level(chunk); }
     public int simulationLevel(long chunk) { return simulated.level(chunk); }
+    /** Native entity-ticking-range table traversal, not loaded/listed entity bodies. */
+    public List<Long> entityTickingRangeOrder(){
+        return simulated.values.entrySet().stream().filter(e->e.getValue()<=ENTITY_LEVEL).map(Map.Entry::getKey).toList();
+    }
 
     /** The same decorated demand survives the transition from the light border to FULL. */
     public Optional<Demand> borderDemand(long chunk) {

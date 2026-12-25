@@ -1,0 +1,132 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.game.ChunkTickets.*;
+import calcite.test.StandaloneSkip;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import calcite.world.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.zip.*;
+
+public final class StockKnownLocateOwnerTest {
+    private static final String DIM="minecraft:the_nether",FORT="minecraft:fortress";
+    // Native random seed 42/nether_complexes sector witness; the nearer start
+    // is in the last edge sector of the middle x column in vanilla order.
+    private static final ChunkPos CENTER=new ChunkPos(0,0),CLOSE=new ChunkPos(19,30);
+    private static final List<ChunkPos> EARLIER=List.of(new ChunkPos(-15,-17),new ChunkPos(-5,12),
+            new ChunkPos(-21,47),new ChunkPos(13,-18));
+    private static final BlockPos FROM=new BlockPos(415,64,415);
+    private static final CompoundTag EMPTY=new CompoundTag(Map.of("starts",new CompoundTag(Map.of())));
+    private static final ChunkPos START_STAGE=new ChunkPos(48,96),MISSING=new ChunkPos(49,96),DROPPED=new ChunkPos(50,96),
+            NONCOMPOUND=new ChunkPos(51,96),HELD=new ChunkPos(52,96),ABSENT_TAG=new ChunkPos(53,96);
+    public static void main(String[] args)throws Exception{
+        String surface=System.getenv("CALCITE_TEST_SURFACE_ASSETS"),carver=System.getenv("CALCITE_TEST_CARVER_ASSETS"),
+                facts=System.getenv("CALCITE_TEST_FEATURE_FACTS"),structures=System.getenv("CALCITE_TEST_STRUCTURE_ASSETS"),
+                bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
+        if(surface==null||carver==null||facts==null||structures==null||bundle==null)StandaloneSkip.missing("stock locate worldgen assets");
+        Path root=Files.createTempDirectory("stock-known-locate");
+        try{
+            SavedWorldStartTest.setUp(root);
+            Path settingsPath=root.resolve("data/minecraft/world_gen_settings.dat");
+            CompoundTag meta;
+            try(var in=new GZIPInputStream(Files.newInputStream(settingsPath))){meta=(CompoundTag)NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();}
+            var data=new LinkedHashMap<>(((CompoundTag)meta.children().get("data")).children());
+            var dims=new LinkedHashMap<>(((CompoundTag)data.get("dimensions")).children());
+            dims.put(DIM,new CompoundTag(Map.of("type",new StringTag(DIM),"generator",new CompoundTag(Map.of(
+                    "type",new StringTag("minecraft:noise"),"settings",new StringTag("minecraft:nether"),
+                    "biome_source",new CompoundTag(Map.of("type",new StringTag("minecraft:fixed"),"biome",new StringTag("minecraft:nether_wastes"))))))));
+            data.put("dimensions",new CompoundTag(dims));data.put("generate_structures",new ByteTag((byte)1));
+            var settings=new CompoundTag(data);
+            var file=new LinkedHashMap<>(meta.children());file.put("data",settings);
+            try(var out=new GZIPOutputStream(Files.newOutputStream(settingsPath))){out.write(NbtCodec.writeNamed(new Named("",new CompoundTag(file))));}
+            Path region=Files.createDirectories(root.resolve("dimensions/minecraft/the_nether/region"));
+            save(region,CENTER,"structure_references",EMPTY,false);
+            save(region,CLOSE,"structure_references",start(CLOSE,false),false);
+            for(var c:EARLIER)save(region,c,"structure_references",EMPTY,false);
+            save(region,START_STAGE,"structure_starts",start(START_STAGE,false),false);
+            save(region,DROPPED,"structure_references",start(DROPPED,true),false);
+            save(region,NONCOMPOUND,"structure_references",new CompoundTag(Map.of("starts",new CompoundTag(Map.of(FORT,new IntTag(8))))),false);
+            save(region,ABSENT_TAG,"structure_references",new CompoundTag(Map.of()),false);
+            save(region,HELD,"full",start(HELD,false),true);
+            var assets=new StockWorldGeneration.Structures(StructureAssets.open(Path.of(structures)),
+                    JigsawPools.openStock(Path.of(bundle)),StockStructureTemplates.open(Path.of(bundle)));
+            try(var world=SavedWorldStart.open(root)){
+                var gen=world.stockGeneration(DIM,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carver)),Path.of(facts),assets);
+                var ticks=SavedChunkTicks.stockOwner();
+                var storage=world.openStockChunkStorage(DIM,settings,ticks,FreshStockLighting::project);
+                try(var pool=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,storage,gen,pool,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false))){
+                    var before=images(region);
+                    var first=level.knownLocate(FORT,FROM).orElseThrow();
+                    eq(first.answer().at().orElseThrow(),new BlockPos(304,0,480));
+                    eq(first.answer().structure(),FORT);
+                    eq(first.answer().scans().stream().map(LocateSearchTape.Scan::column).toList(),List.of(CENTER,CLOSE));
+                    eq(first.reads().scans().stream().map(LocateSearchTape.Scan::column).toList(),EARLIER);
+                    eq(first.reads().reads(),List.of());
+                    Path recording=root.resolve("proof.input");
+                    try(var tape=ReplayInputTape.record(recording)){
+                        tape.tick(500);
+                        tape.locateCame(LocateSearchTape.Stage.ASKED,1,Optional.of(first.answer()));
+                        tape.tick(550);
+                        tape.locateCame(LocateSearchTape.Stage.READS,0,Optional.of(first.reads()));
+                    }
+                    try(var tape=ReplayInputTape.replay(recording)){
+                        tape.replayTicks((ms,input)->{
+                            if(ms==500){
+                                eq(input.locateCame(LocateSearchTape.Stage.ASKED,1,Optional.empty()),Optional.of(first.answer()));
+                                eq(input.locateCame(LocateSearchTape.Stage.READS,0,Optional.empty()),Optional.empty());
+                            }else eq(input.locateCame(LocateSearchTape.Stage.READS,0,Optional.empty()),Optional.of(first.reads()));
+                        });
+                        eq(tape.differences(),0L);
+                    }
+                    if(level.knownLocate("minecraft:bastion_remnant",FROM).isPresent())throw new AssertionError("unknown search admitted");
+                    eq(level.locateStarts(CLOSE).known(),Optional.of(Set.of(FORT)));
+                    eq(level.locateStarts(CLOSE).read().orElseThrow().structures().orElseThrow(),start(CLOSE,false));
+                    eq(level.locateStarts(CENTER).known(),Optional.of(Set.of()));
+                    var proto=level.locateStarts(START_STAGE);
+                    eq(proto.known(),Optional.empty());eq(proto.read().orElseThrow().structures(),Optional.empty());
+                    eq(level.locateStarts(MISSING),StockLocateStarts.unknown(MISSING));
+                    eq(level.locateStarts(DROPPED).known(),Optional.of(Set.of(FORT)));
+                    eq(level.locateStarts(NONCOMPOUND).known(),Optional.of(Set.of()));
+                    eq(level.locateStarts(ABSENT_TAG).known(),Optional.empty());
+                    if(level.available(CLOSE)||level.editable(CLOSE).isPresent()||level.loadingLevel(CLOSE)<=33)
+                        throw new AssertionError("locate promoted a ticket");
+                    unchanged(before,images(region));
+                    level.restoreTickets(List.of(new TicketSavedData.Restored(HELD,new Ticket(Type.PREGEN,33))));
+                    level.startWork(HELD,true);pool.submit(()->{}).get(10,TimeUnit.SECONDS);level.startWork(HELD,false);
+                    if(!level.available(HELD))throw new AssertionError("fixture held not full");
+                    var held=level.locateStarts(HELD);eq(held.known(),Optional.of(Set.of(FORT)));eq(held.read(),Optional.empty());
+                    CompletableFuture<Boolean> wrong=CompletableFuture.supplyAsync(()->{
+                        try{level.locateStarts(CLOSE);return false;}catch(IllegalStateException wanted){return true;}catch(IOException unwanted){throw new UncheckedIOException(unwanted);}
+                    });if(!wrong.get(5,TimeUnit.SECONDS))throw new AssertionError("foreign owner read allowed");
+                }
+            }
+            System.out.println("real Anvil known locate: 2 ordered answer scans + 4 map scans, no reads/tickets/writes, raw/staged/held/dropped/unknown distinction");
+        }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static CompoundTag start(ChunkPos p,boolean dropped){
+        var piece=new CompoundTag(Map.of("id",new StringTag("minecraft:nebcr"),
+                "BB",new IntArrayTag(new int[]{p.x()*16,32,p.z()*16,p.x()*16+5,48,p.z()*16+5}),
+                "O",new IntTag(0),"GD",new IntTag(0)));
+        var body=new CompoundTag(Map.of("ChunkX",new IntTag(p.x()),"ChunkZ",new IntTag(p.z()),"references",new IntTag(3),
+                "Children",new ListTag(10,dropped?List.of():List.of(piece))));
+        return new CompoundTag(Map.of("starts",new CompoundTag(Map.of(FORT,body))));
+    }
+    private static void save(Path folder,ChunkPos p,String status,CompoundTag structures,boolean lit)throws Exception{
+        var chunk=ChunkNbtDocument.createFull(p,0);var fields=new LinkedHashMap<>(chunk.tag().children());
+        fields.put("status",new StringTag("minecraft:"+status));fields.put("structures",structures);
+        if(lit)fields.put("isLightOn",new ByteTag((byte)1));
+        try(var file=AnvilRegionFile.open(folder,p.regionX(),p.regionZ(),false)){
+            chunk.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,17);
+        }
+    }
+    private static Map<String,byte[]> images(Path region)throws IOException{
+        var out=new TreeMap<String,byte[]>();try(var files=Files.list(region)){for(var f:files.toList())out.put(f.getFileName().toString(),Files.readAllBytes(f));}return out;
+    }
+    private static void unchanged(Map<String,byte[]> a,Map<String,byte[]> b){eq(a.keySet(),b.keySet());for(var k:a.keySet())if(!Arrays.equals(a.get(k),b.get(k)))throw new AssertionError("mutated "+k);}
+    private static void eq(Object actual,Object expected){if(!Objects.equals(actual,expected))throw new AssertionError("expected "+expected+", got "+actual);}
+}

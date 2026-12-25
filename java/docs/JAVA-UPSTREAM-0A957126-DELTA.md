@@ -655,3 +655,16 @@ supervisor support is claimed beyond the tested owner slices.
   real resident collider shell and swept body checks without extra loads.
   8,568 row-range and 1,923 scalar-versus-proof owner checks, custom and
   missing body fallback. Native request-cache and fast slime not ported.
+
+## Thirty-fourth implementation slice
+
+- #1749 actual stock level known-only two-pass locate scan receipt:
+  six ordered saved physical Nether scans, 9 native placement cells,
+  exact two pass outputs and replay transport, no new chunk writes or
+  tickets. Nonstock packs refused. Live unknown-starts worker and command
+  staging remain absent.
+- #1800 native entity-ticking-range weather table iteration at level <=31
+  and held block-ready membership (not resident listing), live actual
+  multi-column callbacks and independent terminal RNGs. Native detached
+  DistanceManager/scalar fixture and Java owner agree across all 335
+  lines and 33,604 bytes. No regional worker or shared spawning activation.

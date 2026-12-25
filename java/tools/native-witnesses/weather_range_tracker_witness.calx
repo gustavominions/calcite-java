@@ -1,0 +1,70 @@
+module rig.weather_range_tracker_witness
+import world.distance.{DistanceManager}
+import world.tickets.{TicketStorage}
+import world.pos.{ChunkPos}
+import world.random_ticks.{BlockRandom}
+import random.legacy.{LegacyRandom}
+fn pos(x:i32,z:i32)->ChunkPos {return ChunkPos{x:x,z:z}}
+fn row(dm:mut DistanceManager,label:str){
+ _=dm.run_all_updates()
+ let keys=dm.entity_ticking_chunks()
+ let n=dm.entity_ticking_chunk_count()
+ assert(n==keys.len())
+ var text=List<String>()
+ for k in keys {text.push("{k}")}
+ println("{label}:{n}:{text.join(",")}")
+}
+fn weather(){
+ var dm=DistanceManager.new(TicketStorage.new())
+ for p in [pos(0,0),pos(5,-4),pos(-6,3),pos(40,40)] {_=dm.update_forced(p,true)}
+ _=dm.run_all_updates()
+ var keys=List<i64>()
+ var text=List<String>()
+ for k in dm.entity_ticking_chunks(){if k!=pos(40,40).pack(){keys.push(k);text.push("{k}")}}
+ println("weather-order:{keys.len()}:{text.join(",")}")
+ for seed in [42i64,-123456789i64]{
+  var r=LegacyRandom.new(seed)
+  var br=BlockRandom{value:r.next_int()}
+  for tick in 0..3 {
+   for k in keys {
+    let cx=i32.wrap(k)*16
+    let cz=i32.wrap(k>>32)*16
+    for _ in 0..17 {if r.next_int_below(48)==0 {let (x,_,z)=br.next_pos(cx,0,cz,0);println("p:{x},{z}:{r.next_int()}")}}
+    for _ in 0..17 {let (x,y,z)=br.next_pos(cx,-64,cz,15);println("b:{x},{y},{z}:{r.next_int()}")}
+   }
+   println("then:{seed}:{tick}:{br.value}:{r.raw_seed()}")
+  }
+ }
+}
+pub fn main(){
+ var dm=DistanceManager.new(TicketStorage.new())
+ dm.update_simulation_distance(6)
+ row(mut dm,"empty")
+ dm.add_player(pos(0,0).pack(),1)
+ row(mut dm,"origin")
+ row(mut dm,"same")
+ dm.remove_player(pos(0,0).pack(),1)
+ dm.add_player(pos(1,0).pack(),1)
+ row(mut dm,"move")
+ dm.add_player(pos(4,-2).pack(),2)
+ row(mut dm,"overlap")
+ dm.update_simulation_distance(12)
+ row(mut dm,"grow")
+ dm.update_simulation_distance(4)
+ row(mut dm,"shrink")
+ _=dm.update_forced(pos(50,-50),true)
+ row(mut dm,"forced")
+ _=dm.update_forced(pos(50,-50),false)
+ row(mut dm,"unforced")
+ dm.add_player(pos(-100,-100).pack(),3)
+ dm.add_player(pos(100,-100).pack(),4)
+ row(mut dm,"distant")
+ dm.remove_player(pos(1,0).pack(),1)
+ dm.remove_player(pos(4,-2).pack(),2)
+ dm.remove_player(pos(-100,-100).pack(),3)
+ dm.remove_player(pos(100,-100).pack(),4)
+ row(mut dm,"withdraw")
+ dm.add_player(pos(0,0).pack(),5)
+ row(mut dm,"return")
+ weather()
+}

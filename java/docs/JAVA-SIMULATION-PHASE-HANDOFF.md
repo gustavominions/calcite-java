@@ -90,3 +90,18 @@ Native player/body interleaving by entry order, broadcasts/other
 storage and spawn stages remain distinct gaps. Shared RNG and candidate
 binding, regional workers and ordered worker publication are not
 activated or claimed.
+
+## Weather membership and table order
+
+The source-order world now selects weather columns by the native
+DistanceManager entity-ticking-range (level <=31), in the original
+open-addressing table iteration, filtered to held sendable block bodies.
+A loaded level32 boundary is excluded; a block-ready level31 body
+without a complete resident list still participates. The legacy direct
+simulation retains the older selector for its existing test contract.
+Twelve native tracker histories and six actual Java multi-column
+weather turns match the native DistanceManager + BlockRandom +
+LegacyRandom fixture (335 lines, 33,604 bytes, SHA-256
+`70128cdf4328df4ea64f17d3af8d379b60e36e4ed72d8a6b1d4a6ed24f8310c2`).
+The held-ready filter is the authored fixture, not native Level execution.
+The native spawn candidate shuffle and live shared RNG remain unbound.

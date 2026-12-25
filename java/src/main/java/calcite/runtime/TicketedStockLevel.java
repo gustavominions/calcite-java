@@ -146,6 +146,17 @@ public final class TicketedStockLevel implements AutoCloseable {
         } catch(IOException invalid){throw new IllegalStateException("could not read structure references",invalid);}
     }
 
+    /** Positive locate proof at the real level owner; no public command until the two-phase receipt is bound. */
+    public Optional<calcite.world.StockKnownLocate.Proof> knownLocate(String structure,BlockPos at)throws IOException{
+        check();return chunks.knownLocate(structure,at);
+    }
+
+    /** Observe a native search candidate on this owner, without taking a ticket, generating, or saving. */
+    public StockLocateStarts locateStarts(ChunkPos at)throws IOException{
+        check();
+        return chunks.locateStarts(Objects.requireNonNull(at));
+    }
+
     /** Resolve a structure through the references in the queried column. */
     boolean structureContains(BlockPos at,String name,boolean piece,int padding) {
         check();
@@ -245,6 +256,15 @@ public final class TicketedStockLevel implements AutoCloseable {
             }
         }
         return new SpawnCandidates(tracked.size(),ordered);
+    }
+    List<calcite.game.BlockPos.ChunkPos> weatherColumns(){
+        check();
+        var out=new java.util.ArrayList<calcite.game.BlockPos.ChunkPos>();
+        for(long key:graph.entityTickingRangeOrder()){
+            var at=ChunkPos.unpack(key);
+            if(hasBlockBody(key)&&chunks.ready(at).isPresent())out.add(new calcite.game.BlockPos.ChunkPos(at.x(),at.z()));
+        }
+        return List.copyOf(out);
     }
     boolean blocksTicking(ChunkPos at) {
         check();

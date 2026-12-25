@@ -1013,6 +1013,32 @@ public final class SavedWorldStart implements AutoCloseable {
             public SavedStructureIndex structureIndex(ChunkNbtDocument document) {
                 return savedTemplateGeometry==null?document.stockStructures():savedTemplateGeometry.index(document);
             }
+            @Override public boolean stockLocateUnkeyed()throws IOException{
+                synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges();}
+            }
+            @Override public calcite.runtime.StockLocateStarts locateStarts(ChunkPos at)throws IOException {
+                synchronized(SavedWorldStart.this){
+                    check();
+                    var raw=VoidChunkFrontier.read(region,at);
+                    if(raw.isEmpty())return calcite.runtime.StockLocateStarts.unknown(at);
+                    var document=ChunkNbtDocument.read(raw.orElseThrow());
+                    // Native starts_scan applies a partial datafix. The full-chunk migration
+                    // has different biome inputs, so this path does not stand in for it.
+                    if(integer(document.tag().children().get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                            ||!document.position().equals(at))throw new IOException("unsupported locate scan input at "+at);
+                    var rawStatus=document.tag().children().get("status");
+                    var status=rawStatus instanceof StringTag t?BlockEntitySaveOracle.parseId(t.value()).id():null;
+                    // has_references is strictly later than structure_starts. Even a saved
+                    // start at that stage cannot yet answer native StructureCheck's disk look.
+                    if(status==null||!java.util.Set.of("minecraft:structure_references","minecraft:noise_biomes","minecraft:biomes",
+                            "minecraft:terrain","minecraft:features","minecraft:initialize_light","minecraft:light",
+                            "minecraft:spawn","minecraft:full").contains(status)
+                            ||!(document.tag().children().get("structures") instanceof CompoundTag structures))
+                        return calcite.runtime.StockLocateStarts.stored(at,Optional.empty(),Optional.empty());
+                    return calcite.runtime.StockLocateStarts.stored(at,Optional.of(structures),
+                            SavedStructureIndex.rawStartNames(structures));
+                }
+            }
             public Optional<SavedStructureIndex> savedStarts(ChunkPos at)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();

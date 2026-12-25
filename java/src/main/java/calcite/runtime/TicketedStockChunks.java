@@ -78,6 +78,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     public interface Storage {
         /** Resolve a loaded document in the same template context as unheld starts. */
         default calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document){return document.stockStructures();}
+        /** Cannot assume unkeyed structure placement for custom or protected worlds. */
+        default boolean stockLocateUnkeyed()throws IOException{return false;}
+        /** Native StructureCheck's saved-start scan, distinct from loading the pieces for geometry. */
+        default StockLocateStarts locateStarts(ChunkPos at)throws IOException{return StockLocateStarts.unknown(at);}
         /** Read only a saved start index; never promote a proto or publish a generated column. */
         default Optional<calcite.world.SavedStructureIndex> savedStarts(ChunkPos at)throws IOException{return Optional.empty();}
         /** Read-only absence check. Unlike load with a generator this must never finish a saved protochunk. */
@@ -649,6 +653,19 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty()))return Optional.empty();
         if(current.full.document()==null)throw new IOException("stock chunk has no source document");
         return lighting.column(position);
+    }
+
+    Optional<calcite.world.StockKnownLocate.Proof> knownLocate(String id,calcite.game.BlockPos at)throws IOException{
+        check();
+        if(!storage.stockLocateUnkeyed()||!(generate instanceof StockWorldGeneration stock))return Optional.empty();
+        return stock.knownLocate(id,at,this::locateStarts);
+    }
+
+    StockLocateStarts locateStarts(ChunkPos at)throws IOException {
+        check();
+        var held=editable(at);
+        if(held.isPresent())return StockLocateStarts.held(at,structureIndex(held.get().originalDocument()).startNames());
+        return storage.locateStarts(at);
     }
 
     calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document) {

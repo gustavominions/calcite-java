@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /** Selects a pinned generator from the saved world-generation settings. */
 public final class StockWorldGeneration implements TicketedStockChunks.Generate {
@@ -118,6 +119,24 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public long seed() { return seed; }
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
+
+    /** Positive-only native proof for the stock nether-complexes placement, with both passes.
+     * Reject missing/unknown starts because the currently FULL-only ticket owner cannot
+     * reproduce the locate's ordered STRUCTURE_STARTS publication. */
+    public Optional<StockKnownLocate.Proof> knownLocate(String id,calcite.game.BlockPos from,StockKnownLocate.Read read)throws IOException{
+        if(!structures||kind!=Kind.NOISE||!dimension.equals("minecraft:the_nether")
+                ||!Set.of("minecraft:fortress","minecraft:bastion_remnant").contains(id))return Optional.empty();
+        var entries=structureAssets.assets().sets().stream()
+                .filter(e->e.members().stream().anyMatch(m->m.name().equals(id))).toList();
+        if(entries.size()!=1)return Optional.empty();
+        var e=entries.getFirst();
+        var possible=Set.copyOf(source.possibleBiomes());
+        if(!e.name().equals("minecraft:nether_complexes")||!(e.placement() instanceof StructurePlacements.RandomSpread p)
+                ||e.members().stream().noneMatch(m->m.name().equals(id)
+                  &&m.biomes().stream().anyMatch(possible::contains)))return Optional.empty();
+        // The pinned nether_complexes asset has zero locate offset in all three axes.
+        return StockKnownLocate.prove(seed,p,id,from,read);
+    }
 
     public Optional<BlockPos> uniformInitialSpawn() {
         return kind == Kind.FLAT && !flat.varies(structures)
