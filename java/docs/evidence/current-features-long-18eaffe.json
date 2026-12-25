@@ -1,0 +1,2615 @@
+{
+  "comparison": "current original Calcite release oracle vs Java, identical sealed frames; not TPS",
+  "java_revision": "18eaffe",
+  "java_version": "openjdk version \"21.0.13.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Microsoft-16142594 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Microsoft-16142594 (build 21.0.13.1+2-LTS, mixed mode, sharing)",
+  "java_classpath_sha256": "e8955b8fce10e0fbc4e87a212821d181fa13871689724ce6d9d343e8b68ce9cc",
+  "original_source": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+  "original_compiler": "ff3db0faa92327a95489169732761d34c24ce9a7",
+  "native_receipt": {
+    "source_commit": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+    "calx_commit": "ff3db0faa92327a95489169732761d34c24ce9a7",
+    "calx_version": "calx 0.1.0-nightly.202612241209 (ff3db0faa923, 2026-12-24)",
+    "target": "src/rig/adapter.calx",
+    "release": true,
+    "binary_sha256": "0edddc567409746f16ac906a1e70221e5534662fbc7480fbfe6487c1675b9daf",
+    "compiler_release_archive_sha256": "0a8fa6e34b6e32cadb859d37a37a6e8c84da721717549af7ef2d41731a9b98e3",
+    "toolchain_archive_sha256": "c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9",
+    "toolchain_version": "LLVM 23.1.5",
+    "compiler_release": "v0.1.0-nightly.202612241209",
+    "toolchain_lto": "release default",
+    "source_clean": true,
+    "build_command": "calx build --release src/rig/adapter.calx -o adapter-latest"
+  },
+  "historical_reference": "3184491e0766ede4617a67c5fac9d27176457cb8",
+  "historical_manifest_sha256": "0a7b0514b95a882ea7b6d572f61c47bbaa1254a68a865834c60ed234f1d33a74",
+  "identical_corpus_trees": {
+    "oracle": "5f827053ebef3b7f6290a5100f4a48e4eda6640e",
+    "cases": "dc3944f84df544065a27bd99b9057fbae39cc30f",
+    "expected": "dd27aa62611badb9c00afad36cb8a1cd978b41ba"
+  },
+  "assets_sha256": {
+    "surface.gz": "3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b",
+    "carver.gz": "8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e",
+    "features.gz": "7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4",
+    "structures.gz": "216f0bb8545af54ca8d950d7f5c25e674068b326492007ae2030ec2955e73fb1",
+    "server-26.4.1.jar": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+  },
+  "cpu_affinity": 8,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "warmup": 40,
+  "rounds": 15,
+  "forks": 3,
+  "case_order": [
+    "features/decorate-amplified-origin",
+    "features/decorate-overworld-origin",
+    "features/structured-igloo",
+    "features/structured-shipwreck"
+  ],
+  "probe_versions": {
+    "features": 10
+  },
+  "input_sha256": "0817ac7046a941e0fcf6f5b11362144a9c7f33240ae4ab605468730d5e68ad2d",
+  "output_sha256": {
+    "features/decorate-amplified-origin": "408f021a5bd9723dfe6ca204b4d257e622cb3eb3721891d1a6001f9df53f09de",
+    "features/decorate-overworld-origin": "58d8af2498431ddc0f7ca2227322aabad30f5220af37c66202c428a7e944a4a6",
+    "features/structured-igloo": "439861a058ab241c38459a6e73422b1ab0a57d6fa7e335213667ec8af2968ddc",
+    "features/structured-shipwreck": "b7a50320720964918acd103d617c349617576221827249ddab7e7a576a62cad8"
+  },
+  "payload_bytes": {
+    "features/decorate-amplified-origin": 258324,
+    "features/decorate-overworld-origin": 290756,
+    "features/structured-igloo": 209763,
+    "features/structured-shipwreck": 242752
+  },
+  "exact_result_frames": 1368,
+  "measurements": {
+    "java": {
+      "median_ms": 419.206273,
+      "p95_ms": 638.948053,
+      "p99_ms": 899.334973,
+      "median_cpu_ms_per_round": 446.66666666666686,
+      "median_startup_ms": 3597.400079,
+      "median_cold_round_ms": 5174.884994,
+      "fork_median_ms": [
+        419.206273,
+        436.806769,
+        413.297596
+      ],
+      "processes": [
+        {
+          "startup_ms": 4173.191588,
+          "cold_round_ms": 4689.90764,
+          "cold_case_ms": {
+            "features/decorate-amplified-origin": 1620.33242,
+            "features/decorate-overworld-origin": 635.794399,
+            "features/structured-igloo": 1960.291797,
+            "features/structured-shipwreck": 473.465838
+          },
+          "warmup_ms": [
+            1528.388955,
+            1338.33592,
+            1128.285903,
+            1011.189208,
+            1099.163286,
+            1122.998118,
+            1024.725547,
+            917.975456,
+            896.461873,
+            726.06734,
+            640.488748,
+            566.453794,
+            692.27436,
+            575.20101,
+            616.022674,
+            473.716444,
+            520.448722,
+            461.809853,
+            417.189103,
+            403.553619,
+            430.327518,
+            533.367472,
+            435.721788,
+            486.834989,
+            535.30398,
+            469.732539,
+            591.128234,
+            476.567986,
+            454.737828,
+            424.33582,
+            401.711885,
+            436.553351,
+            431.917656,
+            421.951288,
+            447.837667,
+            410.800537,
+            501.128357,
+            400.85233,
+            412.43797,
+            506.685813
+          ],
+          "warmup_case_ms": [
+            {
+              "features/decorate-amplified-origin": 472.699351,
+              "features/decorate-overworld-origin": 265.347185,
+              "features/structured-igloo": 566.379248,
+              "features/structured-shipwreck": 223.9437
+            },
+            {
+              "features/decorate-amplified-origin": 287.405891,
+              "features/decorate-overworld-origin": 234.256635,
+              "features/structured-igloo": 613.067957,
+              "features/structured-shipwreck": 203.58778
+            },
+            {
+              "features/decorate-amplified-origin": 229.703001,
+              "features/decorate-overworld-origin": 190.594111,
+              "features/structured-igloo": 533.513365,
+              "features/structured-shipwreck": 174.459633
+            },
+            {
+              "features/decorate-amplified-origin": 232.687022,
+              "features/decorate-overworld-origin": 189.928379,
+              "features/structured-igloo": 430.26787,
+              "features/structured-shipwreck": 158.289061
+            },
+            {
+              "features/decorate-amplified-origin": 243.389331,
+              "features/decorate-overworld-origin": 202.364309,
+              "features/structured-igloo": 498.467005,
+              "features/structured-shipwreck": 154.887908
+            },
+            {
+              "features/decorate-amplified-origin": 271.410819,
+              "features/decorate-overworld-origin": 204.350945,
+              "features/structured-igloo": 470.739955,
+              "features/structured-shipwreck": 176.480385
+            },
+            {
+              "features/decorate-amplified-origin": 275.55052,
+              "features/decorate-overworld-origin": 229.00591,
+              "features/structured-igloo": 387.979444,
+              "features/structured-shipwreck": 132.173678
+            },
+            {
+              "features/decorate-amplified-origin": 198.345281,
+              "features/decorate-overworld-origin": 215.673573,
+              "features/structured-igloo": 361.241382,
+              "features/structured-shipwreck": 142.697494
+            },
+            {
+              "features/decorate-amplified-origin": 201.3578,
+              "features/decorate-overworld-origin": 170.604586,
+              "features/structured-igloo": 411.244737,
+              "features/structured-shipwreck": 113.236544
+            },
+            {
+              "features/decorate-amplified-origin": 188.433802,
+              "features/decorate-overworld-origin": 133.628828,
+              "features/structured-igloo": 274.799049,
+              "features/structured-shipwreck": 129.187313
+            },
+            {
+              "features/decorate-amplified-origin": 172.405035,
+              "features/decorate-overworld-origin": 163.55914,
+              "features/structured-igloo": 228.173248,
+              "features/structured-shipwreck": 76.332956
+            },
+            {
+              "features/decorate-amplified-origin": 114.041015,
+              "features/decorate-overworld-origin": 124.304654,
+              "features/structured-igloo": 248.078244,
+              "features/structured-shipwreck": 80.011354
+            },
+            {
+              "features/decorate-amplified-origin": 150.861637,
+              "features/decorate-overworld-origin": 180.035255,
+              "features/structured-igloo": 264.286415,
+              "features/structured-shipwreck": 97.072324
+            },
+            {
+              "features/decorate-amplified-origin": 129.843931,
+              "features/decorate-overworld-origin": 152.438011,
+              "features/structured-igloo": 226.005164,
+              "features/structured-shipwreck": 66.896117
+            },
+            {
+              "features/decorate-amplified-origin": 106.072774,
+              "features/decorate-overworld-origin": 179.454372,
+              "features/structured-igloo": 262.869192,
+              "features/structured-shipwreck": 67.573797
+            },
+            {
+              "features/decorate-amplified-origin": 107.687683,
+              "features/decorate-overworld-origin": 89.131956,
+              "features/structured-igloo": 206.545127,
+              "features/structured-shipwreck": 70.331167
+            },
+            {
+              "features/decorate-amplified-origin": 139.23746,
+              "features/decorate-overworld-origin": 98.074444,
+              "features/structured-igloo": 177.804329,
+              "features/structured-shipwreck": 105.315683
+            },
+            {
+              "features/decorate-amplified-origin": 86.649248,
+              "features/decorate-overworld-origin": 81.450914,
+              "features/structured-igloo": 226.891371,
+              "features/structured-shipwreck": 66.799862
+            },
+            {
+              "features/decorate-amplified-origin": 98.796551,
+              "features/decorate-overworld-origin": 74.424688,
+              "features/structured-igloo": 181.222544,
+              "features/structured-shipwreck": 62.72577
+            },
+            {
+              "features/decorate-amplified-origin": 87.516464,
+              "features/decorate-overworld-origin": 80.048644,
+              "features/structured-igloo": 181.53911,
+              "features/structured-shipwreck": 54.431736
+            },
+            {
+              "features/decorate-amplified-origin": 91.807272,
+              "features/decorate-overworld-origin": 80.83681,
+              "features/structured-igloo": 187.846273,
+              "features/structured-shipwreck": 69.818506
+            },
+            {
+              "features/decorate-amplified-origin": 100.199333,
+              "features/decorate-overworld-origin": 144.072488,
+              "features/structured-igloo": 233.174142,
+              "features/structured-shipwreck": 55.900617
+            },
+            {
+              "features/decorate-amplified-origin": 102.911926,
+              "features/decorate-overworld-origin": 102.022828,
+              "features/structured-igloo": 171.333059,
+              "features/structured-shipwreck": 59.43677
+            },
+            {
+              "features/decorate-amplified-origin": 87.87905,
+              "features/decorate-overworld-origin": 74.918752,
+              "features/structured-igloo": 221.355739,
+              "features/structured-shipwreck": 102.664514
+            },
+            {
+              "features/decorate-amplified-origin": 91.0889,
+              "features/decorate-overworld-origin": 135.240549,
+              "features/structured-igloo": 234.490824,
+              "features/structured-shipwreck": 74.466923
+            },
+            {
+              "features/decorate-amplified-origin": 111.564599,
+              "features/decorate-overworld-origin": 78.403957,
+              "features/structured-igloo": 207.710322,
+              "features/structured-shipwreck": 72.037756
+            },
+            {
+              "features/decorate-amplified-origin": 147.197221,
+              "features/decorate-overworld-origin": 138.636465,
+              "features/structured-igloo": 219.979878,
+              "features/structured-shipwreck": 85.299026
+            },
+            {
+              "features/decorate-amplified-origin": 100.793127,
+              "features/decorate-overworld-origin": 101.460612,
+              "features/structured-igloo": 215.266564,
+              "features/structured-shipwreck": 59.030318
+            },
+            {
+              "features/decorate-amplified-origin": 141.262077,
+              "features/decorate-overworld-origin": 76.899704,
+              "features/structured-igloo": 175.313599,
+              "features/structured-shipwreck": 61.247165
+            },
+            {
+              "features/decorate-amplified-origin": 100.613596,
+              "features/decorate-overworld-origin": 79.543393,
+              "features/structured-igloo": 185.204657,
+              "features/structured-shipwreck": 58.959231
+            },
+            {
+              "features/decorate-amplified-origin": 89.806775,
+              "features/decorate-overworld-origin": 74.714285,
+              "features/structured-igloo": 172.786652,
+              "features/structured-shipwreck": 64.389342
+            },
+            {
+              "features/decorate-amplified-origin": 94.714736,
+              "features/decorate-overworld-origin": 108.61657,
+              "features/structured-igloo": 177.67036,
+              "features/structured-shipwreck": 55.535732
+            },
+            {
+              "features/decorate-amplified-origin": 88.914269,
+              "features/decorate-overworld-origin": 84.615511,
+              "features/structured-igloo": 199.204836,
+              "features/structured-shipwreck": 59.167465
+            },
+            {
+              "features/decorate-amplified-origin": 96.280581,
+              "features/decorate-overworld-origin": 79.078772,
+              "features/structured-igloo": 185.647326,
+              "features/structured-shipwreck": 60.926753
+            },
+            {
+              "features/decorate-amplified-origin": 134.444348,
+              "features/decorate-overworld-origin": 82.051013,
+              "features/structured-igloo": 172.505118,
+              "features/structured-shipwreck": 58.818951
+            },
+            {
+              "features/decorate-amplified-origin": 89.128271,
+              "features/decorate-overworld-origin": 77.414838,
+              "features/structured-igloo": 185.513258,
+              "features/structured-shipwreck": 58.725881
+            },
+            {
+              "features/decorate-amplified-origin": 89.142482,
+              "features/decorate-overworld-origin": 76.005478,
+              "features/structured-igloo": 281.702949,
+              "features/structured-shipwreck": 54.261265
+            },
+            {
+              "features/decorate-amplified-origin": 94.702718,
+              "features/decorate-overworld-origin": 76.402986,
+              "features/structured-igloo": 174.831588,
+              "features/structured-shipwreck": 54.898723
+            },
+            {
+              "features/decorate-amplified-origin": 90.714547,
+              "features/decorate-overworld-origin": 84.248089,
+              "features/structured-igloo": 175.461085,
+              "features/structured-shipwreck": 61.997233
+            },
+            {
+              "features/decorate-amplified-origin": 176.907852,
+              "features/decorate-overworld-origin": 90.393033,
+              "features/structured-igloo": 171.892266,
+              "features/structured-shipwreck": 67.475384
+            }
+          ],
+          "round_ms": [
+            395.389431,
+            399.909702,
+            483.387066,
+            417.777808,
+            429.370133,
+            419.206273,
+            551.126622,
+            416.043564,
+            417.791927,
+            417.405389,
+            386.014938,
+            448.88212,
+            440.96121,
+            638.948053,
+            435.572879
+          ],
+          "round_case_ms": [
+            {
+              "features/decorate-amplified-origin": 91.670125,
+              "features/decorate-overworld-origin": 79.346194,
+              "features/structured-igloo": 169.545035,
+              "features/structured-shipwreck": 54.810941
+            },
+            {
+              "features/decorate-amplified-origin": 86.746377,
+              "features/decorate-overworld-origin": 75.801001,
+              "features/structured-igloo": 174.630676,
+              "features/structured-shipwreck": 62.714001
+            },
+            {
+              "features/decorate-amplified-origin": 127.423975,
+              "features/decorate-overworld-origin": 75.604195,
+              "features/structured-igloo": 184.939826,
+              "features/structured-shipwreck": 95.404748
+            },
+            {
+              "features/decorate-amplified-origin": 86.672666,
+              "features/decorate-overworld-origin": 75.282921,
+              "features/structured-igloo": 199.426565,
+              "features/structured-shipwreck": 56.37854
+            },
+            {
+              "features/decorate-amplified-origin": 88.74253,
+              "features/decorate-overworld-origin": 76.367443,
+              "features/structured-igloo": 181.017645,
+              "features/structured-shipwreck": 83.225179
+            },
+            {
+              "features/decorate-amplified-origin": 93.135108,
+              "features/decorate-overworld-origin": 96.111618,
+              "features/structured-igloo": 171.910834,
+              "features/structured-shipwreck": 58.032638
+            },
+            {
+              "features/decorate-amplified-origin": 92.556418,
+              "features/decorate-overworld-origin": 84.976145,
+              "features/structured-igloo": 282.323216,
+              "features/structured-shipwreck": 91.251715
+            },
+            {
+              "features/decorate-amplified-origin": 102.172305,
+              "features/decorate-overworld-origin": 76.715105,
+              "features/structured-igloo": 177.553744,
+              "features/structured-shipwreck": 59.585044
+            },
+            {
+              "features/decorate-amplified-origin": 89.460772,
+              "features/decorate-overworld-origin": 98.318877,
+              "features/structured-igloo": 170.250081,
+              "features/structured-shipwreck": 59.746093
+            },
+            {
+              "features/decorate-amplified-origin": 88.795082,
+              "features/decorate-overworld-origin": 75.766594,
+              "features/structured-igloo": 197.068796,
+              "features/structured-shipwreck": 55.759453
+            },
+            {
+              "features/decorate-amplified-origin": 90.195086,
+              "features/decorate-overworld-origin": 71.788157,
+              "features/structured-igloo": 167.363406,
+              "features/structured-shipwreck": 56.650965
+            },
+            {
+              "features/decorate-amplified-origin": 104.358391,
+              "features/decorate-overworld-origin": 78.050902,
+              "features/structured-igloo": 205.442402,
+              "features/structured-shipwreck": 60.98701
+            },
+            {
+              "features/decorate-amplified-origin": 92.489388,
+              "features/decorate-overworld-origin": 78.042028,
+              "features/structured-igloo": 208.337961,
+              "features/structured-shipwreck": 62.075437
+            },
+            {
+              "features/decorate-amplified-origin": 185.638523,
+              "features/decorate-overworld-origin": 149.897614,
+              "features/structured-igloo": 238.97033,
+              "features/structured-shipwreck": 64.426364
+            },
+            {
+              "features/decorate-amplified-origin": 131.073132,
+              "features/decorate-overworld-origin": 72.048748,
+              "features/structured-igloo": 164.946359,
+              "features/structured-shipwreck": 67.487955
+            }
+          ],
+          "final_verified_round_ms": 657.456953,
+          "final_case_ms": {
+            "features/decorate-amplified-origin": 172.072252,
+            "features/decorate-overworld-origin": 242.871329,
+            "features/structured-igloo": 179.684026,
+            "features/structured-shipwreck": 62.813561
+          },
+          "median_ms": 419.206273,
+          "p95_ms": 638.948053,
+          "p99_ms": 638.948053,
+          "cpu_ms_per_measured_round": 445.3333333333333,
+          "peak_rss_kib": 538004,
+          "about": {
+            "os.arch": "amd64",
+            "config": "strict-math",
+            "text_json": "default",
+            "java.vm.version": "21.0.13.1+2-LTS"
+          }
+        },
+        {
+          "startup_ms": 3597.400079,
+          "cold_round_ms": 5252.506716,
+          "cold_case_ms": {
+            "features/decorate-amplified-origin": 1636.57748,
+            "features/decorate-overworld-origin": 630.673185,
+            "features/structured-igloo": 2464.991041,
+            "features/structured-shipwreck": 520.240704
+          },
+          "warmup_ms": [
+            1650.195876,
+            1468.434895,
+            1442.766489,
+            1287.012864,
+            1140.556283,
+            980.027231,
+            879.337183,
+            752.041152,
+            756.260319,
+            688.005523,
+            638.806202,
+            607.831886,
+            550.772577,
+            503.839992,
+            569.227366,
+            446.702551,
+            504.274641,
+            454.311787,
+            440.420693,
+            410.917154,
+            431.370609,
+            494.031858,
+            422.097862,
+            638.563546,
+            455.582449,
+            414.093352,
+            517.131249,
+            423.814114,
+            447.88367,
+            435.95559,
+            448.879407,
+            396.769885,
+            433.696213,
+            440.399399,
+            450.423668,
+            505.286449,
+            481.266838,
+            505.013007,
+            429.79803,
+            481.069897
+          ],
+          "warmup_case_ms": [
+            {
+              "features/decorate-amplified-origin": 492.098753,
+              "features/decorate-overworld-origin": 287.116493,
+              "features/structured-igloo": 687.226544,
+              "features/structured-shipwreck": 183.701257
+            },
+            {
+              "features/decorate-amplified-origin": 340.022093,
+              "features/decorate-overworld-origin": 198.030284,
+              "features/structured-igloo": 633.917232,
+              "features/structured-shipwreck": 296.337654
+            },
+            {
+              "features/decorate-amplified-origin": 321.882097,
+              "features/decorate-overworld-origin": 243.840988,
+              "features/structured-igloo": 625.077137,
+              "features/structured-shipwreck": 251.948159
+            },
+            {
+              "features/decorate-amplified-origin": 255.02572,
+              "features/decorate-overworld-origin": 298.967535,
+              "features/structured-igloo": 509.664615,
+              "features/structured-shipwreck": 223.336016
+            },
+            {
+              "features/decorate-amplified-origin": 271.043285,
+              "features/decorate-overworld-origin": 174.166038,
+              "features/structured-igloo": 478.949902,
+              "features/structured-shipwreck": 216.376538
+            },
+            {
+              "features/decorate-amplified-origin": 265.87779,
+              "features/decorate-overworld-origin": 166.269451,
+              "features/structured-igloo": 379.708649,
+              "features/structured-shipwreck": 168.15129
+            },
+            {
+              "features/decorate-amplified-origin": 265.027202,
+              "features/decorate-overworld-origin": 127.229197,
+              "features/structured-igloo": 371.204225,
+              "features/structured-shipwreck": 115.859324
+            },
+            {
+              "features/decorate-amplified-origin": 153.057354,
+              "features/decorate-overworld-origin": 126.591188,
+              "features/structured-igloo": 305.140309,
+              "features/structured-shipwreck": 167.19829
+            },
+            {
+              "features/decorate-amplified-origin": 97.208152,
+              "features/decorate-overworld-origin": 130.469882,
+              "features/structured-igloo": 404.14498,
+              "features/structured-shipwreck": 124.419788
+            },
+            {
+              "features/decorate-amplified-origin": 166.839649,
+              "features/decorate-overworld-origin": 99.294661,
+              "features/structured-igloo": 301.29583,
+              "features/structured-shipwreck": 120.556205
+            },
+            {
+              "features/decorate-amplified-origin": 118.266579,
+              "features/decorate-overworld-origin": 175.768684,
+              "features/structured-igloo": 228.117876,
+              "features/structured-shipwreck": 116.635185
+            },
+            {
+              "features/decorate-amplified-origin": 112.136565,
+              "features/decorate-overworld-origin": 157.701488,
+              "features/structured-igloo": 212.896832,
+              "features/structured-shipwreck": 125.081226
+            },
+            {
+              "features/decorate-amplified-origin": 109.815251,
+              "features/decorate-overworld-origin": 157.039266,
+              "features/structured-igloo": 198.466239,
+              "features/structured-shipwreck": 85.435196
+            },
+            {
+              "features/decorate-amplified-origin": 102.34843,
+              "features/decorate-overworld-origin": 88.6364,
+              "features/structured-igloo": 217.230344,
+              "features/structured-shipwreck": 95.584327
+            },
+            {
+              "features/decorate-amplified-origin": 95.309343,
+              "features/decorate-overworld-origin": 84.232497,
+              "features/structured-igloo": 275.696738,
+              "features/structured-shipwreck": 113.94252
+            },
+            {
+              "features/decorate-amplified-origin": 107.07458,
+              "features/decorate-overworld-origin": 74.488464,
+              "features/structured-igloo": 200.92629,
+              "features/structured-shipwreck": 64.195812
+            },
+            {
+              "features/decorate-amplified-origin": 149.849311,
+              "features/decorate-overworld-origin": 98.109174,
+              "features/structured-igloo": 188.830686,
+              "features/structured-shipwreck": 67.468945
+            },
+            {
+              "features/decorate-amplified-origin": 91.219681,
+              "features/decorate-overworld-origin": 72.771352,
+              "features/structured-igloo": 228.307106,
+              "features/structured-shipwreck": 61.999318
+            },
+            {
+              "features/decorate-amplified-origin": 91.50497,
+              "features/decorate-overworld-origin": 88.42067,
+              "features/structured-igloo": 194.284179,
+              "features/structured-shipwreck": 66.065915
+            },
+            {
+              "features/decorate-amplified-origin": 107.213218,
+              "features/decorate-overworld-origin": 73.752738,
+              "features/structured-igloo": 172.839623,
+              "features/structured-shipwreck": 57.095062
+            },
+            {
+              "features/decorate-amplified-origin": 96.468226,
+              "features/decorate-overworld-origin": 75.904103,
+              "features/structured-igloo": 194.924993,
+              "features/structured-shipwreck": 64.055901
+            },
+            {
+              "features/decorate-amplified-origin": 97.644846,
+              "features/decorate-overworld-origin": 120.333714,
+              "features/structured-igloo": 192.019347,
+              "features/structured-shipwreck": 84.016616
+            },
+            {
+              "features/decorate-amplified-origin": 104.010741,
+              "features/decorate-overworld-origin": 84.116517,
+              "features/structured-igloo": 173.227465,
+              "features/structured-shipwreck": 60.726334
+            },
+            {
+              "features/decorate-amplified-origin": 91.077287,
+              "features/decorate-overworld-origin": 76.508443,
+              "features/structured-igloo": 339.005707,
+              "features/structured-shipwreck": 131.956827
+            },
+            {
+              "features/decorate-amplified-origin": 89.070518,
+              "features/decorate-overworld-origin": 125.193133,
+              "features/structured-igloo": 185.328808,
+              "features/structured-shipwreck": 55.972513
+            },
+            {
+              "features/decorate-amplified-origin": 106.194335,
+              "features/decorate-overworld-origin": 75.314347,
+              "features/structured-igloo": 177.553012,
+              "features/structured-shipwreck": 55.015765
+            },
+            {
+              "features/decorate-amplified-origin": 105.794384,
+              "features/decorate-overworld-origin": 151.986825,
+              "features/structured-igloo": 177.178488,
+              "features/structured-shipwreck": 82.153293
+            },
+            {
+              "features/decorate-amplified-origin": 87.406787,
+              "features/decorate-overworld-origin": 75.088517,
+              "features/structured-igloo": 204.963552,
+              "features/structured-shipwreck": 56.338193
+            },
+            {
+              "features/decorate-amplified-origin": 131.76653,
+              "features/decorate-overworld-origin": 76.132207,
+              "features/structured-igloo": 183.996449,
+              "features/structured-shipwreck": 55.971227
+            },
+            {
+              "features/decorate-amplified-origin": 99.644728,
+              "features/decorate-overworld-origin": 93.211107,
+              "features/structured-igloo": 180.144438,
+              "features/structured-shipwreck": 62.937829
+            },
+            {
+              "features/decorate-amplified-origin": 88.295358,
+              "features/decorate-overworld-origin": 82.803372,
+              "features/structured-igloo": 214.867474,
+              "features/structured-shipwreck": 62.895936
+            },
+            {
+              "features/decorate-amplified-origin": 89.982984,
+              "features/decorate-overworld-origin": 74.088302,
+              "features/structured-igloo": 177.150738,
+              "features/structured-shipwreck": 55.531026
+            },
+            {
+              "features/decorate-amplified-origin": 91.249439,
+              "features/decorate-overworld-origin": 100.308226,
+              "features/structured-igloo": 185.674019,
+              "features/structured-shipwreck": 56.446612
+            },
+            {
+              "features/decorate-amplified-origin": 111.934603,
+              "features/decorate-overworld-origin": 97.798023,
+              "features/structured-igloo": 173.277936,
+              "features/structured-shipwreck": 57.371693
+            },
+            {
+              "features/decorate-amplified-origin": 132.105004,
+              "features/decorate-overworld-origin": 87.524149,
+              "features/structured-igloo": 173.931518,
+              "features/structured-shipwreck": 56.846393
+            },
+            {
+              "features/decorate-amplified-origin": 119.032642,
+              "features/decorate-overworld-origin": 129.4286,
+              "features/structured-igloo": 198.489274,
+              "features/structured-shipwreck": 58.317594
+            },
+            {
+              "features/decorate-amplified-origin": 92.615973,
+              "features/decorate-overworld-origin": 75.474876,
+              "features/structured-igloo": 227.942696,
+              "features/structured-shipwreck": 85.214484
+            },
+            {
+              "features/decorate-amplified-origin": 153.299529,
+              "features/decorate-overworld-origin": 88.059674,
+              "features/structured-igloo": 204.899435,
+              "features/structured-shipwreck": 58.738124
+            },
+            {
+              "features/decorate-amplified-origin": 97.620502,
+              "features/decorate-overworld-origin": 85.844622,
+              "features/structured-igloo": 182.871547,
+              "features/structured-shipwreck": 63.444504
+            },
+            {
+              "features/decorate-amplified-origin": 151.320312,
+              "features/decorate-overworld-origin": 76.897853,
+              "features/structured-igloo": 183.285018,
+              "features/structured-shipwreck": 69.55079
+            }
+          ],
+          "round_ms": [
+            479.735334,
+            401.458212,
+            461.658245,
+            390.935562,
+            397.1236,
+            439.199719,
+            460.785889,
+            436.806769,
+            419.451695,
+            417.301065,
+            420.257894,
+            418.226717,
+            607.481476,
+            520.179745,
+            899.334973
+          ],
+          "round_case_ms": [
+            {
+              "features/decorate-amplified-origin": 134.82761,
+              "features/decorate-overworld-origin": 84.940762,
+              "features/structured-igloo": 204.548933,
+              "features/structured-shipwreck": 55.399572
+            },
+            {
+              "features/decorate-amplified-origin": 86.469792,
+              "features/decorate-overworld-origin": 74.426525,
+              "features/structured-igloo": 180.89301,
+              "features/structured-shipwreck": 59.651188
+            },
+            {
+              "features/decorate-amplified-origin": 128.300161,
+              "features/decorate-overworld-origin": 74.243019,
+              "features/structured-igloo": 184.255909,
+              "features/structured-shipwreck": 74.841469
+            },
+            {
+              "features/decorate-amplified-origin": 85.031249,
+              "features/decorate-overworld-origin": 74.04403,
+              "features/structured-igloo": 176.530858,
+              "features/structured-shipwreck": 55.314513
+            },
+            {
+              "features/decorate-amplified-origin": 88.635651,
+              "features/decorate-overworld-origin": 74.832555,
+              "features/structured-igloo": 176.650568,
+              "features/structured-shipwreck": 56.988422
+            },
+            {
+              "features/decorate-amplified-origin": 87.548956,
+              "features/decorate-overworld-origin": 76.956771,
+              "features/structured-igloo": 216.996623,
+              "features/structured-shipwreck": 57.680422
+            },
+            {
+              "features/decorate-amplified-origin": 86.865468,
+              "features/decorate-overworld-origin": 75.370556,
+              "features/structured-igloo": 243.224044,
+              "features/structured-shipwreck": 55.311019
+            },
+            {
+              "features/decorate-amplified-origin": 86.046047,
+              "features/decorate-overworld-origin": 71.332402,
+              "features/structured-igloo": 223.939313,
+              "features/structured-shipwreck": 55.471641
+            },
+            {
+              "features/decorate-amplified-origin": 85.761389,
+              "features/decorate-overworld-origin": 73.143938,
+              "features/structured-igloo": 171.870771,
+              "features/structured-shipwreck": 88.658291
+            },
+            {
+              "features/decorate-amplified-origin": 117.427607,
+              "features/decorate-overworld-origin": 70.879962,
+              "features/structured-igloo": 171.685963,
+              "features/structured-shipwreck": 57.291198
+            },
+            {
+              "features/decorate-amplified-origin": 88.958208,
+              "features/decorate-overworld-origin": 73.443789,
+              "features/structured-igloo": 197.51438,
+              "features/structured-shipwreck": 60.325883
+            },
+            {
+              "features/decorate-amplified-origin": 92.224131,
+              "features/decorate-overworld-origin": 80.833746,
+              "features/structured-igloo": 180.264228,
+              "features/structured-shipwreck": 64.887776
+            },
+            {
+              "features/decorate-amplified-origin": 195.025465,
+              "features/decorate-overworld-origin": 152.966537,
+              "features/structured-igloo": 194.150748,
+              "features/structured-shipwreck": 65.321769
+            },
+            {
+              "features/decorate-amplified-origin": 144.282087,
+              "features/decorate-overworld-origin": 96.147354,
+              "features/structured-igloo": 192.936142,
+              "features/structured-shipwreck": 86.796586
+            },
+            {
+              "features/decorate-amplified-origin": 427.782332,
+              "features/decorate-overworld-origin": 176.137881,
+              "features/structured-igloo": 239.164467,
+              "features/structured-shipwreck": 56.167739
+            }
+          ],
+          "final_verified_round_ms": 386.644045,
+          "final_case_ms": {
+            "features/decorate-amplified-origin": 86.941544,
+            "features/decorate-overworld-origin": 73.691971,
+            "features/structured-igloo": 168.567522,
+            "features/structured-shipwreck": 57.426853
+          },
+          "median_ms": 436.806769,
+          "p95_ms": 899.334973,
+          "p99_ms": 899.334973,
+          "cpu_ms_per_measured_round": 476.6666666666666,
+          "peak_rss_kib": 548412,
+          "about": {
+            "text_json": "default",
+            "config": "strict-math",
+            "os.arch": "amd64",
+            "java.vm.version": "21.0.13.1+2-LTS"
+          }
+        },
+        {
+          "startup_ms": 3210.679104,
+          "cold_round_ms": 5174.884994,
+          "cold_case_ms": {
+            "features/decorate-amplified-origin": 1719.643228,
+            "features/decorate-overworld-origin": 896.48376,
+            "features/structured-igloo": 2035.535367,
+            "features/structured-shipwreck": 523.200646
+          },
+          "warmup_ms": [
+            1588.099522,
+            1403.215725,
+            1145.472613,
+            950.947274,
+            938.258781,
+            854.586063,
+            784.52487,
+            748.583242,
+            628.739833,
+            779.433191,
+            474.405498,
+            543.667342,
+            558.977427,
+            772.472908,
+            416.571249,
+            443.320786,
+            526.323553,
+            574.671593,
+            447.024485,
+            446.083315,
+            499.897403,
+            605.389005,
+            457.669312,
+            521.892694,
+            477.151334,
+            436.072102,
+            479.409891,
+            409.56818,
+            526.827613,
+            463.011455,
+            509.221709,
+            485.116467,
+            451.518608,
+            488.179325,
+            612.250743,
+            402.654583,
+            428.402815,
+            405.205039,
+            422.470551,
+            560.848799
+          ],
+          "warmup_case_ms": [
+            {
+              "features/decorate-amplified-origin": 336.373692,
+              "features/decorate-overworld-origin": 315.756871,
+              "features/structured-igloo": 691.516501,
+              "features/structured-shipwreck": 244.432807
+            },
+            {
+              "features/decorate-amplified-origin": 372.162023,
+              "features/decorate-overworld-origin": 247.099615,
+              "features/structured-igloo": 593.785397,
+              "features/structured-shipwreck": 190.149691
+            },
+            {
+              "features/decorate-amplified-origin": 321.717702,
+              "features/decorate-overworld-origin": 205.457046,
+              "features/structured-igloo": 463.956329,
+              "features/structured-shipwreck": 154.243408
+            },
+            {
+              "features/decorate-amplified-origin": 218.116136,
+              "features/decorate-overworld-origin": 190.853253,
+              "features/structured-igloo": 399.158641,
+              "features/structured-shipwreck": 142.800677
+            },
+            {
+              "features/decorate-amplified-origin": 249.854747,
+              "features/decorate-overworld-origin": 181.2855,
+              "features/structured-igloo": 377.343737,
+              "features/structured-shipwreck": 129.757109
+            },
+            {
+              "features/decorate-amplified-origin": 162.305669,
+              "features/decorate-overworld-origin": 161.006059,
+              "features/structured-igloo": 388.681701,
+              "features/structured-shipwreck": 142.572844
+            },
+            {
+              "features/decorate-amplified-origin": 178.484069,
+              "features/decorate-overworld-origin": 112.09078,
+              "features/structured-igloo": 371.747795,
+              "features/structured-shipwreck": 122.182697
+            },
+            {
+              "features/decorate-amplified-origin": 193.74235,
+              "features/decorate-overworld-origin": 124.691181,
+              "features/structured-igloo": 309.623166,
+              "features/structured-shipwreck": 120.507307
+            },
+            {
+              "features/decorate-amplified-origin": 179.230367,
+              "features/decorate-overworld-origin": 145.485463,
+              "features/structured-igloo": 201.757106,
+              "features/structured-shipwreck": 102.249701
+            },
+            {
+              "features/decorate-amplified-origin": 114.926301,
+              "features/decorate-overworld-origin": 107.060008,
+              "features/structured-igloo": 453.687411,
+              "features/structured-shipwreck": 103.740954
+            },
+            {
+              "features/decorate-amplified-origin": 114.564236,
+              "features/decorate-overworld-origin": 95.56898,
+              "features/structured-igloo": 188.685582,
+              "features/structured-shipwreck": 75.569194
+            },
+            {
+              "features/decorate-amplified-origin": 119.400872,
+              "features/decorate-overworld-origin": 147.985485,
+              "features/structured-igloo": 200.46993,
+              "features/structured-shipwreck": 75.793038
+            },
+            {
+              "features/decorate-amplified-origin": 103.730091,
+              "features/decorate-overworld-origin": 152.383656,
+              "features/structured-igloo": 207.67836,
+              "features/structured-shipwreck": 95.16651
+            },
+            {
+              "features/decorate-amplified-origin": 128.690607,
+              "features/decorate-overworld-origin": 368.031044,
+              "features/structured-igloo": 203.68917,
+              "features/structured-shipwreck": 72.044929
+            },
+            {
+              "features/decorate-amplified-origin": 90.870608,
+              "features/decorate-overworld-origin": 81.090797,
+              "features/structured-igloo": 174.589598,
+              "features/structured-shipwreck": 70.00325
+            },
+            {
+              "features/decorate-amplified-origin": 90.082803,
+              "features/decorate-overworld-origin": 82.705877,
+              "features/structured-igloo": 201.960079,
+              "features/structured-shipwreck": 68.555052
+            },
+            {
+              "features/decorate-amplified-origin": 120.709842,
+              "features/decorate-overworld-origin": 127.96728,
+              "features/structured-igloo": 181.138509,
+              "features/structured-shipwreck": 96.490186
+            },
+            {
+              "features/decorate-amplified-origin": 87.27513,
+              "features/decorate-overworld-origin": 72.123439,
+              "features/structured-igloo": 358.837554,
+              "features/structured-shipwreck": 56.420458
+            },
+            {
+              "features/decorate-amplified-origin": 98.227995,
+              "features/decorate-overworld-origin": 91.677092,
+              "features/structured-igloo": 201.10294,
+              "features/structured-shipwreck": 55.999023
+            },
+            {
+              "features/decorate-amplified-origin": 86.57672,
+              "features/decorate-overworld-origin": 82.283261,
+              "features/structured-igloo": 213.094232,
+              "features/structured-shipwreck": 64.113088
+            },
+            {
+              "features/decorate-amplified-origin": 122.064676,
+              "features/decorate-overworld-origin": 101.708271,
+              "features/structured-igloo": 198.942871,
+              "features/structured-shipwreck": 77.164771
+            },
+            {
+              "features/decorate-amplified-origin": 130.859997,
+              "features/decorate-overworld-origin": 157.521775,
+              "features/structured-igloo": 257.113221,
+              "features/structured-shipwreck": 59.878108
+            },
+            {
+              "features/decorate-amplified-origin": 100.678602,
+              "features/decorate-overworld-origin": 114.453841,
+              "features/structured-igloo": 179.488272,
+              "features/structured-shipwreck": 63.030941
+            },
+            {
+              "features/decorate-amplified-origin": 91.249353,
+              "features/decorate-overworld-origin": 97.551012,
+              "features/structured-igloo": 226.111177,
+              "features/structured-shipwreck": 106.96065
+            },
+            {
+              "features/decorate-amplified-origin": 89.411143,
+              "features/decorate-overworld-origin": 151.850615,
+              "features/structured-igloo": 180.680179,
+              "features/structured-shipwreck": 55.193002
+            },
+            {
+              "features/decorate-amplified-origin": 89.595651,
+              "features/decorate-overworld-origin": 75.043611,
+              "features/structured-igloo": 175.755071,
+              "features/structured-shipwreck": 95.61863
+            },
+            {
+              "features/decorate-amplified-origin": 165.534888,
+              "features/decorate-overworld-origin": 76.052128,
+              "features/structured-igloo": 180.933812,
+              "features/structured-shipwreck": 56.873018
+            },
+            {
+              "features/decorate-amplified-origin": 85.496343,
+              "features/decorate-overworld-origin": 91.581999,
+              "features/structured-igloo": 175.632409,
+              "features/structured-shipwreck": 56.841806
+            },
+            {
+              "features/decorate-amplified-origin": 155.641517,
+              "features/decorate-overworld-origin": 98.459125,
+              "features/structured-igloo": 204.249492,
+              "features/structured-shipwreck": 68.458941
+            },
+            {
+              "features/decorate-amplified-origin": 91.299269,
+              "features/decorate-overworld-origin": 91.534163,
+              "features/structured-igloo": 183.459533,
+              "features/structured-shipwreck": 96.700514
+            },
+            {
+              "features/decorate-amplified-origin": 160.359214,
+              "features/decorate-overworld-origin": 89.151148,
+              "features/structured-igloo": 190.035685,
+              "features/structured-shipwreck": 69.605015
+            },
+            {
+              "features/decorate-amplified-origin": 101.263293,
+              "features/decorate-overworld-origin": 154.924975,
+              "features/structured-igloo": 171.258509,
+              "features/structured-shipwreck": 57.64905
+            },
+            {
+              "features/decorate-amplified-origin": 89.000726,
+              "features/decorate-overworld-origin": 82.877931,
+              "features/structured-igloo": 199.352687,
+              "features/structured-shipwreck": 80.214294
+            },
+            {
+              "features/decorate-amplified-origin": 184.31499,
+              "features/decorate-overworld-origin": 73.318762,
+              "features/structured-igloo": 171.435155,
+              "features/structured-shipwreck": 59.092171
+            },
+            {
+              "features/decorate-amplified-origin": 128.073858,
+              "features/decorate-overworld-origin": 82.315361,
+              "features/structured-igloo": 311.607268,
+              "features/structured-shipwreck": 90.231433
+            },
+            {
+              "features/decorate-amplified-origin": 89.835557,
+              "features/decorate-overworld-origin": 74.62094,
+              "features/structured-igloo": 178.31535,
+              "features/structured-shipwreck": 59.863105
+            },
+            {
+              "features/decorate-amplified-origin": 113.331841,
+              "features/decorate-overworld-origin": 76.076635,
+              "features/structured-igloo": 177.767896,
+              "features/structured-shipwreck": 61.20568
+            },
+            {
+              "features/decorate-amplified-origin": 98.201532,
+              "features/decorate-overworld-origin": 76.753078,
+              "features/structured-igloo": 170.871647,
+              "features/structured-shipwreck": 59.361206
+            },
+            {
+              "features/decorate-amplified-origin": 88.846259,
+              "features/decorate-overworld-origin": 87.169336,
+              "features/structured-igloo": 171.738241,
+              "features/structured-shipwreck": 74.695703
+            },
+            {
+              "features/decorate-amplified-origin": 219.156662,
+              "features/decorate-overworld-origin": 92.781639,
+              "features/structured-igloo": 174.062068,
+              "features/structured-shipwreck": 74.829343
+            }
+          ],
+          "round_ms": [
+            396.285973,
+            413.297596,
+            418.907902,
+            396.566614,
+            389.177635,
+            403.292214,
+            388.861533,
+            383.320141,
+            496.820042,
+            441.883449,
+            415.508277,
+            380.522657,
+            567.451378,
+            723.398225,
+            519.511607
+          ],
+          "round_case_ms": [
+            {
+              "features/decorate-amplified-origin": 89.994466,
+              "features/decorate-overworld-origin": 76.613558,
+              "features/structured-igloo": 172.350773,
+              "features/structured-shipwreck": 57.306024
+            },
+            {
+              "features/decorate-amplified-origin": 90.695761,
+              "features/decorate-overworld-origin": 79.461592,
+              "features/structured-igloo": 182.917077,
+              "features/structured-shipwreck": 60.203568
+            },
+            {
+              "features/decorate-amplified-origin": 89.850109,
+              "features/decorate-overworld-origin": 76.245344,
+              "features/structured-igloo": 183.637806,
+              "features/structured-shipwreck": 69.110396
+            },
+            {
+              "features/decorate-amplified-origin": 89.242685,
+              "features/decorate-overworld-origin": 75.663719,
+              "features/structured-igloo": 176.520124,
+              "features/structured-shipwreck": 55.12331
+            },
+            {
+              "features/decorate-amplified-origin": 87.927428,
+              "features/decorate-overworld-origin": 72.880111,
+              "features/structured-igloo": 173.558019,
+              "features/structured-shipwreck": 54.795243
+            },
+            {
+              "features/decorate-amplified-origin": 86.599419,
+              "features/decorate-overworld-origin": 78.252263,
+              "features/structured-igloo": 182.018607,
+              "features/structured-shipwreck": 56.40545
+            },
+            {
+              "features/decorate-amplified-origin": 86.111806,
+              "features/decorate-overworld-origin": 75.068294,
+              "features/structured-igloo": 172.396969,
+              "features/structured-shipwreck": 55.266887
+            },
+            {
+              "features/decorate-amplified-origin": 85.964665,
+              "features/decorate-overworld-origin": 74.103834,
+              "features/structured-igloo": 167.436221,
+              "features/structured-shipwreck": 55.796393
+            },
+            {
+              "features/decorate-amplified-origin": 95.970818,
+              "features/decorate-overworld-origin": 78.830312,
+              "features/structured-igloo": 249.782263,
+              "features/structured-shipwreck": 72.172883
+            },
+            {
+              "features/decorate-amplified-origin": 92.385104,
+              "features/decorate-overworld-origin": 83.038603,
+              "features/structured-igloo": 182.841376,
+              "features/structured-shipwreck": 83.596894
+            },
+            {
+              "features/decorate-amplified-origin": 102.38778,
+              "features/decorate-overworld-origin": 79.569539,
+              "features/structured-igloo": 174.406102,
+              "features/structured-shipwreck": 59.125447
+            },
+            {
+              "features/decorate-amplified-origin": 86.715814,
+              "features/decorate-overworld-origin": 71.08364,
+              "features/structured-igloo": 163.182173,
+              "features/structured-shipwreck": 59.503754
+            },
+            {
+              "features/decorate-amplified-origin": 174.839894,
+              "features/decorate-overworld-origin": 142.134446,
+              "features/structured-igloo": 188.44283,
+              "features/structured-shipwreck": 61.999225
+            },
+            {
+              "features/decorate-amplified-origin": 379.744113,
+              "features/decorate-overworld-origin": 104.739868,
+              "features/structured-igloo": 174.039505,
+              "features/structured-shipwreck": 64.743202
+            },
+            {
+              "features/decorate-amplified-origin": 170.908495,
+              "features/decorate-overworld-origin": 127.918575,
+              "features/structured-igloo": 165.937602,
+              "features/structured-shipwreck": 54.730291
+            }
+          ],
+          "final_verified_round_ms": 381.160904,
+          "final_case_ms": {
+            "features/decorate-amplified-origin": 86.050013,
+            "features/decorate-overworld-origin": 72.688193,
+            "features/structured-igloo": 163.71275,
+            "features/structured-shipwreck": 58.694944
+          },
+          "median_ms": 413.297596,
+          "p95_ms": 723.398225,
+          "p99_ms": 723.398225,
+          "cpu_ms_per_measured_round": 446.66666666666686,
+          "peak_rss_kib": 533948,
+          "about": {
+            "os.arch": "amd64",
+            "config": "strict-math",
+            "text_json": "default",
+            "java.vm.version": "21.0.13.1+2-LTS"
+          }
+        }
+      ]
+    },
+    "calx": {
+      "median_ms": 177.516531,
+      "p95_ms": 263.445913,
+      "p99_ms": 475.630079,
+      "median_cpu_ms_per_round": 187.33333333333337,
+      "median_startup_ms": 2.90445,
+      "median_cold_round_ms": 981.735713,
+      "fork_median_ms": [
+        176.191645,
+        176.224482,
+        178.796713
+      ],
+      "processes": [
+        {
+          "startup_ms": 3.025403,
+          "cold_round_ms": 965.597989,
+          "cold_case_ms": {
+            "features/decorate-amplified-origin": 654.075894,
+            "features/decorate-overworld-origin": 42.906416,
+            "features/structured-igloo": 241.040083,
+            "features/structured-shipwreck": 27.560483
+          },
+          "warmup_ms": [
+            198.852585,
+            192.387067,
+            168.294998,
+            303.929785,
+            170.787388,
+            168.086925,
+            166.426286,
+            170.032542,
+            168.961311,
+            166.610303,
+            168.485795,
+            165.898963,
+            166.544754,
+            168.621459,
+            190.337688,
+            335.346635,
+            174.992501,
+            172.170551,
+            171.140465,
+            181.570949,
+            258.67775,
+            212.52419,
+            208.930581,
+            176.760255,
+            180.047849,
+            268.064711,
+            172.406848,
+            173.986344,
+            192.272732,
+            173.432531,
+            172.350695,
+            188.249737,
+            188.693836,
+            175.789535,
+            175.133539,
+            174.557332,
+            270.705076,
+            248.140764,
+            190.466962,
+            173.299341
+          ],
+          "warmup_case_ms": [
+            {
+              "features/decorate-amplified-origin": 57.272022,
+              "features/decorate-overworld-origin": 46.803184,
+              "features/structured-igloo": 68.778016,
+              "features/structured-shipwreck": 25.985733
+            },
+            {
+              "features/decorate-amplified-origin": 57.371261,
+              "features/decorate-overworld-origin": 47.309927,
+              "features/structured-igloo": 63.98244,
+              "features/structured-shipwreck": 23.707074
+            },
+            {
+              "features/decorate-amplified-origin": 40.730481,
+              "features/decorate-overworld-origin": 39.693411,
+              "features/structured-igloo": 63.913586,
+              "features/structured-shipwreck": 23.941367
+            },
+            {
+              "features/decorate-amplified-origin": 43.542001,
+              "features/decorate-overworld-origin": 166.522286,
+              "features/structured-igloo": 69.780165,
+              "features/structured-shipwreck": 24.06988
+            },
+            {
+              "features/decorate-amplified-origin": 41.265897,
+              "features/decorate-overworld-origin": 39.172005,
+              "features/structured-igloo": 65.04573,
+              "features/structured-shipwreck": 25.288063
+            },
+            {
+              "features/decorate-amplified-origin": 40.687466,
+              "features/decorate-overworld-origin": 39.947192,
+              "features/structured-igloo": 63.184669,
+              "features/structured-shipwreck": 24.253447
+            },
+            {
+              "features/decorate-amplified-origin": 39.807712,
+              "features/decorate-overworld-origin": 39.873501,
+              "features/structured-igloo": 63.395066,
+              "features/structured-shipwreck": 23.337288
+            },
+            {
+              "features/decorate-amplified-origin": 40.412061,
+              "features/decorate-overworld-origin": 39.56665,
+              "features/structured-igloo": 65.639663,
+              "features/structured-shipwreck": 24.398234
+            },
+            {
+              "features/decorate-amplified-origin": 40.887006,
+              "features/decorate-overworld-origin": 40.502347,
+              "features/structured-igloo": 63.841198,
+              "features/structured-shipwreck": 23.716328
+            },
+            {
+              "features/decorate-amplified-origin": 39.193118,
+              "features/decorate-overworld-origin": 39.584988,
+              "features/structured-igloo": 64.286837,
+              "features/structured-shipwreck": 23.53126
+            },
+            {
+              "features/decorate-amplified-origin": 39.890386,
+              "features/decorate-overworld-origin": 39.068179,
+              "features/structured-igloo": 65.586493,
+              "features/structured-shipwreck": 23.927586
+            },
+            {
+              "features/decorate-amplified-origin": 39.458917,
+              "features/decorate-overworld-origin": 39.48737,
+              "features/structured-igloo": 63.433614,
+              "features/structured-shipwreck": 23.505511
+            },
+            {
+              "features/decorate-amplified-origin": 40.207874,
+              "features/decorate-overworld-origin": 39.432267,
+              "features/structured-igloo": 63.748147,
+              "features/structured-shipwreck": 23.142354
+            },
+            {
+              "features/decorate-amplified-origin": 41.838127,
+              "features/decorate-overworld-origin": 39.333278,
+              "features/structured-igloo": 63.193233,
+              "features/structured-shipwreck": 24.239134
+            },
+            {
+              "features/decorate-amplified-origin": 40.505362,
+              "features/decorate-overworld-origin": 40.39158,
+              "features/structured-igloo": 64.378066,
+              "features/structured-shipwreck": 45.045594
+            },
+            {
+              "features/decorate-amplified-origin": 161.682127,
+              "features/decorate-overworld-origin": 51.738746,
+              "features/structured-igloo": 85.876916,
+              "features/structured-shipwreck": 35.979492
+            },
+            {
+              "features/decorate-amplified-origin": 43.176015,
+              "features/decorate-overworld-origin": 42.797861,
+              "features/structured-igloo": 65.360223,
+              "features/structured-shipwreck": 23.639983
+            },
+            {
+              "features/decorate-amplified-origin": 39.9054,
+              "features/decorate-overworld-origin": 41.413439,
+              "features/structured-igloo": 65.903607,
+              "features/structured-shipwreck": 24.91026
+            },
+            {
+              "features/decorate-amplified-origin": 41.69516,
+              "features/decorate-overworld-origin": 41.010249,
+              "features/structured-igloo": 64.309967,
+              "features/structured-shipwreck": 24.107582
+            },
+            {
+              "features/decorate-amplified-origin": 40.80399,
+              "features/decorate-overworld-origin": 40.78472,
+              "features/structured-igloo": 66.82538,
+              "features/structured-shipwreck": 33.138141
+            },
+            {
+              "features/decorate-amplified-origin": 63.374631,
+              "features/decorate-overworld-origin": 60.511094,
+              "features/structured-igloo": 97.501229,
+              "features/structured-shipwreck": 37.269104
+            },
+            {
+              "features/decorate-amplified-origin": 55.0054,
+              "features/decorate-overworld-origin": 57.822602,
+              "features/structured-igloo": 74.887813,
+              "features/structured-shipwreck": 24.790288
+            },
+            {
+              "features/decorate-amplified-origin": 58.91213,
+              "features/decorate-overworld-origin": 41.013916,
+              "features/structured-igloo": 83.063217,
+              "features/structured-shipwreck": 25.923071
+            },
+            {
+              "features/decorate-amplified-origin": 42.676736,
+              "features/decorate-overworld-origin": 42.869436,
+              "features/structured-igloo": 66.926802,
+              "features/structured-shipwreck": 24.269355
+            },
+            {
+              "features/decorate-amplified-origin": 42.695193,
+              "features/decorate-overworld-origin": 43.001394,
+              "features/structured-igloo": 69.268603,
+              "features/structured-shipwreck": 25.065072
+            },
+            {
+              "features/decorate-amplified-origin": 117.533387,
+              "features/decorate-overworld-origin": 58.444627,
+              "features/structured-igloo": 66.48002,
+              "features/structured-shipwreck": 25.5888
+            },
+            {
+              "features/decorate-amplified-origin": 41.577803,
+              "features/decorate-overworld-origin": 40.642496,
+              "features/structured-igloo": 65.280467,
+              "features/structured-shipwreck": 24.888326
+            },
+            {
+              "features/decorate-amplified-origin": 41.145653,
+              "features/decorate-overworld-origin": 41.082007,
+              "features/structured-igloo": 67.113743,
+              "features/structured-shipwreck": 24.627995
+            },
+            {
+              "features/decorate-amplified-origin": 41.148658,
+              "features/decorate-overworld-origin": 40.635296,
+              "features/structured-igloo": 74.16052,
+              "features/structured-shipwreck": 36.310242
+            },
+            {
+              "features/decorate-amplified-origin": 43.722057,
+              "features/decorate-overworld-origin": 40.825191,
+              "features/structured-igloo": 64.346011,
+              "features/structured-shipwreck": 24.523468
+            },
+            {
+              "features/decorate-amplified-origin": 41.645114,
+              "features/decorate-overworld-origin": 41.069949,
+              "features/structured-igloo": 65.244051,
+              "features/structured-shipwreck": 24.375045
+            },
+            {
+              "features/decorate-amplified-origin": 41.696281,
+              "features/decorate-overworld-origin": 53.600717,
+              "features/structured-igloo": 66.032507,
+              "features/structured-shipwreck": 26.901814
+            },
+            {
+              "features/decorate-amplified-origin": 45.04736,
+              "features/decorate-overworld-origin": 44.66084,
+              "features/structured-igloo": 72.736898,
+              "features/structured-shipwreck": 26.231612
+            },
+            {
+              "features/decorate-amplified-origin": 43.420884,
+              "features/decorate-overworld-origin": 41.312304,
+              "features/structured-igloo": 66.827021,
+              "features/structured-shipwreck": 24.213031
+            },
+            {
+              "features/decorate-amplified-origin": 43.599183,
+              "features/decorate-overworld-origin": 41.924444,
+              "features/structured-igloo": 65.104662,
+              "features/structured-shipwreck": 24.488245
+            },
+            {
+              "features/decorate-amplified-origin": 41.628809,
+              "features/decorate-overworld-origin": 40.589357,
+              "features/structured-igloo": 66.947574,
+              "features/structured-shipwreck": 25.36984
+            },
+            {
+              "features/decorate-amplified-origin": 45.072008,
+              "features/decorate-overworld-origin": 48.763579,
+              "features/structured-igloo": 144.881437,
+              "features/structured-shipwreck": 31.970827
+            },
+            {
+              "features/decorate-amplified-origin": 62.430881,
+              "features/decorate-overworld-origin": 57.947439,
+              "features/structured-igloo": 90.646731,
+              "features/structured-shipwreck": 37.094192
+            },
+            {
+              "features/decorate-amplified-origin": 58.400635,
+              "features/decorate-overworld-origin": 42.56641,
+              "features/structured-igloo": 65.320666,
+              "features/structured-shipwreck": 24.161563
+            },
+            {
+              "features/decorate-amplified-origin": 41.309981,
+              "features/decorate-overworld-origin": 40.087271,
+              "features/structured-igloo": 63.878217,
+              "features/structured-shipwreck": 28.005784
+            }
+          ],
+          "round_ms": [
+            178.795801,
+            198.019184,
+            170.33932,
+            169.64817,
+            171.650472,
+            170.882096,
+            176.191645,
+            252.739886,
+            175.274781,
+            186.594593,
+            204.289198,
+            231.597938,
+            178.420795,
+            176.089154,
+            172.556415
+          ],
+          "round_case_ms": [
+            {
+              "features/decorate-amplified-origin": 41.561718,
+              "features/decorate-overworld-origin": 41.727217,
+              "features/structured-igloo": 70.367872,
+              "features/structured-shipwreck": 25.12316
+            },
+            {
+              "features/decorate-amplified-origin": 43.67061,
+              "features/decorate-overworld-origin": 57.053345,
+              "features/structured-igloo": 73.233747,
+              "features/structured-shipwreck": 24.031318
+            },
+            {
+              "features/decorate-amplified-origin": 41.355559,
+              "features/decorate-overworld-origin": 40.48474,
+              "features/structured-igloo": 64.736718,
+              "features/structured-shipwreck": 23.7468
+            },
+            {
+              "features/decorate-amplified-origin": 40.474183,
+              "features/decorate-overworld-origin": 41.212805,
+              "features/structured-igloo": 63.68664,
+              "features/structured-shipwreck": 24.257136
+            },
+            {
+              "features/decorate-amplified-origin": 41.867869,
+              "features/decorate-overworld-origin": 40.196676,
+              "features/structured-igloo": 65.329319,
+              "features/structured-shipwreck": 24.238989
+            },
+            {
+              "features/decorate-amplified-origin": 41.684904,
+              "features/decorate-overworld-origin": 40.278068,
+              "features/structured-igloo": 64.905513,
+              "features/structured-shipwreck": 23.996875
+            },
+            {
+              "features/decorate-amplified-origin": 42.157304,
+              "features/decorate-overworld-origin": 40.848056,
+              "features/structured-igloo": 67.861733,
+              "features/structured-shipwreck": 25.308518
+            },
+            {
+              "features/decorate-amplified-origin": 48.947736,
+              "features/decorate-overworld-origin": 107.608733,
+              "features/structured-igloo": 70.550161,
+              "features/structured-shipwreck": 25.55616
+            },
+            {
+              "features/decorate-amplified-origin": 41.971826,
+              "features/decorate-overworld-origin": 41.183209,
+              "features/structured-igloo": 67.31069,
+              "features/structured-shipwreck": 24.793974
+            },
+            {
+              "features/decorate-amplified-origin": 42.250124,
+              "features/decorate-overworld-origin": 40.932392,
+              "features/structured-igloo": 68.644816,
+              "features/structured-shipwreck": 34.751708
+            },
+            {
+              "features/decorate-amplified-origin": 50.096243,
+              "features/decorate-overworld-origin": 42.029142,
+              "features/structured-igloo": 74.90878,
+              "features/structured-shipwreck": 37.235533
+            },
+            {
+              "features/decorate-amplified-origin": 56.249746,
+              "features/decorate-overworld-origin": 43.41115,
+              "features/structured-igloo": 95.293207,
+              "features/structured-shipwreck": 36.626858
+            },
+            {
+              "features/decorate-amplified-origin": 42.083117,
+              "features/decorate-overworld-origin": 41.129486,
+              "features/structured-igloo": 69.808611,
+              "features/structured-shipwreck": 25.381524
+            },
+            {
+              "features/decorate-amplified-origin": 43.485134,
+              "features/decorate-overworld-origin": 41.932744,
+              "features/structured-igloo": 66.003477,
+              "features/structured-shipwreck": 24.652537
+            },
+            {
+              "features/decorate-amplified-origin": 41.08596,
+              "features/decorate-overworld-origin": 40.844016,
+              "features/structured-igloo": 65.561431,
+              "features/structured-shipwreck": 25.051588
+            }
+          ],
+          "final_verified_round_ms": 169.838776,
+          "final_case_ms": {
+            "features/decorate-amplified-origin": 40.597916,
+            "features/decorate-overworld-origin": 40.061379,
+            "features/structured-igloo": 65.671617,
+            "features/structured-shipwreck": 23.495126
+          },
+          "median_ms": 176.191645,
+          "p95_ms": 252.739886,
+          "p99_ms": 252.739886,
+          "cpu_ms_per_measured_round": 187.33333333333337,
+          "peak_rss_kib": 182232,
+          "about": {
+            "language": "calx"
+          }
+        },
+        {
+          "startup_ms": 2.90445,
+          "cold_round_ms": 981.735713,
+          "cold_case_ms": {
+            "features/decorate-amplified-origin": 662.606006,
+            "features/decorate-overworld-origin": 40.508852,
+            "features/structured-igloo": 247.999189,
+            "features/structured-shipwreck": 30.605001
+          },
+          "warmup_ms": [
+            185.106946,
+            183.396224,
+            174.04011,
+            171.474327,
+            174.625845,
+            176.640876,
+            179.534122,
+            177.377947,
+            328.960952,
+            249.334033,
+            216.95728,
+            238.411357,
+            174.117221,
+            180.523042,
+            202.565148,
+            183.518729,
+            179.716016,
+            244.499726,
+            174.272425,
+            176.771416,
+            173.276256,
+            185.065772,
+            182.636461,
+            172.756914,
+            176.045323,
+            171.848057,
+            170.840041,
+            170.535232,
+            168.391917,
+            288.383433,
+            179.353592,
+            172.895303,
+            177.693252,
+            173.954748,
+            173.551521,
+            170.393179,
+            176.019954,
+            172.351926,
+            169.819565,
+            166.296845
+          ],
+          "warmup_case_ms": [
+            {
+              "features/decorate-amplified-origin": 43.13094,
+              "features/decorate-overworld-origin": 43.410823,
+              "features/structured-igloo": 71.385223,
+              "features/structured-shipwreck": 27.164828
+            },
+            {
+              "features/decorate-amplified-origin": 46.677113,
+              "features/decorate-overworld-origin": 44.825609,
+              "features/structured-igloo": 66.807863,
+              "features/structured-shipwreck": 25.071638
+            },
+            {
+              "features/decorate-amplified-origin": 43.674492,
+              "features/decorate-overworld-origin": 41.076439,
+              "features/structured-igloo": 65.196801,
+              "features/structured-shipwreck": 24.078739
+            },
+            {
+              "features/decorate-amplified-origin": 40.656535,
+              "features/decorate-overworld-origin": 41.025553,
+              "features/structured-igloo": 65.54712,
+              "features/structured-shipwreck": 24.234424
+            },
+            {
+              "features/decorate-amplified-origin": 41.574731,
+              "features/decorate-overworld-origin": 42.135868,
+              "features/structured-igloo": 67.167316,
+              "features/structured-shipwreck": 23.734369
+            },
+            {
+              "features/decorate-amplified-origin": 41.048477,
+              "features/decorate-overworld-origin": 41.01816,
+              "features/structured-igloo": 70.311792,
+              "features/structured-shipwreck": 24.250209
+            },
+            {
+              "features/decorate-amplified-origin": 42.87229,
+              "features/decorate-overworld-origin": 40.930678,
+              "features/structured-igloo": 71.056316,
+              "features/structured-shipwreck": 24.663391
+            },
+            {
+              "features/decorate-amplified-origin": 41.52527,
+              "features/decorate-overworld-origin": 41.042303,
+              "features/structured-igloo": 68.845606,
+              "features/structured-shipwreck": 25.951357
+            },
+            {
+              "features/decorate-amplified-origin": 123.66204,
+              "features/decorate-overworld-origin": 66.924384,
+              "features/structured-igloo": 99.723859,
+              "features/structured-shipwreck": 38.632792
+            },
+            {
+              "features/decorate-amplified-origin": 62.097431,
+              "features/decorate-overworld-origin": 61.584899,
+              "features/structured-igloo": 98.609692,
+              "features/structured-shipwreck": 27.023704
+            },
+            {
+              "features/decorate-amplified-origin": 45.417312,
+              "features/decorate-overworld-origin": 61.144967,
+              "features/structured-igloo": 84.474492,
+              "features/structured-shipwreck": 25.902282
+            },
+            {
+              "features/decorate-amplified-origin": 59.038418,
+              "features/decorate-overworld-origin": 61.995157,
+              "features/structured-igloo": 92.873942,
+              "features/structured-shipwreck": 24.485394
+            },
+            {
+              "features/decorate-amplified-origin": 44.587593,
+              "features/decorate-overworld-origin": 41.203971,
+              "features/structured-igloo": 64.096238,
+              "features/structured-shipwreck": 24.213125
+            },
+            {
+              "features/decorate-amplified-origin": 40.725742,
+              "features/decorate-overworld-origin": 42.677509,
+              "features/structured-igloo": 67.668203,
+              "features/structured-shipwreck": 29.436114
+            },
+            {
+              "features/decorate-amplified-origin": 59.150857,
+              "features/decorate-overworld-origin": 45.644262,
+              "features/structured-igloo": 70.632173,
+              "features/structured-shipwreck": 27.073298
+            },
+            {
+              "features/decorate-amplified-origin": 43.944686,
+              "features/decorate-overworld-origin": 42.949338,
+              "features/structured-igloo": 71.888173,
+              "features/structured-shipwreck": 24.724424
+            },
+            {
+              "features/decorate-amplified-origin": 43.653717,
+              "features/decorate-overworld-origin": 42.632691,
+              "features/structured-igloo": 68.015035,
+              "features/structured-shipwreck": 25.399299
+            },
+            {
+              "features/decorate-amplified-origin": 42.812863,
+              "features/decorate-overworld-origin": 43.41245,
+              "features/structured-igloo": 119.024441,
+              "features/structured-shipwreck": 39.164863
+            },
+            {
+              "features/decorate-amplified-origin": 43.605464,
+              "features/decorate-overworld-origin": 40.743689,
+              "features/structured-igloo": 65.583356,
+              "features/structured-shipwreck": 24.325143
+            },
+            {
+              "features/decorate-amplified-origin": 47.998957,
+              "features/decorate-overworld-origin": 40.95017,
+              "features/structured-igloo": 64.13014,
+              "features/structured-shipwreck": 23.67866
+            },
+            {
+              "features/decorate-amplified-origin": 40.769949,
+              "features/decorate-overworld-origin": 40.525311,
+              "features/structured-igloo": 66.402889,
+              "features/structured-shipwreck": 25.562755
+            },
+            {
+              "features/decorate-amplified-origin": 45.101967,
+              "features/decorate-overworld-origin": 44.371347,
+              "features/structured-igloo": 71.577921,
+              "features/structured-shipwreck": 23.997931
+            },
+            {
+              "features/decorate-amplified-origin": 42.884991,
+              "features/decorate-overworld-origin": 42.024085,
+              "features/structured-igloo": 73.543384,
+              "features/structured-shipwreck": 24.169208
+            },
+            {
+              "features/decorate-amplified-origin": 40.70445,
+              "features/decorate-overworld-origin": 41.008067,
+              "features/structured-igloo": 66.126333,
+              "features/structured-shipwreck": 24.903593
+            },
+            {
+              "features/decorate-amplified-origin": 42.666763,
+              "features/decorate-overworld-origin": 41.389711,
+              "features/structured-igloo": 68.101115,
+              "features/structured-shipwreck": 23.872702
+            },
+            {
+              "features/decorate-amplified-origin": 41.047736,
+              "features/decorate-overworld-origin": 40.55866,
+              "features/structured-igloo": 65.802085,
+              "features/structured-shipwreck": 24.424503
+            },
+            {
+              "features/decorate-amplified-origin": 41.285404,
+              "features/decorate-overworld-origin": 40.486642,
+              "features/structured-igloo": 65.366209,
+              "features/structured-shipwreck": 23.687373
+            },
+            {
+              "features/decorate-amplified-origin": 42.797519,
+              "features/decorate-overworld-origin": 40.273651,
+              "features/structured-igloo": 63.949267,
+              "features/structured-shipwreck": 23.500473
+            },
+            {
+              "features/decorate-amplified-origin": 40.216095,
+              "features/decorate-overworld-origin": 39.421139,
+              "features/structured-igloo": 64.89431,
+              "features/structured-shipwreck": 23.844841
+            },
+            {
+              "features/decorate-amplified-origin": 39.808231,
+              "features/decorate-overworld-origin": 152.94309,
+              "features/structured-igloo": 70.598853,
+              "features/structured-shipwreck": 24.966658
+            },
+            {
+              "features/decorate-amplified-origin": 43.851345,
+              "features/decorate-overworld-origin": 44.184987,
+              "features/structured-igloo": 66.464652,
+              "features/structured-shipwreck": 24.839097
+            },
+            {
+              "features/decorate-amplified-origin": 42.793933,
+              "features/decorate-overworld-origin": 39.968472,
+              "features/structured-igloo": 66.329839,
+              "features/structured-shipwreck": 23.788867
+            },
+            {
+              "features/decorate-amplified-origin": 46.825931,
+              "features/decorate-overworld-origin": 41.06998,
+              "features/structured-igloo": 66.361678,
+              "features/structured-shipwreck": 23.421513
+            },
+            {
+              "features/decorate-amplified-origin": 40.847134,
+              "features/decorate-overworld-origin": 42.223566,
+              "features/structured-igloo": 66.956482,
+              "features/structured-shipwreck": 23.913593
+            },
+            {
+              "features/decorate-amplified-origin": 41.921151,
+              "features/decorate-overworld-origin": 40.805241,
+              "features/structured-igloo": 66.25043,
+              "features/structured-shipwreck": 24.56266
+            },
+            {
+              "features/decorate-amplified-origin": 40.654715,
+              "features/decorate-overworld-origin": 40.198608,
+              "features/structured-igloo": 65.621584,
+              "features/structured-shipwreck": 23.903238
+            },
+            {
+              "features/decorate-amplified-origin": 40.344187,
+              "features/decorate-overworld-origin": 42.311348,
+              "features/structured-igloo": 68.767898,
+              "features/structured-shipwreck": 24.582491
+            },
+            {
+              "features/decorate-amplified-origin": 40.73779,
+              "features/decorate-overworld-origin": 41.293015,
+              "features/structured-igloo": 65.25379,
+              "features/structured-shipwreck": 25.054
+            },
+            {
+              "features/decorate-amplified-origin": 40.466412,
+              "features/decorate-overworld-origin": 40.110626,
+              "features/structured-igloo": 65.709906,
+              "features/structured-shipwreck": 23.520311
+            },
+            {
+              "features/decorate-amplified-origin": 39.863073,
+              "features/decorate-overworld-origin": 39.545747,
+              "features/structured-igloo": 63.49278,
+              "features/structured-shipwreck": 23.385138
+            }
+          ],
+          "round_ms": [
+            202.833901,
+            238.41518,
+            189.064041,
+            190.889153,
+            167.878604,
+            168.830606,
+            167.876661,
+            169.093663,
+            175.427574,
+            177.469966,
+            173.543298,
+            175.783969,
+            263.445913,
+            176.224482,
+            180.938345
+          ],
+          "round_case_ms": [
+            {
+              "features/decorate-amplified-origin": 39.976183,
+              "features/decorate-overworld-origin": 39.844183,
+              "features/structured-igloo": 67.291682,
+              "features/structured-shipwreck": 55.642044
+            },
+            {
+              "features/decorate-amplified-origin": 108.213537,
+              "features/decorate-overworld-origin": 40.91234,
+              "features/structured-igloo": 65.18963,
+              "features/structured-shipwreck": 24.085541
+            },
+            {
+              "features/decorate-amplified-origin": 56.901598,
+              "features/decorate-overworld-origin": 41.021995,
+              "features/structured-igloo": 66.103595,
+              "features/structured-shipwreck": 25.024124
+            },
+            {
+              "features/decorate-amplified-origin": 60.616409,
+              "features/decorate-overworld-origin": 43.295521,
+              "features/structured-igloo": 63.741391,
+              "features/structured-shipwreck": 23.221802
+            },
+            {
+              "features/decorate-amplified-origin": 39.863612,
+              "features/decorate-overworld-origin": 39.946687,
+              "features/structured-igloo": 64.069304,
+              "features/structured-shipwreck": 23.987755
+            },
+            {
+              "features/decorate-amplified-origin": 41.508498,
+              "features/decorate-overworld-origin": 39.586405,
+              "features/structured-igloo": 64.411849,
+              "features/structured-shipwreck": 23.313039
+            },
+            {
+              "features/decorate-amplified-origin": 39.612174,
+              "features/decorate-overworld-origin": 39.411011,
+              "features/structured-igloo": 65.312395,
+              "features/structured-shipwreck": 23.529404
+            },
+            {
+              "features/decorate-amplified-origin": 39.5634,
+              "features/decorate-overworld-origin": 39.161004,
+              "features/structured-igloo": 66.772081,
+              "features/structured-shipwreck": 23.58634
+            },
+            {
+              "features/decorate-amplified-origin": 40.114559,
+              "features/decorate-overworld-origin": 41.485132,
+              "features/structured-igloo": 68.468504,
+              "features/structured-shipwreck": 25.344645
+            },
+            {
+              "features/decorate-amplified-origin": 41.72939,
+              "features/decorate-overworld-origin": 42.989415,
+              "features/structured-igloo": 67.556942,
+              "features/structured-shipwreck": 25.180659
+            },
+            {
+              "features/decorate-amplified-origin": 41.061635,
+              "features/decorate-overworld-origin": 41.028354,
+              "features/structured-igloo": 66.624118,
+              "features/structured-shipwreck": 24.815459
+            },
+            {
+              "features/decorate-amplified-origin": 41.608217,
+              "features/decorate-overworld-origin": 40.667251,
+              "features/structured-igloo": 69.125131,
+              "features/structured-shipwreck": 24.369508
+            },
+            {
+              "features/decorate-amplified-origin": 42.362082,
+              "features/decorate-overworld-origin": 50.36967,
+              "features/structured-igloo": 145.011607,
+              "features/structured-shipwreck": 25.634351
+            },
+            {
+              "features/decorate-amplified-origin": 42.628643,
+              "features/decorate-overworld-origin": 41.49005,
+              "features/structured-igloo": 65.935782,
+              "features/structured-shipwreck": 26.155756
+            },
+            {
+              "features/decorate-amplified-origin": 41.362477,
+              "features/decorate-overworld-origin": 44.197373,
+              "features/structured-igloo": 70.49954,
+              "features/structured-shipwreck": 24.865435
+            }
+          ],
+          "final_verified_round_ms": 175.495145,
+          "final_case_ms": {
+            "features/decorate-amplified-origin": 41.41096,
+            "features/decorate-overworld-origin": 40.498527,
+            "features/structured-igloo": 68.630107,
+            "features/structured-shipwreck": 24.94187
+          },
+          "median_ms": 176.224482,
+          "p95_ms": 263.445913,
+          "p99_ms": 263.445913,
+          "cpu_ms_per_measured_round": 187.33333333333337,
+          "peak_rss_kib": 181860,
+          "about": {
+            "language": "calx"
+          }
+        },
+        {
+          "startup_ms": 2.598339,
+          "cold_round_ms": 1192.214672,
+          "cold_case_ms": {
+            "features/decorate-amplified-origin": 885.057727,
+            "features/decorate-overworld-origin": 46.111495,
+            "features/structured-igloo": 232.818479,
+            "features/structured-shipwreck": 28.152118
+          },
+          "warmup_ms": [
+            174.613749,
+            174.60151,
+            174.211734,
+            164.577762,
+            164.818484,
+            166.280433,
+            165.37456,
+            169.262659,
+            169.720047,
+            310.202093,
+            175.497074,
+            168.93334,
+            170.901821,
+            165.615157,
+            170.94068,
+            164.582885,
+            165.397661,
+            166.987291,
+            175.793139,
+            168.36163,
+            165.74285,
+            417.521385,
+            183.496337,
+            179.586896,
+            183.307112,
+            184.602501,
+            184.65519,
+            183.999504,
+            186.027625,
+            180.854163,
+            173.338305,
+            172.458407,
+            461.752464,
+            186.366755,
+            179.455899,
+            176.216105,
+            176.373562,
+            181.107754,
+            175.950636,
+            185.058687
+          ],
+          "warmup_case_ms": [
+            {
+              "features/decorate-amplified-origin": 41.354479,
+              "features/decorate-overworld-origin": 42.291027,
+              "features/structured-igloo": 66.004811,
+              "features/structured-shipwreck": 24.944293
+            },
+            {
+              "features/decorate-amplified-origin": 41.683534,
+              "features/decorate-overworld-origin": 40.595518,
+              "features/structured-igloo": 65.453201,
+              "features/structured-shipwreck": 26.853485
+            },
+            {
+              "features/decorate-amplified-origin": 44.767863,
+              "features/decorate-overworld-origin": 41.639177,
+              "features/structured-igloo": 64.3565,
+              "features/structured-shipwreck": 23.432851
+            },
+            {
+              "features/decorate-amplified-origin": 39.424345,
+              "features/decorate-overworld-origin": 38.783301,
+              "features/structured-igloo": 63.174892,
+              "features/structured-shipwreck": 23.182353
+            },
+            {
+              "features/decorate-amplified-origin": 39.32786,
+              "features/decorate-overworld-origin": 38.661227,
+              "features/structured-igloo": 63.486792,
+              "features/structured-shipwreck": 23.330116
+            },
+            {
+              "features/decorate-amplified-origin": 39.357084,
+              "features/decorate-overworld-origin": 38.957523,
+              "features/structured-igloo": 63.841796,
+              "features/structured-shipwreck": 24.11038
+            },
+            {
+              "features/decorate-amplified-origin": 39.640119,
+              "features/decorate-overworld-origin": 39.289452,
+              "features/structured-igloo": 63.196154,
+              "features/structured-shipwreck": 23.23307
+            },
+            {
+              "features/decorate-amplified-origin": 39.55405,
+              "features/decorate-overworld-origin": 39.510055,
+              "features/structured-igloo": 66.228386,
+              "features/structured-shipwreck": 23.953654
+            },
+            {
+              "features/decorate-amplified-origin": 40.89652,
+              "features/decorate-overworld-origin": 40.289877,
+              "features/structured-igloo": 64.280675,
+              "features/structured-shipwreck": 24.237351
+            },
+            {
+              "features/decorate-amplified-origin": 40.176256,
+              "features/decorate-overworld-origin": 44.762796,
+              "features/structured-igloo": 192.786936,
+              "features/structured-shipwreck": 32.428083
+            },
+            {
+              "features/decorate-amplified-origin": 47.036217,
+              "features/decorate-overworld-origin": 40.025961,
+              "features/structured-igloo": 64.196972,
+              "features/structured-shipwreck": 24.222439
+            },
+            {
+              "features/decorate-amplified-origin": 40.645394,
+              "features/decorate-overworld-origin": 40.521788,
+              "features/structured-igloo": 64.230974,
+              "features/structured-shipwreck": 23.518711
+            },
+            {
+              "features/decorate-amplified-origin": 40.666164,
+              "features/decorate-overworld-origin": 40.057861,
+              "features/structured-igloo": 66.496882,
+              "features/structured-shipwreck": 23.663218
+            },
+            {
+              "features/decorate-amplified-origin": 40.241596,
+              "features/decorate-overworld-origin": 38.949212,
+              "features/structured-igloo": 63.004459,
+              "features/structured-shipwreck": 23.403446
+            },
+            {
+              "features/decorate-amplified-origin": 39.525509,
+              "features/decorate-overworld-origin": 39.143384,
+              "features/structured-igloo": 68.278193,
+              "features/structured-shipwreck": 23.977379
+            },
+            {
+              "features/decorate-amplified-origin": 39.342323,
+              "features/decorate-overworld-origin": 38.808171,
+              "features/structured-igloo": 63.11186,
+              "features/structured-shipwreck": 23.304397
+            },
+            {
+              "features/decorate-amplified-origin": 39.605099,
+              "features/decorate-overworld-origin": 39.192979,
+              "features/structured-igloo": 63.119371,
+              "features/structured-shipwreck": 23.463057
+            },
+            {
+              "features/decorate-amplified-origin": 40.332212,
+              "features/decorate-overworld-origin": 39.263174,
+              "features/structured-igloo": 63.941098,
+              "features/structured-shipwreck": 23.434172
+            },
+            {
+              "features/decorate-amplified-origin": 39.584128,
+              "features/decorate-overworld-origin": 43.330022,
+              "features/structured-igloo": 67.588295,
+              "features/structured-shipwreck": 25.275822
+            },
+            {
+              "features/decorate-amplified-origin": 41.542383,
+              "features/decorate-overworld-origin": 39.462754,
+              "features/structured-igloo": 63.819245,
+              "features/structured-shipwreck": 23.525189
+            },
+            {
+              "features/decorate-amplified-origin": 39.755204,
+              "features/decorate-overworld-origin": 39.093449,
+              "features/structured-igloo": 63.440575,
+              "features/structured-shipwreck": 23.442205
+            },
+            {
+              "features/decorate-amplified-origin": 41.224435,
+              "features/decorate-overworld-origin": 272.607088,
+              "features/structured-igloo": 77.507496,
+              "features/structured-shipwreck": 26.026522
+            },
+            {
+              "features/decorate-amplified-origin": 45.22308,
+              "features/decorate-overworld-origin": 43.589933,
+              "features/structured-igloo": 69.595564,
+              "features/structured-shipwreck": 25.075501
+            },
+            {
+              "features/decorate-amplified-origin": 44.14596,
+              "features/decorate-overworld-origin": 41.253949,
+              "features/structured-igloo": 68.652806,
+              "features/structured-shipwreck": 25.525178
+            },
+            {
+              "features/decorate-amplified-origin": 44.383738,
+              "features/decorate-overworld-origin": 42.08563,
+              "features/structured-igloo": 68.064941,
+              "features/structured-shipwreck": 28.761767
+            },
+            {
+              "features/decorate-amplified-origin": 45.253576,
+              "features/decorate-overworld-origin": 43.922323,
+              "features/structured-igloo": 70.657923,
+              "features/structured-shipwreck": 24.757283
+            },
+            {
+              "features/decorate-amplified-origin": 49.607786,
+              "features/decorate-overworld-origin": 42.694487,
+              "features/structured-igloo": 67.032639,
+              "features/structured-shipwreck": 25.308812
+            },
+            {
+              "features/decorate-amplified-origin": 43.65448,
+              "features/decorate-overworld-origin": 43.424404,
+              "features/structured-igloo": 69.138186,
+              "features/structured-shipwreck": 27.769614
+            },
+            {
+              "features/decorate-amplified-origin": 55.449523,
+              "features/decorate-overworld-origin": 42.250368,
+              "features/structured-igloo": 64.466409,
+              "features/structured-shipwreck": 23.8517
+            },
+            {
+              "features/decorate-amplified-origin": 40.387195,
+              "features/decorate-overworld-origin": 52.537735,
+              "features/structured-igloo": 64.049461,
+              "features/structured-shipwreck": 23.868726
+            },
+            {
+              "features/decorate-amplified-origin": 40.714367,
+              "features/decorate-overworld-origin": 40.785854,
+              "features/structured-igloo": 67.535554,
+              "features/structured-shipwreck": 24.291543
+            },
+            {
+              "features/decorate-amplified-origin": 41.27453,
+              "features/decorate-overworld-origin": 40.541757,
+              "features/structured-igloo": 64.532402,
+              "features/structured-shipwreck": 26.093113
+            },
+            {
+              "features/decorate-amplified-origin": 40.783742,
+              "features/decorate-overworld-origin": 325.013905,
+              "features/structured-igloo": 70.504721,
+              "features/structured-shipwreck": 25.219168
+            },
+            {
+              "features/decorate-amplified-origin": 47.400155,
+              "features/decorate-overworld-origin": 45.180186,
+              "features/structured-igloo": 67.940414,
+              "features/structured-shipwreck": 25.828936
+            },
+            {
+              "features/decorate-amplified-origin": 43.661491,
+              "features/decorate-overworld-origin": 41.678508,
+              "features/structured-igloo": 69.089272,
+              "features/structured-shipwreck": 25.008541
+            },
+            {
+              "features/decorate-amplified-origin": 42.491431,
+              "features/decorate-overworld-origin": 42.266553,
+              "features/structured-igloo": 66.182229,
+              "features/structured-shipwreck": 25.260339
+            },
+            {
+              "features/decorate-amplified-origin": 40.277971,
+              "features/decorate-overworld-origin": 43.045734,
+              "features/structured-igloo": 67.927024,
+              "features/structured-shipwreck": 25.10788
+            },
+            {
+              "features/decorate-amplified-origin": 41.736636,
+              "features/decorate-overworld-origin": 41.606329,
+              "features/structured-igloo": 69.771258,
+              "features/structured-shipwreck": 27.978468
+            },
+            {
+              "features/decorate-amplified-origin": 41.142382,
+              "features/decorate-overworld-origin": 40.386394,
+              "features/structured-igloo": 69.39993,
+              "features/structured-shipwreck": 25.006518
+            },
+            {
+              "features/decorate-amplified-origin": 48.049271,
+              "features/decorate-overworld-origin": 43.939689,
+              "features/structured-igloo": 66.466047,
+              "features/structured-shipwreck": 25.1414
+            }
+          ],
+          "round_ms": [
+            188.132862,
+            181.31778,
+            475.630079,
+            197.142886,
+            178.796713,
+            174.861959,
+            178.152538,
+            177.516531,
+            174.641065,
+            173.425227,
+            184.528649,
+            176.001478,
+            175.693284,
+            308.448344,
+            190.814595
+          ],
+          "round_case_ms": [
+            {
+              "features/decorate-amplified-origin": 47.676521,
+              "features/decorate-overworld-origin": 42.624451,
+              "features/structured-igloo": 71.379157,
+              "features/structured-shipwreck": 26.436489
+            },
+            {
+              "features/decorate-amplified-origin": 43.218865,
+              "features/decorate-overworld-origin": 41.278236,
+              "features/structured-igloo": 70.43713,
+              "features/structured-shipwreck": 26.367965
+            },
+            {
+              "features/decorate-amplified-origin": 43.406617,
+              "features/decorate-overworld-origin": 43.327058,
+              "features/structured-igloo": 317.258638,
+              "features/structured-shipwreck": 71.420259
+            },
+            {
+              "features/decorate-amplified-origin": 54.442108,
+              "features/decorate-overworld-origin": 43.802192,
+              "features/structured-igloo": 72.563899,
+              "features/structured-shipwreck": 26.31767
+            },
+            {
+              "features/decorate-amplified-origin": 45.573222,
+              "features/decorate-overworld-origin": 42.87611,
+              "features/structured-igloo": 66.628951,
+              "features/structured-shipwreck": 23.705651
+            },
+            {
+              "features/decorate-amplified-origin": 43.345225,
+              "features/decorate-overworld-origin": 39.513872,
+              "features/structured-igloo": 66.776583,
+              "features/structured-shipwreck": 25.216644
+            },
+            {
+              "features/decorate-amplified-origin": 43.187047,
+              "features/decorate-overworld-origin": 41.288411,
+              "features/structured-igloo": 68.731323,
+              "features/structured-shipwreck": 24.933869
+            },
+            {
+              "features/decorate-amplified-origin": 46.729275,
+              "features/decorate-overworld-origin": 40.326614,
+              "features/structured-igloo": 65.834136,
+              "features/structured-shipwreck": 24.612395
+            },
+            {
+              "features/decorate-amplified-origin": 41.643264,
+              "features/decorate-overworld-origin": 41.074509,
+              "features/structured-igloo": 67.116124,
+              "features/structured-shipwreck": 24.796151
+            },
+            {
+              "features/decorate-amplified-origin": 41.41389,
+              "features/decorate-overworld-origin": 41.207559,
+              "features/structured-igloo": 65.961176,
+              "features/structured-shipwreck": 24.831765
+            },
+            {
+              "features/decorate-amplified-origin": 43.887521,
+              "features/decorate-overworld-origin": 43.201715,
+              "features/structured-igloo": 67.532821,
+              "features/structured-shipwreck": 29.89217
+            },
+            {
+              "features/decorate-amplified-origin": 42.7618,
+              "features/decorate-overworld-origin": 41.262485,
+              "features/structured-igloo": 67.179461,
+              "features/structured-shipwreck": 24.780968
+            },
+            {
+              "features/decorate-amplified-origin": 41.50575,
+              "features/decorate-overworld-origin": 42.078311,
+              "features/structured-igloo": 68.783213,
+              "features/structured-shipwreck": 23.310397
+            },
+            {
+              "features/decorate-amplified-origin": 40.626227,
+              "features/decorate-overworld-origin": 39.998074,
+              "features/structured-igloo": 196.991495,
+              "features/structured-shipwreck": 30.718347
+            },
+            {
+              "features/decorate-amplified-origin": 50.357703,
+              "features/decorate-overworld-origin": 43.102542,
+              "features/structured-igloo": 70.569448,
+              "features/structured-shipwreck": 26.767025
+            }
+          ],
+          "final_verified_round_ms": 182.024857,
+          "final_case_ms": {
+            "features/decorate-amplified-origin": 45.848121,
+            "features/decorate-overworld-origin": 41.777679,
+            "features/structured-igloo": 69.604588,
+            "features/structured-shipwreck": 24.7752
+          },
+          "median_ms": 178.796713,
+          "p95_ms": 475.630079,
+          "p99_ms": 475.630079,
+          "cpu_ms_per_measured_round": 204.66666666666657,
+          "peak_rss_kib": 181796,
+          "about": {
+            "language": "calx"
+          }
+        }
+      ]
+    }
+  },
+  "java_to_calx_elapsed_ratio": 2.3615055490240513
+}
