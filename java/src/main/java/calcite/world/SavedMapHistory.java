@@ -15,10 +15,13 @@ import java.util.*;
 public final class SavedMapHistory {
     private static final byte[] MAGIC="calcite-rescue\n".getBytes(StandardCharsets.US_ASCII);
     private SavedMapHistory(){}
-    static ChunkNbtDocument upgrade(ChunkNbtDocument doc,int version,String dimension){
+    static ChunkNbtDocument upgrade(ChunkNbtDocument doc,int version,String dimension){return upgrade(doc,version,dimension,false);}
+    static ChunkNbtDocument upgrade(ChunkNbtDocument doc,int version,String dimension,boolean structures){
         var out=only(doc.tag(),"DataVersion","Level","xPos","zPos","Status","status","sections","below_zero_retrogen","retrogen");
+        if(structures&&doc.tag().children().containsKey("structures"))out.put("structures",doc.tag().children().get("structures"));
         if(out.get("Level") instanceof CompoundTag original){
             var level=only(original,"xPos","zPos","Status","Sections","Biomes","TerrainPopulated","LightPopulated","convertedFromAlphaFormat","TileEntities");
+            if(structures&&original.children().containsKey("Structures"))level.put("Structures",original.children().get("Structures"));
             Tag entities=level.remove("TileEntities");
             if(version<=1451&&entities instanceof ListTag list){
                 if(list.elements().size()>65536)throw invalid("historical tile entities");

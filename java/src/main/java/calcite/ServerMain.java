@@ -36,6 +36,7 @@ public final class ServerMain {
             [--dimension ID] [--scale N] [--out FILE.png]
         Saved 3D picture: --render WORLD --look YAW,PITCH [--area X1,Z1,X2,Z2]
             [--fov DEGREES] [--from X,Y,Z] [--size W,H] [--y LOW,HIGH] [--view blocks|biomes|heights]
+            [--structures] [--structure ID]
         Generator picture: java -jar calcite-java.jar --render-generator vanilla --assets DIR
             [--seed N] [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2] [--view blocks|biomes|heights]
             [--view density --function OVERWORLD_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]

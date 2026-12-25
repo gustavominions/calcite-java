@@ -12,11 +12,12 @@ import javax.imageio.ImageIO;
 
 /** Standalone map rendering; deliberately bypass the server and all writable world owners. */
 final class RenderCommand {
-    private record Job(Path world,View view,Area area,Line line,HeightRange heights,String dimension,int scale,Path out,Camera camera,int width,int height,Path assets,String only,String without){}
+    private record Job(Path world,View view,Area area,Line line,HeightRange heights,String dimension,int scale,Path out,Camera camera,int width,int height,Path assets,String only,String without,boolean boxes,String structure){}
     private static Job parse(String[] args){
-        Path world=null,out=null; View view=View.BLOCKS;Area area=null;String dimension="minecraft:overworld";int scale=1;Line line=null;HeightRange heights=null;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;Path assets=null;String only=null,without=null;
+        Path world=null,out=null; View view=View.BLOCKS;Area area=null;String dimension="minecraft:overworld";int scale=1;Line line=null;HeightRange heights=null;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;Path assets=null;String only=null,without=null,structure=null;boolean boxes=false;
         for(int i=0;i<args.length;i++){
             String option=args[i];
+            if(option.equals("--structures")){boxes=true;sight=true;continue;}
             if(i+1>=args.length)throw new IllegalArgumentException("missing value for "+option);
             String value=args[++i];
             switch(option){
@@ -47,6 +48,7 @@ final class RenderCommand {
                 case "--only"->only=value;
                 case "--without"->without=value;
                 case "--assets"->assets=Path.of(value);
+                case "--structure"->{structure=SavedSceneRenderer.structureId(value);sight=true;}
                 case "--look"->look=decimals(value,2);
                 case "--fov"->{fov=Double.parseDouble(value);sight=true;}
                 case "--from"->{double[] n=decimals(value,3);from=new Point(n[0],n[1],n[2]);sight=true;}
@@ -61,12 +63,12 @@ final class RenderCommand {
         }
         if(world==null)throw new IllegalArgumentException("expected --render WORLD");
         if(line==null&&look==null&&heights!=null)throw new IllegalArgumentException("--y only goes with --slice or --look");
-        if(look==null&&sight)throw new IllegalArgumentException("--fov, --from and --size only go with --look");
+        if(look==null&&sight)throw new IllegalArgumentException("camera and structure options only go with --look");
         if(look!=null&&(line!=null||scale!=1))throw new IllegalArgumentException("--look can't be used with --slice or a nonunit --scale");
         if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
         if(line!=null&&view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
         var camera=look==null?null:new Camera(look[0],look[1],fov,from);
-        return new Job(world,view,area,line,heights,dimension,scale,out,camera,width,height,assets,only,without);
+        return new Job(world,view,area,line,heights,dimension,scale,out,camera,width,height,assets,only,without,boxes,structure);
     }
     private static double[] decimals(String text,int count){
         String[] f=text.split(",",-1);
@@ -112,7 +114,17 @@ final class RenderCommand {
             final int chunks,newer,unreadable;
             Cut cut=null;Area sceneArea=null;
             if(job.camera!=null){
-                var scene=SavedSceneRenderer.draw(inside,job.dimension,job.view,job.area,job.heights,job.camera,job.width,job.height,filter);
+                Area area=job.area;HeightRange heights=job.heights;
+                SavedSceneRenderer.Selection selected=null;
+                if(job.structure!=null){
+                    selected=SavedSceneRenderer.select(inside,job.dimension,job.area,job.structure);
+                    if(selected.box()==null)throw new IOException("there's no structure "+selected.id()+" in this area"
+                            +(selected.available().isEmpty()?"":"; found "+String.join(", ",selected.available())));
+                    area=selected.area();if(heights==null)heights=selected.heights();
+                }
+                var scene=SavedSceneRenderer.draw(inside,job.dimension,job.view,area,heights,job.camera,job.width,job.height,filter,job.boxes);
+                if(selected!=null){var b=selected.box();System.out.printf("%s goes from %d, %d, %d to %d, %d, %d%n",
+                        selected.id(),b.x1(),b.y1(),b.z1(),b.x2(),b.y2(),b.z2());}
                 image=scene.image();chunks=scene.chunks();newer=scene.newer();unreadable=scene.unreadable();sceneArea=scene.area();
                 if(job.camera.fov()!=null&&job.camera.from()==null){
                     var at=scene.lens().from();

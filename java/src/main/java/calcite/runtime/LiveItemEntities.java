@@ -112,6 +112,8 @@ public final class LiveItemEntities {
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
         default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
+        /** A witnessed ordinary grounded corpse travel; absent outside the supported stock case. */
+        default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}

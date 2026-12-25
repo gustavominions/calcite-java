@@ -36,6 +36,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.channels.NonReadableChannelException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Clock;
@@ -255,7 +256,15 @@ public final class SavedWorldStart implements AutoCloseable {
             }catch(FileAlreadyExistsException exists){
                 requireRegularLock(lockPath);
                 knownSingleLink(lockPath);
-                channel=FileChannel.open(lockPath,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+                // Read the marker through this same channel after obtaining the lock,
+                // rather than examining an unowned name before acquiring the lease.
+                try{
+                    channel=FileChannel.open(lockPath,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+                }catch(AccessDeniedException cannotRead){
+                    // A write-only lock file was usable before CAL-1820. It just needs
+                    // the marker written as before if its existing bytes can't be read.
+                    channel=FileChannel.open(lockPath,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+                }
             }
         }
         StockWorldRescue rescue=null;
@@ -290,10 +299,22 @@ public final class SavedWorldStart implements AutoCloseable {
         requireRegularLock(path);
         // Do not write through a preexisting path when its link count is unavailable.
         if(!knownSingleLink(path)&&!created)return;
+        // CAL-1820: only an exact existing snowman needs neither a write nor force.
+        // A longer file still has its first bytes marked, without truncating its tail.
+        if(!created&&holdsLockMarker(channel))return;
         var bytes=ByteBuffer.wrap(LOCK_MARKER);
         while(bytes.hasRemaining())
             if(channel.write(bytes,bytes.position())==0)throw new IOException("could not mark world session.lock");
         channel.force(true);
+    }
+
+    private static boolean holdsLockMarker(FileChannel channel){
+        try{
+            if(channel.size()!=LOCK_MARKER.length)return false;
+            var found=ByteBuffer.allocate(LOCK_MARKER.length);
+            while(found.hasRemaining())if(channel.read(found,found.position())<=0)return false;
+            return Arrays.equals(found.array(),LOCK_MARKER)&&channel.size()==LOCK_MARKER.length;
+        }catch(IOException|NonReadableChannelException unreadable){return false;}
     }
 
     private static boolean knownSingleLink(Path path)throws IOException{

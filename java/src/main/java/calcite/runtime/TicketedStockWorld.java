@@ -88,7 +88,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         boolean difficultyChanged;
         private SavedWorldStart.StockClockSave clockSave;
         private final java.util.Map<String,String> defaultClock=new java.util.HashMap<>();
-        private record ClockNotice(String dimension,long age,PinnedJoinWire.NamedClock reading){}
+        private record ClockNotice(String dimension,long age,List<PinnedJoinWire.NamedClock> readings){}
         private final java.util.List<ClockNotice> clockNotices=new java.util.ArrayList<>();
         Timeline(SavedWorldStart world)throws IOException {
             this(world.stockClockStart());
@@ -107,14 +107,26 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 var locals=new java.util.HashMap<>(clocks.overrides());locals.put(dimension,local);
                 clocks=new WorldClockBanks(clocks.global(),locals);
                 var changedClock=local.clocks().stream().filter(c->c.name().equals(name)).findFirst().orElseThrow();
-                clockNotices.add(new ClockNotice(dimension,gameTime,clockWire(changedClock)));
+                clockNotices.add(new ClockNotice(dimension,gameTime,List.of(clockWire(changedClock))));
             });
+        }
+        /** Native rule_changed(advance_time) sends the complete effective bank immediately.
+         * Keep rule notices in the same ordered per-realm queue as old plugin time writes:
+         * an earlier pending single-clock update must not undo the new rate afterwards. */
+        boolean setGameRule(String name,int value,java.util.Collection<String> dimensions){
+            if(rules==null)throw new IllegalStateException("world game rules are not bound");
+            boolean modified=rules.set(name,value);
+            if(modified&&name.equals("advance_time"))for(String dimension:dimensions){
+                var readings=clocks.effective(dimension).clocks().stream().map(this::clockWire).toList();
+                clockNotices.add(new ClockNotice(dimension,gameTime,readings));
+            }
+            return modified;
         }
         java.util.Map<String,List<byte[]>> drainPluginClocks(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
             if(clockNotices.isEmpty())return Map.of();
             var result=new LinkedHashMap<String,List<byte[]>>();
             for(var change:clockNotices){
-                var packet=calcite.wire.PlayLevelInfoPackets.writeTime(PinnedJoinWire.time(registry,change.age(),List.of(change.reading())));
+                var packet=calcite.wire.PlayLevelInfoPackets.writeTime(PinnedJoinWire.time(registry,change.age(),change.readings()));
                 result.computeIfAbsent(change.dimension(),key->new java.util.ArrayList<>()).add(packet);
             }
             clockNotices.clear();return result;
@@ -506,6 +518,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     Objects.requireNonNull(randoms.get(entry.getKey())));
         }
         @Override public calcite.world.StockGameRules stockGameRules(){check();return java.util.Objects.requireNonNull(timeline.rules);}
+        @Override public boolean setGameRule(String name,int value){
+            check();return timeline.setGameRule(name,value,dimensions.keySet());
+        }
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
         @Override public java.util.OptionalLong generationSeed(String dimension){
             return world(dimension).generationSeed(dimension);

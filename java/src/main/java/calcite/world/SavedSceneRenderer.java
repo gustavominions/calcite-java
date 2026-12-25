@@ -19,9 +19,22 @@ public final class SavedSceneRenderer {
     private SavedSceneRenderer(){}
     public record Cuboid(int x1,int y1,int z1,int x2,int y2,int z2) {
         boolean has(int x,int y,int z){return x>=x1&&x<=x2&&y>=y1&&y<=y2&&z>=z1&&z<=z2;}
+        boolean meets(Cuboid o){return x1<=o.x2&&x2>=o.x1&&y1<=o.y2&&y2>=o.y1&&z1<=o.z2&&z2>=o.z1;}
         Cuboid with(Cuboid o){return new Cuboid(Math.min(x1,o.x1),Math.min(y1,o.y1),Math.min(z1,o.z1),Math.max(x2,o.x2),Math.max(y2,o.y2),Math.max(z2,o.z2));}
         Point low(){return new Point(x1,y1,z1);}
         Point high(){return new Point((double)x2+1,(double)y2+1,(double)z2+1);}
+    }
+    public record Selection(String id,Cuboid box,List<String> available) {
+        public Selection {available=List.copyOf(available);}
+        public Area area(){if(box==null)throw new IllegalStateException("no selected structure");return new Area(box.x1,box.z1,box.x2,box.z2);}
+        public HeightRange heights(){if(box==null)throw new IllegalStateException("no selected structure");return new HeightRange(box.y1,box.y2);}
+    }
+    public static Selection select(Path folder,String dimension,Area area,String structure)throws IOException{
+        return SavedMapRenderer.selectSceneStructure(folder,dimension,area,structureId(structure));
+    }
+    public static String structureId(String value){
+        if(value.isEmpty())throw new IllegalArgumentException("empty structure identifier");
+        return ClimateRouter.qualified(value);
     }
     public record Sample(int color,float away){}
     public record Drawn(BufferedImage image,Area area,Cuboid visible,Lens lens,int chunks,int unreadable,int newer){}
@@ -33,15 +46,21 @@ public final class SavedSceneRenderer {
         return read(folder,dimension,view,area,range,null);
     }
     public static Scene read(Path folder,String dimension,View view,Area area,HeightRange range,RenderBlockFilter filter)throws IOException{
+        return read(folder,dimension,view,area,range,filter,false);
+    }
+    public static Scene read(Path folder,String dimension,View view,Area area,HeightRange range,RenderBlockFilter filter,boolean structures)throws IOException{
         Objects.requireNonNull(view);
-        return new Scene(SavedMapRenderer.sceneInput(folder,dimension,area,filter),view,range);
+        return new Scene(SavedMapRenderer.sceneInput(folder,dimension,area,filter,structures),view,range);
     }
     public static Drawn draw(Path folder,String dimension,View view,Area area,HeightRange range,Camera camera,int width,int height)throws IOException{
         return draw(folder,dimension,view,area,range,camera,width,height,null);
     }
     public static Drawn draw(Path folder,String dimension,View view,Area area,HeightRange range,Camera camera,int width,int height,RenderBlockFilter filter)throws IOException{
+        return draw(folder,dimension,view,area,range,camera,width,height,filter,false);
+    }
+    public static Drawn draw(Path folder,String dimension,View view,Area area,HeightRange range,Camera camera,int width,int height,RenderBlockFilter filter,boolean structures)throws IOException{
         size(width,height);
-        var scene=read(folder,dimension,view,area,range,filter);
+        var scene=read(folder,dimension,view,area,range,filter,structures);
         if(scene.filled==null)throw new IOException("no blocks to draw");
         var lens=scene.lens(camera,width,height);
         return new Drawn(scene.draw(lens,width,height),scene.area,scene.filled,lens,scene.chunks,scene.unreadable,scene.newer);
@@ -51,15 +70,18 @@ public final class SavedSceneRenderer {
         private final int x,y,z,wide,tall,deep;
         private final Layer[] layers;
         private final Cuboid filled;
+        private final List<SceneStructureIndex.Start> structures;
         private final int chunks,unreadable,newer;
         private Scene(SceneInput input,View view,HeightRange range){
             this.view=view;area=input.area();chunks=input.chunks().size();unreadable=input.unreadable();newer=input.newer();
             x=area.x1()>>4;z=area.z1()>>4;wide=(area.x2()>>4)-x+1;deep=(area.z2()>>4)-z+1;
-            if(chunks==0){y=tall=0;layers=new Layer[0];filled=null;return;}
+            if(chunks==0){y=tall=0;layers=new Layer[0];filled=null;structures=List.of();return;}
             int bottom=Integer.MAX_VALUE,top=Integer.MIN_VALUE;
             for(var c:input.chunks().values()){bottom=Math.min(bottom,c.bottom());top=Math.max(top,c.bottom()+c.layers().length);}
             y=bottom;tall=top-bottom;layers=new Layer[Math.multiplyExact(Math.multiplyExact(wide,deep),tall)];
             int low=range==null?bottom*16:range.low(),high=range==null?top*16-1:range.high();
+            var all=new Cuboid(area.x1(),low,area.z1(),area.x2(),high,area.z2());
+            structures=input.starts().stream().filter(s->s.whole().meets(all)).toList();
             for(var e:input.chunks().entrySet()){
                 var c=e.getValue();var pos=e.getKey();
                 for(int i=0;i<c.layers().length;i++){
@@ -85,6 +107,7 @@ public final class SavedSceneRenderer {
         }
         private int index(int x,int y,int z){return ((y-this.y)*deep+z-this.z)*wide+x-this.x;}
         public Optional<Cuboid> visible(){return Optional.ofNullable(filled);}
+        List<SceneStructureIndex.Start> structureBoxes(){return structures;}
         public int chunks(){return chunks;}public int unreadable(){return unreadable;}public int newer(){return newer;}
         public Lens lens(Camera camera,int width,int height){
             size(width,height);
@@ -93,6 +116,7 @@ public final class SavedSceneRenderer {
         }
         public BufferedImage draw(Lens lens,int width,int height){
             size(width,height);
+            if(!structures.isEmpty())return SceneStrokes.draw(this,lens,width,height,structures);
             var image=new BufferedImage(width,height,BufferedImage.TYPE_INT_ARGB);
             int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
             int across=width*2,down=height*2;

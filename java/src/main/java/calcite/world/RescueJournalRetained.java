@@ -1,0 +1,213 @@
+package calcite.world;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.CRC32C;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** Ordinary single-file retained-record rewrite. Payloads are never retained in its index. */
+final class RescueJournalRetained implements AutoCloseable {
+    private static final int BUFFER=64*1024, FRAME=8, BATCH=20, RECORD=15;
+
+    record Expected(long tick,int length,long checksum) {}
+    private record Slice(String key,int kind,long tick,long offset,int bytes,int length,long payloadSum,long recordSum) {}
+    static final class Piece {
+        private final List<Slice> rows;
+        private final int bytes;
+        private Piece(List<Slice> rows,int bytes){this.rows=List.copyOf(rows);this.bytes=bytes;}
+        int bytes(){return bytes;}
+        int records(){return rows.size();}
+    }
+    @FunctionalInterface interface Output { void write(byte[] bytes,int count)throws IOException; }
+
+    private final Path path;
+    private final long size;
+    private final Object fileKey;
+    private final FileChannel input;
+    private final byte[] copyBuffer=new byte[BUFFER];
+    private List<Piece> pieces=List.of();
+    private long tick, rewrittenBytes;
+
+    private RescueJournalRetained(Path path,long size,Object fileKey,FileChannel input){
+        this.path=path;this.size=size;this.fileKey=fileKey;this.input=input;
+    }
+
+    /** Scan only the exact owner extent and header; fail before replacement creation on invalid data. */
+    static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
+                                      Map<String,Expected> expected)throws IOException {
+        if(path==null||header==null)throw new IOException("missing active journal");
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!attrs.isRegularFile()||attrs.size()!=size||ownerKey!=null&&!ownerKey.equals(attrs.fileKey()))
+            throw new IOException("active journal changed before compaction");
+        var input=FileChannel.open(path,StandardOpenOption.READ,NOFOLLOW_LINKS);
+        var retained=new RescueJournalRetained(path,size,attrs.fileKey(),input);
+        try{
+            retained.verifySource();
+            retained.index(header,expected);
+            retained.verifySource();
+            return retained;
+        }catch(IOException|RuntimeException failure){
+            try{input.close();}catch(IOException close){failure.addSuppressed(close);}
+            throw failure;
+        }
+    }
+
+    long tick(){return tick;}
+    long rewrittenBytes(){return rewrittenBytes;}
+    List<Piece> pieces(){return pieces;}
+
+    void verifySource()throws IOException{
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!attrs.isRegularFile()||attrs.size()!=size||input.size()!=size||
+                fileKey!=null&&!fileKey.equals(attrs.fileKey()))
+            throw new IOException("active journal changed during compaction");
+    }
+
+    private void index(byte[] header,Map<String,Expected> expected)throws IOException{
+        var scan=new Cursor(input,size);
+        var actualHeader=new byte[header.length];
+        scan.take(actualHeader,actualHeader.length,null,null,null);
+        // The owner created these exact bytes, including the format-2 header CRC.
+        if(!java.util.Arrays.equals(actualHeader,header))
+            throw new IOException("active journal header changed");
+        var latest=new LinkedHashMap<String,Slice>();
+        byte[] frameHead=new byte[FRAME],batchHead=new byte[BATCH],recordHead=new byte[11],lengthHead=new byte[4];
+        var frameFields=ByteBuffer.wrap(frameHead).order(ByteOrder.LITTLE_ENDIAN);
+        var batchFields=ByteBuffer.wrap(batchHead).order(ByteOrder.LITTLE_ENDIAN);
+        var rowFields=ByteBuffer.wrap(recordHead).order(ByteOrder.LITTLE_ENDIAN);
+        var lengthFields=ByteBuffer.wrap(lengthHead).order(ByteOrder.LITTLE_ENDIAN);
+        var crc=new CRC32C();var recordCRC=new CRC32C();var payloadCRC=new CRC32C();
+        while(scan.at()<size){
+            scan.take(frameHead,FRAME,null,null,null);
+            int body=frameFields.getInt(0),sum=frameFields.getInt(4);
+            if(body<BATCH||body>Integer.MAX_VALUE-FRAME||body>size-scan.at())
+                throw new IOException("invalid active journal frame length");
+            long end=scan.at()+body;
+            crc.reset();
+            scan.take(batchHead,BATCH,crc,null,null);
+            long batchTick=batchFields.getLong(8);
+            if(Long.compareUnsigned(batchTick,tick)>0)tick=batchTick;
+            int count=batchFields.getInt(16);
+            if(count<0||count>(end-scan.at())/RECORD)
+                throw new IOException("invalid active journal record count");
+            for(int i=0;i<count;i++){
+                long offset=scan.at();
+                if(end-offset<RECORD)throw new IOException("short active journal record");
+                scan.take(recordHead,recordHead.length,crc,null,null);
+                int kind=Byte.toUnsignedInt(recordHead[0]);
+                long rowTick=rowFields.getLong(1);
+                int keyLength=Short.toUnsignedInt(rowFields.getShort(9));
+                if(end-scan.at()<keyLength+4L)throw new IOException("invalid active journal record key length");
+                byte[] keyBytes=new byte[keyLength];
+                scan.take(keyBytes,keyLength,crc,null,null);
+                String key=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(keyBytes)).toString();
+                scan.take(lengthHead,lengthHead.length,crc,null,null);
+                int length=lengthFields.getInt(0);
+                if(length<0||length>end-scan.at())throw new IOException("invalid active journal payload length");
+                if(expected.containsKey(key)){
+                    recordCRC.reset();payloadCRC.reset();
+                    recordCRC.update(recordHead);recordCRC.update(keyBytes);recordCRC.update(lengthHead);
+                    scan.take(null,length,crc,recordCRC,payloadCRC);
+                    latest.put(key,new Slice(key,kind,rowTick,offset,Math.toIntExact(scan.at()-offset),
+                            length,payloadCRC.getValue(),recordCRC.getValue()));
+                }else scan.take(null,length,crc,null,null);
+            }
+            if(scan.at()!=end||(int)crc.getValue()!=sum)throw new IOException("invalid active journal frame checksum or extent");
+        }
+
+        // Same first-insertion order as metadata; later occurrences replace their bytes, not their order.
+        var out=new ArrayList<Piece>();var rows=new ArrayList<Slice>();
+        long bytes=FRAME+BATCH;
+        for(var entry:expected.entrySet()){
+            var found=latest.get(entry.getKey());var want=entry.getValue();
+            if(found==null||found.kind()!=1||found.tick()!=want.tick())
+                throw new IOException("missing retained journal record");
+            if(found.length()!=want.length()||found.payloadSum()!=want.checksum())
+                throw new IOException("retained journal record differs");
+            if(!rows.isEmpty()&&bytes+found.bytes()>RescueJournalWriter.REWRITE_PIECE){
+                out.add(new Piece(rows,Math.toIntExact(bytes)));
+                rewrittenBytes=add(rewrittenBytes,bytes);rows.clear();bytes=FRAME+BATCH;
+            }
+            bytes+=found.bytes();
+            if(bytes>Integer.MAX_VALUE)throw new IOException("retained journal frame exceeds Java format limits");
+            rows.add(found);
+        }
+        if(!rows.isEmpty()){
+            out.add(new Piece(rows,Math.toIntExact(bytes)));
+            rewrittenBytes=add(rewrittenBytes,bytes);
+        }
+        pieces=List.copyOf(out);
+    }
+
+    private static long add(long a,long b)throws IOException{
+        try{return Math.addExact(a,b);}catch(ArithmeticException overflow){throw new IOException("journal size exhausted",overflow);}
+    }
+
+    /** Exact original record encoding and checksum, read again in bounded pieces. */
+    void copy(Piece piece,CRC32C frameCRC,Output output)throws IOException{
+        var crc=new CRC32C();
+        var buffer=ByteBuffer.wrap(copyBuffer);
+        for(var row:piece.rows){
+            crc.reset();
+            long at=row.offset();int left=row.bytes();
+            while(left>0){
+                int count=Math.min(left,copyBuffer.length);
+                buffer.clear().limit(count);
+                long place=at;
+                while(buffer.hasRemaining()){
+                    int read=input.read(buffer,place);
+                    if(read<=0)throw new IOException("retained journal read made no progress");
+                    place+=read;
+                }
+                crc.update(copyBuffer,0,count);frameCRC.update(copyBuffer,0,count);
+                output.write(copyBuffer,count);
+                at+=count;left-=count;
+            }
+            if(crc.getValue()!=row.recordSum())throw new IOException("retained journal record changed during copy");
+        }
+    }
+
+    /** A small buffered cursor, updating checksums for only the bytes consumed. */
+    private static final class Cursor {
+        private final FileChannel input;
+        private final long end;
+        private final byte[] bytes=new byte[BUFFER];
+        private final ByteBuffer buffer=ByteBuffer.wrap(bytes);
+        private int next,limit;
+        private long at;
+        Cursor(FileChannel input,long end){this.input=input;this.end=end;}
+        long at(){return at;}
+        void take(byte[] into,int count,CRC32C a,CRC32C b,CRC32C c)throws IOException {
+            if(count<0||count>end-at)throw new IOException("short active journal");
+            int copied=0;
+            while(copied<count){
+                if(next==limit)fill();
+                int n=Math.min(count-copied,limit-next);
+                if(into!=null)System.arraycopy(bytes,next,into,copied,n);
+                if(a!=null)a.update(bytes,next,n);
+                if(b!=null)b.update(bytes,next,n);
+                if(c!=null)c.update(bytes,next,n);
+                next+=n;copied+=n;at+=n;
+            }
+        }
+        private void fill()throws IOException{
+            buffer.clear().limit((int)Math.min(bytes.length,end-at));
+            int n=input.read(buffer,at);
+            if(n<=0)throw new IOException("journal read made no progress");
+            next=0;limit=n;
+        }
+    }
+    @Override public void close()throws IOException{input.close();}
+}

@@ -248,6 +248,46 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
         return moveBody(position,velocity,width,height,false,0);
     }
+    @Override public LiveItemEntities.Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){
+        // CAL-3051: an immobile (dying) living entity still travels with zero AI
+        // input. Witness a neutral, full, dry floor under the complete horizontal
+        // sweep. Other travel modes and custom attributes need the full living
+        // travel implementation; never substitute the ordinary formula there.
+        double y=position.y();
+        if(y!=Math.floor(y)||y<=minY||y+height>=maxY||!(velocity.y()<0))return null;
+        var body=new Aabb(position.x()-width/2,y,position.z()-width/2,
+                position.x()+width/2,y+height,position.z()+width/2);
+        var across=body.sweep(velocity.x(),0,velocity.z());
+        int x0=floor(across.minX()-1e-7)-1,x1=floor(across.maxX()+1e-7)+1;
+        int z0=floor(across.minZ()-1e-7)-1,z1=floor(across.maxZ()+1e-7)+1;
+        int row=floor(y)-1,top=floor(across.maxY()+1e-7)+1;
+        // Avoid missing terrain and projecting piston/lid/fence shapes from the shell.
+        // A full neutral uniform floor and only actual air above makes the source's
+        // dry `travelInAir` movement and default drag exact.
+        int floorState=-1;
+        for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++){
+            var state=level.block(new BlockPos(x,row,z));
+            if(state.isEmpty())return null;
+            int id=state.getAsInt();
+            if(floorState<0){
+                String name=registry.commandText(id);
+                if(!(name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
+                        ||name.equals("minecraft:grass_block[snowy=false]")))return null;
+                if(ResidentPistonShape.moving(id)||ResidentSpawnPosition.lidded(id)||!ResidentSpawnPosition.fullCollision(id)
+                        ||!shapes.factors(registry.blockType(id)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return null;
+                floorState=id;
+            }else if(id!=floorState)return null;
+            for(int yy=row+1;yy<=top;yy++)if(level.block(new BlockPos(x,yy,z)).orElse(-1)!=0)return null;
+        }
+        var moved=moveBody(position,velocity,width,height);
+        if(!moved.onGround()||moved.position().y()!=y
+                ||moved.position().x()!=position.x()+velocity.x()||moved.position().z()!=position.z()+velocity.z())return null;
+        // Native modified_friction with modifier=1, then f32 multiply, then f64 motion.
+        float friction=(1F-(1F-.6F)*1F)*(1F-(1F-.91F)*1F);
+        float up=1F-(1F-.98F)*1F;
+        return new LiveItemEntities.Move(moved.position(),new Vec3(velocity.x()*(double)friction,
+                -.08*(double)up,velocity.z()*(double)friction),true);
+    }
     private LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height,boolean item,double gravity){
         var body=new Aabb(position.x()-width/2,position.y(),position.z()-width/2,
                 position.x()+width/2,position.y()+height,position.z()+width/2);

@@ -182,3 +182,27 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   this batch's final material/regression additions; all added/changed
   classes subsequently compiled and focused tests passed. Not a claim
   that the complete regression suite has run.
+
+## Ninth validated slices
+
+- #1785: ordinary dry, flat residual corpse travel across loaded
+  chunk seams; exact clamp/friction/gravity ordering and saved death
+  count, no additional body-RNG draw. Broader travel subset remains.
+- #1767: saved-world structure overlays and nearest structure selection
+  derived from original Anvil structure starts/references, exact native
+  visible and occluded stroke fixtures and deterministic PNG. Generated
+  outside-owner overlay work remains open.
+- CAL-1820 (#1777): exact session.lock marker no longer rewritten;
+  exclusive channel ownership, longer-marker repair and real write-only
+  fallback verified.
+- CAL-3206 (#1809): ordinary journal compaction streams retained records
+  through 64 KiB buffers. The same 43,208,743-byte journal that previously
+  exhausted a 32 MiB heap now rewrites with 48/48 exact retained records;
+  no performance timing claim. Corruption and source mutation fenced.
+- #1689: underlying shared advance_time rule immediately publishes both
+  global and locally overridden effective clock banks before feedback;
+  actual saved owner test. New native ABI 1.23 remains unsupported.
+- Integrated storage regression rerun passed. On the previous exact
+  eighth revision, all 1,090 production and 863 test source files
+  compiled; changed classes in this batch compiled and focused tests
+  passed.

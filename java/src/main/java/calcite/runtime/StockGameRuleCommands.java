@@ -40,7 +40,10 @@ public final class StockGameRuleCommands {
                 new TranslatableText.Text(new NbtCodec.StringTag(shown)))).toNbt();
         if (given != null && given == current)
             return Optional.of(List.of(new PlayChatPresentation.SystemMessage(message, false).encode()));
-        if (given != null) rules.setGameRule(name, given);
+        if (given != null) {
+            boolean changed=rules.setGameRule(name,given);
+            if(changed&&name.equals("advance_time"))access.publishClockChanges();
+        }
         if (!feedback) return Optional.of(List.of());
         if (given != null) {
             var admin = new TranslatableText("chat.type.admin", Optional.empty(), List.of(

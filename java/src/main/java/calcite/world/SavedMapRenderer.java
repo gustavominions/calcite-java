@@ -301,7 +301,8 @@ public final class SavedMapRenderer {
 
     // Only the sampled runs of the line, in its original direction. Hold one
     // region file and one decoded chunk; no server, tickets or writes are needed.
-    private record SliceTile(Cells cells,int unreadable,int newer) {
+    private record SliceTile(Cells cells,int unreadable,int newer,SceneStructureIndex.Index structures,boolean unfinished) {
+        private SliceTile(Cells cells,int unreadable,int newer){this(cells,unreadable,newer,SceneStructureIndex.EMPTY,false);}
         static final SliceTile MISSING=new SliceTile(null,0,0),UNREADABLE=new SliceTile(null,1,0),NEWER=new SliceTile(null,0,1);
     }
     private static final class SliceReader implements AutoCloseable {
@@ -317,7 +318,8 @@ public final class SavedMapRenderer {
             for(Region r:available)regions.add(new ChunkPos(r.x,r.z));
         }
         SliceTile read(ChunkPos pos)throws IOException {return read(pos,false);}
-        SliceTile read(ChunkPos pos,boolean scene)throws IOException {
+        SliceTile read(ChunkPos pos,boolean scene)throws IOException {return read(pos,scene,false);}
+        SliceTile read(ChunkPos pos,boolean scene,boolean structures)throws IOException {
             var region=new ChunkPos(pos.regionX(),pos.regionZ());
             if(!region.equals(current)){
                 close();current=region;unreadable=false;
@@ -333,13 +335,14 @@ public final class SavedMapRenderer {
                 var doc=loaded.orElseThrow();
                 Integer source=intValue(doc.tag().children().get("DataVersion"));int version=source==null?-1:source;
                 if(version>VERSION)return SliceTile.NEWER;
-                if(version<VERSION)doc=SavedMapHistory.upgrade(doc,version,dimension);
+                if(version<VERSION)doc=SavedMapHistory.upgrade(doc,version,dimension,structures);
                 if(!Objects.equals(intValue(doc.tag().children().get("xPos")),pos.x())
                         ||!Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
                     return SliceTile.UNREADABLE;
-                if(!finished(doc,version))return SliceTile.MISSING;
+                var index=structures?SceneStructureIndex.read(pos,doc.tag().children().get("structures")):SceneStructureIndex.EMPTY;
+                if(!finished(doc,version))return structures?new SliceTile(null,0,0,index,true):SliceTile.MISSING;
                 var cell=cells(doc,scene,filter);
-                return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0);
+                return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0,index,false);
             }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
         }
         public void close()throws IOException{if(disk!=null){disk.close();disk=null;}}
@@ -420,24 +423,66 @@ public final class SavedMapRenderer {
     }
 
     /** Shared read-only Anvil/history loader for the distinct 3D palette. */
-    record SceneInput(Area area,Map<ChunkPos,Cells> chunks,int unreadable,int newer){}
-    static SceneInput sceneInput(Path folder,String dimension,Area requested,RenderBlockFilter filter)throws IOException{
+    record SceneInput(Area area,Map<ChunkPos,Cells> chunks,int unreadable,int newer,List<SceneStructureIndex.Start> starts){}
+    static SceneInput sceneInput(Path folder,String dimension,Area requested,RenderBlockFilter filter,boolean structures)throws IOException{
         var regions=regions(folder);var saved=bounds(regions);var area=requested==null?saved:requested;
         long n=((long)(area.x2>>4)-(area.x1>>4)+1)*((long)(area.z2>>4)-(area.z1>>4)+1);
         if(n>4096)throw new IllegalArgumentException("3D area takes "+n+" chunks; maximum is 4096");
         var chunks=new LinkedHashMap<ChunkPos,Cells>();int unreadable=0,newer=0;
+        var starts=new ArrayList<SceneStructureIndex.Start>();
+        var unfinished=new LinkedHashMap<ChunkPos,SceneStructureIndex.Index>();
+        var reached=new LinkedHashSet<SceneStructureIndex.Reference>();
+        var outside=new LinkedHashSet<ChunkPos>();
         try(var disk=new SliceReader(folder,dimension,regions,filter)){
             for(var region:regions){
                 int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
                 int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);
-                for(int z=z1;z<=z2;z++)for(int x=x1;x<=x2;x++){
-                    var at=new ChunkPos(x,z);var tile=disk.read(at,true);
+                // Native found().pop(): reverse each region's requested chunk order.
+                for(int z=z2;z>=z1;z--)for(int x=x2;x>=x1;x--){
+                    var at=new ChunkPos(x,z);var tile=disk.read(at,true,structures);
                     unreadable+=tile.unreadable;newer+=tile.newer;
-                    if(tile.cells!=null)chunks.put(at,tile.cells);
+                    if(tile.cells!=null){
+                        chunks.put(at,tile.cells);
+                        if(structures){
+                            starts.addAll(tile.structures.starts());
+                            for(var ref:tile.structures.refs())if(reached.add(ref)&&!inside(area,ref.owner()))outside.add(ref.owner());
+                        }
+                    }else if(structures&&tile.unfinished)unfinished.put(at,tile.structures);
+                }
+            }
+            if(structures&&!chunks.isEmpty()){
+                for(var e:unfinished.entrySet())starts.addAll(SceneStructureIndex.reaching(e.getValue(),e.getKey(),reached));
+                for(var pos:outside){
+                    var tile=disk.read(pos,true,true);
+                    if(tile.cells!=null)starts.addAll(tile.structures.starts());
+                    else if(tile.unfinished)starts.addAll(SceneStructureIndex.reaching(tile.structures,pos,reached));
                 }
             }
         }
-        return new SceneInput(area,Map.copyOf(chunks),unreadable,newer);
+        return new SceneInput(area,Map.copyOf(chunks),unreadable,newer,List.copyOf(starts));
     }
-
+    private static boolean inside(Area area,ChunkPos pos){
+        return pos.x()>=area.x1>>4&&pos.x()<=area.x2>>4&&pos.z()>=area.z1>>4&&pos.z()<=area.z2>>4;
+    }
+    /** Native structure_in: no outside-owner search; only actual starts in the
+     * requested area, including unfinished starts reached from completed chunks. */
+    static SavedSceneRenderer.Selection selectSceneStructure(Path folder,String dimension,Area requested,String id)throws IOException{
+        var regions=regions(folder);var saved=bounds(regions);var area=requested==null?saved:requested;
+        var search=new SceneStructureIndex.Search(id,area);
+        var unfinished=new LinkedHashMap<ChunkPos,SceneStructureIndex.Index>();
+        var reached=new HashSet<SceneStructureIndex.Reference>();
+        try(var disk=new SliceReader(folder,dimension,regions,null)){
+            for(var region:regions){
+                int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
+                int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);
+                for(int z=z2;z>=z1;z--)for(int x=x2;x>=x1;x--){
+                    var at=new ChunkPos(x,z);var tile=disk.read(at,true,true);
+                    if(tile.cells!=null){search.look(tile.structures.starts());reached.addAll(tile.structures.refs());}
+                    else if(tile.unfinished&&!tile.structures.starts().isEmpty())unfinished.put(at,tile.structures);
+                }
+            }
+        }
+        for(var e:unfinished.entrySet())search.look(SceneStructureIndex.reaching(e.getValue(),e.getKey(),reached));
+        return search.result();
+    }
 }

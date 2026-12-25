@@ -8,13 +8,17 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPOutputStream;
 
 public final class SavedWorldLockMarkerTest {
     private static final byte[] MARKER="☃".getBytes(StandardCharsets.UTF_8);
+    private static final FileTime STAMP=FileTime.fromMillis(1_700_000_000_000L);
 
     public static void main(String[] args)throws Exception{
         Path temporary=Files.createTempDirectory("calcite-lock-marker");
@@ -26,13 +30,44 @@ public final class SavedWorldLockMarkerTest {
             open(world);
             equal(Files.readAllBytes(lock),MARKER,"fresh lease marker");
 
+            // Exact preexisting marker remains unchanged, but the world is still exclusively locked.
+            Files.setLastModifiedTime(lock,STAMP);
+            var observed=Files.getLastModifiedTime(lock);
+            try(var held=SavedWorldStart.open(world)){
+                if(!Files.getLastModifiedTime(lock).equals(observed))
+                    throw new AssertionError("correct session.lock was rewritten");
+                try{
+                    open(world);
+                    throw new AssertionError("a second exclusive owner was admitted");
+                }catch(IOException expected){
+                    if(!expected.getMessage().contains("already held"))throw expected;
+                }
+                if(!Files.getLastModifiedTime(lock).equals(observed))
+                    throw new AssertionError("rejected owner changed the lock");
+            }
+            equal(Files.readAllBytes(lock),MARKER,"untouched marker");
+
             if(Files.getFileStore(world).supportsFileAttributeView("unix")){
-                Files.write(lock,new byte[]{1,2,3,4,5});
-                open(world);
-                equal(Files.readAllBytes(lock),new byte[]{MARKER[0],MARKER[1],MARKER[2],4,5},"prefix without truncate");
+                replaced(world,lock,new byte[0],MARKER,"empty");
+                replaced(world,lock,new byte[]{1,2,3},MARKER,"other");
+                replaced(world,lock,new byte[]{MARKER[0],MARKER[1]},MARKER,"short");
+                replaced(world,lock,new byte[]{1,2,3,4,5},new byte[]{MARKER[0],MARKER[1],MARKER[2],4,5},"prefix without truncate");
+                replaced(world,lock,new byte[]{MARKER[0],MARKER[1],MARKER[2],9},
+                        new byte[]{MARKER[0],MARKER[1],MARKER[2],9},"marked prefix with tail is not exact");
+
+                // A read-denied but writable lock retains the old behavior.
+                if(Files.getFileStore(world).supportsFileAttributeView("posix")){
+                    var perms=Files.getPosixFilePermissions(lock);
+                    Files.write(lock,new byte[]{1,2,3});
+                    try{
+                        Files.setPosixFilePermissions(lock,Set.of(PosixFilePermission.OWNER_WRITE));
+                        open(world);
+                    }finally{Files.setPosixFilePermissions(lock,perms);}
+                    equal(Files.readAllBytes(lock),MARKER,"write-only marker fallback");
+                }
 
                 Files.delete(lock);
-                Path other=Files.write(temporary.resolve("separate"),new byte[]{4,5,6});
+                Path other=Files.write(temporary.resolve("separate"),MARKER);
                 Files.createLink(lock,other);
                 try{
                     open(world);
@@ -40,15 +75,23 @@ public final class SavedWorldLockMarkerTest {
                 }catch(IOException expected){
                     if(!expected.getMessage().contains("more than one link"))throw expected;
                 }
-                equal(Files.readAllBytes(other),new byte[]{4,5,6},"separate hard-link target not modified");
+                equal(Files.readAllBytes(other),MARKER,"correct marker cannot bypass hard-link refusal");
             }
             equal(Files.readAllBytes(level),before,"opening the lease does not write world metadata");
-            System.out.println("saved world startup marks exclusive leases without truncating or following hard links");
+            System.out.println("saved world startup: exact marker untouched, exclusive lease retained, other markers repaired without truncating or following hard links");
         }finally{
             try(var files=Files.walk(temporary)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
         }
+    }
+
+    private static void replaced(Path world,Path lock,byte[] initial,byte[] wanted,String description)throws IOException{
+        Files.write(lock,initial);Files.setLastModifiedTime(lock,STAMP);
+        var before=Files.getLastModifiedTime(lock);
+        open(world);
+        equal(Files.readAllBytes(lock),wanted,description);
+        if(Files.getLastModifiedTime(lock).equals(before))throw new AssertionError("marker wasn't rewritten: "+description);
     }
 
     private static void open(Path world)throws IOException{

@@ -2,11 +2,13 @@ package calcite.world;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.zip.CRC32C;
 
 /** Single-owner format-2 journal file. An uncertain write permanently fences this handle. */
 final class RescueJournalFile implements AutoCloseable {
@@ -59,6 +61,45 @@ final class RescueJournalFile implements AutoCloseable {
         byte[] frame = RescueJournalWriter.frame(sequence, tick, records);
         writeDurably(frame);
         sequence++;
+    }
+
+    /** CAL-3206: write a checked ordinary piece directly from the retained source offsets. */
+    synchronized void appendRetained(long tick,RescueJournalRetained source,RescueJournalRetained.Piece piece)
+            throws IOException {
+        if(failed||!channel.isOpen())throw new IOException("journal is closed or has an uncertain write");
+        if(sequence==0)throw new IOException("journal sequence exhausted");
+        long start=channel.position();
+        var head=ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN);
+        // Zero length is deliberately not a frame, even if a placeholder CRC happened to match.
+        head.putInt(0).putInt(0).putLong(sequence).putLong(tick).putInt(piece.records());
+        var crc=new CRC32C();crc.update(head.array(),8,20);
+        // The old journal remains until every frame, including its patched checksum, is forced.
+        // A failure after the placeholder/header leaves only an uncertain replacement.
+        failed=true;
+        writeBytes(head.array(),head.capacity());
+        source.copy(piece,crc,this::writeBytes);
+        if(channel.position()-start!=piece.bytes())throw new IOException("retained frame extent differs");
+        // Publish length last, only after the source checks and checksum are complete.
+        patchInt(start+4,(int)crc.getValue());
+        patchInt(start,piece.bytes()-8);
+        channel.force(true);
+        sequence++;failed=false;
+    }
+
+    private void patchInt(long place,int value)throws IOException{
+        var encoded=ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value);
+        encoded.flip();
+        while(encoded.hasRemaining()){
+            int n=channel.write(encoded,place);
+            if(n<=0)throw new IOException("journal frame header write made no progress");
+            place+=n;
+        }
+    }
+
+    private void writeBytes(byte[] bytes,int count)throws IOException{
+        var buffer=ByteBuffer.wrap(bytes,0,count);
+        while(buffer.hasRemaining())
+            if(channel.write(buffer)<=0)throw new IOException("journal write made no progress");
     }
 
     private void writeDurably(byte[] bytes) throws IOException {

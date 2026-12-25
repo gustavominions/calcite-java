@@ -819,11 +819,16 @@ final class LiveResidentMobs {
                 }
             }
             if(m.health<=0){
-                m.endTurn();m.age++;dirty.add(from);
                 if(alreadyDying&&++m.death>=20){
+                    m.endTurn();m.age++;dirty.add(from);
                     remove(m);deaths.addLast(new Death(m.id,m.uuid));
                     if(deaths.size()>4096)deaths.removeFirst();
+                    continue;
                 }
+                // isImmobile disables AI input, not ordinary residual motion. The
+                // dead body's living-only inside/landing effects remain skipped.
+                corpseTravel(m,from,activate);
+                m.endTurn();m.age++;dirty.add(from);
                 continue;
             }
             if(despawn(m,difficulty)){
@@ -932,6 +937,22 @@ final class LiveResidentMobs {
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();
+    }
+    private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate)throws IOException{
+        if(!m.ground||m.type.flying()||m.name.equals("minecraft:chicken")||m.noAi()||m.noGravity||m.wards!=null||!m.equipment.isEmpty())return;
+        var fields=m.original.children();
+        if(fields.containsKey("attributes")||fields.containsKey("Passengers")||fields.containsKey("RootVehicle"))return;
+        var v=m.velocity;
+        var clipped=new Vec3(snapSmall(v.x()),snapSmall(v.y()),snapSmall(v.z()));
+        // On a witnessed neutral dry floor the ordinary default living travel
+        // applies, with no inputs or effects and no accumulated corpse fall.
+        var moved=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
+        if(moved==null)return;
+        var to=ChunkPos.containing(moved.position().x(),moved.position().z());
+        if(!world.available(to))return;
+        if(!from.equals(to))activate.at(to);
+        relocate(m,moved.position());m.ground=moved.onGround();m.velocity=moved.velocity();
+        dirty.add(to);
     }
     private static BlockPos eyesAt(Mob m){
         var p=m.pos;

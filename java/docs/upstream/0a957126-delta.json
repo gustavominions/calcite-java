@@ -770,7 +770,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Saved and stock generator scenes, exact outline table, 100000 saved pixels, 3000 rays, generator 7680 unfiltered and 7680 filtered pixels. Names/custom block names/tag filters with all 318 official tags verified; structure overlay/selection remains."
+      "java_evidence": "Saved and generator 3D camera/filter, raw structure start/reference overlays and nearest structure selection for saved Anvil, exact native boxes and visible/occluded stroke checks. Generated external-owner overlays remain separate."
     },
     {
       "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
@@ -1579,7 +1579,8 @@
         "src/worldgen/region.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Exact whole-file session.lock marker untouched under same exclusive read-write channel; other marker repair and read-denied write-only fallback verified. Broader startup loading and performance work remaining."
     },
     {
       "commit": "ce969ee4876204fe75fbf7d7217bb310f2d784c6",
@@ -1753,7 +1754,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider section bounds; all stock LOCATION; item and orb landing/farmland RNG/honey; bounded zombie and blaze resident-target hurt-by, alert retention, melee and volley. Other native tickets and unsupported species/AI remain."
+      "java_evidence": "Oversize collider bounds, all 68 LOCATION, item/orb landing RNG/honey, zombie/blaze resident targeting, bounded flat corpse residual travel across loaded seams; normal default dry flat floor only. Other native ticket/species/travel behavior remains."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2156,7 +2157,8 @@
         "tools/ci_suite_groups.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Underlying advance_time existing shared/local rule owner sends full effective clock bank immediately before feedback, ordered prior plugin update, rate/age preserved. Native ABI 1.23 world-state/game-rule access and events not implemented."
     },
     {
       "commit": "b751251e319a3e336c0861c046103bd4d8a76a94",
@@ -2538,7 +2540,8 @@
         "src/test/cal_3206.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Ordinary retained journal rewrite via offsets and 64KiB streaming; 43.2MB original under 32MiB heap now succeeds, 48/48 exact retained records, exact bounded frames and corruption fences. Provider/single native commit publication remains absent."
     },
     {
       "commit": "a6e28cc0928b728630fb7a4db060aacc38a4fd1d",
@@ -2786,7 +2789,8 @@
         "src/test/cal_3146.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native fetch/cache retry owner absent; Java requires explicit verified local worldgen assets. No fake network download fallback."
     },
     {
       "commit": "248485819e4c5f44f038801fd223a1e9c3bb2158",
