@@ -56,6 +56,15 @@ final class FreshUnstructuredBatch {
     private final Map<ChunkPos,List<Observation>> anchorPassQuarts=new HashMap<>();
     private int anchorTerrain,anchorPasses,reusedPasses,otherPasses;
 
+    // The detached runtime adapter must use the actual generation owner's source,
+    // not recreate the preset and silently widen its accepted configuration.
+    static FreshUnstructuredBatch fromStockOwner(StockWorldGeneration.FreshBatchInputs inputs,
+            List<ChunkPos> centers)throws IOException {
+        var owner=inputs.owner();
+        return new FreshUnstructuredBatch(centers,"minecraft:overworld",owner.seed(),owner.level(),
+                inputs.source(),inputs.surfaces(),inputs.carvers(),inputs.facts(),inputs.templates());
+    }
+
     static FreshUnstructuredBatch overworld(List<ChunkPos> centers,long seed,NoiseTerrain.Level level,
             SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException {
         return overworld(centers,seed,level,surfaces,carvers,FeatureFacts.open(facts),templates);

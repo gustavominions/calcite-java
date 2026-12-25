@@ -227,6 +227,12 @@ public final class ClimateBiomeSource {
     public List<String> possibleBiomes() { return List.copyOf(new LinkedHashSet<>(names)); }
     boolean fixedBiome() { return kind==Kind.FIXED; }
     boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
+
+    /** Exact built-in preset and pinned registry; written multi-noise points are not this capability. */
+    boolean stockOverworldSource() {
+        return kind==Kind.MULTI_NOISE&&depthIndex==Overworld.INDEX
+                &&biomeRegistry==VanillaWorldRegistries.v26_4_1().biomes();
+    }
     List<Point> points() { return points; }
 
     ChunkSectionNbt.Registry biomeRegistry() { return biomeRegistry; }

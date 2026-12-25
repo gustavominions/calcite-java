@@ -121,6 +121,40 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&noise.equals("minecraft:end")&&level.minY()==0&&level.height()==256&&source.endSource();
     }
 
+    /**
+     * Private generation-owner capability consumed by the experimental detached
+     * batch adapter. Storage compatibility/read-set capture is a separate gate.
+     * The actual source identity (and its immutable search tree) must be retained:
+     * reconstructing a superficially equivalent source changes history-key identity.
+     */
+    record FreshBatchInputs(StockWorldGeneration owner,ClimateBiomeSource source,
+                            SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+                            StockStructureTemplates templates) {
+        FreshBatchInputs {
+            Objects.requireNonNull(owner);
+            if(owner.source!=source||owner.surfaces!=surfaces||owner.carvers!=carvers
+                    ||owner.loadedFacts!=facts||owner.structureAssets==null
+                    ||owner.structureAssets.templates()!=templates)
+                throw new IllegalArgumentException("batch inputs differ from their generation owner");
+        }
+    }
+
+    static boolean freshBatchShape(String dimension,String type,String noise,NoiseTerrain.Level level,
+                                   ClimateBiomeSource source,boolean sky,boolean structures,boolean hasTemplates) {
+        return "minecraft:overworld".equals(dimension)&&"minecraft:overworld".equals(type)
+                &&"minecraft:overworld".equals(noise)&&level!=null&&level.minY()==-64&&level.height()==384
+                &&sky&&!structures&&hasTemplates&&source!=null&&source.stockOverworldSource();
+    }
+
+    Optional<FreshBatchInputs> freshBatchInputs()throws IOException {
+        if(kind!=Kind.NOISE)return Optional.empty();
+        var stem=compound(compound(settings.children().get("dimensions")).children().get(dimension));
+        String type=string(stem.children().get("type"));
+        if(!freshBatchShape(dimension,type,noise,level,source,sky,structures,structureAssets!=null))
+            return Optional.empty();
+        return Optional.of(new FreshBatchInputs(this,source,surfaces,carvers,featureFacts(),structureAssets.templates()));
+    }
+
     StockTerrainMemo.Snapshot stockTerrainMemoStats() {
         return stockTerrainMemo==null ? new StockTerrainMemo.Snapshot(0,0,0,0,0) : stockTerrainMemo.snapshot();
     }
