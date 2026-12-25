@@ -347,3 +347,24 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
 - The 15 native QA/CI/release commits were reviewed against the actual
   upstream changed-file patches in [native QA audit](JAVA-UPSTREAM-NATIVE-QA-AUDIT.md).
   This is a separate audit category, not 15 newly ported Java behaviors.
+
+## Seventeenth validated slices
+
+- #1788 homogeneous compound/list filter paths extend real storage owner
+  operations: 33 native edit results and 11 reads, 32 native post-states
+  exact. Deliberately retain all-or-nothing staged Java rollback for the
+  one native partial-mutation error; exact 24 durable namespace batches
+  and cold replay.
+- #1785 free rocket presentation: nine exact sound/event cases including
+  Silent and neutral honey landing, order before actual expiry burst and
+  no replay after owner reopen.
+- CAL-2676 typed block entity declaration refs and sync metadata feed
+  existing approved recipient FULL projection. Five ordered types, two
+  physical views and exact unchanged saves; known unsynced rows omitted.
+- Existing ordinary journal owner now propagates a sticky failed append/
+  compaction state into its read/frontier/close fence. Actual post-append
+  directory listing denial preserves old terrain and complete new log;
+  cold recovery exact. This is ordinary safety, not a native timed retry
+  or provider-owner port.
+- #1798 native cumulative mail queue/budget owner absent; current detached
+  mail projections kept unchanged.

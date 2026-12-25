@@ -100,8 +100,7 @@ public final class StockDataCommands {
             if(!verb.equals("get"))return reply(true,true,"commands.data.entity.invalid");
             Tag data=playerData(target);String path=in.more()?in.take():null;
             if(path!=null) {
-                var found=find(data,path);
-                if(found.isEmpty())return reply(true,true,"arguments.nbtpath.nothing_found",text(path));
+                var found=StockStoragePath.findRequired(data,path);
                 if(found.size()!=1)return reply(true,true,"commands.data.get.multiple");data=found.getFirst();
             }
             if(in.more()) {
@@ -112,7 +111,8 @@ public final class StockDataCommands {
                 return reply(feedback,false,"commands.data.entity.get",text(path),text(target.name()),text(Double.toString(scale)),number((int)Math.floor(n*scale)));
             }
             return reply(feedback,false,"commands.data.entity.query",text(target.name()),shown(data));
-        } catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption invalid){return Optional.empty();}
+        } catch(StockStoragePath.Failure failed){return failureReply(failed);}
+        catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption invalid){return Optional.empty();}
     }
     public Optional<List<byte[]>> execute(String command,int permission,boolean feedback)throws IOException {
         if(permission<2||permission>4||!command.startsWith("data "))return Optional.empty();
@@ -124,8 +124,7 @@ public final class StockDataCommands {
             if(verb.equals("get")) {
                 Tag result=data;String p=in.more()?in.take():null;
                 if(p!=null) {
-                    var found=find(data,p);
-                    if(found.isEmpty())return reply(true,true,"arguments.nbtpath.nothing_found",text(p));
+                    var found=StockStoragePath.findRequired(data,p);
                     if(found.size()!=1)return reply(true,true,"commands.data.get.multiple");
                     result=found.getFirst();
                 }
@@ -151,7 +150,7 @@ public final class StockDataCommands {
                 String provider=in.take();List<Tag> values;
                 if(provider.equals("value"))values=List.of(snbt(in.take()));
                 else if(provider.equals("from")&&in.take().equals("storage")) {
-                    var from=read(Id.read(in.take()));values=in.more()?find(from,in.take()):List.<Tag>of(from);
+                    var from=read(Id.read(in.take()));values=in.more()?StockStoragePath.findRequired(from,in.take()):List.<Tag>of(from);
                     if(values.isEmpty())return reply(true,true,"commands.data.merge.failed");
                 } else return Optional.empty();
                 result=StockStoragePath.edit(data,path,action,values,index);
@@ -160,9 +159,13 @@ public final class StockDataCommands {
             write(id,(CompoundTag)result.value());
             return reply(feedback,false,"commands.data.storage.modified",text(id.toString()));
         } catch(StockStoragePath.Failure failed) {
-            if(failed.value!=null)return reply(true,true,failed.key,shown(failed.value));
-            if(failed.index!=null)return reply(true,true,failed.key,number(failed.index));
-            return reply(true,true,failed.key);
+            return failureReply(failed);
         } catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    private static Optional<List<byte[]>> failureReply(StockStoragePath.Failure failed)throws IOException{
+        if(failed.path!=null)return reply(true,true,failed.key,text(failed.path));
+        if(failed.value!=null)return reply(true,true,failed.key,shown(failed.value));
+        if(failed.index!=null)return reply(true,true,failed.key,number(failed.index));
+        return reply(true,true,failed.key);
     }
 }

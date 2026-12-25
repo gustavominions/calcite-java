@@ -168,5 +168,8 @@ final class StockWorldRescue implements AutoCloseable {
         return true;
     }
 
+    /** A failed journal writer may already have published a complete or partial pending batch. */
+    Throwable failure(){return rotation.failure();}
+
     @Override public void close() throws IOException { rotation.close(); }
 }

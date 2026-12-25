@@ -1,9 +1,10 @@
 package calcite.runtime;
 
-// Port of the ordinary, homogeneous subset of MIT Calcite nbt/path.calx and
+// Port of the homogeneous subset of MIT Calcite nbt/path.calx and
 // world/command_storage.calx. Copyright (c) 2026 Aaen Studios.
 
 import calcite.command.CommandNbtPath;
+import calcite.world.CommandSnbtPrefix;
 import calcite.wire.NbtCodec.*;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,14 +16,26 @@ import java.util.Objects;
  * only on success. No change to file or rescue-journal ownership. */
 final class StockStoragePath {
     private StockStoragePath() {}
-    private record Step(String key,Integer index,boolean all) {}
+    private record Step(String key,Integer index,boolean all,CompoundTag pattern,boolean root,int end) {}
+    private record Path(String text,List<Step> steps) {}
+    private static final class Search {
+        final List<Tag> values=new ArrayList<>();
+        int reached;
+    }
+    private static final class Run {
+        final boolean[] found;
+        final Match match=new Match();
+        Run(int steps){found=new boolean[steps];}
+    }
     record Changed(Tag value,int count) {}
     static final class Failure extends RuntimeException {
         private static final long serialVersionUID=1L;
         final String key;
         final Tag value;
         final Integer index;
-        private Failure(String key,Tag value,Integer index){super(key,null,false,false);this.key=key;this.value=value;this.index=index;}
+        final String path;
+        private Failure(String key,Tag value,Integer index){this(key,value,index,null);}
+        private Failure(String key,Tag value,Integer index,String path){super(key,null,false,false);this.key=key;this.value=value;this.index=index;this.path=path;}
     }
     private enum Edit {SET,REMOVE,INSERT,MERGE}
     private record Operation(Edit edit,List<Tag> sources,int index) {}
@@ -33,10 +46,8 @@ final class StockStoragePath {
         return new CompoundTag(fields);
     }
 
-    // The existing command parser recognizes the full native path syntax.
-    // This live evaluator admits names and ordinary []/[index] only; do
-    // not approximate compound filters or match-root syntax.
-    private static List<Step> path(String input) {
+    // Keep parser syntax and storage budgets independent of the evaluator.
+    private static Path path(String input) {
         if(input.length()>4096)throw new IllegalArgumentException("path exceeds stock parser budget");
         CommandNbtPath.Prefix parsed;
         try {parsed=CommandNbtPath.savedPrefix(input);}
@@ -47,9 +58,19 @@ final class StockStoragePath {
             char c=input.charAt(i);
             if(c=='.'){i++;continue;}
             if(c=='[') {
-                int end=input.indexOf(']',i+1);if(end<0)throw new IllegalArgumentException("unclosed index");
-                String n=input.substring(i+1,end);
-                out.add(new Step(null,n.isEmpty()?null:Integer.valueOf(n),n.isEmpty()));i=end+1;
+                if(i+1<input.length()&&input.charAt(i+1)=='{'){
+                    var pattern=patternAt(input,i+1);i=pattern.end();
+                    if(i>=input.length()||input.charAt(i++)!=']')throw new IllegalArgumentException("unclosed match");
+                    out.add(new Step(null,null,false,(CompoundTag)pattern.value(),false,i));
+                }else{
+                    int end=input.indexOf(']',i+1);if(end<0)throw new IllegalArgumentException("unclosed index");
+                    String n=input.substring(i+1,end);i=end+1;
+                    out.add(new Step(null,n.isEmpty()?null:Integer.valueOf(n),n.isEmpty(),null,false,i));
+                }
+            } else if(c=='{') {
+                if(!out.isEmpty())throw new IllegalArgumentException("matched root must be first");
+                var pattern=patternAt(input,i);i=pattern.end();
+                out.add(new Step(null,null,false,(CompoundTag)pattern.value(),true,i));
             } else {
                 String key;
                 if(c=='"'||c=='\'') {
@@ -60,32 +81,90 @@ final class StockStoragePath {
                     if(i==input.length())throw new IllegalArgumentException("unclosed key");i++;key=b.toString();
                 }else{
                     int start=i;while(i<input.length()&&".[]{}".indexOf(input.charAt(i))<0)i++;
-                    if(i==start)throw new IllegalArgumentException("unsupported matched path");
+                    if(i==start)throw new IllegalArgumentException("invalid path key");
                     key=input.substring(start,i);
                 }
-                out.add(new Step(key,null,false));
+                CompoundTag match=null;
+                if(i<input.length()&&input.charAt(i)=='{'){
+                    var pattern=patternAt(input,i);i=pattern.end();match=(CompoundTag)pattern.value();
+                }
+                out.add(new Step(key,null,false,match,false,i));
             }
             if(out.size()>calcite.wire.NbtCodec.DEFAULT_LIMITS.depth())throw new IllegalArgumentException("path depth exceeds stock NBT budget");
         }
-        return List.copyOf(out);
+        return new Path(input,List.copyOf(out));
+    }
+    private static CommandSnbtPrefix.Read patternAt(String input,int at){
+        var result=CommandSnbtPrefix.read(input,at).orElseThrow(()->new IllegalArgumentException("invalid match"));
+        if(result.translation()!=null||!(result.value() instanceof CompoundTag))throw new IllegalArgumentException("invalid compound match");
+        return result;
+    }
+    private static Failure nothing(Path path,int at){
+        int end=path.steps().get(at).end();
+        // Native reuses the [] node identity, so its last end wins.
+        if(path.steps().get(at).all())for(var step:path.steps())if(step.all())end=step.end();
+        return new Failure("arguments.nbtpath.nothing_found",null,null,path.text().substring(0,end));
+    }
+    private static final class Match {
+        // Bounded partial-list traversal even for repeated nested patterns.
+        private int remaining=1_000_000;
+        boolean test(Tag expected,Tag actual){
+            if(--remaining<0)throw new IllegalArgumentException("NBT match work exceeds stock budget");
+            if(actual==null||expected.type()!=actual.type())return false;
+            if(expected instanceof CompoundTag want&&actual instanceof CompoundTag have){
+                if(have.children().size()<want.children().size())return false;
+                for(var field:want.children().entrySet())
+                    if(!test(field.getValue(),have.children().get(field.getKey())))return false;
+                return true;
+            }
+            if(expected instanceof ListTag want&&actual instanceof ListTag have){
+                var wanted=elements(want);var available=elements(have);
+                if(wanted.isEmpty())return available.isEmpty();
+                if(available.size()<wanted.size())return false;
+                for(Tag w:wanted){
+                    boolean hit=false;
+                    for(Tag h:available)if(test(w,h)){hit=true;break;}
+                    if(!hit)return false;
+                }
+                return true;
+            }
+            return expected.equals(actual);
+        }
     }
 
-    static List<Tag> find(Tag value,String text) {
-        var out=new ArrayList<Tag>();
-        find(value,path(text),0,out);
-        return List.copyOf(out);
+    static List<Tag> find(Tag value,String text){return find(value,text,false);}
+    static List<Tag> findRequired(Tag value,String text){return find(value,text,true);}
+    private static List<Tag> find(Tag value,String text,boolean required){
+        var path=path(text);var search=new Search();
+        find(value,path.steps(),0,search,new Match());
+        if(required&&search.values.isEmpty())throw nothing(path,search.reached);
+        return List.copyOf(search.values);
     }
-    private static void find(Tag value,List<Step> path,int at,List<Tag> out) {
-        if(at==path.size()){if(value!=null)out.add(value);return;}
+    private static void find(Tag value,List<Step> path,int at,Search search,Match match){
+        if(value==null)return;
+        search.reached=Math.max(search.reached,at);
+        if(at==path.size()){search.values.add(value);return;}
         var step=path.get(at);
-        if(step.key()!=null){
-            if(value instanceof CompoundTag c)find(c.children().get(step.key()),path,at+1,out);
+        if(step.root()){
+            if(value instanceof CompoundTag&&match.test(step.pattern(),value))find(value,path,at+1,search,match);
             return;
         }
+        if(step.key()!=null){
+            if(value instanceof CompoundTag c){
+                Tag child=c.children().get(step.key());
+                if(step.pattern()==null||match.test(step.pattern(),child))find(child,path,at+1,search,match);
+            }
+            return;
+        }
+        if(step.pattern()!=null&&!(value instanceof ListTag))return;
         var values=elements(value);
         if(values==null)return;
-        if(step.all())for(Tag v:values)find(v,path,at+1,out);
-        else {int index=index(step.index(),values.size());if(index>=0)find(values.get(index),path,at+1,out);}
+        if(step.all()||step.pattern()!=null){
+            for(Tag v:values)if(step.pattern()==null||match.test(step.pattern(),v))find(v,path,at+1,search,match);
+        }else{
+            int index=index(step.index(),values.size());
+            if(index>=0)find(values.get(index),path,at+1,search,match);
+        }
     }
 
     static Changed edit(CompoundTag data,String text,String action,List<Tag> sources,int index) {
@@ -104,27 +183,61 @@ final class StockStoragePath {
             }
             default->throw new IllegalArgumentException("unsupported data operation");
         };
-        return update(data,path(text),0,op);
+        var path=path(text);var run=new Run(path.steps().size());
+        var changed=update(data,path.steps(),0,op,run);
+        if(op.edit()!=Edit.REMOVE)for(int i=0;i<run.found.length-1;i++)if(!run.found[i])throw nothing(path,i);
+        return changed;
     }
 
-    private static Changed update(Tag current,List<Step> path,int at,Operation op) {
+    private static Changed update(Tag current,List<Step> path,int at,Operation op,Run run) {
         if(at==path.size())return leaf(current,op);
         var step=path.get(at);
+        boolean last=at+1==path.size(),set=op.edit()==Edit.SET,remove=op.edit()==Edit.REMOVE;
+        if(step.root()){
+            if(last&&(set||remove))return new Changed(current,0);
+            if(!(current instanceof CompoundTag)||!run.match.test(step.pattern(),current))return new Changed(current,0);
+            run.found[at]=true;
+            return update(current,path,at+1,op,run);
+        }
         if(current==null){
             if(op.edit()==Edit.REMOVE)return new Changed(null,0);
             current=step.key()!=null?new CompoundTag(Map.of()):new ListTag(0,List.of());
         }
         if(step.key()!=null){
             if(!(current instanceof CompoundTag compound))return new Changed(current,0);
-            var changed=update(compound.children().get(step.key()),path,at+1,op);
+            Tag child=compound.children().get(step.key());
+            if(step.pattern()!=null){
+                if(child==null){
+                    if(remove||last&&set)return new Changed(current,0);
+                    child=step.pattern();
+                }else if(!run.match.test(step.pattern(),child))return new Changed(current,0);
+            }else if(child==null&&remove)return new Changed(current,0);
+            run.found[at]=true;
+            var changed=update(child,path,at+1,op,run);
             var fields=new LinkedHashMap<>(compound.children());
             if(changed.value()==null)fields.remove(step.key());
             else fields.put(step.key(),changed.value());
             return new Changed(new CompoundTag(fields),changed.count());
         }
+        if(step.pattern()!=null&&!(current instanceof ListTag))return new Changed(current,0);
         var values=elements(current);
         if(values==null)return new Changed(current,0);
-        boolean array=!(current instanceof ListTag),last=at+1==path.size();
+        boolean array=!(current instanceof ListTag);
+        if(step.pattern()!=null){
+            var result=new ArrayList<Tag>(values.size());int count=0;boolean hit=false;
+            for(Tag before:values){
+                if(!run.match.test(step.pattern(),before)){result.add(before);continue;}
+                hit=true;run.found[at]=true;
+                var changed=update(before,path,at+1,op,run);
+                count+=changed.count();if(changed.value()!=null)result.add(changed.value());
+            }
+            if(!hit&&!remove&&(!last||!set||values.isEmpty())){
+                run.found[at]=true;
+                var changed=update(last&&set?null:step.pattern(),path,at+1,op,run);
+                count+=changed.count();if(changed.value()!=null)result.add(changed.value());
+            }
+            return new Changed(homogeneous(result),count);
+        }
         if(values.isEmpty()&&step.all()&&op.edit()!=Edit.REMOVE) {
             if(array){
                 if(last&&op.edit()==Edit.SET){
@@ -137,7 +250,8 @@ final class StockStoragePath {
             }
             // Native getOrCreateTag makes one suitable element for [] on a
             // previously empty list. For a last set, the element is the value.
-            var changed=update(null,path,at+1,op);
+            run.found[at]=true;
+            var changed=update(null,path,at+1,op,run);
             return changed.value()==null?new Changed(current,changed.count()):
                     new Changed(homogeneous(List.of(changed.value())),changed.count());
         }
@@ -147,6 +261,7 @@ final class StockStoragePath {
         for(int i=0;i<values.size();i++){
             Tag before=values.get(i);
             if(!step.all()&&i!=only){result.add(before);continue;}
+            run.found[at]=true;
             if(array&&last&&op.edit()==Edit.SET){
                 Tag chosen=op.sources().getLast();
                 Tag numeric=asArrayNumber(current,chosen);
@@ -159,7 +274,7 @@ final class StockStoragePath {
                 result.add(numeric);
                 continue;
             }
-            var changed=update(before,path,at+1,op);
+            var changed=update(before,path,at+1,op,run);
             count+=changed.count();
             if(changed.value()!=null)result.add(changed.value());
         }

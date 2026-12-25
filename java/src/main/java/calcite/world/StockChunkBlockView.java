@@ -76,6 +76,12 @@ public final class StockChunkBlockView {
     public StockChunkBlockView withBlockEntities(List<StockBlockEntityView.Type> ordered) {
         return new StockChunkBlockView(registry,shown,fallback,StockBlockEntityView.of(registry,shown,ordered),biomes,types);
     }
+    /** Bind actual typed block->entity associations in their frozen type order.
+     * Existing shown-state approvals still govern the resulting stock type. */
+    public StockChunkBlockView withDeclaredBlockEntities(GeneratedBlockEntityDeclarations.Bound declared) {
+        if(declared.registry()!=registry)throw new IllegalArgumentException("declared block entity registry differs");
+        return withBlockEntities(declared.viewTypes());
+    }
     public StockChunkBlockView withStockEntityRemap(Map<Integer,Integer> pairs) {
         return new StockChunkBlockView(registry,shown,fallback,entities.withStockRemap(pairs),biomes,types);
     }
@@ -91,6 +97,7 @@ public final class StockChunkBlockView {
     }
     SyncedBiomeView syncedBiomes(){return biomes;}
     int serverEntity(String name) { return entities.serverId(name); }
+    boolean serverEntitySynced(int id) { return entities.serverSynced(id); }
 
     /** ClientFacts.shown: inherit valid common property values; explicit shown properties override those. */
     private static int matchingState(Tag name,String text) {

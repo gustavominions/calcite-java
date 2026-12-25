@@ -71,14 +71,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!silent)honeySound.accept(feet);
         return true;
     }
-    @Override public void rocketLanded(Vec3 feet,Vec3 moved){
+    private java.util.function.Consumer<Vec3> rocketHoneySound=at->{};
+    void rocketHoneySound(java.util.function.Consumer<Vec3> sink){rocketHoneySound=Objects.requireNonNull(sink);}
+    @Override public boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){
         // move(Vec3,Vec3) uses the conservative collision fence and the same
         // 0.25 body as the free native rocket. Resolve its actual support with
         // that same geometry; do not invent a draw from a merely nearby block.
         var support=calcite.game.BodyKinematics.support(this::blocks,box(feet),feet,moved.x(),moved.z(),false).orElse(null);
         var on=StockLanding.onBlock(level,feet,support);
         int state=level.block(on).orElse(0);
-        if(registry.blockType(state)==FARMLAND)farmlandDraw.run();
+        if(registry.blockType(state)==FARMLAND){farmlandDraw.run();return false;}
+        if(state!=HONEY)return false;
+        if(!silent)rocketHoneySound.accept(feet);
+        return true;
     }
     @Override public boolean landed(calcite.game.ExperienceOrb orb,boolean silent){
         // Native keep_acted consumes the same dimension float for an orb on farmland.

@@ -125,10 +125,16 @@ public final class LiveBlockPublications {
     }
 
     void itemHoneySound(String dimension,Vec3 at,long seed){
+        honeySound(dimension,at,seed,PlaySoundPackets.Source.AMBIENT);
+    }
+    void rocketHoneySound(String dimension,Vec3 at,long seed){
+        honeySound(dimension,at,seed,PlaySoundPackets.Source.NEUTRAL);
+    }
+    private void honeySound(String dimension,Vec3 at,long seed,PlaySoundPackets.Source source){
         checkOwner();
         var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(
                 ScalarItemStacks.builtin().stockSoundId("minecraft:block.honey_block.slide")),
-                PlaySoundPackets.Source.AMBIENT,PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,seed);
+                source,PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,seed);
         try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16));}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }

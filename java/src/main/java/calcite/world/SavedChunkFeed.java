@@ -88,6 +88,9 @@ public final class SavedChunkFeed {
                         return FreshStockLighting.project(chunk,entity);
                     int id=view.serverEntity(key.value());
                     if(id<0)throw new IOException("custom block entity requires a client block entity view");
+                    // Native builds a FULL's custom ID map only from synced types;
+                    // a known unsynced entity stays in storage but emits no update tag.
+                    if(!view.serverEntitySynced(id))return Optional.empty();
                     return Optional.of(ChunkPacket.BlockEntity.at(((IntTag)fields.get("x")).value()&15,
                             ((IntTag)fields.get("y")).value(),((IntTag)fields.get("z")).value()&15,id,
                             StockBlockEntityView.customUpdateTag(entity)));

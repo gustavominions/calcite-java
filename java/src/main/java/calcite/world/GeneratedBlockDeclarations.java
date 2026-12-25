@@ -15,7 +15,7 @@ public final class GeneratedBlockDeclarations {
     private static final Set<String> STATE_FIELDS=Set.of("air","random_ticks","fluid","solid","replaceable",
             "collision","support","opacity","light");
     private static final Set<String> BLOCK_FIELDS=Set.of("template","properties","default","states","turned",
-            "left_right","front_back","callbacks","weathers","item");
+            "left_right","front_back","callbacks","weathers","item","block_entity");
     private static final List<String> CALLBACKS=List.of("neighbor","tick","random_tick","use","break","place","remove",
             "shape","inside","land","step_on","fall_on","projectile","minecart","neighbor_changed_entity",
             "before_break","drops","pick","open");
@@ -24,9 +24,14 @@ public final class GeneratedBlockDeclarations {
         public Definition{Objects.requireNonNull(name);Objects.requireNonNull(fields);}
     }
     /** Exact custom state template IDs in registry order, also used natively by spawn_templates. */
-    public record Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,Map<String,Integer> callbacks) {
+    public record Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,
+                        Map<String,Integer> callbacks,Map<String,String> blockEntities) {
+        public Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,Map<String,Integer> callbacks) {
+            this(registry,templates,blockItems,callbacks,Map.of());
+        }
         public Bound {
-            Objects.requireNonNull(registry);templates=List.copyOf(templates);blockItems=Map.copyOf(blockItems);callbacks=Map.copyOf(callbacks);
+            Objects.requireNonNull(registry);templates=List.copyOf(templates);blockItems=Map.copyOf(blockItems);
+            callbacks=Map.copyOf(callbacks);blockEntities=Map.copyOf(blockEntities);
             if(registry.names().size()!=BASE+templates.size())throw new IllegalArgumentException("template count differs");
         }
         public int template(int state){Objects.checkIndex(state,registry.names().size());return state<BASE?state:templates.get(state-BASE);}
@@ -54,6 +59,7 @@ public final class GeneratedBlockDeclarations {
         var all=new ArrayList<GeneratedBlockRegistry.DeclaredBlock>();
         var templates=new ArrayList<Integer>();
         var blockItems=new LinkedHashMap<String,String>();
+        var blockEntities=new LinkedHashMap<String,String>();
         var callbackFlags=new LinkedHashMap<String,Integer>();
         int type=STOCK.blockTypeCount();
         for(int d=0;d<given.size();d++) {
@@ -65,6 +71,9 @@ public final class GeneratedBlockDeclarations {
             int flags=callbacks(fields);callbackFlags.put(declaration.name(),flags);
             boolean callback=(flags&4)!=0,weather=optionalId(fields,"weathers")!=null;
             String item=optionalId(fields,"item");if(item!=null)blockItems.put(declaration.name(),item);
+            // Retain the named association for the detached recipient type view.
+            // The generated facts still do not create custom block entities or tickers.
+            String blockEntity=optionalId(fields,"block_entity");if(blockEntity!=null)blockEntities.put(declaration.name(),blockEntity);
             String template=optionalId(fields,"template");
             // Native template_state falls back to stone where the template isn't a vanilla block.
             var block=STOCK.definedBlock(template==null?"minecraft:stone":template);
@@ -81,7 +90,7 @@ public final class GeneratedBlockDeclarations {
             }
             all.add(new GeneratedBlockRegistry.DeclaredBlock(schemas.get(d),states));
         }
-        return new Bound(GeneratedBlockRegistry.withDeclaredBlocks(all),templates,blockItems,callbackFlags);
+        return new Bound(GeneratedBlockRegistry.withDeclaredBlocks(all),templates,blockItems,callbackFlags,blockEntities);
     }
 
     private static boolean matches(GeneratedStateCodec codec,int state,Map<String,Tag> when) {

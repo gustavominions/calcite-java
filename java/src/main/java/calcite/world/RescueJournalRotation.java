@@ -35,7 +35,8 @@ final class RescueJournalRotation implements AutoCloseable {
     private byte[] activeHeader;
     private long size, compactAt;
     private Long oldest;
-    private boolean failed, closed, compactionDeferred;
+    private volatile Throwable failure;
+    private boolean closed, compactionDeferred;
 
     private RescueJournalRotation(Path directory, String prefix, long maxBytes, HeaderSource headers) {
         this.directory = directory;
@@ -83,7 +84,7 @@ final class RescueJournalRotation implements AutoCloseable {
         try {
             file.append(tick, records);
         } catch (IOException | RuntimeException failure) {
-            failed = true;
+            this.failure = failure;
             throw failure;
         }
         metadata.putAll(changes);
@@ -252,7 +253,7 @@ final class RescueJournalRotation implements AutoCloseable {
                     System.Logger.Level.INFO,"Rescue journal compaction resumed");
             compactionDeferred=false;
         } catch (IOException | RuntimeException failure) {
-            failed = true;
+            this.failure = failure;
             if(retained!=null){
                 try{retained.close();}catch(IOException close){failure.addSuppressed(close);}
             }
@@ -313,8 +314,11 @@ final class RescueJournalRotation implements AutoCloseable {
         return a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b;
     }
 
+    /** Nonblocking observation by the owning world's read/admission fences. */
+    Throwable failure() { return failure; }
+
     private void requireActive() throws IOException {
-        if (failed || closed || file == null) throw new IOException("journal is closed or fenced");
+        if (failure != null || closed || file == null) throw new IOException("journal is closed or fenced",failure);
     }
 
     /** Close while preserving all files for recovery. */

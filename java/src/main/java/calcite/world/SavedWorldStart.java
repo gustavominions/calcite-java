@@ -432,7 +432,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Native CommandStorage reads each namespace once within its owning world. */
     public synchronized StockCommandStorage stockCommandStorage(Path expectedWorld)throws IOException{
         active();
-        if(uncertainSave!=null)throw new IOException("saved world is fenced after a possibly partial write",uncertainSave);
+        requireUnfencedSave();
         if(lock.isShared()||!root.equals(expectedWorld.toAbsolutePath().normalize()))
             throw new IOException("command storage requires its exclusive world owner");
         if(stockCommandStorage==null)stockCommandStorage=new StockCommandStorage();
@@ -1452,7 +1452,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
     // Nonblocking lease check for the owner when it handles a detached readback or cached packet.
     boolean acceptsVoidFrontier(VoidChunkFrontier frontier){
-        return !closed&&uncertainSave==null&&lock.isValid()&&frontier==voidFrontier;
+        return !closed&&uncertainSave==null&&rescueFailure()==null&&lock.isValid()&&frontier==voidFrontier;
     }
 
     VoidFrontierPaths voidFrontierPaths(VoidChunkFrontier frontier,VoidChunkGeneration generation)throws IOException{
@@ -3382,9 +3382,15 @@ public final class SavedWorldStart implements AutoCloseable {
         SaveWriteUncertain.Part part;
     }
 
+    private Throwable rescueFailure(){
+        var journal=rescue;
+        return journal==null?null:journal.failure();
+    }
     private void requireUnfencedSave()throws IOException{
         var failed=uncertainSave;
         if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
+        var journalFailed=rescueFailure();
+        if(journalFailed!=null)throw new IOException("saved world is fenced after a failed rescue journal write",journalFailed);
     }
     private void requireKnownSave()throws IOException{
         requireUnfencedSave();
@@ -3441,6 +3447,9 @@ public final class SavedWorldStart implements AutoCloseable {
             try(var channel=lockFile;var lease=lock;var journal=rescue){
                 if(journal!=null&&uncertainSave!=null)
                     throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
+                var journalFailed=rescueFailure();
+                if(journalFailed!=null)
+                    throw new IOException("rescue journal retained after a failed journal write",journalFailed);
             }
         }
     }

@@ -29,7 +29,9 @@ import java.util.random.RandomGenerator;
 /** Dimension-owned, saved free-flying firework rockets. Sidecar writes share the item owner. */
 final class LiveFireworks {
     record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch, Integer attached) {}
-    record Event(long serial, int entity, Vec3 position, boolean burst, int explosions) {}
+    record Event(long serial, int entity, Vec3 position, boolean burst, int explosions,boolean honey) {
+        Event(long serial,int entity,Vec3 position,boolean burst,int explosions){this(serial,entity,position,burst,explosions,false);}
+    }
     private static final class Rocket {
         final int id;
         final UUID uuid;
@@ -134,8 +136,8 @@ final class LiveFireworks {
         var ticking=Set.copyOf(active);
         for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
             var from=r.column();if(!ticking.contains(from))continue;
-            if(r.life==0)event(r,false);
             if(r.attached!=null){
+                if(r.life==0)event(r,false);
                 var player=followers.get(r.attached);
                 if(player!=null){
                     var p=player.position();
@@ -174,13 +176,20 @@ final class LiveFireworks {
                     var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
                     var fall=world.residentFall(body,next,delta,r.fallDistance,move.onGround());
                     r.fallDistance=fall.pendingDistance();
-                    if(fall.landedDistance().isPresent())world.rocketLanded(feet,delta);
+                    if(fall.landedDistance().isPresent()&&world.rocketLanded(feet,delta,
+                            EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))
+                        // A rocket can also expire this turn: keep the landing before
+                        // its burst even when no subsequent View is left for it.
+                        event(r,feet,false,true);
                 }
             }
             r.position=move.position();r.velocity=next;
             double across=Math.hypot(next.x(),next.z());
             r.yaw=turn(r.yaw,(float)Math.toDegrees(Math.atan2(next.x(),next.z())));
             r.pitch=turn(r.pitch,(float)Math.toDegrees(Math.atan2(next.y(),across)));
+            // Native rocket_end hears the first free flight after rocket_move's
+            // block effects, at the new position, never where Silent is set.
+            if(r.life==0&&EntityNumbers.intOr(r.original.children().get("Silent"),0)==0)event(r,false);
             dirty.add(from);dirty.add(to);r.life++;
             boolean colored=explosions(r)>0;
             if(r.life>r.lifetime||hit&&colored){event(r,true);rockets.remove(r.uuid);}
@@ -194,8 +203,9 @@ final class LiveFireworks {
     private static int explosions(Rocket r){
         return ScalarItemStacks.builtin().effective(r.stack,Component.FIREWORKS) instanceof Fireworks fw?fw.explosions().size():0;
     }
-    private void event(Rocket r,boolean burst){
-        events.addLast(new Event(++serial,r.id,r.position,burst,explosions(r)));
+    private void event(Rocket r,boolean burst){event(r,r.position,burst,false);}
+    private void event(Rocket r,Vec3 at,boolean burst,boolean honey){
+        events.addLast(new Event(++serial,r.id,at,burst,honey?0:explosions(r),honey));
         while(events.size()>4096)events.removeFirst();
     }
     private static LiveItemEntities.EntityState pluginState(Rocket r){

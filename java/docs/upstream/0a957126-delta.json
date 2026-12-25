@@ -694,7 +694,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "verified_focused_behavior",
-      "java_evidence": "Five physical denied read/write/move scenarios plus denied marked resume confirmed original rescue bytes retained and actual cold resume. Native timed retry, rollback, Windows, full disk/provider cases remain absent."
+      "java_evidence": "Five actual denied reads/writes/move resume preserve logs and exact cold recovery. Ordinary post-append listing failure now propagates sticky owner fence; no false clean close, exact newer journal/old MCA retained and cold replay. Native general timed retry rollback Windows/provider still absent."
     },
     {
       "commit": "eaf07ad45144ce06966f3aca57189da735ee8677",
@@ -1429,7 +1429,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Declared state/shape/item/entity/block metadata, local selected feature callback+actual wider typed facts/tag binding, 28674 typed states, 417534 stock tag checks, real wide storage reorder; approved recipient projection derives true defaults and 4096 exact host/client cells. Generated mixed real/pending order fixed. Full live mod ABI/scheduler and live custom items/entities still absent."
+      "java_evidence": "Typed state/shape/item/entity/block declarations; selected wider feature/facts/tags and named storage; approved full property recipient view; typed block-entity refs and sync=false omitted from actual FULL, two recipient physical tests and unchanged persisted data. Generated block entity order exact. Native live mod ABI/admission/ticker still missing."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1770,7 +1770,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider bounds, all LOCATION, item/orb landing RNG/honey, zombie/blaze targets, bounded corpse residual slide and grounded fall reset, stale health and late animal death gates, free rocket grounded/airborne persisted fall and level RNG. Other native tickets/species/travel/inside event remain."
+      "java_evidence": "Oversize collider, LOCATION owner, item/orb/rocket falling/RNG and honey presentation, resident zombie/blaze targets, corpse late-death settlement, living player stale health gate. Other native ticket/species/travel/inside event remain."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2042,7 +2042,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Existing real command storage handles homogeneous multi-value append/prepend/insert/merge and numeric arrays. 34 native edits and 5 reads exact, 34 owner commands, 29 exact durable batches and cold replay. Native failed partial in-place mutations, filters/hetero and performance strategy incomplete."
+      "java_evidence": "Actual command storage 34 homogeneous native edits +5 reads, and 33 native filter edits +11 reads. Exact native 32 post-states, last error intentionally stages rollback rather than native partial mutation. Owner exact 29/24 durable batches and cold byte recovery. Full partial inplace/hetero/performance gap."
     },
     {
       "commit": "8818381289a29a2038d00a493ce6ee9e3e91e600",
@@ -2513,7 +2513,8 @@
         "src/plugin/services.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native actual message-send queue and per-recipient cumulative budget/deferred backlog absent; detached Java mail projection no production caller, no gate or fake throttle."
     },
     {
       "commit": "c3c0c37cab9b0f191f53bbd2db4c77afeaaac88e",

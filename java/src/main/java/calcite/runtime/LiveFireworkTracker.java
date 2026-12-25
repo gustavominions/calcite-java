@@ -43,7 +43,14 @@ final class LiveFireworkTracker {
             }
         }
         if(lastEvent>=0)for(var event:events)if(event.serial()>lastEvent){
-            if(visible(event.position(),viewer,sent,48)){
+            if(event.honey()){
+                // Body.honey_fall_act emits an entity event, not a launch sound.
+                // It belongs to viewers already tracking the entity, not to a
+                // newly paired viewer (nor a late/reloaded rocket).
+                if(visible(event.position(),viewer,sent,64)
+                        &&known.values().stream().anyMatch(r->r.entity()==event.entity()))
+                    out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(event.entity(),(byte)54)));
+            }else if(visible(event.position(),viewer,sent,48)){
                 if(event.burst()){
                     boolean paired=known.values().stream().anyMatch(r->r.entity()==event.entity())
                             ||visible.values().stream().anyMatch(r->r.entity()==event.entity());

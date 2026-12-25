@@ -31,6 +31,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private LivePrecipitation precipitation;
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
+    private Consumer<calcite.game.Vec3> rocketHoneySound=at->{};
+    void rocketHoneySound(calcite.game.Vec3 at){rocketHoneySound.accept(at);}
 
     public LiveSimulationHooks(TicketedStockWorld dimension, boolean sky, MovementShapeCatalog shapes,
             calcite.world.StockFluidFacts fluidFacts,
@@ -61,6 +63,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         world.containers.feedback(out,dimension,random,seeds,blocks);
         blocks.notes.feedback(out,dimension,seeds);
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
+        rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
     }
     public LivePlayWorld world() { return world; }
     public void bindEyeblossomFeedback(LiveBlockPublications out,String dimension){

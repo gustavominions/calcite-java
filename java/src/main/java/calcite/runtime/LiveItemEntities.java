@@ -161,8 +161,8 @@ public final class LiveItemEntities {
         default Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){return null;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         // Free rocket landings use the projectile's own presentation, not the
-        // loose-item AMBIENT sound. The supported stock farmland draw is shared.
-        default void rocketLanded(Vec3 feet,Vec3 moved){}
+        // loose-item AMBIENT sound. Return the non-sound honey event even when silent.
+        default boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();

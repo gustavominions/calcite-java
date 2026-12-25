@@ -87,8 +87,7 @@ public final class StockCommandStorageNativeOwnerTest {
                 if(last instanceof CompoundTag wrapper&&wrapper.children().containsKey(""))last=wrapper.children().get("");
                 if(!new IntTag(-256).equals(last))throw new AssertionError("numeric array scale "+last);
                 byte[] before=Files.readAllBytes(path);
-                for(String command:List.of("data modify storage fixture:dst list append value 'x'",
-                        "data modify storage fixture:dst created[{n:8}].n set value 0")){
+                for(String command:List.of("data modify storage fixture:dst list append value 'x'")){
                     if(c.execute(command,4,true).isPresent())throw new AssertionError("unsupported route accepted: "+command);
                     if(!Arrays.equals(before,Files.readAllBytes(path)))throw new AssertionError("unsupported route saved");
                 }

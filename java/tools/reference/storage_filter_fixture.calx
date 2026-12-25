@@ -1,0 +1,135 @@
+module rig.port_storage_filter_witness
+import nbt.path.{PathFailure,parse as parse_path}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag,merge_compound}
+import resources.identifier.{Identifier}
+import world.command_storage.{CommandStorage,StorageEdit}
+
+fn tag(text: str)->Tag {return parse(String(text))!}
+fn id(text: str)->Identifier {return Identifier.parse(String(text))!}
+fn status(f: PathFailure)->String {
+    return match f {
+        PathFailure.NothingFound(p) => "arguments.nbtpath.nothing_found:{p}",
+        PathFailure.TooDeep => String("arguments.nbtpath.too_deep"),
+        PathFailure.ExpectedList(_) => String("commands.data.modify.expected_list"),
+        PathFailure.ExpectedObject(_) => String("commands.data.modify.expected_object"),
+        PathFailure.InvalidIndex(_) => String("commands.data.modify.invalid_index"),
+        PathFailure.Unexpected(_) => String("command.failed"),
+    }
+}
+fn change(s: mut CommandStorage,label: str,path: str,edit: StorageEdit) {
+    let target=id("fixture:dst")
+    let result=match s.change(target.copy(),parse_path(String(path))!,edit) {
+        ok(n)=>"{n}",
+        err(f)=>status(f),
+    }
+    println("{label}\t{result}\t{s.get(target).to_snbt()}")
+}
+fn source(s: CommandStorage,from: str,path: str)->List<Tag> {
+    return s.found(id(from),parse_path(String(path))!)!
+}
+fn combined(values: List<Tag>)->StorageEdit {
+    var out=JavaHashMap<String,Tag>()
+    for v in values {
+        let Tag.Compound(m)=v else panic("not a compound in fixture")
+        merge_compound(mut out,m)
+    }
+    return StorageEdit.Merge(out)
+}
+pub fn main() {
+    var s=CommandStorage()
+    s.set(id("fixture:src"),tag("\{matches:[\{k:1,n:6\},\{k:2,n:7\},\{k:1,n:8\}],nums:[I;3,4]\}"))
+    s.set(id("fixture:dst"),tag("\{kind:\"root\",obj:\{k:1,n:2,sub:\{x:3\}\},rows:[\{k:1,n:1,t:[1,2]\},\{k:2,n:2,t:[2,1]\},\{k:1,n:3,t:[]\}],empty:[],ints:[I;1,2],emptyobj:\{\},bad:[\{a:[]\},\{a:0\}],\"a.b\":\{k:1,n:3\}\}"))
+    change(mut s,"key-match-set","obj\{k:1\}.n",StorageEdit.Set(tag("5")))
+    change(mut s,"key-match-wrong-type","obj\{k:1b\}.n",StorageEdit.Set(tag("9")))
+    change(mut s,"key-create","made\{k:3\}.v",StorageEdit.Set(tag("7")))
+    change(mut s,"key-final-absent","later\{k:3\}",StorageEdit.Set(tag("\{k:3\}")))
+    change(mut s,"key-final-merge-create","merged\{k:1\}",combined([tag("\{n:8\}")]))
+    change(mut s,"key-final-set","obj\{k:1\}",StorageEdit.Set(tag("\{k:1,n:6,sub:\{x:3\}\}")))
+    change(mut s,"key-no-match-final","obj\{k:4\}",StorageEdit.Set(tag("\{k:4\}")))
+    change(mut s,"key-remove-miss","obj\{k:4\}",StorageEdit.Remove)
+    change(mut s,"key-remove-hit","merged\{k:1\}",StorageEdit.Remove)
+    change(mut s,"list-filter-set","rows[\{k:1\}].n",StorageEdit.Set(tag("8")))
+    change(mut s,"list-filter-merge","rows[\{t:[1,2]\}]",combined([tag("\{m:9\}")]))
+    change(mut s,"list-empty-pattern","rows[\{t:[]\}].n",StorageEdit.Set(tag("9")))
+    change(mut s,"list-repeat-pattern","rows[\{t:[2,2]\}].n",StorageEdit.Set(tag("10")))
+    change(mut s,"list-pattern-too-long","rows[\{t:[2,2,2]\}].n",StorageEdit.Set(tag("11")))
+    change(mut s,"list-filter-create","rows[\{k:3\}].n",StorageEdit.Set(tag("12")))
+    change(mut s,"list-filter-final-no-match","rows[\{k:4\}]",StorageEdit.Set(tag("\{k:4\}")))
+    change(mut s,"list-filter-set-empty","empty[\{k:1\}]",StorageEdit.Set(tag("\{k:2\}")))
+    change(mut s,"list-filter-create-empty","newrows[\{k:5\}].n",StorageEdit.Set(tag("4")))
+    change(mut s,"list-filter-final-merge-create","rows[\{k:4\}]",combined([tag("\{n:13\}")]))
+    change(mut s,"list-filter-remove","rows[\{k:1\}]",StorageEdit.Remove)
+    change(mut s,"array-filter-not-list","ints[\{\}]",StorageEdit.Remove)
+    change(mut s,"root-read-edit","\{kind:\"root\"\}.obj.n",StorageEdit.Set(tag("12")))
+    change(mut s,"root-negative","\{kind:\"other\"\}.obj.n",StorageEdit.Set(tag("13")))
+    change(mut s,"root-terminal-set","\{kind:\"root\"\}",StorageEdit.Set(tag("\{kind:\"other\"\}")))
+    change(mut s,"root-terminal-remove","\{kind:\"root\"\}",StorageEdit.Remove)
+    change(mut s,"root-merge","\{kind:\"root\"\}",combined([tag("\{rootMerged:1\}")]))
+    change(mut s,"quoted-child","\"a.b\"\{k:1\}.n",StorageEdit.Set(tag("15")))
+    let edit27=StorageEdit.Insert(-1,source(s,"fixture:src","matches[\{k:1\}].n"))
+    change(mut s,"source-ordered-filter","copied",edit27)
+    let edit28=StorageEdit.Set(source(s,"fixture:src","matches[\{k:1\}].n")[1].copy())
+    change(mut s,"source-last-filter","picked",edit28)
+    let edit29=combined(source(s,"fixture:src","matches[\{k:1\}]"))
+    change(mut s,"source-filter-merge","fromMerged",edit29)
+    change(mut s,"pattern-array-equality","\{ints:[I;1,2]\}.obj.n",StorageEdit.Set(tag("16")))
+    change(mut s,"pattern-array-order","\{ints:[I;2,1]\}.obj.n",StorageEdit.Set(tag("17")))
+    var trial=s.copy()
+    change(mut trial,"failure-partial-rollback","bad[\{\}].a",StorageEdit.Insert(-1,[tag("1")]))
+    let read0=match s.found(id("fixture:dst"),parse_path(String("rows[\{k:3\}].n"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-0\t{read0}")
+    let read1=match s.found(id("fixture:dst"),parse_path(String("rows[\{k:2\}].t[]"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-1\t{read1}")
+    let read2=match s.found(id("fixture:dst"),parse_path(String("obj\{sub:\{x:3\}\}.n"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-2\t{read2}")
+    let read3=match s.found(id("fixture:dst"),parse_path(String("\{kind:\"root\"\}.picked"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-3\t{read3}")
+    let read4=match s.found(id("fixture:dst"),parse_path(String("\"a.b\"\{k:1\}.n"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-4\t{read4}")
+    let read5=match s.found(id("fixture:dst"),parse_path(String("rows[\{t:[1,2]\}].n"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-5\t{read5}")
+    let read6=match s.found(id("fixture:dst"),parse_path(String("rows[\{k:99\}].n"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-6\t{read6}")
+    let read7=match s.found(id("fixture:dst"),parse_path(String("\{kind:\"other\"\}.obj.n"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-7\t{read7}")
+    let read8=match s.found(id("fixture:dst"),parse_path(String("rows[\{k:2\}].x.y"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-8\t{read8}")
+    let read9=match s.found(id("fixture:dst"),parse_path(String("rows[\{k:2\}].t[].foo[]"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-9\t{read9}")
+    let read10=match s.found(id("fixture:dst"),parse_path(String("ints[\{\}]"))!) {
+        ok(values)=>Tag.List(values).to_snbt(),
+        err(f)=>status(f),
+    }
+    println("read-10\t{read10}")
+}
