@@ -24,6 +24,19 @@ public final class StockExecuteCommand {
     private static final int MAX_BRANCHES=1024, MAX_MODIFIERS=64, MAX_NESTING=16;
     private static final Set<String> DIMENSIONS=Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end");
     private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
+    /** Names already handled by execute in, limited to levels presently owned.
+     * Lookup only: no chunk ticket, generation or transfer is requested. */
+    public static List<String> completionDimensions(PreparedCohortService.TicketedWorld world) {
+        if(world==null)return List.of();
+        var names=new ArrayList<String>(DIMENSIONS.size());
+        for(String dimension:DIMENSIONS) {
+            try {if(world.level(dimension)!=null)names.add(dimension);}
+            catch(IOException|IllegalArgumentException|IllegalStateException unavailable) { /* not owned */ }
+        }
+        names.sort(String::compareTo);
+        return List.copyOf(names);
+    }
+
     @FunctionalInterface public interface Dispatcher {
         Optional<List<byte[]>> run(String command,PreparedCohortService.Player source,
                 List<PreparedCohortService.Player> players)throws IOException;

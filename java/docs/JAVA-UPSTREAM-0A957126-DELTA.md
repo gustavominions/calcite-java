@@ -142,3 +142,22 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   stock state IDs, 2,434 boxes, 100,000 pixels and 3,000 independent rays.
   The actual saved Anvil test emits repeatable PNG bytes and never writes
   source data; generator scenes, block filters and overlays remain open.
+
+## Seventh validated slices
+
+- #1785: exact XP orb fall persistence and farmland owner RNG, one-shot
+  honey event 54 and slide sound, and bounded live zombie target retention
+  and resident melee settlement. Current supported resident species only.
+- #1808: 47 exact named argument fixtures, open-dimension lookup,
+  world clock IDs and waypoint named/hex color. No permission tree changes.
+- CAL-2498 (#1767): stock generator scene uses the same private generated
+  Anvil and scene camera. Compared 7,680 pixels derived from independently
+  generated native raw blocks/biomes; block filters and overlays remain.
+- CAL-3267 (#1838): five actual JVM interruption points during oversized
+  journal archival, original files and region before-image exact.
+- #1745: optional compaction startup refusal no longer invalidates a
+  completed durable batch. Actual saves during refusal and exact cold
+  recovery; ambiguous new journal still fences.
+- CAL-2829 (#1755): bounded 8 MiB ordinary journal rewrite frames and
+  oversized singleton, exact order, sequence and complete/torn recovery.
+  The full native streaming/async/provider mechanisms remain separate.

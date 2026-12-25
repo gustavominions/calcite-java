@@ -21,6 +21,7 @@ final class RescueJournalFrames {
     record Record(int kind, long tick, String key, byte[] payload) {
         Record { payload = payload.clone(); }
         @Override public byte[] payload() { return payload.clone(); }
+        int payloadLength(){return payload.length;}
     }
     record Batch(long sequence, long tick, List<Record> records) {
         Batch { records = List.copyOf(records); }

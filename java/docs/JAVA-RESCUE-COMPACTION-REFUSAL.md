@@ -1,0 +1,15 @@
+# CAL-2891 / D2576 — optional rescue journal compaction refused before creation
+
+Native source: `ellipog/calcite@ba23570f60578b440cd6be3cd22a3ddcbfc3e187` (#1745), D2576 specifically "A smaller or a next file that can't be started is no failure of the batch before it." Java base `05356a51`.
+
+Java RescueJournalRotation appends and forces the complete frame before optional size-triggered compaction, but any subsequent creation refusal fenced the journal and live world owner, making the already durable batch a failed save. We can safely defer this one phase without speculative replay.
+
+Patch: classify a refused CREATE_NEW open only (never a write/force failure after open). Optional append-driven compaction can defer only if no attempted successor exists, the same journal names are present, the active name is still greatest ordinal, and the active regular file identity and exact acknowledged length match. Keep metadata, sequence, original active channel and all journal files. Resume ordinary append into that file, try compaction again after enough later bytes, warn once and log the resumed compaction. Required base/prune, actual failed append, partial/newer/ambiguous or changed journal, post-creation write or directory sync and retirement failures keep the hard fence. Do not mutate recovery logic or retire anything without a fully synced replacement.
+
+Physical test (Linux uid 1000, original active file already opened, journal directory mode read+search without creation permission) through actual SavedWorldStart.StockCommandStorage:
+- Baseline writes the first durable frame then AccessDeniedException on journal-2 CREATE_NEW, fences live save owner and leaves journal for cold recovery. Test fails.
+- Candidate accepts saves at ticks 71 and 72 while directory refuses new journal names. Both actual on-disk command-storage images exactly match their respective durable journal records; original journal prefix remains byte-identical and only journal-1 exists. Restore directory permission; tick 73 accepts the next save, syncs and publishes journal-2 with only newest record, retires old file. Delete command storage from the stopped fixture; new owner cold-recovers exact tick-73 bytes and value.
+- Ambiguous newer ordinal injected in disposable isolated journal fixture before compaction refusal: writer still fenced, both journal files preserved, no second append.
+- Eight standalone suites pass: RescueCompactionRefusalTest, RescueRotationSweepTest, RescueJournalFramesTest, RescueJournalPlanTest, RescueSaverHistoryTest, RescueRetirementTest, DynamicAnvilRescueTest, StockCommandStorageOwnerTest. POSIX denial subcase skips where permission fault unavailable (Windows/privileged user).
+
+Partial implementation only: no asynchronous merged pending-save queue, exponential retry timer, actual failed append rewriting, provider deferred reads, world-files retry ownership, stop-without-journal rescue-past marks, or lost-file journal regeneration. Those require more architecture than the current synchronous Java owner and must remain fenced. No optimization or publication. #1814 recovery untouched.

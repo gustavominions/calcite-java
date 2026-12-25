@@ -65,6 +65,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!silent)honeySound.accept(feet);
         return true;
     }
+    @Override public boolean landed(calcite.game.ExperienceOrb orb,boolean silent){
+        // Native keep_acted consumes the same dimension float for an orb on farmland.
+        // The actual orb support, not the narrower loose-item body, selects the effect.
+        var on=StockLanding.onBlock(level,orb.position(),orb.support());
+        int state=level.block(on).orElse(0);
+        if(registry.blockType(state)==FARMLAND){farmlandDraw.run();return false;}
+        // Like loose items, an XP orb uses AMBIENT. Silent suppresses sound,
+        // not the EntityEvent 54 that the already-paired viewers receive.
+        if(state!=HONEY)return false;
+        if(!silent)honeySound.accept(orb.position());
+        return true;
+    }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public int minY(){return minY;}
     private java.util.function.Supplier<calcite.game.BlockRaycast.Border> growthBorder=calcite.game.BlockRaycast.Border::widest;

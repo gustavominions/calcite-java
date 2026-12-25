@@ -35,6 +35,12 @@ public final class ExperienceOrb {
         default float speedFactor(ExperienceOrb orb, BlockPos support) { return 1; }
         default float blockBounce(ExperienceOrb orb, BlockPos support) { return 0; }
         default void applyBlockEffects(ExperienceOrb orb, Vec3 oldPosition) {}
+        /** The actual requested move also establishes the order of its accepted axis legs. */
+        default void applyBlockEffects(ExperienceOrb orb, Vec3 oldPosition,Vec3 requestedMove){
+            applyBlockEffects(orb,oldPosition);
+        }
+        /** True when a completed fall produced the stock honey-slide entity event. */
+        default boolean landed(ExperienceOrb orb,boolean silent){return false;}
         default void matchMerges(ExperienceOrb orb) {}
         default int minimumY() { return -64; }
     }
@@ -183,7 +189,8 @@ public final class ExperienceOrb {
         follow(players, retained);
         double fallSpeed = velocity.y();
         Vec3 before = position;
-        var moved = BodyKinematics.resolve(world, near, box(), before, velocity, 0, onGround, true, false,
+        Vec3 requested=velocity;
+        var moved = BodyKinematics.resolve(world, near, box(), before, requested, 0, onGround, true, false,
                 blocklessSupport, verticalCollision, groundCollision, support);
         if (moved.updatePosition()) {
             Vec3 d = moved.displacement();
@@ -207,7 +214,7 @@ public final class ExperienceOrb {
         }
         double speed = world.speedFactor(this, support);
         velocity = new Vec3(x * speed, y, z * speed);
-        world.applyBlockEffects(this, before);
+        world.applyBlockEffects(this,before,requested);
         float friction = .98F;
         if (onGround) friction *= world.supportFriction(this, support);
         double bounce = groundCollision && fallSpeed < -gravity() ? -fallSpeed * .4 : velocity.y() * (double) friction;

@@ -20,9 +20,29 @@ final class RescueJournalFile implements AutoCloseable {
 
     /** Create a new journal without replacing any existing file. */
     static RescueJournalFile create(Path path, RescueJournalFrames.Header header) throws IOException {
+        return create(path,header,false);
+    }
+
+    /** Only a refused open, before any journal bytes are attempted, can defer compaction. */
+    static final class OpenRefused extends IOException {
+        private static final long serialVersionUID=1L;
+        OpenRefused(IOException cause){super(cause.getMessage(),cause);}
+    }
+
+    static RescueJournalFile createForCompaction(Path path,RescueJournalFrames.Header header)throws IOException{
+        return create(path,header,true);
+    }
+
+    private static RescueJournalFile create(Path path,RescueJournalFrames.Header header,boolean classifyOpen)throws IOException{
         byte[] start = RescueJournalWriter.start(header);
-        var channel = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
-                LinkOption.NOFOLLOW_LINKS);
+        FileChannel channel;
+        try{
+            channel=FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS);
+        }catch(IOException refused){
+            if(classifyOpen)throw new OpenRefused(refused);
+            throw refused;
+        }
         var journal = new RescueJournalFile(channel);
         try {
             journal.writeDurably(start);

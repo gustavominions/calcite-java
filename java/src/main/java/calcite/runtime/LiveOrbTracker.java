@@ -37,6 +37,9 @@ final class LiveOrbTracker {
                         vec(orb.velocity()),angle(orb.pitch()),angle(orb.yaw()),(byte)0,0)));
                 out.add(value(orb,true));
             }else{
+                if(old.entity()==orb.entity()&&old.honeyLandings()<orb.honeyLandings())
+                    out.add(calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                            new calcite.wire.PlayJoinBootstrap.EntityEvent(orb.entity(),(byte)54)));
                 if(!old.position().equals(p)||old.ground()!=orb.ground())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(orb.entity(),
                             new PlayEntityPackets.LinearPosition(vec(p)),new PlayEntityPackets.Angles(orb.yaw(),orb.pitch(),0),orb.ground())));

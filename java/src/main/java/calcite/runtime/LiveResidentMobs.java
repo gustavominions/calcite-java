@@ -118,6 +118,7 @@ final class LiveResidentMobs {
                   HitKind kind,boolean recentPlayer,boolean jockey,int nextFire,float absorptionAfter) {boolean burning(){return nextFire>0;}}
     record Attack(long serial,int attacker,UUID target,Vec3 position,float damage,int fireTicks,int directEntity,
                   UUID residentAttacker,Vec3 projectileMotion) {}
+    private record ResidentAttack(int target,Vec3 source,float damage) {}
     record Death(int entity,UUID uuid) {}
     record Spawn(int entity,UUID uuid,String type,Vec3 position,float yaw,int color,boolean baby,String variant,boolean ground,
                  calcite.world.StockFarmSpawn farm, calcite.world.StockZombieSpawn zombie, calcite.world.StockMobSpawn blaze,ResidentBodyRandom birth) {
@@ -183,6 +184,7 @@ final class LiveResidentMobs {
         int retaliationStamp;
         boolean retaliating;
         UUID alert; Vec3 alertAt;
+        ResidentAttack pendingResidentAttack;
         int repath,attackDelay;
         final LiveBlazeBehavior blaze;
         boolean blazeRunning;
@@ -559,12 +561,27 @@ final class LiveResidentMobs {
     private static Aabb alertBox(Vec3 p,double range){
         return new Aabb(p.x()-range,p.y()-10,p.z()-range,p.x()+1+range,p.y()+11,p.z()+1+range);
     }
+    // Only the existing ordinary zombie owner gains resident pursuit; other hostile goals
+    // still use their existing player paths. A resident attacker need not be a player.
+    private Mob residentTarget(Mob mob,UUID target){
+        if(!mob.name.equals("minecraft:zombie")||target==null)return null;
+        Mob resident=mobs.get(target);
+        return resident!=null&&resident!=mob&&resident.health>0?resident:null;
+    }
+    UUID goalTarget(UUID who){var mob=mobs.get(who);return mob==null?null:mob.target;}
     private void finishAlert(Mob mob){
         if(mob.alert==null)return;
         var near=alertBox(mob.alertAt,mob.followRange);
+        // CAL-3171: a live resident target is as real as a player target. In particular
+        // an alert must not redirect a zombie already pursuing another resident.
         for(var ally:mobs.values())if(ally!=mob&&ally.name.equals(mob.name)&&ally.health>0
-                &&!players.containsKey(ally.target)&&near.intersects(ally.box()))retarget(ally,mob.alert);
+                &&!players.containsKey(ally.target)&&residentTarget(ally,ally.target)==null
+                &&!mob.alert.equals(ally.uuid)&&near.intersects(ally.box()))retarget(ally,mob.alert);
         mob.alert=null;mob.alertAt=null;
+    }
+    private void finishResidentAttack(Mob mob,LiveItemEntities owner)throws IOException{
+        var attack=mob.pendingResidentAttack;mob.pendingResidentAttack=null;
+        if(attack!=null)owner.residentMobMelee(attack.target(),attack.source(),attack.damage(),mob.uuid,mob.id);
     }
     private static void retarget(Mob mob,UUID attacker){
         mob.target=attacker;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
@@ -878,7 +895,7 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -904,7 +921,7 @@ final class LiveResidentMobs {
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
-            finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
+            finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
         }
         fireballs.tick(ticking,relisted,activate,owner);
@@ -1354,12 +1371,18 @@ final class LiveResidentMobs {
         int tick=mob.age+1;
         boolean full=fullTargetTurn(tick,mob.id);
         Player target=players.get(mob.target);
+        Mob resident=target==null?residentTarget(mob,mob.target):null;
         if(target!=null&&(!mob.retaliating||full)){
             if(distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
             else if(canSee(mob,target))mob.unseen=0;
             else if(++mob.unseen>(mob.retaliating?150:60))target=null;
         }
-        if(target==null){
+        if(resident!=null&&(!mob.retaliating||full)){
+            if(distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
+            else if(canSee(mob,resident))mob.unseen=0;
+            else if(++mob.unseen>(mob.retaliating?150:60))resident=null;
+        }
+        if(target==null&&resident==null){
             mob.retaliating=false;
             if(mob.target!=null){
                 mob.target=null;mob.path.clear();mob.dx=mob.dz=0;mob.repath=0;
@@ -1368,14 +1391,16 @@ final class LiveResidentMobs {
         // GoalSelector starts HurtByTargetGoal only on a full pass, even when sight is blocked.
         if(full&&!mob.retaliating&&mob.lastLivingAttacker!=null){
             var attacker=players.get(mob.lastLivingAttacker);
+            var residentAttacker=attacker==null?residentTarget(mob,mob.lastLivingAttacker):null;
+            Vec3 attackerPosition=attacker!=null?attacker.position():residentAttacker==null?null:residentAttacker.pos;
             int stamp=tick-mob.ticksSinceAttack;
-            if(attacker!=null&&attacker.entity()!=mob.id&&stamp!=mob.retaliationStamp&&!universalAnger.getAsBoolean()
-                    &&(mob.home==null||mob.home.contains(attacker.position()))){
-                retarget(mob,mob.lastLivingAttacker);target=attacker;mob.retaliating=true;mob.retaliationStamp=stamp;
+            if(attackerPosition!=null&&(attacker==null||attacker.entity()!=mob.id)&&stamp!=mob.retaliationStamp&&(residentAttacker!=null||!universalAnger.getAsBoolean())
+                    &&(mob.home==null||mob.home.contains(attackerPosition))){
+                retarget(mob,mob.lastLivingAttacker);target=attacker;resident=residentAttacker;mob.retaliating=true;mob.retaliationStamp=stamp;
                 mob.alert=mob.target;mob.alertAt=mob.pos;
             }
         }
-        if(target==null){
+        if(target==null&&resident==null){
             if(mob.targetScan--<=0){
                 mob.targetScan=10+mob.aiRandom.nextInt(10);
                 double best=Double.POSITIVE_INFINITY;
@@ -1385,6 +1410,21 @@ final class LiveResidentMobs {
                 }
                 if(target!=null){mob.unseen=0;mob.repath=0;mob.path.clear();}
             }
+        }
+        if(resident!=null){
+            double dx=resident.pos.x()-mob.pos.x(),dz=resident.pos.z()-mob.pos.z();
+            if(mob.meleeReach.meets(mob.box(),resident.box())&&canSee(mob,resident)){
+                mob.dx=mob.dz=0;mob.path.clear();
+                mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+                if(mob.attackDelay<=0){
+                    mob.attackDelay=20;
+                    // Apply the resident hit on the owner at the turn's action boundary.
+                    mob.pendingResidentAttack=new ResidentAttack(resident.id,mob.pos,mob.attackDamage);
+                }
+                return true;
+            }
+            navigate(mob,resident.pos,mob.zombieBaby?.115*1.5:.115);
+            return true;
         }
         if(target==null){
             if(mob.blazeRunning){mob.blaze.stop();mob.blazeRunning=false;}
@@ -1422,6 +1462,13 @@ final class LiveResidentMobs {
         }
         navigate(mob,target.position(),mob.zombieBaby?.115*1.5:.115);
         return true;
+    }
+    private boolean canSee(Mob mob,Mob target){
+        var from=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());
+        var to=new Vec3(target.pos.x(),target.pos.y()+target.eyeHeight(),target.pos.z());
+        if(distanceSquared(from,to)>16384)return false;
+        var hit=world.traceProjectile(from,to);
+        return hit==null||hit.missed();
     }
     private boolean canSee(Mob mob,Player player){
         var from=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());

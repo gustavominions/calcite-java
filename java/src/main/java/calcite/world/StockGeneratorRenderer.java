@@ -4,6 +4,7 @@ package calcite.world;
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
 import calcite.world.SavedMapRenderer.*;
+import calcite.world.SceneCamera.Camera;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
@@ -69,6 +70,16 @@ public final class StockGeneratorRenderer {
         positions.sort(Comparator.comparingInt(ChunkPos::regionZ).thenComparingInt(ChunkPos::regionX).thenComparingInt(ChunkPos::regionIndex));
         return List.copyOf(positions);
     }
+    /** Native scene reads all chunks of its area, not a map's sampled rows. */
+    static List<ChunkPos> scenePositions(Area area){
+        int x1=area.x1()>>4,x2=area.x2()>>4,z1=area.z1()>>4,z2=area.z2()>>4;
+        long count=((long)x2-x1+1)*((long)z2-z1+1);
+        if(count>4096)throw new IllegalArgumentException("that takes "+count+" chunks, and the most is 4096. Use a smaller --area");
+        var positions=new ArrayList<ChunkPos>((int)count);
+        for(int z=z1;z<=z2;z++)for(int x=x1;x<=x2;x++)positions.add(new ChunkPos(x,z));
+        positions.sort(Comparator.comparingInt(ChunkPos::regionZ).thenComparingInt(ChunkPos::regionX).thenComparingInt(ChunkPos::regionIndex));
+        return List.copyOf(positions);
+    }
     private static StockWorldGeneration generator(Inputs in,String dimension,long seed)throws IOException{
         var surfaces=SurfaceAssets.open(in.surfaces);
         var carvers=CarverAssets.open(in.carvers);
@@ -89,6 +100,40 @@ public final class StockGeneratorRenderer {
         if(cut!=null&&!cut.heights().meets(heights))throw new IllegalArgumentException(dimension+" has no blocks at the requested heights");
         Area map=area==null?HERE:area;
         var positions=plan(view,map,cut,scale);
+        final String selected=dimension;
+        return generated(in,seed,selected,heights,positions,region->{
+            if(cut!=null){
+                var drawn=SavedMapRenderer.drawSlice(region,selected,view,line,cut.heights(),scale);
+                if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated slice could not be read");
+                return new Drawn(drawn.image(),null,drawn.cut(),drawn.chunks(),positions.size());
+            }
+            var drawn=SavedMapRenderer.draw(region,selected,view,map,scale);
+            if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated map could not be read");
+            return new Drawn(drawn.image(),drawn.area(),null,drawn.chunks(),positions.size());
+        });
+    }
+
+    /** CAL-2498: the same temporary stock generation owner supplies an ordinary saved 3D scene. */
+    public static SavedSceneRenderer.Drawn renderScene(Inputs in,long seed,String dimension,View view,Area area,
+                                                       HeightRange y,Camera camera,int width,int height)throws IOException{
+        Objects.requireNonNull(in);Objects.requireNonNull(camera);Objects.requireNonNull(view);
+        String selected=ClimateRouter.qualified(dimension);
+        var heights=stockHeights(selected);
+        SavedSceneRenderer.size(width,height);
+        Area map=area==null?HERE:area;
+        var positions=scenePositions(map);
+        if(y!=null&&!y.meets(heights))throw new IllegalArgumentException(selected+" has no blocks at the requested heights");
+        return generated(in,seed,selected,heights,positions,region->{
+            var drawn=SavedSceneRenderer.draw(region,selected,view,map,y,camera,width,height);
+            if(drawn.chunks()!=positions.size()||drawn.unreadable()!=0||drawn.newer()!=0)
+                throw new IOException("generated 3D scene could not be read completely");
+            return drawn;
+        });
+    }
+
+    @FunctionalInterface private interface PrivatePicture<T>{T draw(Path region)throws IOException;}
+    private static <T> T generated(Inputs in,long seed,String dimension,HeightRange heights,List<ChunkPos> positions,
+                                   PrivatePicture<T> picture)throws IOException{
         var generator=generator(in,dimension,seed);
         var level=generator.level();
         if(level.minY()!=heights.low()||level.topExclusive()-1!=heights.high())throw new IOException("stock generator height differs from pinned bounds");
@@ -106,14 +151,7 @@ public final class StockGeneratorRenderer {
                     full.document().writeTo(file,AnvilCompression.DEFLATE,0);
                 }
             }
-            if(cut!=null){
-                var drawn=SavedMapRenderer.drawSlice(region,dimension,view,line,cut.heights(),scale);
-                if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated slice could not be read");
-                return new Drawn(drawn.image(),null,drawn.cut(),drawn.chunks(),positions.size());
-            }
-            var drawn=SavedMapRenderer.draw(region,dimension,view,map,scale);
-            if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated map could not be read");
-            return new Drawn(drawn.image(),drawn.area(),null,drawn.chunks(),positions.size());
+            return picture.draw(region);
         }finally{
             try(var files=Files.walk(temp)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}
         }

@@ -1,6 +1,8 @@
 package calcite;
 
 import calcite.world.StockGeneratorRenderer;
+import calcite.world.SavedSceneRenderer;
+import calcite.world.SceneCamera.*;
 import calcite.world.SavedMapRenderer.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -11,7 +13,7 @@ import javax.imageio.ImageIO;
 /** Offline stock generator picture. Plugin source and active server worlds are not loaded. */
 final class GeneratorRenderCommand {
     private record Job(Path assets,long seed,String dimension,View view,boolean density,String function,Area area,Line line,
-                       HeightRange y,int scale,Path out){}
+                       HeightRange y,int scale,Path out,Camera camera,int width,int height){}
     static long seed(String value){
         String trimmed=value.trim();if(trimmed.isEmpty())return 0;
         try{return Long.parseLong(trimmed);}catch(NumberFormatException nonNumeric){return trimmed.hashCode();}
@@ -25,7 +27,7 @@ final class GeneratorRenderCommand {
     private static Job parse(String[] args){
         if(args.length<2||!args[1].equals("vanilla"))throw new IllegalArgumentException("only the stock vanilla generator is available");
         Path assets=null,out=null;long seed=0;String dimension="minecraft:overworld",function=null;
-        View view=View.BLOCKS;boolean density=false;Area area=null;Line line=null;HeightRange y=null;int scale=1;
+        View view=View.BLOCKS;boolean density=false;Area area=null;Line line=null;HeightRange y=null;int scale=1;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;
         for(int i=2;i<args.length;i++){
             String option=args[i];if(++i>=args.length)throw new IllegalArgumentException("missing value for "+option);
             String value=args[i];
@@ -45,6 +47,10 @@ final class GeneratorRenderCommand {
                     y=new HeightRange(Math.min(a[0],other),Math.max(a[0],other));}
                 case "--scale"->{scale=Integer.parseInt(value);if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");}
                 case "--out"->{if(!value.endsWith(".png"))throw new IllegalArgumentException("expected .png path");out=Path.of(value);}
+                case "--look"->look=decimals(value,2);
+                case "--fov"->{fov=Double.parseDouble(value);sight=true;}
+                case "--from"->{double[] n=decimals(value,3);from=new Point(n[0],n[1],n[2]);sight=true;}
+                case "--size"->{int[] a=numbers(value,2);width=a[0];height=a[1];SavedSceneRenderer.size(width,height);sight=true;}
                 default->throw new IllegalArgumentException("unknown generator render option "+option);
             }
         }
@@ -55,13 +61,23 @@ final class GeneratorRenderCommand {
         if(!density&&function!=null)throw new IllegalArgumentException("--function only goes with --view density");
         if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
         if(line!=null&&!density&&view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
-        if(line==null&&y!=null&&(!density||y.low()!=y.high()))throw new IllegalArgumentException("--y needs --slice or a single density height");
-        return new Job(assets,seed,dimension,view,density,function,area,line,y,scale,out);
+        if(look==null&&sight)throw new IllegalArgumentException("--fov, --from and --size only go with --look");
+        if(look!=null&&(line!=null||scale!=1||density))throw new IllegalArgumentException("--look can't be used with --slice, a nonunit --scale or --view density");
+        if(line==null&&look==null&&y!=null&&(!density||y.low()!=y.high()))throw new IllegalArgumentException("--y needs --slice, --look or a single density height");
+        var camera=look==null?null:new Camera(look[0],look[1],fov,from);
+        return new Job(assets,seed,dimension,view,density,function,area,line,y,scale,out,camera,width,height);
+    }
+    private static double[] decimals(String text,int count){
+        String[] f=text.split(",",-1);if(f.length!=count)throw new IllegalArgumentException("expected "+count+" coordinates");
+        double[] values=new double[count];for(int i=0;i<count;i++){
+            values[i]=Double.parseDouble(f[i].trim());if(!Double.isFinite(values[i]))throw new IllegalArgumentException("nonfinite camera coordinate");
+        }
+        return values;
     }
     private static Path output(Job j){
         if(j.out!=null)return j.out;
         String name="vanilla"+(j.dimension.equals("minecraft:overworld")?"":"-"+j.dimension.substring(10))
-                +"-"+(j.density?"density":j.view.name().toLowerCase(Locale.ROOT))+(j.line==null?"":"-slice");
+                +"-"+(j.density?"density":j.view.name().toLowerCase(Locale.ROOT))+(j.camera!=null?"-3d":j.line==null?"":"-slice");
         Path path=Path.of(name+".png");for(int i=2;Files.exists(path,LinkOption.NOFOLLOW_LINKS);i++)path=Path.of(name+"-"+i+".png");
         return path;
     }
@@ -82,6 +98,14 @@ final class GeneratorRenderCommand {
                 result=(drawn.cut()==null?"Drew "+function+" at height "+drawn.y():"Drew a slice of "+function)
                         +", "+place(drawn.area(),drawn.cut());
                 range="Its values go from "+drawn.least()+" to "+drawn.most()+": blue below 0, brown above 0, and white at 0";
+            }else if(job.camera!=null){
+                var drawn=StockGeneratorRenderer.renderScene(StockGeneratorRenderer.Inputs.in(job.assets),job.seed,job.dimension,
+                        job.view,job.area,job.y,job.camera,job.width,job.height);
+                image=drawn.image();
+                if(job.camera.fov()!=null&&job.camera.from()==null){
+                    var at=drawn.lens().from();System.out.printf(Locale.ROOT,"The camera is at %.1f, %.1f, %.1f%n",at.x(),at.y(),at.z());
+                }
+                result="Drew "+drawn.chunks()+(drawn.chunks()==1?" chunk of ":" chunks of ")+job.dimension+", "+place(drawn.area(),null);
             }else{
                 var drawn=StockGeneratorRenderer.render(StockGeneratorRenderer.Inputs.in(job.assets),job.seed,job.dimension,job.view,job.area,job.line,job.y,job.scale);
                 image=drawn.image();

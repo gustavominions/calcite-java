@@ -4,32 +4,51 @@ package calcite.command;
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
 import calcite.wire.PlayCommandSuggestions;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
-/** Stock game-mode, execute-anchor and time-unit completions (not execution). */
+/** Stock scalar, named resource and color argument completions (not execution). */
 public final class StockScalarSuggestions {
     private StockScalarSuggestions() {}
     private static final List<String> MODES=List.of("adventure","creative","spectator","survival");
     private static final List<String> ANCHORS=List.of("eyes","feet");
     private static final List<String> UNITS=List.of("","d","s","t");
     private static final Set<String> CLOCKS=Set.of("minecraft:overworld","minecraft:the_end");
+    private static final List<String> COLORS=List.of("aqua","black","blue","dark_aqua","dark_blue",
+            "dark_gray","dark_green","dark_purple","dark_red","gold","gray","green","light_purple","red","white","yellow");
+    private static final List<String> HEX=List.of("F00","FF0000");
+    private enum Match { PART, TIME, RESOURCE, COLOR }
+
+    private static Set<String> supportedClocks(Set<String> available) {
+        return CLOCKS.stream().filter(available::contains).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
 
     public static Optional<PlayCommandSuggestions.Response> suggestions(
             PlayCommandSuggestions.Request request,int permission) {
+        return suggestions(request,permission,List::of,()->CLOCKS);
+    }
+
+    /** Resource inputs are queried only for the matching parser context.
+     * Clocks come from the verified stock registry; dimensions from the active world owner. */
+    public static Optional<PlayCommandSuggestions.Response> suggestions(
+            PlayCommandSuggestions.Request request,int permission,
+            Supplier<List<String>> dimensions,Supplier<Set<String>> clocks) {
         if(permission<2||permission>4||request.command().length()>32500)return Optional.empty();
         String command=request.command();
         String text=command.startsWith("/")?command.substring(1):command;
         // Do not parse unrelated command families or intercept their suggestion providers.
         if(!(text.startsWith("gamemode ")||text.startsWith("execute ")
-                ||text.startsWith("time ")||text.startsWith("weather ")))return Optional.empty();
+                ||text.startsWith("time ")||text.startsWith("weather ")||text.startsWith("waypoint modify ")))return Optional.empty();
 
         CommandParser.CompletionCursor at;
         try {
             at=CommandParser.completionCursor(command,permission,
-                    registry->registry.equals("minecraft:world_clock")?CLOCKS:null);
+                    registry->registry.equals("minecraft:world_clock")?supportedClocks(clocks.get()):null);
         } catch(CommandParser.UnsupportedArgument unported) {
             return Optional.empty();
         }
@@ -41,32 +60,48 @@ public final class StockScalarSuggestions {
         while(offset<path.size()&&StockCommandTree.supportedExecuteNode(path.get(offset)))offset++;
         List<Integer> tail=path.subList(offset,path.size());
         List<String> candidates;
-        boolean time;
+        Match match;
         switch(at.parent()) {
             case 1402 -> { // gamemode
                 if(!tail.equals(List.of(1402)))return Optional.empty();
-                candidates=MODES;time=false;
+                candidates=MODES;match=Match.PART;
             }
             case 324 -> { // execute anchored (not unsupported execute facing entity)
                 if(!tail.isEmpty())return Optional.empty();
-                candidates=ANCHORS;time=false;
+                candidates=ANCHORS;match=Match.PART;
+            }
+            case 326 -> { // execute in: the running world's dimensions
+                if(!tail.isEmpty())return Optional.empty();
+                candidates=dimensions.get();match=Match.RESOURCE;
+            }
+            case 2353 -> { // time of: the verified registry's supported clocks
+                if(!tail.equals(List.of(2338,2353)))return Optional.empty();
+                candidates=List.copyOf(supportedClocks(clocks.get()));match=Match.RESOURCE;
+            }
+            case 2392 -> { // waypoint modify <target> color: color + literal alternatives
+                if(!tail.equals(List.of(2388,2390,2391,2392)))return Optional.empty();
+                candidates=COLORS;match=Match.COLOR;
+            }
+            case 2394 -> { // waypoint modify <target> color hex
+                if(!tail.equals(List.of(2388,2390,2391,2392,2394)))return Optional.empty();
+                candidates=HEX;match=Match.PART;
             }
             case 2339,2342 -> {
                 if(!tail.equals(List.of(2338,at.parent())))return Optional.empty();
-                candidates=UNITS;time=true;
+                candidates=UNITS;match=Match.TIME;
             }
             case 2355,2358 -> {
                 if(!tail.equals(List.of(2338,2353,2354,at.parent())))return Optional.empty();
-                candidates=UNITS;time=true;
+                candidates=UNITS;match=Match.TIME;
             }
             case 2402,2404,2406 -> {
                 if(!tail.equals(List.of(2401,at.parent())))return Optional.empty();
-                candidates=UNITS;time=true;
+                candidates=UNITS;match=Match.TIME;
             }
             default -> {return Optional.empty();}
         }
         int start=Math.min(at.start(),command.length());
-        if(time) {
+        if(match==Match.TIME) {
             // Read only the numerical prefix, exactly as TimeArgument.listSuggestions
             // does. The unit is its own replacement range, even if the eventual time
             // argument is out of execution bounds; this is not an executor.
@@ -76,8 +111,20 @@ public final class StockScalarSuggestions {
             start=reader.at;
         }
         String given=command.substring(start),typed=given.toLowerCase(Locale.ROOT);
-        var found=candidates.stream().filter(v->!v.equals(given)
-                &&StockSuggestionMatches.part(typed,v)).toList();
+        // Don't claim a later part of a malformed resource command. The recognized
+        // resource argument itself is a single token.
+        if(match==Match.RESOURCE&&given.indexOf(' ')>=0)return Optional.empty();
+        var found=new ArrayList<String>();
+        for(var value:candidates) {
+            if(value.equals(given))continue;
+            boolean fits=match==Match.RESOURCE?StockSuggestionMatches.resource(typed,value)
+                    :StockSuggestionMatches.part(typed,value.toLowerCase(Locale.ROOT));
+            if(fits)found.add(value);
+        }
+        // Literal siblings are prefix-only, unlike a named color's part matching.
+        if(match==Match.COLOR)for(String literal:List.of("hex","reset"))
+            if(!literal.equals(given)&&literal.startsWith(typed))found.add(literal);
+        found.sort(Comparator.comparing(v->v.toLowerCase(Locale.ROOT)));
         return Optional.of(found.isEmpty()?empty(request):
                 new PlayCommandSuggestions.Response(request.id(),start,command.length()-start,found));
     }

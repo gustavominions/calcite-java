@@ -141,7 +141,8 @@
         "src/test/support/plugin_terrain_replay.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Durable successful batch survives optional compaction create refusal, original prefix exact, retry on later save, hard fence if newer ordinal ambiguous. Actual failed batch async queue/provider lifecycle remains unported."
     },
     {
       "commit": "aa6bfadf165584efabb4c01f1cea9ef131914d57",
@@ -435,7 +436,8 @@
         "src/test/support/whole_journal.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Ordinary rescue rewrite batches bounded at 8MiB except oversize singleton, exact frame order and sequence. Complete and torn physical recovery fixtures. Full provider / #1809 streaming memory remains absent."
     },
     {
       "commit": "436cac39cb6929bb1e9aaf62887d58ea2290b2f8",
@@ -768,7 +770,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Saved-world 3D perspective: 37840 outline state IDs, 2434 native boxes, 96 camera fits, 100000 pixel and 3000 independent ray checks. Deterministic read-only Anvil PNG. Generator scenes/filter/structure overlay remaining."
+      "java_evidence": "Saved-world and stock generator 3D perspective; exact outline table, camera tests, 100000 saved pixels, 3000 independent rays and 7680 native raw generated pixel image. Block filters and structure overlay pending."
     },
     {
       "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
@@ -1749,7 +1751,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider native section bounds into active movement/orb; 68/68 stock LOCATION conditions owner checks actual biome/structure-piece/equipment, saved 20-tick cadence; dropped-item stationary landing and exact level RNG farmland. Other native multiplayer tickets/mob behaviors remain outstanding."
+      "java_evidence": "Oversize collider section bounds; 68/68 LOCATION owner criteria; dropped-item and XP orb resting landing/farmland level RNG/persisted falls/honey presentation; bounded zombie resident-target actual hurt-by and melee. Other native multiplayer tickets and mob species remain outstanding."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2719,7 +2721,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "39 native scalar suggestions game mode, anchor and time units exact, permission tree bytes unchanged. Remaining custom/resource selectors and typed completion categories not yet supported."
+      "java_evidence": "39 scalar +47 named native suggestions exact, open dimension owner and clock resource IDs, waypoint enum/hex; command-tree permission bytes unchanged. Other resource/state/tag completion categories remain."
     },
     {
       "commit": "9495f84bcc55e6a0f546dd34ed26ed221a910326",
@@ -3376,7 +3378,8 @@
         "src/test/cal_3208.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "CAL-3267 split oversized journal retention verified across five killed JVMs, exact original journals/region before-images archived and no repeated mutation. CAL-3247 native written-past marks remain absent."
     },
     {
       "commit": "013dcd4801fea28f7d7498a62675e40f7fe3cc04",

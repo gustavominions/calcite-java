@@ -795,6 +795,17 @@ public final class LiveItemEntities {
         }
         return prepareStrike(strike,source,attacker,attacker!=null,held==null?null:()->held);
     }
+    /** Resolve an ordinary resident strike on the same owning level, without player kill credit. */
+    void residentMobMelee(int entity,Vec3 source,float damage,UUID attacker,int attackerEntity)throws IOException{
+        check();
+        var target=mobs.target(entity).orElse(null);
+        if(target==null||mobs.entityId(attacker)!=attackerEntity)return;
+        var strike=mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY);
+        if(strike!=null&&damageListener!=null)strike=askResidentDamage(strike,attacker,attackerEntity,"minecraft:mob_attack");
+        var effect=prepareStrike(strike,source,attacker,false,null);
+        if(effect!=null)effect.run();
+    }
+    UUID mobGoalTarget(UUID victim){check();return mobs.goalTarget(victim);}
     void mobBurned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
         if(effect!=null)effect.run();

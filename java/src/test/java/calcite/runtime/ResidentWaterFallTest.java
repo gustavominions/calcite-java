@@ -252,6 +252,91 @@ public final class ResidentWaterFallTest {
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
+    private static void orbLandingDraw(String name,int moisture,double prior,boolean twoTurns,boolean wet)throws Exception{
+        orbLandingDraw(name,moisture,prior,twoTurns,wet,false);
+    }
+    private static void orbLandingDraw(String name,int moisture,double prior,boolean twoTurns,boolean wet,boolean silent)throws Exception{
+        var root=Files.createTempDirectory("resident-orb-land-draw");
+        try{
+            int state=name.equals("farmland")?REG.blockStates().decode(new CompoundTag(Map.of(
+                    "id",new StringTag("minecraft:farmland"),"properties",new CompoundTag(Map.of(
+                    "moisture",new StringTag(""+moisture)))))):REG.blockStates().decode(new StringTag("minecraft:"+name));
+            int water=REG.blockStates().decode(new StringTag("minecraft:water"));
+            double at=name.equals("stone")?64:63.9375;
+            double start=at+(twoTurns?.375:0);
+            var row=new CompoundTag(Map.of("id",new StringTag("minecraft:experience_orb"),
+                    "UUID",LiveItemEntities.uuidTag(new UUID(0,3046)),"Value",new ShortTag((short)5),
+                    "Pos",vector(8.5,start,8.5),"Motion",vector(0,-.25,0),
+                    "NoGravity",new ByteTag((byte)1),"OnGround",new ByteTag((byte)(twoTurns?0:1)),
+                    "Silent",new ByteTag((byte)(silent?1:0)),"fall_distance",new DoubleTag(prior)));
+            var store=new ItemEntityAnvil(root);store.initializeIfAbsent(COLUMN,List.of(row),0,()->{});
+            var random=new Draws(3046);var expected=new Random(3046);expected.nextInt();
+            try(var level=level(wet?water:0,state);var hold=level.holdSpawn(COLUMN);
+                var simulation=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),
+                         SavedWorldClocks.load(Optional.empty()),new TicketedStockSimulation.Hooks(){
+                    public void block(ScheduledBlockTicks.Owned tick){throw new AssertionError(tick);}
+                    public void fluid(ScheduledBlockTicks.Owned tick){throw new AssertionError(tick);}
+                    public void save(calcite.game.BlockPos.ChunkPos chunk,SavedChunkTicks.Queues queues,long time){throw new AssertionError(chunk);}
+                })){
+                level.settleBetweenTicks();level.startWork(COLUMN,true);level.startWork(COLUMN,false);
+                simulation.bindRandomTicks(()->0,random);
+                var publications=new LiveBlockPublications();
+                var owner=residents(level,store,true,p->publications.itemHoneySound("minecraft:overworld",p,17),simulation::drawFarmlandFall);
+                var tracker=new LiveOrbTracker(1);var observer=new Vec3(8,65,8);
+                tracker.refresh(owner.orbViews(),owner.orbCollections(),observer,p->true);
+                int tick=1;
+                owner.tick(List.of(COLUMN),tick,2);owner.flush(tick,()->{});
+                var view=owner.orbViews().getFirst();
+                if(twoTurns){
+                    if(view.ground()||random.floats!=0)throw new AssertionError("early orb landing "+view);
+                    same(view.position().y(),at+.125);same(savedFall(store),prior+.25);
+                    // Reload while airborne; the pending distance is a physical Anvil field.
+                    owner.unload(COLUMN);owner.activate(COLUMN);
+                    owner.tick(List.of(COLUMN),++tick,2);owner.flush(tick,()->{});
+                    view=owner.orbViews().getFirst();
+                }
+                same(view.position().y(),at);
+                same(savedFall(store),0);
+                if(!view.ground())throw new AssertionError("orb did not land "+view);
+                int draws=!wet&&(prior>0||twoTurns)&&name.equals("farmland")?1:0;
+                if(random.floats!=draws)throw new AssertionError(name+" wanted "+draws+" orb draws, got "+random.floats);
+                if(level.block(new calcite.game.BlockPos(8,63,8)).orElseThrow()!=state)throw new AssertionError("orb trampled farmland");
+                var honeyPacket=calcite.wire.PlayJoinBootstrap.writeEntityEvent(new calcite.wire.PlayJoinBootstrap.EntityEvent(view.entity(),(byte)54));
+                int honey=!wet&&prior>0&&name.equals("honey_block")?1:0;
+                if(view.honeyLandings()!=honey)throw new AssertionError("orb honey event count");
+                var frames=tracker.refresh(owner.orbViews(),owner.orbCollections(),observer,p->true);
+                if(frames.stream().filter(packet->Arrays.equals(packet,honeyPacket)).count()!=honey)
+                    throw new AssertionError("missing/duplicate paired orb honey event");
+                var sounds=publications.drain();
+                if(sounds.size()!=(silent?0:honey))throw new AssertionError("orb sound count "+sounds);
+                if(!sounds.isEmpty()){
+                    var sound=(calcite.wire.PlaySoundPackets.At)calcite.wire.PlaySoundPackets.decode(sounds.getFirst().body());
+                    if(sound.source()!=calcite.wire.PlaySoundPackets.Source.AMBIENT||sound.seed()!=17||sound.volume()!=1||sound.pitch()!=1
+                            ||!sound.position().equals(calcite.wire.PlaySoundPackets.Position.fromBlocks(8.5,at,8.5)))throw new AssertionError(sound);
+                    var expectedSound=new calcite.wire.PlaySoundPackets.At(new calcite.wire.PlaySoundPackets.Registered(
+                            calcite.wire.ScalarItemStacks.builtin().stockSoundId("minecraft:block.honey_block.slide")),
+                            calcite.wire.PlaySoundPackets.Source.AMBIENT,calcite.wire.PlaySoundPackets.Position.fromBlocks(8.5,at,8.5),1,1,17);
+                    if(!Arrays.equals(expectedSound.encode(),sounds.getFirst().body()))throw new AssertionError("orb sound bytes");
+                }
+                if(tracker.refresh(owner.orbViews(),owner.orbCollections(),observer,p->true).stream().anyMatch(p->Arrays.equals(p,honeyPacket)))
+                    throw new AssertionError("duplicate orb honey event");
+                var late=new LiveOrbTracker(1);
+                if(late.refresh(owner.orbViews(),owner.orbCollections(),observer,p->true).stream().anyMatch(p->Arrays.equals(p,honeyPacket)))
+                    throw new AssertionError("late paired viewer replayed honey event");
+                // Bounce has a nonnegative Y velocity, and no gravity can start a second fall.
+                owner.unload(COLUMN);owner.activate(COLUMN);
+                for(int until=tick+4;tick<until;){owner.tick(List.of(COLUMN),++tick,2);}
+                owner.flush(tick,()->{});same(savedFall(store),0);
+                if(random.floats!=draws||!publications.drain().isEmpty())throw new AssertionError("duplicate orb draw/sound");
+                var newView=owner.orbViews().getFirst();
+                var reopenedPacket=calcite.wire.PlayJoinBootstrap.writeEntityEvent(new calcite.wire.PlayJoinBootstrap.EntityEvent(newView.entity(),(byte)54));
+                if(tracker.refresh(owner.orbViews(),owner.orbCollections(),observer,p->true).stream().anyMatch(p->Arrays.equals(p,reopenedPacket)))
+                    throw new AssertionError("reopened orb replayed honey event");
+                if(draws==1)expected.nextFloat();
+                if(random.nextLong()!=expected.nextLong())throw new AssertionError("orb level RNG mismatch");
+            }
+        }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+    }
     public static void main(String[] args)throws Exception{
         nativeVectors();stock();
         for(var floor:List.of("stone","honey_block"))for(boolean wet:List.of(false,true))for(boolean silent:List.of(false,true))
@@ -268,5 +353,19 @@ public final class ResidentWaterFallTest {
         landingDraw("honey_block",0,4.25,false,false);
         System.out.println("8 saved item falls across reopen: shallow water, dry honey, stone, silent and paired event 54");
         System.out.println("22 CAL-3046 item landings: all moisture states, positive small fall, zero and water reset, stone/honey, same level RNG, Anvil reopen and one-shot settlement");
+        for(int moisture=0;moisture<=7;moisture++){
+            orbLandingDraw("farmland",moisture,4.25,false,false);
+            orbLandingDraw("farmland",moisture,0,true,false);
+        }
+        orbLandingDraw("farmland",0,0,false,false);
+        orbLandingDraw("farmland",7,4.25,false,true);
+        orbLandingDraw("stone",0,4.25,false,false);
+        orbLandingDraw("stone",0,0,true,false);
+        System.out.println("20 CAL-3046 orb landings: exact airborne fall NBT, dry/wet and all farmland states, one level draw, no trample or duplicate on reload");
+        orbLandingDraw("honey_block",0,4.25,false,false,false);
+        orbLandingDraw("honey_block",0,4.25,false,false,true);
+        orbLandingDraw("honey_block",0,0,false,false,false);
+        orbLandingDraw("honey_block",0,4.25,false,true,false);
+        System.out.println("4 additional orb honey landings: 54/event, exact ambient slide sound bytes, silent/wet/zero, no replay to new pair or after reopen");
     }
 }

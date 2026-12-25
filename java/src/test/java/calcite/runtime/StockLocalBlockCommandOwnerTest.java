@@ -49,6 +49,15 @@ public final class StockLocalBlockCommandOwnerTest {
                     },pubs.sink(DIM)),
                     2,2,true,1,1,()->false,ignored->{});
             try(var save=SavedWorldStart.open(root);var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))) {
+                // Actual owner opens only Overworld. Completion must not fabricate the
+                // other two vanilla dimensions or start any generation.
+                if(!StockExecuteCommand.completionDimensions(owner).equals(List.of(DIM)))
+                    throw new AssertionError("unexpected dimension suggestion owner");
+                var named=calcite.command.StockScalarSuggestions.suggestions(
+                        new PlayCommandSuggestions.Request(27,"/execute in "),2,
+                        ()->StockExecuteCommand.completionDimensions(owner),
+                        ()->{throw new AssertionError("unrelated registry lookup");}).orElseThrow();
+                if(!named.suggestions().equals(List.of(DIM)))throw new AssertionError("owner dimension completion");
                 var level=owner.level(DIM);
                 var holds=new ArrayList<AutoCloseable>();
                 try {

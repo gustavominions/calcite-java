@@ -24,18 +24,27 @@ import java.util.function.Supplier;
 
 /** Experience residents sharing the loose-item entity sidecar owner. */
 final class LiveExperienceOrbs {
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,int value,boolean noGravity) {}
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,int value,boolean noGravity,
+                long honeyLandings) {}
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
     private static final class Resident {
         final ExperienceOrb orb;final CompoundTag original;final float pitch;
-        long admission;
-        Resident(ExperienceOrb orb,CompoundTag original,float pitch){this.orb=orb;this.original=original;this.pitch=pitch;}
+        long admission,honeyLandings;
+        double fallDistance;
+        Resident(ExperienceOrb orb,CompoundTag original,float pitch){
+            this.orb=orb;this.original=original;this.pitch=pitch;
+            fallDistance=switch(original.children().get("fall_distance")){
+                case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
+                case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
+            };
+        }
         ChunkPos column(){var p=orb.position();return ChunkPos.containing(p.x(),p.z());}
         CompoundTag save(){
             var fields=new LinkedHashMap<String,Tag>(original.children());
             orb.saveMotionFields(fields);orb.saveTickFields(fields);
             fields.put("Rotation",new ResidentRotation(orb.spin(),pitch).save());
             fields.put("OnGround",new ByteTag((byte)(orb.onGround()?1:0)));
+            fields.put("fall_distance",new DoubleTag(fallDistance));
             return new CompoundTag(fields);
         }
     }
@@ -166,7 +175,23 @@ final class LiveExperienceOrbs {
             public float supportFriction(ExperienceOrb o,calcite.game.BlockPos p){return physics.supportFriction(o,p);}
             public float speedFactor(ExperienceOrb o,calcite.game.BlockPos p){return physics.speedFactor(o,p);}
             public float blockBounce(ExperienceOrb o,calcite.game.BlockPos p){return physics.blockBounce(o,p);}
-            public void applyBlockEffects(ExperienceOrb o,Vec3 old){physics.applyBlockEffects(o,old);}
+            @Override public void applyBlockEffects(ExperienceOrb o,Vec3 old,Vec3 requested){
+                physics.applyBlockEffects(o,old,requested);
+                var resident=orbs.get(o.uuid());
+                if(resident==null)throw new IllegalStateException("orb body is not resident");
+                // Body.land, after block effects of the turn's actual move and before its friction.
+                // Match the exact rounded positions, not the pre-move vertical velocity.
+                var feet=o.position();
+                var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
+                if(resident.fallDistance!=0||delta.y()<0){
+                    var body=new Aabb(old.x()-.25,old.y(),old.z()-.25,old.x()+.25,old.y()+ExperienceOrb.HEIGHT,old.z()+.25);
+                    var fall=terrain.residentFall(body,requested,delta,resident.fallDistance,o.onGround());
+                    resident.fallDistance=fall.pendingDistance();
+                    if(fall.landedDistance().isPresent()&&physics.landed(o,
+                            EntityNumbers.intOr(resident.original.children().get("Silent"),0)!=0))
+                        resident.honeyLandings++;
+                }
+            }
             public void matchMerges(ExperienceOrb o){merge(o);}
         };
         for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
@@ -220,7 +245,8 @@ final class LiveExperienceOrbs {
     List<View> views(){return orbs.values().stream().filter(r->!r.orb.removed()).map(LiveExperienceOrbs::view).toList();}
     private static View view(Resident resident){
         var o=resident.orb;
-        return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),resident.pitch,o.onGround(),o.value(),o.noGravity());
+        return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),resident.pitch,o.onGround(),o.value(),o.noGravity(),
+                resident.honeyLandings);
     }
     List<CompoundTag> save(ChunkPos column){var group=byColumn.get(column);return group==null?List.of():group.values().stream().map(Resident::save).toList();}
     void unload(ChunkPos pos){var group=byColumn.remove(pos);if(group!=null)for(var r:group.values())orbs.remove(r.orb.uuid(),r);}

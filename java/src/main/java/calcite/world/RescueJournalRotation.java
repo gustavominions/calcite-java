@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,9 +37,10 @@ final class RescueJournalRotation implements AutoCloseable {
     private Map<String, Meta> metadata = new LinkedHashMap<>();
     private RescueJournalFile file;
     private Path path;
+    private Object activeFileKey;
     private long size, compactAt;
     private Long oldest;
-    private boolean failed, closed;
+    private boolean failed, closed, compactionDeferred;
 
     private RescueJournalRotation(Path directory, String prefix, long maxBytes, HeaderSource headers) {
         this.directory = directory;
@@ -82,7 +84,7 @@ final class RescueJournalRotation implements AutoCloseable {
             batchOldest = lower(batchOldest, entry.generation);
         }
         if (records.isEmpty()) return false;
-        long nextSize = addSize(size, RescueJournalWriter.frame(0, tick, records).length);
+        long nextSize = addSize(size,RescueJournalWriter.frameBytes(records));
         try {
             file.append(tick, records);
         } catch (IOException | RuntimeException failure) {
@@ -92,7 +94,7 @@ final class RescueJournalRotation implements AutoCloseable {
         metadata.putAll(changes);
         if (batchOldest != null) oldest = lower(oldest, batchOldest);
         size = nextSize;
-        if (size > compactAt) rotate(true, false, 0);
+        if (size > compactAt) rotate(true, false, 0, true);
         return true;
     }
 
@@ -124,6 +126,10 @@ final class RescueJournalRotation implements AutoCloseable {
     }
 
     private void rotate(boolean retire, boolean spatialOnly, long generation) throws IOException {
+        rotate(retire,spatialOnly,generation,false);
+    }
+
+    private void rotate(boolean retire,boolean spatialOnly,long generation,boolean optionalCompaction)throws IOException {
         RescueJournalFile replacement = null;
         try {
             var old = listed();
@@ -157,10 +163,27 @@ final class RescueJournalRotation implements AutoCloseable {
             if (number == 0) throw new IOException("journal ordinal exhausted");
             Path next = directory.resolve(prefix + "-" + Long.toUnsignedString(number) + ".bin");
             var header = headers.current();
-            long nextSize = RescueJournalWriter.start(header).length;
-            if (!records.isEmpty()) nextSize = addSize(nextSize, RescueJournalWriter.frame(1, tick, records).length);
-            replacement = RescueJournalFile.create(next, header);
-            if (!records.isEmpty()) replacement.append(tick, records);
+            long nextSize=RescueJournalWriter.start(header).length;
+            var batches=RescueJournalWriter.rewriteBatches(records);
+            for(var batch:batches)nextSize=addSize(nextSize,RescueJournalWriter.frameBytes(batch));
+            try{
+                replacement=optionalCompaction?RescueJournalFile.createForCompaction(next,header):
+                        RescueJournalFile.create(next,header);
+            }catch(RescueJournalFile.OpenRefused refused){
+                // CAL-2891 / D2576: the batch that prompted optional compaction is
+                // already durable. No replacement was opened or written; if the old
+                // journal is demonstrably still the newest, continue in it. A partial
+                // or ambiguous newer file, or a failed required base/prune, still fences.
+                if(!canDeferCompaction(old,next))throw refused;
+                if(!compactionDeferred)System.getLogger(RescueJournalRotation.class.getName()).log(
+                        System.Logger.Level.WARNING,"Could not start compacted rescue journal; keeping the durable active journal: "+refused.getCause());
+                compactionDeferred=true;
+                compactAt=saturatedAdd(size,maxBytes);
+                return;
+            }
+            for(var batch:batches)replacement.append(tick,batch);
+            var identity=Files.readAttributes(next,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!identity.isRegularFile()||identity.size()!=nextSize)throw new IOException("compacted journal changed before publication");
             // The replacement's directory entry must survive a crash before any old file is removed.
             syncDirectory();
             // Publish only after the complete replacement has been synced.
@@ -168,6 +191,7 @@ final class RescueJournalRotation implements AutoCloseable {
             file = replacement;
             replacement = null;
             path = next;
+            activeFileKey=identity.fileKey();
             size = nextSize;
             metadata = kept;
             oldest = null;
@@ -186,6 +210,9 @@ final class RescueJournalRotation implements AutoCloseable {
                 }
                 syncDirectory();
             }
+            if(compactionDeferred)System.getLogger(RescueJournalRotation.class.getName()).log(
+                    System.Logger.Level.INFO,"Rescue journal compaction resumed");
+            compactionDeferred=false;
         } catch (IOException | RuntimeException failure) {
             failed = true;
             if (replacement != null) {
@@ -193,6 +220,13 @@ final class RescueJournalRotation implements AutoCloseable {
             }
             throw failure;
         }
+    }
+
+    private boolean canDeferCompaction(List<Named> prior,Path next)throws IOException{
+        if(path==null||activeFileKey==null||prior.isEmpty()||!prior.getLast().path.equals(path)
+                ||!Files.notExists(next,NOFOLLOW_LINKS)||!prior.equals(listed()))return false;
+        var found=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        return found.isRegularFile()&&found.size()==size&&activeFileKey.equals(found.fileKey());
     }
 
     /** Read one frame at a time, limiting compaction to the last synced prefix. */

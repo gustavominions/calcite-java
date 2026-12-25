@@ -1,0 +1,55 @@
+module rig.port_named_witness
+
+import command.dispatcher.{Builder, Known, ResourceNames, Suggestions, create, merge, entity_types, parse_from, suggest_node, suggestion_context}
+import nbt.snbt.{units_of}
+import resources.identifier.{Identifier}
+import server.commands.{full_tree}
+
+fn listed(input: str,subset: bool) -> String {
+    var t=full_tree()
+    var clocks: List<Identifier>=[Identifier {namespace:"minecraft",path:String("overworld")}]
+    var dimensions: List<Identifier>=[Identifier {namespace:"minecraft",path:String("overworld")}]
+    if not subset {
+        clocks.push(Identifier {namespace:"minecraft",path:String("the_end")})
+        dimensions.push(Identifier {namespace:"minecraft",path:String("the_nether")})
+        dimensions.push(Identifier {namespace:"minecraft",path:String("the_end")})
+    }
+    t.resources=[ResourceNames {registry:String("minecraft:world_clock"),names:clocks}]
+    let command=String(input)
+    let types=entity_types()
+    let p=parse_from(t,command.copy(),if command.starts_with("/") {1} else {0},2,types,true)
+    let units=units_of(command).len()
+    let (parent,from)=suggestion_context(p,units)
+    let start=from.min(units)
+    let known=Known {players:[String("Steve")],level:2,selectors:true,objectives:[],types:types.copy(),dimensions:dimensions}
+    var parts=List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b=Builder.new(command.copy(),start)
+        // Argument-owned resource/enum choices and native literal siblings only.
+        if t.nodes[child].suggestions == none {
+            suggest_node(t,child,mut b,known)
+        }
+        parts.push(create(command.copy(),b.list.copy()))
+    }
+    let found=merge(command,parts)
+    let choices=found.list.map(|x|x.text.copy()).join("|")
+    return "{found.start}\t{found.end}\t{choices}"
+}
+
+pub fn main() {
+    for input in ["/execute in ","/execute in o","/execute in net","/execute in END","/execute in minecraft:","/execute in minecraft:the_",
+                  "/execute in minecraft:the_end","/execute in the_end","/execute in xyz","execute in mi",
+                  "/execute positioned 1 2 3 in n","/execute anchored eyes in ","/execute as \"あ\" in e","/execute run execute in N",
+                  "/time of ","/time of ove","/time of end","/time of minecraft:","/time of minecraft:the_end","/time of the_end",
+                  "/time of MINECRAFT:OVERWORLD","/time of nonexistent","/execute anchored eyes run time of E",
+                  "/waypoint modify @s color ","/waypoint modify @s color r","/waypoint modify @s color dark_","/waypoint modify @s color b",
+                  "/waypoint modify @s color HEX","/waypoint modify @s color RED","/waypoint modify @s color red","/waypoint modify Steve color p",
+                  "/waypoint modify @s color h","/waypoint modify @s color x","/waypoint modify @s color hex ",
+                  "/waypoint modify @s color hex F","/waypoint modify @s color hex ff","/waypoint modify @s color hex F00",
+                  "/waypoint modify @s color hex f00","/waypoint modify @s color hex FF0000","/execute run waypoint modify @s color hex f"] {
+        println("full\t{input}\t{listed(input,false)}")
+    }
+    for input in ["/execute in ","/execute in n","/execute in end","/execute in o","/time of ","/time of end","/time of ove"] {
+        println("subset\t{input}\t{listed(input,true)}")
+    }
+}
