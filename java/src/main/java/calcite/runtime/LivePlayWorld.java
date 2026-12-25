@@ -71,6 +71,37 @@ public final class LivePlayWorld {
     private TicketedStockSimulation simulation;
     private Supplier<TicketedStockSimulation> simulationSource;
     private String dimension = "minecraft:overworld";
+    private java.util.function.IntSupplier targetPlacementKind;
+    void targetPlacementKind(java.util.function.IntSupplier kind){check();targetPlacementKind=Objects.requireNonNull(kind);}
+    private static final class TargetStates {
+        private static final calcite.world.VanillaWorldRegistries R=calcite.world.VanillaWorldRegistries.v26_4_1();
+        private static final int OFF=R.blockStates().decode(new StringTag("minecraft:target"));
+        private static final java.util.BitSet ALL=states();
+        // Pinned removal_classes: all classes other than BlockBehaviour (37).
+        // Its old-block hooks happen before TargetBlock.onPlace in native.
+        private static final int[] NON_PLAIN_REMOVAL={
+            114,136,137,150,222,223,224,225,226,227,228,229,230,231,232,233,234,235,
+            243,245,246,253,267,306,307,309,310,311,312,313,314,315,316,317,318,319,
+            322,323,324,336,352,440,456,457,499,500,501,502,503,504,505,506,507,508,
+            509,527,528,529,530,534,539,540,744,745,746,747,748,749,750,751,752,753,
+            754,755,756,757,758,759,760,761,939,940,941,945,987,988,997,998,1038,1039,
+            1141,1142,1222,1223,1224,1225,1226,1227,1228,1229,1230,1231,1232,1233,1234,1235,1236,1237,
+            1238,1239,1240,1241,1242,1243,1244,1245,1298,1299
+        };
+        static boolean plainRemoval(int before){
+            return !LiveChunkEditor.hasBlockEntity(before)&&
+                    java.util.Arrays.binarySearch(NON_PLAIN_REMOVAL,R.blockType(before))<0;
+        }
+        private static java.util.BitSet states(){
+            var bits=new java.util.BitSet(R.blockStates().size());
+            for(int power=0;power<=15;power++){
+                int state=R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:target"),
+                        "properties",new CompoundTag(Map.of("power",new StringTag(Integer.toString(power)))))));
+                bits.set(state);
+            }
+            return bits;
+        }
+    }
 
     public LivePlayWorld(TicketedStockLevel level, boolean sky, Consumer<LiveChunkEditor.Edit> changed) {
         this.level = Objects.requireNonNull(level);
@@ -169,6 +200,20 @@ public final class LivePlayWorld {
         if (loaded.isEmpty() || !LiveChunkEditor.canReplace(loaded.orElseThrow(), position(pos), state))
             return Optional.empty();
         int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
+        // TargetBlock.onPlace rewrites a newly placed powered target to power 0,
+        // with UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE, unless its release is already
+        // pending. Native suppresses the superseded outer block publication.
+        // Resolve this shape-preserving transition before the physical save.
+        // Non-plain removed blocks preserve existing Java cleanup flags.
+        if(targetPlacementKind!=null&&(simulation!=null||simulationSource!=null)&&state!=TargetStates.OFF
+                &&TargetStates.ALL.get(state)&&!TargetStates.ALL.get(before)
+                &&!hasBlockTick(targetPlacementKind.getAsInt(),pos)){
+            state=TargetStates.OFF;
+            // The ordinary Java replacement path still owns non-plain old
+            // block cleanup. Keep its existing notifications for those
+            // predecessors until native after-removal dispatch is complete.
+            if(TargetStates.plainRemoval(before))flags=18;
+        }
         var edit = level.lighting().replace(position(pos), state);
         if (edit.isEmpty()) return Optional.empty();
         finishReplacement(edit.orElseThrow(), before, flags);

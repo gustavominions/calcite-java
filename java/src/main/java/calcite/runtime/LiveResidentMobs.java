@@ -909,7 +909,7 @@ final class LiveResidentMobs {
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
-            var fall=world.residentFall(m.box(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
+            var fall=world.residentLivingFall(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
             m.fallDistance=fall.pendingDistance();
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();

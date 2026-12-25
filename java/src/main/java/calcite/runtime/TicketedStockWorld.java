@@ -366,10 +366,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var turn=simulation.prepareBeforeTickets(normal,timeline.gameTime);
         simulation.drainScheduled(turn);
         simulation.advanceChunkPhase(turn,spec.workPerTick());
+        simulation.runNaturalSpawn(turn,this::runNaturalTurn);
         simulation.runWeather(turn);
         simulation.runOwnerBodies(turn,this::runResidentTurn);
         simulation.runBlockEntities(turn,()->finishResidentTurn(normal));
         simulation.finishTurn(turn);
+    }
+
+    private void runNaturalTurn(java.util.random.RandomGenerator random)throws IOException{
+        if(items!=null)items.tickOwnedNatural(level.spawnCandidates(),level.entityTickingColumns(),level.entityListing(),
+                timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal(),random);
     }
 
     private void runResidentTurn()throws IOException{
@@ -378,7 +384,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(h.world().containers.present())h.world().containers.runEvents(simulation.tickingNow());
             h.blocks().notes.runEvents(simulation.tickingNow());
         }
-        if(items!=null)items.tick(level.entityTickingColumns(),level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
+        if(items!=null)items.tickAfterNatural(level.entityTickingColumns(),level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
     }
 
     private void finishResidentTurn(boolean normal)throws IOException{

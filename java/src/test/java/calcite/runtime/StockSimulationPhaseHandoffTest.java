@@ -182,6 +182,7 @@ public final class StockSimulationPhaseHandoffTest {
             var turn=fixture.sim.prepareBeforeTickets(true,1);
             fixture.sim.drainScheduled(turn);
             fixture.sim.advanceChunkPhase(turn,0);
+            fixture.sim.runNaturalSpawn(turn,r->{});
             fixture.sim.runWeather(turn);
             try{
                 fixture.sim.runOwnerBodies(turn,()->{throw new IOException("owner body failure");});
@@ -193,6 +194,24 @@ public final class StockSimulationPhaseHandoffTest {
             rejected(()->fixture.sim.prepareBeforeTickets(true,2));
         }
     }
+    private static void failedNaturalOwner()throws Exception{
+        var fixture=new Fixture();
+        try(fixture){
+            fixture.now.set(1);
+            var turn=fixture.sim.prepareBeforeTickets(true,1);
+            rejected(()->fixture.sim.runNaturalSpawn(turn,r->{}));
+            fixture.sim.drainScheduled(turn);fixture.sim.advanceChunkPhase(turn,0);
+            rejected(()->fixture.sim.runWeather(turn));
+            try{
+                fixture.sim.runNaturalSpawn(turn,r->{throw new IOException("natural owner failure");});
+                throw new AssertionError("expected natural failure");
+            }catch(IOException expected){eq(expected.getMessage(),"natural owner failure");}
+            eq(fixture.entities,0);eq(fixture.selected,0);
+            rejected(()->fixture.sim.runWeather(turn));
+            rejected(()->fixture.sim.runOwnerBodies(turn,()->{}));
+            rejected(()->fixture.sim.prepareBeforeTickets(true,2));
+        }
+    }
     public static void main(String[] args)throws Exception{
         String direct=scenario(false);
         if(args.length==1&&args[0].equals("--direct")){System.out.println(direct);return;}
@@ -200,6 +219,7 @@ public final class StockSimulationPhaseHandoffTest {
         eq(direct,EXPECTED);
         failed();
         failedOwnerBodies();
+        failedNaturalOwner();
         System.out.println("Actual scheduled/frozen/rechecked/block-entity/weather phases and saved queue receipt exact: "+direct);
     }
 }

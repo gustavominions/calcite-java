@@ -699,3 +699,20 @@ supervisor support is claimed beyond the tested owner slices.
   bodies (16,397 bytes each) and 4 silent outcomes exact, duplicate,
   rejoin, drop, peer, failed send and original Anvil unchanged. No
   dynamic drawing, decorations, frame tracking or socket E2E claim.
+
+## Thirty-seventh implementation slice
+
+- #1800 actual one-use natural spawn before weather, source candidates
+  and listed resident preparation. Native 121-candidate terminal seed
+  recovered exactly for disabled shuffle-only, partial unlisted cut
+  exact derived draw count; enabled/thunder fallback remains independent.
+  Physical resident age/pickup and callback order, failure fences, legacy
+  native/Java fixture hashes preserved. Native inhabited time, all
+  category draws and regional workers not claimed.
+- #1829 living-only climbable reset with nine pinned stock tag entries,
+  source contact order and four physical Anvil falls including nonliving
+  and dry controls.
+- Additional actual accepted amethyst projectile chime (7 raw sound
+  fields/level float draws, 9 rays) and target block placement
+  normalization, 7 physical placement/release publications and reopen.
+  No new remote authority, stats, arrow or unsupported block callbacks.

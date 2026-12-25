@@ -92,6 +92,26 @@ final class LiveNaturalSpawning {
                 random,players.size(),new SpawnPlayerIndex(players),spawnMobs.getAsBoolean(),true);
     }
 
+    /** Actual owner phase. Only a proven shuffle-only native scope borrows the level stream. */
+    void tickOwnedCandidates(int tracked,List<ChunkPos> ordered,Set<ChunkPos> listed,Set<ChunkPos> active,long time,int difficulty,
+            LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator levelRandom)throws IOException{
+        Objects.requireNonNull(ordered);Objects.requireNonNull(listed);Objects.requireNonNull(active);Objects.requireNonNull(levelRandom);
+        if(tracked<0)throw new IllegalArgumentException("negative natural spawn tracker count");
+        // Native thunder interleaves strike and per-chunk spawning draws.
+        if(thundering.getAsBoolean()){tick(active,time,difficulty,activate,untouched);return;}
+        final boolean enabled=spawnMobs.getAsBoolean();
+        boolean shuffleOnly=!enabled||ordered.stream().noneMatch(listed::contains);
+        if(shuffleOnly){shuffle(new ArrayList<>(ordered),levelRandom);return;}
+        // Unported category/cap/constructor draws must not consume the authoritative stream.
+        var players=mobs.playerPositions();
+        tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
+                ThreadLocalRandom.current(),players.size(),new SpawnPlayerIndex(players),true,true);
+    }
+
+    private static void shuffle(List<ChunkPos> chunks,RandomGenerator random){
+        for(int i=chunks.size();i>1;i--)Collections.swap(chunks,i-1,random.nextInt(i));
+    }
+
     private boolean wholeChunkInsideBorder(ChunkPos chunk){
         int bx=chunk.x()*16,bz=chunk.z()*16;
         return border.test(new BlockPos(bx,0,bz))&&border.test(new BlockPos(bx+15,0,bz+15));
@@ -133,7 +153,7 @@ final class LiveNaturalSpawning {
         // Native random.source.shuffle: one descending bounded draw per swap.
         // No category, gamerule, border or entity-ticking check may remove an
         // authoritative ordered candidate before that draw.
-        for(int i=chunks.size();i>1;i--)Collections.swap(chunks,i-1,random.nextInt(i));
+        shuffle(chunks,random);
         if(eligible.isEmpty())return;
         for(var chunk:chunks){
             if(ownerOrdered&&(!ticking.contains(chunk)||!world.available(chunk)||!wholeChunkInsideBorder(chunk)))continue;

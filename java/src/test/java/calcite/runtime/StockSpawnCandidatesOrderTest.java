@@ -2,6 +2,9 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement.*;
 import calcite.game.ChunkDistanceManager;
+import calcite.game.BlockPos;
+import calcite.game.ChunkTickets.Ticket;
+import calcite.game.ChunkTickets.Type;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.world.*;
@@ -22,6 +25,7 @@ public final class StockSpawnCandidatesOrderTest {
     private static long key(int x,int z){return new ChunkPos(x,z).pack();}
 
     public static void main(String[] args)throws Exception{
+        if(args.length==1&&args[0].equals("--natural-owner")){naturalOwner();return;}
         var out=new StringBuilder();tracker(out);
         eq(digest(out.toString()),NATIVE_TRACKER);
         levels(out);
@@ -30,6 +34,81 @@ public final class StockSpawnCandidatesOrderTest {
         eq(sha,EXPECTED);
         System.out.println("Native tracker order exact: "+NATIVE_TRACKER+"; actual native Level/sendable lists, shuffle order and post-shuffle RNG exact: "+sha);
     }
+    private static void naturalOwner()throws Exception{
+        var path=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
+        if(path==null){calcite.test.StandaloneSkip.missing("stock server bundle");return;}
+        var settings=StockSpawnSettings.load(java.nio.file.Path.of(path));
+        var dir=java.nio.file.Files.createTempDirectory("natural-phase-owner");
+        try(var small=level(4,1);var partial=level(4,1)){
+            small.enter(1,motion(56,-24,Mode.SURVIVAL));pump(small);
+            var nativeBatch=small.spawnCandidates();eq(nativeBatch.tracked(),289);eq(nativeBatch.ordered().size(),121);
+            runNaturalOwner(small,settings,dir.resolve("disabled"),false,false,109379827217178L);
+            runNaturalOwner(small,settings,dir.resolve("active-fallback"),true,false,new WorldgenRandom.Legacy(1103).rawSeed());
+            runNaturalOwner(small,settings,dir.resolve("thunder-fallback"),true,true,new WorldgenRandom.Legacy(1103).rawSeed());
+            partial.enter(1,motion(56,-24,Mode.SURVIVAL));partial.settleBetweenTicks();
+            var rectangle=new ArrayList<ChunkPos>();
+            for(int x=2;x<=5;x++)for(int z=-3;z<=-1;z++)rectangle.add(new ChunkPos(x,z));
+            partial.restoreTickets(rectangle.stream().map(at->new TicketSavedData.Restored(at,new Ticket(Type.PREGEN,33))).toList());
+            for(var at:rectangle)TicketedStockReadinessTest.install(partial,at);
+            partial.promoteWaitingBodies();partial.settleBetweenTicks();
+            var ordered=partial.spawnCandidates().ordered();
+            yes(ordered.size()>1,"partial candidates");
+            yes(ordered.stream().noneMatch(partial.entityListing()::containsKey),"partial fixture has an entity-listed candidate");
+            eq(ordered,nativeBatch.ordered().stream().filter(new HashSet<>(ordered)::contains).toList());
+            var ref=new WorldgenRandom.Legacy(1103);for(int i=ordered.size();i>1;i--)ref.nextInt(i);
+            runNaturalOwner(partial,settings,dir.resolve("no-listed"),true,false,ref.rawSeed());
+        }finally{try(var walk=java.nio.file.Files.walk(dir)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())java.nio.file.Files.deleteIfExists(f);}}
+        System.out.println("Actual ordered candidate owner, native small shuffle seed, no-listed partial cut, active/thunder fallback, weather and resident/late-hook order exact scoped");
+    }
+    private static void runNaturalOwner(TicketedStockLevel level,StockSpawnSettings settings,java.nio.file.Path dir,boolean enabled,boolean thunder,long afterShuffle)throws Exception{
+        java.nio.file.Files.createDirectories(dir);var store=new ItemEntityAnvil(dir);
+        var ids=new java.util.concurrent.atomic.AtomicInteger();
+        var items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),-64,320),store,ids::incrementAndGet,UUID::randomUUID);
+        items.spawnSettings(settings);var calls=new java.util.concurrent.atomic.AtomicInteger();
+        items.spawnRules(()->{calls.incrementAndGet();return enabled;},()->true);items.spawnLight("minecraft:overworld",()->thunder);
+        final var before=level.entitiesTicking(new ChunkPos(3,-2))?items.drop(null,new calcite.wire.ScalarItemStacks.Stack(StockItemData.id("minecraft:stone"),1,List.of()),new Vec3(56.5,80,-24.5),new Vec3(.2,0,0),20).orElseThrow():null;
+        var trace=new ArrayList<String>();var expected=new ArrayList<String>();var random=new StockLevelRandom(1103);
+        var hooks=new TicketedStockSimulation.Hooks(){
+            public void block(calcite.game.ScheduledBlockTicks.Owned t){}
+            public void fluid(calcite.game.ScheduledBlockTicks.Owned t){}
+            public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues q,long time){}
+            public void precipitate(int x,int z,java.util.random.RandomGenerator r){
+                if(before!=null)eq(items.views().getFirst().position(),before.position());
+                trace.add("p:"+x+":"+z+":"+r.nextInt());
+            }
+            public void randomTick(BlockPos at,java.util.random.RandomGenerator r){throw new AssertionError("empty chunk has random block ticks");}
+            public void blockEntities(Set<BlockPos.ChunkPos> at){
+                if(before!=null)yes(!items.views().getFirst().position().equals(before.position()),"late hook before residents");
+                trace.add("be");
+            }
+        };
+        try(var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),hooks)){
+            sim.bindRandomTicks(()->3,random);var turn=sim.prepareBeforeTickets(true,1);
+            sim.drainScheduled(turn);sim.advanceChunkPhase(turn,0);
+            try{sim.runWeather(turn);throw new AssertionError("weather before natural");}catch(IllegalStateException ok){}
+            sim.runNaturalSpawn(turn,r->items.tickOwnedNatural(level.spawnCandidates(),level.entityTickingColumns(),level.entityListing(),1,1,r));
+            eq(random.snapshot().seed(),afterShuffle);eq(calls.get(),1);
+            if(before!=null)eq(items.views().getFirst().position(),before.position());
+            try{sim.runNaturalSpawn(turn,r->{throw new AssertionError("duplicate action");});throw new AssertionError("duplicate accepted");}catch(IllegalStateException ok){}
+            var ref=WorldgenRandom.Legacy.fromRaw(afterShuffle);int br=1103;
+            for(var col:level.weatherColumns())for(int n=0;n<3;n++)if(ref.nextInt(48)==0){
+                br=br*3+1013904223;int b=br>>2;
+                expected.add("p:"+((col.x()<<4)+(b&15))+":"+((col.z()<<4)+((b>>8)&15))+":"+ref.nextInt());
+            }
+            sim.runWeather(turn);eq(trace,expected);eq(random.snapshot().seed(),ref.rawSeed());
+            sim.runOwnerBodies(turn,()->items.tickAfterNatural(level.entityTickingColumns(),level.entityListing(),1,1));eq(calls.get(),1);
+            sim.runBlockEntities(turn);sim.finishTurn(turn);expected.add("be");eq(trace,expected);
+            if(before!=null){
+                items.flush(1,()->{});
+                var row=store.read(new ChunkPos(3,-2)).entities().stream()
+                        .filter(t->before.uuid().equals(LiveItemEntities.uuid(t.children().get("UUID")))).findFirst().orElseThrow();
+                eq(row.children().get("Age"),new ShortTag((short)1));
+                eq(row.children().get("PickupDelay"),new ShortTag((short)19));
+            }
+            try{sim.runNaturalSpawn(turn,r->{});throw new AssertionError("stale natural turn accepted");}catch(IllegalStateException ok){}
+        }
+    }
+
     private static String digest(String text)throws Exception{
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     }

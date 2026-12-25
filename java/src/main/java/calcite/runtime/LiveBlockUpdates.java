@@ -60,6 +60,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public LiveBlockUpdates(LivePlayWorld world, BlockIds ids, LiveFluidWorld fluids, int maxUpdates) {
         this.world = Objects.requireNonNull(world); this.ids = Objects.requireNonNull(ids);
         this.fluids = Objects.requireNonNull(fluids);
+        world.targetPlacementKind(()->ids.id("minecraft:target"));
         waterBlocks = new LiveWaterBlocks(world, fluids, this::blockKind,
                 pos -> liquidChanged(pos, fluids.state(pos)));
         neighbors = new NeighborUpdates(this, maxUpdates);
@@ -182,7 +183,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
         if ((flags & 1) != 0 && (analog.output(pos,world.previousState(),Direction.NORTH).isPresent()
                 || analog.output(pos,next,Direction.NORTH).isPresent())) analogChanged(pos);
-        for (var d : Direction.values()) neighbors.shape(d.move(pos), d.opposite(), edit.block().stateId(), flags & 2, 511);
+        if((flags&16)==0)
+            for (var d : Direction.values()) neighbors.shape(d.move(pos), d.opposite(), edit.block().stateId(), flags & 2, 511);
     }
     /** Notify a comparator beside a changed analog source or one block beyond a conductor. */
     public void analogChanged(BlockPos pos) {
@@ -961,13 +963,25 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         };
     }
     private boolean sculkSensor(int s) { return is(s,"sculk_sensor")||is(s,"calibrated_sculk_sensor"); }
-    /** TargetBlock.updateRedstoneOutput for the existing stock snowball collision owner. */
-    void snowballTargetHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
+    /** Native block-specific effects of an accepted stock snowball hit. */
+    void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
         if(hit==null||hit.missed()||hit.border())return;
         BlockPos pos=hit.block();
         var current=state(pos);
-        if(current.isEmpty()||!is(current.getAsInt(),"target"))return;
-        int s=current.getAsInt(),kind=blockKind(s);
+        if(current.isEmpty())return;
+        int s=current.getAsInt();
+        switch(name(s)){
+            // AmethystBlock and AmethystClusterBlock's complete pinned class closure.
+            case "minecraft:amethyst_block","minecraft:budding_amethyst","minecraft:small_amethyst_bud",
+                 "minecraft:medium_amethyst_bud","minecraft:large_amethyst_bud","minecraft:amethyst_cluster" -> {
+                float pitch=.5f+fluids.random().nextFloat()*1.2f;
+                fluids.waterSound(pos,"block.amethyst_block.chime",1f,pitch);
+                return;
+            }
+            case "minecraft:target" -> {}
+            default -> {return;}
+        }
+        int kind=blockKind(s);
         if(world.hasBlockTick(kind,pos))return;
         int power=targetStrength(hit.face(),hit.point()),next=with(s,"power",Integer.toString(power));
         // Native queues a pulse even when the computed strength didn't change.

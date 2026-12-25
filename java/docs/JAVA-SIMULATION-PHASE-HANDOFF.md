@@ -105,3 +105,17 @@ LegacyRandom fixture (335 lines, 33,604 bytes, SHA-256
 `70128cdf4328df4ea64f17d3af8d379b60e36e4ed72d8a6b1d4a6ed24f8310c2`).
 The held-ready filter is the authored fixture, not native Level execution.
 The native spawn candidate shuffle and live shared RNG remain unbound.
+
+## Natural phase before weather
+
+The source-order turn now fences a single natural-spawn stage between
+ticket advancement and weather. Actual resident loading precedes state
+counts and the source candidate iteration uses the current entity-list
+cut. Only non-thunder disabled/no-listed shuffle-only cases borrow the
+shared level RNG. The pinned native Level witness's 121-candidate
+shuffle terminal seed, 109379827217178, matches the actual Java callback;
+a held but unlisted partial cut, enabled and thunder fallbacks, weather
+trace and real item age/pickup persistence pass. Enabled candidate
+attempts retain their independent RNG; thunder retains its prior
+candidate behavior. Native inhabited counters, unsupported categories,
+strike/special-spawner ordering and player interleaving remain gaps.

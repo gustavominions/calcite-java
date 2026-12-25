@@ -151,6 +151,10 @@ public final class LiveItemEntities {
         default calcite.game.BodyKinematics.Fall residentFall(Aabb box,Vec3 ask,Vec3 moved,double prior,boolean land){
             return new calcite.game.BodyKinematics.Fall(prior,java.util.OptionalDouble.empty());
         }
+        default calcite.game.BodyKinematics.Fall residentLivingFall(Aabb box,Vec3 feet,float width,float height,
+                                                                     Vec3 ask,Vec3 moved,double prior,boolean land){
+            return residentFall(box,ask,moved,prior,land);
+        }
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){return 0;}
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier,
                                   java.util.function.DoubleUnaryOperator effective){
@@ -1109,12 +1113,15 @@ public final class LiveItemEntities {
      * loads, not speculative spawns. Re-capture the new cut before ticking.
      */
     boolean tickPrepared(PreparedResidents cut,Collection<ChunkPos> current,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException{
+        return tickPrepared(cut,current,listing,gameTime,difficulty,true);
+    }
+    private boolean tickPrepared(PreparedResidents cut,Collection<ChunkPos> current,Map<ChunkPos,Long> listing,long gameTime,int difficulty,boolean includeNatural)throws IOException{
         check();
         if(cut==null||preparedResidents!=cut||cut.consumed)throw new IllegalStateException("stale or foreign resident turn");
         cut.consumed=true;
         try{
             if(!cut.matches(current,listing))return false;
-            tickResidents(cut,gameTime,difficulty);
+            tickResidents(cut,gameTime,difficulty,includeNatural);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
         }finally{preparedResidents=null;}
@@ -1129,7 +1136,20 @@ public final class LiveItemEntities {
         var cut=prepareResidents(ticking,Objects.requireNonNull(listing));
         if(!tickPrepared(cut,ticking,listing,gameTime,difficulty))throw new IllegalStateException("resident cut changed in its owner turn");
     }
-    private void tickResidents(PreparedResidents cut,long gameTime,int difficulty)throws IOException{
+    void tickOwnedNatural(TicketedStockLevel.SpawnCandidates candidates,Collection<ChunkPos> active,
+            Map<ChunkPos,Long> listing,long time,int difficulty,java.util.random.RandomGenerator ownerRandom)throws IOException{
+        check();
+        if(spawning==null)return;
+        var listed=java.util.Collections.unmodifiableSet(new LinkedHashSet<>(listing.keySet()));
+        for(var pos:listed)if(world.available(pos))activate(pos);
+        spawning.tickOwnedCandidates(candidates.tracked(),candidates.ordered(),listed,new LinkedHashSet<>(active),
+                time,difficulty,this::activate,this::untouchedCount,ownerRandom);
+    }
+    void tickAfterNatural(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException{
+        var cut=prepareResidents(ticking,Objects.requireNonNull(listing));
+        if(!tickPrepared(cut,ticking,listing,gameTime,difficulty,false))throw new IllegalStateException("resident cut changed in its owner turn");
+    }
+    private void tickResidents(PreparedResidents cut,long gameTime,int difficulty,boolean includeNatural)throws IOException{
         check();
         var ticking=cut.ticking;
         var relisted=cut.relisted;
@@ -1189,7 +1209,7 @@ public final class LiveItemEntities {
         }
         orbs.tick(ticking,relisted,gameTime,this::activate);
         fireworks.tick(ticking,relisted,this::activate);
-        if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
+        if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         projectilePlayers.clear();

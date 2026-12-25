@@ -156,6 +156,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return residentFluids==null?LiveItemEntities.World.super.residentFall(box,ask,moved,prior,land)
                 :ResidentFallContact.after(residentFluids,box,ask,moved,prior,land);
     }
+    @Override public calcite.game.BodyKinematics.Fall residentLivingFall(Aabb box,Vec3 feet,float width,float height,
+                                                                          Vec3 ask,Vec3 moved,double prior,boolean land){
+        return residentFluids==null?LiveItemEntities.World.super.residentLivingFall(box,feet,width,height,ask,moved,prior,land)
+                :ResidentFallContact.afterLiving(residentFluids,box,feet,width,height,ask,moved,prior,land);
+    }
     @Override public int minimumY(){return minY;}
     @Override public java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){
         return blocks(area,true);
@@ -454,7 +459,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private LiveBlockUpdates blockImpacts;
     void blockImpacts(LiveBlockUpdates blocks){blockImpacts=Objects.requireNonNull(blocks);}
     @Override public void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
-        if(blockImpacts!=null)blockImpacts.snowballTargetHit(hit);
+        if(blockImpacts!=null)blockImpacts.snowballBlockHit(hit);
     }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){

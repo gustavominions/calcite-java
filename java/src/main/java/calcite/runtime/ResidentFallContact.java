@@ -1,16 +1,63 @@
 package calcite.runtime;
 
 import calcite.game.*;
+import calcite.world.VanillaWorldRegistries;
 import java.util.HashSet;
+import java.util.Set;
 
 /** Fluid contact on the actual axis-ordered pieces of an accepted resident move. */
 final class ResidentFallContact {
     private static final double INNER=(double)1.0e-5F, FACE=1.0e-7;
+    private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+    // The nine entries of 26.4.1 #climbable within #fall_damage_resetting.
+    // Web/berry bush have independent makeStuck effects not yet owned here.
+    private static final boolean[] CLIMBABLE=climbable();
+    private static boolean[] climbable(){
+        var names=Set.of("minecraft:ladder","minecraft:vine","minecraft:scaffolding",
+                "minecraft:weeping_vines","minecraft:weeping_vines_plant","minecraft:twisting_vines",
+                "minecraft:twisting_vines_plant","minecraft:cave_vines","minecraft:cave_vines_plant");
+        var out=new boolean[REG.blockTypeCount()];
+        for(String name:names)out[REG.blockTypeId(name)]=true;
+        return out;
+    }
     private ResidentFallContact(){}
     static BodyKinematics.Fall after(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
         var before=FluidCurrents.at(cells,body,true,null);
         boolean wet=before.waterDepth()>0 || touchesWater(cells,body,ask,moved);
         return BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand);
+    }
+    /** Mob.inside_walk_resolved resets the existing accumulated distance
+     * at an admitted center-inside climbable contact, before check_fall_dy
+     * adds this tick's downward displacement. Keep the fluid multiplier
+     * (and all nonliving fall paths) unchanged. */
+    static BodyKinematics.Fall afterLiving(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
+                                          Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
+        var before=FluidCurrents.at(cells,body,true,null);
+        boolean wet=before.waterDepth()>0||touchesWater(cells,body,ask,moved);
+        if(!wet&&Double.doubleToRawLongBits(prior)!=0&&touchesClimbable(cells,feet,width,height,ask,moved))prior=0;
+        return BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand);
+    }
+    static boolean touchesClimbable(FluidCurrents.Blocks cells,Vec3 feet,float width,float height,Vec3 ask,Vec3 moved){
+        var walk=new Walk(cells,true);
+        if(moved.y()==0&&moved.x()==0&&moved.z()==0){
+            var b=boxAt(feet,width,height);return walk.leg(b,b,feet,1,0);
+        }
+        boolean zFirst=Math.abs(ask.x())<Math.abs(ask.z());
+        for(int i=0;i<3;i++){
+            int axis=i==0?1:(i==1)==zFirst?2:0;
+            double along=axis==0?moved.x():axis==1?moved.y():moved.z();
+            if(along==0)continue;
+            var next=new Vec3(feet.x()+(axis==0?along:0),feet.y()+(axis==1?along:0),feet.z()+(axis==2?along:0));
+            double step=at(next,axis)-at(feet,axis);
+            if(walk.left>0&&walk.leg(boxAt(feet,width,height),boxAt(next,width,height),feet,axis,step))return true;
+            feet=next;
+        }
+        var end=boxAt(feet,width,height);
+        return walk.left<=0&&walk.leg(end,end,feet,1,0);
+    }
+    private static Aabb boxAt(Vec3 feet,float width,float height){
+        double half=width/2F;
+        return new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
     }
     static boolean touchesWater(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved){
         var sweep=body.sweep(moved.x(),moved.y(),moved.z());
@@ -35,9 +82,14 @@ final class ResidentFallContact {
         final FluidCurrents.Blocks cells;
         final HashSet<BlockPos> visited=new HashSet<>();
         int left=16;
-        Walk(FluidCurrents.Blocks cells){this.cells=cells;}
-        boolean leg(Aabb start,int axis,double delta){
-            var end=shift(start,axis,delta).deflate(INNER);
+        final boolean climbable;
+        Vec3 feet;
+        Walk(FluidCurrents.Blocks cells){this(cells,false);}
+        Walk(FluidCurrents.Blocks cells,boolean climbable){this.cells=cells;this.climbable=climbable;}
+        boolean leg(Aabb start,int axis,double delta){return leg(start,shift(start,axis,delta),null,axis,delta);}
+        boolean leg(Aabb start,Aabb target,Vec3 feet,int axis,double delta){
+            this.feet=feet;
+            var end=target.deflate(INNER);
             if(delta*delta<(double)(1.0e-5F*1.0e-5F)){
                 left--;
                 return group(start,axis,delta,end,null);
@@ -45,7 +97,8 @@ final class ResidentFallContact {
             var back=shift(end,axis,-delta);
             var seen=new HashSet<BlockPos>();
             if(group(start,axis,delta,back,seen))return true;
-            // In an axial stretch the native furthest corner is always high x, low y, high z.
+            // Native furthest_corner chooses the signed opposite corner of
+            // the shortest axis; for a single-axis stretch these are exact.
             int sign=delta>0?1:-1;
             int kx=axis==0?1:-1,ky=axis==2?-sign:-1,kz=axis==0?-sign:axis==1?sign:1;
             var center=end.center();
@@ -99,12 +152,35 @@ final class ResidentFallContact {
         boolean cell(Aabb body,int axis,double delta,int x,int y,int z,HashSet<BlockPos> seen){
             var p=new BlockPos(x,y,z);
             if(seen!=null&&!seen.add(p))return false;
-            var fluid=cells.fluid(cells.state(p));
+            int state=cells.state(p);
+            if(climbable){
+                // Native Inside records an ordinary tagged cell only at its
+                // first body contact, including one whose center missed.
+                if(state<0||state>=REG.blockStates().size()||!CLIMBABLE[REG.blockType(state)]||!visited.add(p))return false;
+                return centerInside(feet,axis,delta,x,y,z);
+            }
+            var fluid=cells.fluid(state);
             if(!cells.water(fluid.id())||!visited.add(p))return false;
             double top=FluidCurrents.height(cells,p,fluid);
             return crosses(body,axis,delta,new Aabb(x,y,z,x+1.0,y+top,z+1.0));
         }
     }
+    /** Native center_hits_box -> box_clip for a single axial feet segment.
+     * The initial point has both faces inclusive; an entering line must
+     * have 0 < scale < 1 (with the other axes' strict epsilon bounds). */
+    private static boolean centerInside(Vec3 from,int axis,double delta,int x,int y,int z){
+        if(from.x()>=x&&from.x()<=x+1.0&&from.y()>=y&&from.y()<=y+1.0&&from.z()>=z&&from.z()<=z+1.0)return true;
+        if(Math.abs(delta)<=FACE)return false;
+        double lo=axis==0?x:axis==1?y:z;
+        double t=((delta>0?lo:lo+1)-at(from,axis))/delta;
+        if(!(t>0&&t<1))return false;
+        for(int i=0;i<3;i++)if(i!=axis){
+            double low=i==0?x:i==1?y:z,point=at(from,i);
+            if(!(low-FACE<point&&point<low+1+FACE))return false;
+        }
+        return true;
+    }
+    private static double at(Vec3 point,int axis){return axis==0?point.x():axis==1?point.y():point.z();}
     private static boolean crosses(Aabb body,int axis,double delta,Aabb fluid){
         var grown=fluid.inflate((body.maxX()-body.minX())*.5-FACE,(body.maxY()-body.minY())*.5-FACE,
                 (body.maxZ()-body.minZ())*.5-FACE);

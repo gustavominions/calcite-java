@@ -91,7 +91,7 @@ public final class StockWeatherRangeOrderTest {
                     var rng=new WorldgenRandom.Legacy(seed);sim.bindRandomTicks(()->17,rng);
                     for(int tick=0;tick<3;tick++){
                         var turn=sim.prepareBeforeTickets(true,++now);sim.drainScheduled(turn);
-                        sim.advanceChunkPhase(turn,0);sim.runWeather(turn);sim.runOwnerBodies(turn,()->{});
+                        sim.advanceChunkPhase(turn,0);sim.runNaturalSpawn(turn,r->{});sim.runWeather(turn);sim.runOwnerBodies(turn,()->{});
                         sim.runBlockEntities(turn);sim.finishTurn(turn);
                         out.append("then:").append(seed).append(':').append(tick).append(':').append(position.getInt(sim)).append(':').append(rng.rawSeed()).append('\n');
                     }

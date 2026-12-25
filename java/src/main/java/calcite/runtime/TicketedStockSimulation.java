@@ -92,7 +92,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         private final boolean normal,sourceOrder;
         private final long gameTime;
         private PreparedTickChecks.Work work;
-        private boolean ready,busy,scheduled,chunkPhase,blockEntities,weather,ownerBodies;
+        private boolean ready,busy,scheduled,chunkPhase,natural,blockEntities,weather,ownerBodies;
         private PreparedTurn(boolean normal,long gameTime,boolean sourceOrder){this.normal=normal;this.gameTime=gameTime;this.sourceOrder=sourceOrder;}
     }
     private PreparedTurn pendingTurn;
@@ -225,6 +225,16 @@ public final class TicketedStockSimulation implements AutoCloseable {
         turn.chunkPhase=true;
     }
 
+    @FunctionalInterface interface NaturalAction{void run(RandomGenerator ownerRandom)throws IOException;}
+    void runNaturalSpawn(PreparedTurn turn,NaturalAction action)throws IOException{
+        requireTurn(turn);
+        if(!turn.sourceOrder||!turn.scheduled||!turn.chunkPhase||turn.natural||turn.weather)
+            throw new IllegalStateException("natural phase out of order or consumed");
+        Objects.requireNonNull(action);
+        runPart(turn,()->{if(turn.normal)action.run(levelRandom);});
+        turn.natural=true;
+    }
+
     void runOwnerBodies(PreparedTurn turn,TurnAction bodies)throws IOException{
         requireTurn(turn);
         if(!turn.sourceOrder||!turn.weather||turn.ownerBodies||turn.blockEntities)
@@ -248,13 +258,13 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     void runWeather(PreparedTurn turn)throws IOException{
         requireTurn(turn);
-        if(!turn.scheduled||!turn.chunkPhase||turn.weather)throw new IllegalStateException("weather part out of order or consumed");
+        if(!turn.scheduled||!turn.chunkPhase||turn.weather||(turn.sourceOrder&&!turn.natural))throw new IllegalStateException("weather part out of order or consumed");
         runPart(turn,()->{if(turn.normal)randomTicks(turn.sourceOrder?level.weatherColumns():tickingNow());});
         turn.weather=true;
     }
     void finishTurn(PreparedTurn turn){
         requireTurn(turn);
-        if(!turn.scheduled||!turn.chunkPhase||!turn.blockEntities||!turn.weather||(turn.sourceOrder&&!turn.ownerBodies))
+        if(!turn.scheduled||!turn.chunkPhase||!turn.blockEntities||!turn.weather||(turn.sourceOrder&&(!turn.ownerBodies||!turn.natural)))
             throw new IllegalStateException("simulation turn parts still outstanding");
         pendingTurn=null;
     }
