@@ -1,0 +1,352 @@
+{
+  "baseline_commit": "d646bf9",
+  "baseline_tree": "8d1d3b98c1c17ead0d97867430907e4353dcbbe2",
+  "same_production_classes_as": "3c6893d",
+  "profile": {
+    "java": "Microsoft 21.0.13.1+2-LTS",
+    "cpu": "AMD EPYC 9V74",
+    "affinity": "2,3,4,5",
+    "jvm": [
+      "-ea",
+      "-Dcalcite.bench.width=4",
+      "-Xms1g",
+      "-Xmx1g",
+      "-XX:ActiveProcessorCount=4"
+    ],
+    "gc": "default",
+    "workers": 4,
+    "tick_budget": 4,
+    "target_tick_ms": 50,
+    "seed": 42,
+    "structures": false,
+    "bounds": [
+      -64,
+      384
+    ],
+    "fresh_centers": [
+      "-33,31",
+      "-32,31",
+      "-33,32",
+      "-32,32"
+    ],
+    "independent_saved_center": "160,160",
+    "storage": "tmpfs Anvil real exclusive lease"
+  },
+  "assets_sha256": {
+    "surface.gz": "3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b",
+    "carver.gz": "8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e",
+    "features.gz": "7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4",
+    "structures.gz": "216f0bb8545af54ca8d950d7f5c25e674068b326492007ae2030ec2955e73fb1",
+    "server-26.4.1.jar": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+  },
+  "harness_sha256": "07636751c421f56faf5cc5d3bb331ec46ca6221f7e239ed912be39550e53f0ad",
+  "overlay_sources_sha256": {
+    "SurfaceTerrain.java": "4968c546b0b1169fd9ce27795c16d940a2e857eb10ad62ab665fde7c7b480ed1",
+    "SealedBenchStages.java": "db451e35755c3bef94b9b7eb70491916877e52411a9f932f850413b0b47d5fe6",
+    "OverworldBatchHistories.java": "5021a2b118adc1155b1ef98d162289df400d0e736fc7436e76705588cf134522",
+    "FreshUnstructuredBatch.java": "ef2eacfa7512b2f195bc7f1ab52e204428dc4f33674f392b8e153831c4891a89"
+  },
+  "originals_sha256": {
+    "SurfaceTerrain.java": "fb7a2b0dc682f3e7be1457c631b793d80a070acd74a5db07e1af648cbc605bf7",
+    "OverworldBatchHistories.java": "c3121e9f273d099a3dcba9d7d876e437b298fd179ee6428666e1861ca50e38fa",
+    "FreshUnstructuredBatch.java": "014289989600c1952b2e2f54ff15114af074736abcd55404805740cbd4fe0c32"
+  },
+  "patch_sha256": "d8607148b4d953228a480d43c0f4d91c2ea35b60c83b3e84b0fe5ed53e8004b4",
+  "helper_sha256": "db451e35755c3bef94b9b7eb70491916877e52411a9f932f850413b0b47d5fe6",
+  "invocation": "controlled ABB",
+  "notes": "Timing-only overlay. Stage times exclusive group-worker elapsed and CPU, not process CPU or A/B performance. No timer around individual surface quart lookup; surface material category includes it. Two exact same-JVM AB raw comparisons and all canonical NBT/packet hashes match uninstrumented receipt. Whole-server/default claims prohibited by experimental scope.",
+  "stage_profiles": [
+    {
+      "summary": "STAGES centers=4 jobs=Jobs[terrain=324, decoration=157, snapshots=32] anchor=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=63] history=Stats[terrainVariants=331, quartVariants=332, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=212] wall_ms=3063.809 worker_cpu_ms=3023.389",
+      "stages": [
+        {
+          "name": "OTHER",
+          "calls": 0,
+          "wall_ms": 25.083,
+          "worker_cpu_ms": 23.691,
+          "cpu_pct": 0.78
+        },
+        {
+          "name": "TERRAIN",
+          "calls": 325,
+          "wall_ms": 45.235,
+          "worker_cpu_ms": 43.504,
+          "cpu_pct": 1.44
+        },
+        {
+          "name": "SURFACE_BIOME_VERIFY",
+          "calls": 344,
+          "wall_ms": 0.298,
+          "worker_cpu_ms": 0.226,
+          "cpu_pct": 0.01
+        },
+        {
+          "name": "NOISE_BASE",
+          "calls": 344,
+          "wall_ms": 816.184,
+          "worker_cpu_ms": 815.202,
+          "cpu_pct": 26.96
+        },
+        {
+          "name": "CARVER_MASK",
+          "calls": 344,
+          "wall_ms": 261.945,
+          "worker_cpu_ms": 259.408,
+          "cpu_pct": 8.58
+        },
+        {
+          "name": "CARVED_FLUID_PREP",
+          "calls": 344,
+          "wall_ms": 71.389,
+          "worker_cpu_ms": 71.46,
+          "cpu_pct": 2.36
+        },
+        {
+          "name": "SURFACE_MATERIAL",
+          "calls": 344,
+          "wall_ms": 1436.304,
+          "worker_cpu_ms": 1436.476,
+          "cpu_pct": 47.51
+        },
+        {
+          "name": "SURFACE_QUART_QUERY",
+          "calls": 0,
+          "wall_ms": 0.0,
+          "worker_cpu_ms": 0.0,
+          "cpu_pct": 0.0
+        },
+        {
+          "name": "DECORATION",
+          "calls": 157,
+          "wall_ms": 280.83,
+          "worker_cpu_ms": 247.005,
+          "cpu_pct": 8.17
+        },
+        {
+          "name": "QUART_RESOLVE",
+          "calls": 332,
+          "wall_ms": 47.781,
+          "worker_cpu_ms": 47.838,
+          "cpu_pct": 1.58
+        },
+        {
+          "name": "HISTORY_REPLAY",
+          "calls": 251,
+          "wall_ms": 4.583,
+          "worker_cpu_ms": 4.584,
+          "cpu_pct": 0.15
+        },
+        {
+          "name": "PREFIX_SNAPSHOT",
+          "calls": 32,
+          "wall_ms": 43.135,
+          "worker_cpu_ms": 43.03,
+          "cpu_pct": 1.42
+        },
+        {
+          "name": "LIGHTING_FINISH",
+          "calls": 4,
+          "wall_ms": 21.867,
+          "worker_cpu_ms": 21.817,
+          "cpu_pct": 0.72
+        },
+        {
+          "name": "FALLBACK_GENERATE",
+          "calls": 0,
+          "wall_ms": 0.0,
+          "worker_cpu_ms": 0.0,
+          "cpu_pct": 0.0
+        },
+        {
+          "name": "PUBLICATION_CALLBACK",
+          "calls": 4,
+          "wall_ms": 9.174,
+          "worker_cpu_ms": 9.148,
+          "cpu_pct": 0.3
+        }
+      ]
+    },
+    {
+      "summary": "STAGES centers=4 jobs=Jobs[terrain=324, decoration=157, snapshots=32] anchor=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=63] history=Stats[terrainVariants=331, quartVariants=332, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=212] wall_ms=2924.406 worker_cpu_ms=2872.126",
+      "stages": [
+        {
+          "name": "OTHER",
+          "calls": 0,
+          "wall_ms": 7.986,
+          "worker_cpu_ms": 7.778,
+          "cpu_pct": 0.27
+        },
+        {
+          "name": "TERRAIN",
+          "calls": 325,
+          "wall_ms": 30.627,
+          "worker_cpu_ms": 30.788,
+          "cpu_pct": 1.07
+        },
+        {
+          "name": "SURFACE_BIOME_VERIFY",
+          "calls": 344,
+          "wall_ms": 1.298,
+          "worker_cpu_ms": 0.171,
+          "cpu_pct": 0.01
+        },
+        {
+          "name": "NOISE_BASE",
+          "calls": 344,
+          "wall_ms": 819.094,
+          "worker_cpu_ms": 794.836,
+          "cpu_pct": 27.67
+        },
+        {
+          "name": "CARVER_MASK",
+          "calls": 344,
+          "wall_ms": 242.632,
+          "worker_cpu_ms": 241.608,
+          "cpu_pct": 8.41
+        },
+        {
+          "name": "CARVED_FLUID_PREP",
+          "calls": 344,
+          "wall_ms": 71.837,
+          "worker_cpu_ms": 71.683,
+          "cpu_pct": 2.5
+        },
+        {
+          "name": "SURFACE_MATERIAL",
+          "calls": 344,
+          "wall_ms": 1387.947,
+          "worker_cpu_ms": 1388.139,
+          "cpu_pct": 48.33
+        },
+        {
+          "name": "SURFACE_QUART_QUERY",
+          "calls": 0,
+          "wall_ms": 0.0,
+          "worker_cpu_ms": 0.0,
+          "cpu_pct": 0.0
+        },
+        {
+          "name": "DECORATION",
+          "calls": 157,
+          "wall_ms": 220.024,
+          "worker_cpu_ms": 219.968,
+          "cpu_pct": 7.66
+        },
+        {
+          "name": "QUART_RESOLVE",
+          "calls": 332,
+          "wall_ms": 44.553,
+          "worker_cpu_ms": 44.569,
+          "cpu_pct": 1.55
+        },
+        {
+          "name": "HISTORY_REPLAY",
+          "calls": 251,
+          "wall_ms": 1.35,
+          "worker_cpu_ms": 1.331,
+          "cpu_pct": 0.05
+        },
+        {
+          "name": "PREFIX_SNAPSHOT",
+          "calls": 32,
+          "wall_ms": 54.093,
+          "worker_cpu_ms": 42.323,
+          "cpu_pct": 1.47
+        },
+        {
+          "name": "LIGHTING_FINISH",
+          "calls": 4,
+          "wall_ms": 33.404,
+          "worker_cpu_ms": 19.383,
+          "cpu_pct": 0.67
+        },
+        {
+          "name": "FALLBACK_GENERATE",
+          "calls": 0,
+          "wall_ms": 0.0,
+          "worker_cpu_ms": 0.0,
+          "cpu_pct": 0.0
+        },
+        {
+          "name": "PUBLICATION_CALLBACK",
+          "calls": 4,
+          "wall_ms": 9.561,
+          "worker_cpu_ms": 9.549,
+          "cpu_pct": 0.33
+        }
+      ]
+    }
+  ],
+  "log": [
+    "METRIC mode=A width=4 wall_ms=2552.667 cpu_ms=9890.000 allocated_B=1293066304 gc_count=8 gc_ms=199 first_fresh_ms=2461.737 fresh_last_ms=2552.665 p50_ms=2501.841 p95_ms=2552.665 gate_sum_ms=31.380 loads=5 neighbors=4 ordinary=4 capture_attempt=0 capture=0 sealed_ready=0 stale=0 withdrawn=0 fresh_per_s=1.567 arrival_per_s=1.959",
+    "ADMISSION mode=A fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-33, z=31]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-32, z=32]=[], ChunkPos[x=-32, z=31]=[]}",
+    "READY mode=A chunk=ChunkPos[x=-33, z=31] load_ms=15.674 durable_ms=2451.972 owner_ms=2501.841",
+    "READY mode=A chunk=ChunkPos[x=-32, z=31] load_ms=20.379 durable_ms=2437.784 owner_ms=2461.737",
+    "READY mode=A chunk=ChunkPos[x=-33, z=32] load_ms=21.519 durable_ms=2528.885 owner_ms=2552.665",
+    "READY mode=A chunk=ChunkPos[x=-32, z=32] load_ms=22.297 durable_ms=2544.832 owner_ms=2552.665",
+    "READY mode=A chunk=ChunkPos[x=160, z=160] load_ms=2438.135 durable_ms=-1.000 owner_ms=2461.746",
+    "RECEIPT mode=A chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=a943ef2f1e9c1bbd656b26969713719e60c6b5f2b110f2657f7491b53065a17e canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+    "RECEIPT mode=A chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=f8ebbc01de3a615fa30864f8eb33b2327760e8672e89e857d0581dea84e9694b canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+    "RECEIPT mode=A chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=b6fa591626c49fb20b0998d1f15beed4844f08c36c9181fa247f81ce1900f8a9 canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+    "RECEIPT mode=A chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=fcd325e48eca68e6c43da24e1da8c61144a87e6fd8530f5507bc1b219f8a4715 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+    "RECEIPT mode=A chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=b58a1fbb129d3bebea4fdb6d968001c029bbe05b23522a06dd087e4c2f57e1f6 canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42",
+    "METRIC mode=B width=4 wall_ms=3103.645 cpu_ms=5880.000 allocated_B=536957968 gc_count=2 gc_ms=28 first_fresh_ms=1957.490 fresh_last_ms=3103.644 p50_ms=3103.643 p95_ms=3103.644 gate_sum_ms=0.000 loads=1 neighbors=0 ordinary=0 capture_attempt=1 capture=1 sealed_ready=4 stale=0 withdrawn=0 fresh_per_s=1.289 arrival_per_s=1.611",
+    "ADMISSION mode=B fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-33, z=31]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-32, z=32]=[], ChunkPos[x=-32, z=31]=[]}",
+    "READY mode=B chunk=ChunkPos[x=-33, z=31] load_ms=-1.000 durable_ms=1902.267 owner_ms=1957.490",
+    "READY mode=B chunk=ChunkPos[x=-32, z=31] load_ms=-1.000 durable_ms=3087.501 owner_ms=3103.643",
+    "READY mode=B chunk=ChunkPos[x=-33, z=32] load_ms=-1.000 durable_ms=3075.436 owner_ms=3103.644",
+    "READY mode=B chunk=ChunkPos[x=-32, z=32] load_ms=-1.000 durable_ms=3100.589 owner_ms=3103.644",
+    "READY mode=B chunk=ChunkPos[x=160, z=160] load_ms=1953.193 durable_ms=-1.000 owner_ms=2002.139",
+    "STAGES centers=4 jobs=Jobs[terrain=324, decoration=157, snapshots=32] anchor=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=63] history=Stats[terrainVariants=331, quartVariants=332, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=212] wall_ms=3063.809 worker_cpu_ms=3023.389",
+    "STAGE name=OTHER calls=0 wall_ms=25.083 worker_cpu_ms=23.691 cpu_pct=0.78",
+    "STAGE name=TERRAIN calls=325 wall_ms=45.235 worker_cpu_ms=43.504 cpu_pct=1.44",
+    "STAGE name=SURFACE_BIOME_VERIFY calls=344 wall_ms=0.298 worker_cpu_ms=0.226 cpu_pct=0.01",
+    "STAGE name=NOISE_BASE calls=344 wall_ms=816.184 worker_cpu_ms=815.202 cpu_pct=26.96",
+    "STAGE name=CARVER_MASK calls=344 wall_ms=261.945 worker_cpu_ms=259.408 cpu_pct=8.58",
+    "STAGE name=CARVED_FLUID_PREP calls=344 wall_ms=71.389 worker_cpu_ms=71.460 cpu_pct=2.36",
+    "STAGE name=SURFACE_MATERIAL calls=344 wall_ms=1436.304 worker_cpu_ms=1436.476 cpu_pct=47.51",
+    "STAGE name=SURFACE_QUART_QUERY calls=0 wall_ms=0.000 worker_cpu_ms=0.000 cpu_pct=0.00",
+    "STAGE name=DECORATION calls=157 wall_ms=280.830 worker_cpu_ms=247.005 cpu_pct=8.17",
+    "STAGE name=QUART_RESOLVE calls=332 wall_ms=47.781 worker_cpu_ms=47.838 cpu_pct=1.58",
+    "STAGE name=HISTORY_REPLAY calls=251 wall_ms=4.583 worker_cpu_ms=4.584 cpu_pct=0.15",
+    "STAGE name=PREFIX_SNAPSHOT calls=32 wall_ms=43.135 worker_cpu_ms=43.030 cpu_pct=1.42",
+    "STAGE name=LIGHTING_FINISH calls=4 wall_ms=21.867 worker_cpu_ms=21.817 cpu_pct=0.72",
+    "STAGE name=FALLBACK_GENERATE calls=0 wall_ms=0.000 worker_cpu_ms=0.000 cpu_pct=0.00",
+    "STAGE name=PUBLICATION_CALLBACK calls=4 wall_ms=9.174 worker_cpu_ms=9.148 cpu_pct=0.30",
+    "RECEIPT mode=B chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=a943ef2f1e9c1bbd656b26969713719e60c6b5f2b110f2657f7491b53065a17e canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=f8ebbc01de3a615fa30864f8eb33b2327760e8672e89e857d0581dea84e9694b canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=b6fa591626c49fb20b0998d1f15beed4844f08c36c9181fa247f81ce1900f8a9 canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=fcd325e48eca68e6c43da24e1da8c61144a87e6fd8530f5507bc1b219f8a4715 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=b58a1fbb129d3bebea4fdb6d968001c029bbe05b23522a06dd087e4c2f57e1f6 canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42",
+    "COMPARE AB equal_inputs=true raw_slots=true exact_slots=15/15 canonical_slots=true exact_packets=true",
+    "STAGES centers=4 jobs=Jobs[terrain=324, decoration=157, snapshots=32] anchor=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=63] history=Stats[terrainVariants=331, quartVariants=332, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=212] wall_ms=2924.406 worker_cpu_ms=2872.126",
+    "STAGE name=OTHER calls=0 wall_ms=7.986 worker_cpu_ms=7.778 cpu_pct=0.27",
+    "STAGE name=TERRAIN calls=325 wall_ms=30.627 worker_cpu_ms=30.788 cpu_pct=1.07",
+    "STAGE name=SURFACE_BIOME_VERIFY calls=344 wall_ms=1.298 worker_cpu_ms=0.171 cpu_pct=0.01",
+    "STAGE name=NOISE_BASE calls=344 wall_ms=819.094 worker_cpu_ms=794.836 cpu_pct=27.67",
+    "STAGE name=CARVER_MASK calls=344 wall_ms=242.632 worker_cpu_ms=241.608 cpu_pct=8.41",
+    "STAGE name=CARVED_FLUID_PREP calls=344 wall_ms=71.837 worker_cpu_ms=71.683 cpu_pct=2.50",
+    "STAGE name=SURFACE_MATERIAL calls=344 wall_ms=1387.947 worker_cpu_ms=1388.139 cpu_pct=48.33",
+    "STAGE name=SURFACE_QUART_QUERY calls=0 wall_ms=0.000 worker_cpu_ms=0.000 cpu_pct=0.00",
+    "STAGE name=DECORATION calls=157 wall_ms=220.024 worker_cpu_ms=219.968 cpu_pct=7.66",
+    "STAGE name=QUART_RESOLVE calls=332 wall_ms=44.553 worker_cpu_ms=44.569 cpu_pct=1.55",
+    "STAGE name=HISTORY_REPLAY calls=251 wall_ms=1.350 worker_cpu_ms=1.331 cpu_pct=0.05",
+    "STAGE name=PREFIX_SNAPSHOT calls=32 wall_ms=54.093 worker_cpu_ms=42.323 cpu_pct=1.47",
+    "STAGE name=LIGHTING_FINISH calls=4 wall_ms=33.404 worker_cpu_ms=19.383 cpu_pct=0.67",
+    "STAGE name=FALLBACK_GENERATE calls=0 wall_ms=0.000 worker_cpu_ms=0.000 cpu_pct=0.00",
+    "STAGE name=PUBLICATION_CALLBACK calls=4 wall_ms=9.561 worker_cpu_ms=9.549 cpu_pct=0.33",
+    "METRIC mode=B width=4 wall_ms=2959.273 cpu_ms=4260.000 allocated_B=529806312 gc_count=6 gc_ms=36 first_fresh_ms=1801.640 fresh_last_ms=2959.271 p50_ms=2959.269 p95_ms=2959.271 gate_sum_ms=0.000 loads=1 neighbors=0 ordinary=0 capture_attempt=1 capture=1 sealed_ready=4 stale=0 withdrawn=0 fresh_per_s=1.352 arrival_per_s=1.690",
+    "ADMISSION mode=B fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-33, z=31]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-32, z=32]=[], ChunkPos[x=-32, z=31]=[]}",
+    "READY mode=B chunk=ChunkPos[x=-33, z=31] load_ms=-1.000 durable_ms=1760.533 owner_ms=1801.640",
+    "READY mode=B chunk=ChunkPos[x=-32, z=31] load_ms=-1.000 durable_ms=2920.602 owner_ms=2959.269",
+    "READY mode=B chunk=ChunkPos[x=-33, z=32] load_ms=-1.000 durable_ms=2909.880 owner_ms=2959.270",
+    "READY mode=B chunk=ChunkPos[x=-32, z=32] load_ms=-1.000 durable_ms=2946.625 owner_ms=2959.271",
+    "READY mode=B chunk=ChunkPos[x=160, z=160] load_ms=1801.727 durable_ms=-1.000 owner_ms=1851.861",
+    "RECEIPT mode=B chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=a943ef2f1e9c1bbd656b26969713719e60c6b5f2b110f2657f7491b53065a17e canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=f8ebbc01de3a615fa30864f8eb33b2327760e8672e89e857d0581dea84e9694b canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=b6fa591626c49fb20b0998d1f15beed4844f08c36c9181fa247f81ce1900f8a9 canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=fcd325e48eca68e6c43da24e1da8c61144a87e6fd8530f5507bc1b219f8a4715 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+    "RECEIPT mode=B chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=b58a1fbb129d3bebea4fdb6d968001c029bbe05b23522a06dd087e4c2f57e1f6 canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42",
+    "COMPARE AB equal_inputs=true raw_slots=true exact_slots=15/15 canonical_slots=true exact_packets=true"
+  ]
+}

@@ -1,0 +1,257 @@
+--- FreshUnstructuredBatch.java
++++ FreshUnstructuredBatch.java
+@@ -1,6 +1,7 @@
+ package calcite.world;
+ 
+ import calcite.wire.NbtCodec.StringTag;
++import static calcite.world.SealedBenchStages.Stage.*;
+ 
+ import java.io.IOException;
+ import java.nio.file.Path;
+@@ -223,7 +224,10 @@
+             if (terrainNext<terrainPlan.size()) {
+                 var at=terrainPlan.get(terrainNext++);
+                 var anchor=anchorBases.remove(at);
+-                var base=histories==null?new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)):histories.terrain(at,anchor);
++                FeatureRegion.Chunk base;
++                SealedBenchStages.enter(TERRAIN);
++                try {base=histories==null?new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)):histories.terrain(at,anchor);}
++                finally {SealedBenchStages.exit();}
+                 if(base!=null) {
+                     chunks.put(at,base);
+                     peakBodies=Math.max(peakBodies,chunks.size());
+@@ -236,11 +240,16 @@
+             }
+             var at=passes.get(decorationNext++);
+             var replay=anchorPassQuarts.remove(at);
+-            boolean active=histories==null||histories.beginPass(at);
++            boolean active;
++            SealedBenchStages.enter(HISTORY_REPLAY);
++            try {active=histories==null||histories.beginPass(at);}
++            finally {SealedBenchStages.exit();}
+             if(replay!=null) {
+                 // The anchor already executed this pass and captured its exact
+                 // prefixes. Replay only history observations, not writes or handoffs.
+-                if(active)for(var q:replay)histories.expectQuart(q.pos(),q.palettes());
++                SealedBenchStages.enter(HISTORY_REPLAY);
++                try {if(active)for(var q:replay)histories.expectQuart(q.pos(),q.palettes());}
++                finally {SealedBenchStages.exit();}
+                 reusedPasses++;
+                 retirePass(decorationNext-1);
+                 return true;
+@@ -277,6 +286,8 @@
+     }
+ 
+     private void decoratePass(ChunkPos at,Function<ChunkPos,List<RuntimePalette>> lookup) {
++        SealedBenchStages.enter(DECORATION);
++        try {
+         var neighbors=FeatureDependencyPlan.window(at,1);
+         var local=neighbors.stream().map(p->Objects.requireNonNull(chunks.get(p),
+                 "missing terrain body for planned pass")).toList();
+@@ -284,9 +295,12 @@
+                 (x,y,z)->biomeFrom(lookup,x,y,z),surfaces,settings.sea(),settings.height(),settings.legacy())
+                 .withSkyLight(!settings.name().equals("minecraft:nether")&&!settings.name().equals("minecraft:end"));
+         decorator.decorateRetained(region,at.x(),at.z(),seed,neighbors.stream().map(lookup).toList());
++        } finally {SealedBenchStages.exit();}
+     }
+ 
+     private void capture(Prefix key,Map<ChunkPos,List<RuntimePalette>> halo) {
++        SealedBenchStages.enter(PREFIX_SNAPSHOT);
++        try {
+         var pos=key.column();
+         var chunk=Objects.requireNonNull(chunks.get(pos));
+         var prepared=FeatureRegion.handoffPrepared(pos,chunk,seed,halo);
+@@ -294,6 +308,7 @@
+         if(snapshots.put(key,new FreshStockDecoration.Column(column.terrain(),column.ticks(),column.structures(),
+                 FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk),chunk.savedPois()))!=null)
+             throw new IllegalStateException("duplicate prefix capture");
++        } finally {SealedBenchStages.exit();}
+     }
+ 
+     /**
+@@ -307,13 +322,14 @@
+         var gen=new CarverTerrain(surfaces,carvers,settings.name(),seed,source,null,null);
+         var resolver=source.resolver(new ClimateRouter(settings.name(),seed));
+         var anchorRetained=new HashMap<ChunkPos,List<RuntimePalette>>();
+-        for(var at:own.terrain()) {
++        SealedBenchStages.enter(TERRAIN);
++        try {for(var at:own.terrain()) {
+             var before=gen.history();
+             var body=FeatureRegion.Chunk.owned(gen.chunk(at.x(),at.z(),level));
+             anchorBases.put(at,new AnchorTerrainWitness(body,before,gen.history()));
+             chunks.put(at,body);
+             anchorTerrain++;
+-        }
++        }} finally {SealedBenchStages.exit();}
+         peakBodies=Math.max(peakBodies,chunks.size());
+         for(var at:own.passes()) {
+             var observations=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
+@@ -369,14 +385,32 @@
+     private FreshStockLighting.Generated lightOne(ChunkPos center,boolean sky,SavedChunkTicks codec,
+                                                  long gameTime,StockTerrainMemo fallback) {
+         if(histories!=null&&histories.refused(center)) {
+-            var one=FreshStockDecoration.withoutStructures(center,settings.name(),seed,level,source,
+-                    surfaces,carvers,facts,templates).withStockTerrainMemo(fallback);
+-            while(one.advance()) {}
+-            return FreshStockLighting.finish(center,one.take().orElseThrow(),sky,codec,gameTime);
++            Map<ChunkPos,FreshStockDecoration.Column> halo;
++            SealedBenchStages.enter(FALLBACK_GENERATE);
++            try {
++                var one=FreshStockDecoration.withoutStructures(center,settings.name(),seed,level,source,
++                        surfaces,carvers,facts,templates).withStockTerrainMemo(fallback);
++                while(one.advance()) {}
++                halo=one.take().orElseThrow();
++            } finally {SealedBenchStages.exit();}
++            return profiledFinish(center,halo,sky,codec,gameTime);
+         }
+         var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+         for(var key:outputs.get(center)) halo.put(key.column(),Objects.requireNonNull(snapshots.get(key)));
+-        return FreshStockLighting.finish(center,halo,sky,codec,gameTime);
++        return profiledFinish(center,halo,sky,codec,gameTime);
++    }
++
++    private FreshStockLighting.Generated profiledFinish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> halo,
++            boolean sky,SavedChunkTicks codec,long gameTime) {
++        SealedBenchStages.enter(LIGHTING_FINISH);
++        try {return FreshStockLighting.finish(center,halo,sky,codec,gameTime);}
++        finally {SealedBenchStages.exit();}
++    }
++    private void profiledReady(BiConsumer<ChunkPos,FreshStockLighting.Generated> ready,ChunkPos center,
++            FreshStockLighting.Generated body) {
++        SealedBenchStages.enter(PUBLICATION_CALLBACK);
++        try {ready.accept(center,body);}
++        finally {SealedBenchStages.exit();}
+     }
+ 
+     /**
+@@ -411,6 +445,7 @@
+         Objects.requireNonNull(ready);
+         var pending=new ArrayList<>(centers);
+         var fallback=histories==null?null:StockTerrainMemo.bounded(false);
++        SealedBenchStages.begin();
+         try {
+             if(anchor==2) {
+                 var first=pending.removeFirst();
+@@ -419,15 +454,20 @@
+                 // directly finish its already materialized prefix snapshots.
+                 var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+                 for(var key:outputs.get(first))halo.put(key.column(),Objects.requireNonNull(snapshots.get(key)));
+-                ready.accept(first,FreshStockLighting.finish(first,halo,sky,codec,times.get(first)));
++                profiledReady(ready,first,profiledFinish(first,halo,sky,codec,times.get(first)));
+             } else if(anchor==1) {
+                 var first=pending.removeFirst();
+-                var one=FreshStockDecoration.withoutStructures(first,settings.name(),seed,level,source,
+-                        surfaces,carvers,facts,templates).withStockTerrainMemo(fallback);
+-                while(one.advance()) {}
+-                var value=FreshStockLighting.finish(first,one.take().orElseThrow(),sky,codec,times.get(first));
++                Map<ChunkPos,FreshStockDecoration.Column> halo;
++                SealedBenchStages.enter(FALLBACK_GENERATE);
++                try {
++                    var one=FreshStockDecoration.withoutStructures(first,settings.name(),seed,level,source,
++                            surfaces,carvers,facts,templates).withStockTerrainMemo(fallback);
++                    while(one.advance()) {}
++                    halo=one.take().orElseThrow();
++                } finally {SealedBenchStages.exit();}
++                var value=profiledFinish(first,halo,sky,codec,times.get(first));
+                 histories.omitDeliveredAnchor(first,fallback);
+-                ready.accept(first,value);
++                profiledReady(ready,first,value);
+             }
+             while(!pending.isEmpty()&&advance()) {
+                 for(var it=pending.iterator();it.hasNext();) {
+@@ -438,13 +478,15 @@
+                     if((histories!=null&&histories.refused(c))||decorationNext>lastPassIndex.get(c)) {
+                         var row=lightOne(c,sky,codec,times.get(c),fallback);
+                         it.remove();
+-                        ready.accept(c,row);
++                        profiledReady(ready,c,row);
+                     }
+                 }
+             }
+             if(!pending.isEmpty())throw new IllegalStateException("incomplete rank-prefix outputs");
+         } finally {
++            var stats=historyStats();
+             clear();
++            SealedBenchStages.report("centers="+centers.size()+" jobs="+jobs+" anchor="+anchorReuseStats()+" history="+stats);
+         }
+     }
+ 
+--- OverworldBatchHistories.java
++++ OverworldBatchHistories.java
+@@ -60,7 +60,10 @@
+ 
+     List<RuntimePalette> primeQuart(ChunkPos pos,ClimateBiomeSource.Resolver anchor) {
+         var key=new QuartKey(pos,anchor.history());
+-        var q=anchor.quartPalettes(pos,level.minY(),level.height());
++        List<RuntimePalette> q;
++        SealedBenchStages.enter(SealedBenchStages.Stage.QUART_RESOLVE);
++        try {q=anchor.quartPalettes(pos,level.minY(),level.height());}
++        finally {SealedBenchStages.exit();}
+         if(transitions.putIfAbsent(key,new QuartTransition(anchor.history(),q))!=null)
+             throw new IllegalStateException("anchor quart planned more than once");
+         quartVariants++;
+@@ -149,7 +152,10 @@
+                 var variant=transitions.get(key);
+                 if(variant==null) {
+                     resolver.restoreHistory(lane.last);
+-                    var q=resolver.quartPalettes(pos,level.minY(),level.height());
++                    List<RuntimePalette> q;
++                    SealedBenchStages.enter(SealedBenchStages.Stage.QUART_RESOLVE);
++                    try {q=resolver.quartPalettes(pos,level.minY(),level.height());}
++                    finally {SealedBenchStages.exit();}
+                     variant=new QuartTransition(resolver.history(),q);
+                     transitions.put(key,variant);
+                     quartVariants++;
+--- SurfaceTerrain.java
++++ SurfaceTerrain.java
+@@ -1,5 +1,7 @@
+ package calcite.world;
+ 
++import static calcite.world.SealedBenchStages.Stage.*;
++
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.HashMap;
+@@ -110,15 +112,30 @@
+     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
+                              LegacyTerrainBlender blender) {
+-        SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
+-        var from=noiseMemo==null?terrain.chunk(cx,cz,level,adjustment,blender)
++        SealedBenchStages.enter(SURFACE_BIOME_VERIFY);
++        try {SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);}
++        finally {SealedBenchStages.exit();}
++        NoiseTerrain.Chunk from;
++        SealedBenchStages.enter(NOISE_BASE);
++        try {
++            from=noiseMemo==null?terrain.chunk(cx,cz,level,adjustment,blender)
+                 :noiseMemo.chunk(terrain,cx,cz,level,adjustment,blender);
++        } finally {SealedBenchStages.exit();}
+         int lo=Math.max(level.minY(),settings.minY());
+         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
+         if(hi<=lo) return from;
+-        CarvePlan plan=carve==null?null:carve.get();
+-        if(plan!=null&&plan.mask.size()==0) plan=null;
++        CarvePlan plan;
++        SealedBenchStages.enter(CARVER_MASK);
++        try {
++            plan=carve==null?null:carve.get();
++            if(plan!=null&&plan.mask.size()==0) plan=null;
++        } finally {SealedBenchStages.exit();}
++        // Keep the exact original fluid-construction call and type inference.
++        SealedBenchStages.enter(CARVED_FLUID_PREP);
++        try {
+         var carvedFluids=plan==null?null:terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender);
++        SealedBenchStages.exit();
++        SealedBenchStages.enter(SURFACE_MATERIAL);
+         if(missingRuleNoise!=null) throw new IllegalStateException(
+                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
+         if(oreCorners!=null) oreCorners.select(cx<<4,cz<<4);
+@@ -223,6 +240,7 @@
+             }
+         }
+         return new NoiseTerrain.Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
++        } finally {SealedBenchStages.exit();}
+     }
+ 
+     private static void markFluid(long[] bits,int words,int column,int y) {
