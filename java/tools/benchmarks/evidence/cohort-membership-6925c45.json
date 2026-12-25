@@ -1,0 +1,164 @@
+{
+  "baseline": "6925c45f9346993a641a8c64d26b3c5771b84cb5",
+  "scope": "actual private membership snapshot container; no real clients or tick timing",
+  "profile": "JDK21 CPU1 pinned, ActiveProcessorCount=1, 128-384MiB heap, ABBA, 8 warmup and 12 measured samples, 100k snapshots and one rotation per 256 reads",
+  "runs": [
+    {
+      "run": "a1",
+      "mode": "reference",
+      "result": {
+        "members": "1",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "1.498230",
+        "cpu_ms": "1.496998",
+        "alloc": "4856304",
+        "digest": "000000003f6a3d00\n"
+      }
+    },
+    {
+      "run": "b1",
+      "mode": "cached",
+      "result": {
+        "members": "1",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "0.716013",
+        "cpu_ms": "0.716945",
+        "alloc": "75072",
+        "digest": "000000003f6a3d00\n"
+      }
+    },
+    {
+      "run": "b2",
+      "mode": "cached",
+      "result": {
+        "members": "1",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "0.725548",
+        "cpu_ms": "0.724230",
+        "alloc": "75072",
+        "digest": "000000003f6a3d00\n"
+      }
+    },
+    {
+      "run": "a2",
+      "mode": "reference",
+      "result": {
+        "members": "1",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "2.202916",
+        "cpu_ms": "2.196146",
+        "alloc": "4856304",
+        "digest": "000000003f6a3d00\n"
+      }
+    },
+    {
+      "run": "a1",
+      "mode": "reference",
+      "result": {
+        "members": "16",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "8.534556",
+        "cpu_ms": "6.786363",
+        "alloc": "18456304",
+        "digest": "000000003f4aa200\n"
+      }
+    },
+    {
+      "run": "b1",
+      "mode": "cached",
+      "result": {
+        "members": "16",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "0.866950",
+        "cpu_ms": "0.865871",
+        "alloc": "200192",
+        "digest": "000000003f4aa200\n"
+      }
+    },
+    {
+      "run": "b2",
+      "mode": "cached",
+      "result": {
+        "members": "16",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "0.949043",
+        "cpu_ms": "0.894273",
+        "alloc": "200192",
+        "digest": "000000003f4aa200\n"
+      }
+    },
+    {
+      "run": "a2",
+      "mode": "reference",
+      "result": {
+        "members": "16",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "6.592698",
+        "cpu_ms": "5.440152",
+        "alloc": "18456304",
+        "digest": "000000003f4aa200\n"
+      }
+    },
+    {
+      "run": "a1",
+      "mode": "reference",
+      "result": {
+        "members": "64",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "25.715976",
+        "cpu_ms": "23.771141",
+        "alloc": "56856304",
+        "digest": "0000000032d54200\n"
+      }
+    },
+    {
+      "run": "b1",
+      "mode": "cached",
+      "result": {
+        "members": "64",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "1.028118",
+        "cpu_ms": "1.024531",
+        "alloc": "500480",
+        "digest": "0000000032d54200\n"
+      }
+    },
+    {
+      "run": "b2",
+      "mode": "cached",
+      "result": {
+        "members": "64",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "1.717500",
+        "cpu_ms": "1.720715",
+        "alloc": "500480",
+        "digest": "0000000032d54200\n"
+      }
+    },
+    {
+      "run": "a2",
+      "mode": "reference",
+      "result": {
+        "members": "64",
+        "reads": "100000",
+        "churn_every": "256",
+        "wall_ms": "21.343178",
+        "cpu_ms": "20.619320",
+        "alloc": "56856304",
+        "digest": "0000000032d54200\n"
+      }
+    }
+  ],
+  "regression": "concurrent membership snapshot, mutable slot state, order and stop exact on both; 3 related suites pass; existing OrdinaryHelpTest mismatch same on both"
+}

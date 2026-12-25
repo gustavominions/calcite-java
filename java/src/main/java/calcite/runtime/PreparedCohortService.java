@@ -328,20 +328,26 @@ public final class PreparedCohortService {
 
     private static final class Gates {
         final LinkedHashMap<Long,Slot> slots=new LinkedHashMap<>();
+        // Membership is immutable; each Slot retains its original mutable lifecycle.
+        // Refresh only on membership changes, with the same monitor for all readers.
+        private List<Slot> members=List.of();
         boolean stopping;
         long next;
         synchronized Slot add(PreparedCohortListener.Connection connection){
             if(stopping)return null;
             var slot=new Slot(++next,connection);
             slots.put(slot.sequence,slot);
+            members=List.copyOf(slots.values());
             return slot;
         }
         synchronized void publish(Slot slot,PreparedWorldPlay owner){
             if(stopping||slot.owner!=null)throw new IllegalStateException("cohort owner is no longer available");
             slot.owner=owner;
         }
-        synchronized List<Slot> snapshot(){return List.copyOf(slots.values());}
-        synchronized void remove(Slot slot){slots.remove(slot.sequence);}
+        synchronized List<Slot> snapshot(){return members;}
+        synchronized void remove(Slot slot){
+            if(slots.remove(slot.sequence)!=null)members=List.copyOf(slots.values());
+        }
         synchronized List<Slot> stop(){stopping=true;return snapshot();}
         synchronized boolean stopping(){return stopping;}
     }
