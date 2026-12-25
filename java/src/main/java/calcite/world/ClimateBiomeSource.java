@@ -71,6 +71,22 @@ public final class ClimateBiomeSource {
         }
     }
 
+    // Stock IDs are immutable and the map is initialized once. Custom
+    // registries retain the original codec path and its evaluation order.
+    private static final class StockBiomeIds {
+        static final ChunkSectionNbt.Registry REGISTRY=VanillaWorldRegistries.v26_4_1().biomes();
+        static final Map<String,Integer> IDS=load();
+        private static Map<String,Integer> load() {
+            var ids=new java.util.HashMap<String,Integer>();
+            for(int i=0;i<REGISTRY.size();i++)ids.put(((StringTag)REGISTRY.encode(i)).value(),i);
+            return Map.copyOf(ids);
+        }
+        static int id(String name) {
+            var id=IDS.get(name);
+            return id!=null?id:REGISTRY.decode(new StringTag(name));
+        }
+    }
+
     /** Keeps the last leaf just as an original climate parameter list does on each thread. */
     public final class Resolver {
         private final ClimateRouter climate;
@@ -153,6 +169,25 @@ public final class ClimateBiomeSource {
                 for(int i=0;i<height/16;i++)
                     uniform.add(new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),id));
                 return List.copyOf(uniform);
+            }
+            if(registry==StockBiomeIds.REGISTRY) {
+                checkChunkHeight(minY,height);
+                int qx=(position.x()*16)>>2,qz=(position.z()*16)>>2,qy=minY>>2;
+                var sections=new ArrayList<RuntimePalette>(height/16);
+                // The original section order is also the resolver's history
+                // order. Stream each resolved ID straight into its own palette,
+                // keeping each section's first-seen ordering and no extra list.
+                for(int s=0;s<height/16;s++){
+                    int baseY=qy+4*s;
+                    RuntimePalette section=null;
+                    for(int x=0;x<4;x++)for(int y=0;y<4;y++)for(int z=0;z<4;z++){
+                        int id=StockBiomeIds.id(biomeAtQuart(qx+x,baseY+y,qz+z));
+                        if(section==null)section=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.size(),id);
+                        section.set(x,y,z,id);
+                    }
+                    sections.add(section);
+                }
+                return List.copyOf(sections);
             }
             var resolved=chunk(position,minY,height);
             var sections=new ArrayList<RuntimePalette>(height/16);

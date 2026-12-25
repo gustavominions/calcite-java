@@ -3,14 +3,25 @@ package calcite.world;
 import calcite.world.FeatureRegion.Pos;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Map;
-import java.util.Set;
 
 /** Exact section-writing ore vein, scattered ore and single-block replacement. */
 final class OreFeatures {
     @FunctionalInterface private interface Rule { boolean accepts(int state,int y,WorldgenRandom r); }
     private record Target(Rule rule,int state) {}
-    private record Sphere(double x,double y,double z,double radius) {}
+    /** Owned by one detached feature region; a vein never calls another placer while borrowing it. */
+    static final class Workspace {
+        // Radii are scanned without the other attributes during the containment pass.
+        double[] spheres=new double[0];
+        int[] columns=new int[0];
+        void prepare(int size,int area) {
+            if(spheres.length<4*size)spheres=new double[4*size];
+            if(columns.length<2*area)columns=new int[2*area];
+            Arrays.fill(columns,0,area,Integer.MAX_VALUE);
+            Arrays.fill(columns,area,2*area,Integer.MIN_VALUE);
+        }
+    }
     private static final int[][] SIDES={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final float PI=3.1415927f;
@@ -39,10 +50,10 @@ final class OreFeatures {
         return switch(type) {
             case "minecraft:always_true" -> (s,y,r)->true;
             case "minecraft:block_match","minecraft:random_block_match" -> {
-                String required=FeatureFacts.block(SurfaceAssets.state(m.get("block")));
+                int required=FeatureFacts.blockId(SurfaceAssets.state(m.get("block")));
                 boolean draws=type.contains("random_");
                 float chance=draws?(float)SurfaceAssets.number(m.get("probability")):1f;
-                yield (s,y,r)->FeatureFacts.block(s).equals(required)&&(!draws||r.nextFloat()<chance);
+                yield (s,y,r)->FeatureFacts.blockId(s)==required&&(!draws||r.nextFloat()<chance);
             }
             case "minecraft:blockstate_match","minecraft:random_blockstate_match" -> {
                 int required=SurfaceAssets.state(m.get("block_state"));
@@ -51,8 +62,13 @@ final class OreFeatures {
                 yield (s,y,r)->s==required&&(!draws||r.nextFloat()<chance);
             }
             case "minecraft:tag_match" -> {
-                var allowed=Set.copyOf(facts.resolve("block","#"+SurfaceAssets.text(m.get("tag"))));
-                yield (s,y,r)->allowed.contains(FeatureFacts.block(s));
+                var allowed=new BitSet();
+                var registry=VanillaWorldRegistries.v26_4_1();
+                for(String block:facts.resolve("block","#"+SurfaceAssets.text(m.get("tag")))) {
+                    int id=registry.blockTypeId(block);
+                    if(id>=0)allowed.set(id);
+                }
+                yield (s,y,r)->allowed.get(FeatureFacts.blockId(s));
             }
             case "minecraft:height_match" -> {
                 int low=SurfaceAssets.i(m.get("min_inclusive")),high=SurfaceAssets.i(m.get("max_inclusive"));
@@ -97,51 +113,59 @@ final class OreFeatures {
         for(int x=bx;x<bx+side&&!inGround;x++) for(int z=bz;z<bz+side;z++)
             if(by<=w.height(WorldChunk.Heightmap.OCEAN_FLOOR_WG,x,z)) { inGround=true; break; }
         if(!inGround||size==0) return false;
-        var spheres=new Sphere[size];
+        int area=side*side;
+        var work=w.oreWorkspace();
+        work.prepare(size,area);
+        double[] spheres=work.spheres;
         double max=0d;
         for(int i=0;i<size;i++) {
             float age=(float)i/(float)size,fAngle=PI*age;
             double scale=r.nextDouble()*(double)size/16d;
             float sin=SINE[(int)((long)(fAngle*TRIG+.5d)&65535)];
             double radius=((double)(sin+1f)*scale+1d)/2d;
-            spheres[i]=new Sphere(x0+age*(x1-x0),y0+age*(y1-y0),z0+age*(z1-z0),radius);
+            spheres[i]=radius;
+            spheres[size+i]=x0+age*(x1-x0);
+            spheres[2*size+i]=y0+age*(y1-y0);
+            spheres[3*size+i]=z0+age*(z1-z0);
             max=Math.max(max,radius);
         }
         double dx=x1-x0,dy=y1-y0,dz=z1-z0,step=Math.sqrt(dx*dx+dy*dy+dz*dz)/size;
         for(int i=0;i<size-1;i++) {
-            var first=spheres[i]; if(first==null) continue;
+            double first=spheres[i]; if(first==0d) continue;
             for(int j=i+1;j<size;j++) {
-                var next=spheres[j]; if(next==null) continue;
-                double distance=(j-i)*step,delta=first.radius-next.radius;
+                double next=spheres[j]; if(next==0d) continue;
+                double distance=(j-i)*step,delta=first-next;
                 if(delta*delta>distance*distance) {
-                    if(delta<=0d) { spheres[i]=null; break; }
-                    spheres[j]=null;
+                    if(delta<=0d) { spheres[i]=0d; break; }
+                    spheres[j]=0d;
                 }
                 if(distance>max) break;
             }
         }
-        int[] lower=new int[side*side],upper=new int[side*side];
-        Arrays.fill(lower,Integer.MAX_VALUE);Arrays.fill(upper,Integer.MIN_VALUE);
-        for(var sphere:spheres) if(sphere!=null) {
-            int xMin=Math.max(bx,(int)Math.floor(sphere.x-sphere.radius)),zMin=Math.max(bz,(int)Math.floor(sphere.z-sphere.radius));
-            int xMax=Math.min(bx+side-1,Math.max(xMin,(int)Math.floor(sphere.x+sphere.radius)));
-            int zMax=Math.min(bz+side-1,Math.max(zMin,(int)Math.floor(sphere.z+sphere.radius)));
+        int[] columns=work.columns;
+        for(int sphere=0;sphere<size;sphere++) {
+            double radius=spheres[sphere];
+            if(radius==0d)continue; // Every generated radius is at least 0.5.
+            double sx=spheres[size+sphere],sy=spheres[2*size+sphere],sz=spheres[3*size+sphere];
+            int xMin=Math.max(bx,(int)Math.floor(sx-radius)),zMin=Math.max(bz,(int)Math.floor(sz-radius));
+            int xMax=Math.min(bx+side-1,Math.max(xMin,(int)Math.floor(sx+radius)));
+            int zMax=Math.min(bz+side-1,Math.max(zMin,(int)Math.floor(sz+radius)));
             for(int x=xMin;x<=xMax;x++) for(int z=zMin;z<=zMax;z++) {
-                double ddx=x+.5d-sphere.x,ddz=z+.5d-sphere.z,v=sphere.radius*sphere.radius-ddx*ddx-ddz*ddz;
+                double ddx=x+.5d-sx,ddz=z+.5d-sz,v=radius*radius-ddx*ddx-ddz*ddz;
                 if(v<=0d) continue;
                 double half=Math.sqrt(v);
-                int lo=Math.max(w.level().minY(),(int)Math.floor((sphere.y-.5d)-half)+1);
-                int hi=Math.min(w.level().topExclusive()-1,(int)Math.ceil((sphere.y-.5d)+half)-1);
+                int lo=Math.max(w.level().minY(),(int)Math.floor((sy-.5d)-half)+1);
+                int hi=Math.min(w.level().topExclusive()-1,(int)Math.ceil((sy-.5d)+half)-1);
                 if(lo>hi) continue;
                 int i=(x-bx)*side+z-bz;
-                lower[i]=Math.min(lower[i],lo); upper[i]=Math.max(upper[i],hi);
+                columns[i]=Math.min(columns[i],lo); columns[area+i]=Math.max(columns[area+i],hi);
             }
         }
         boolean placed=false;
         for(int x=0;x<side;x++) for(int z=0;z<side;z++) {
             int i=x*side+z;
-            if(lower[i]==Integer.MAX_VALUE) continue;
-            for(int y=lower[i];y<=upper[i];y++) {
+            if(columns[i]==Integer.MAX_VALUE) continue;
+            for(int y=columns[i];y<=columns[area+i];y++) {
                 int px=bx+x,pz=bz+z;
                 if(w.canWrite(px,y,pz)&&at(w,r,px,y,pz,true)) placed=true;
             }

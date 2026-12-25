@@ -60,19 +60,49 @@ final class StockDecorator {
 
     void decorateRetained(FeatureRegion region,int cx,int cz,long seed,List<List<RuntimePalette>> quarts,
                           java.util.function.IntConsumer structures) {
+        place(region,cx,cz,seed,presentBiomes(quarts,region.level().height()/16),structures);
+    }
+
+    static Set<String> presentBiomes(List<List<RuntimePalette>> quarts,int sections) {
         if(quarts.size()!=9) throw new IllegalArgumentException("expected nine retained quart columns");
-        var presentIds=new HashSet<Integer>();
+        var registry=VanillaWorldRegistries.v26_4_1().biomes();
+        var ids=new long[(registry.size()+63)>>>6];
         for(var column:quarts) {
-            if(column.size()!=region.level().height()/16) throw new IllegalArgumentException("retained biome height mismatch");
+            if(column.size()!=sections) throw new IllegalArgumentException("retained biome height mismatch");
             for(var section:column) {
                 if(section.kind()!=RuntimePalette.Kind.NOISE_BIOMES) throw new IllegalArgumentException("expected noise biomes");
-                for(int cell=0;cell<64;cell++) presentIds.add(section.get(cell));
+                // Using a larger custom registry is legal if only stock IDs occur.
+                // Preserve the original validation/error ordering when the bound is unknown.
+                if(section.registrySize()>registry.size()) return customBiomes(quarts,sections);
+                // Local dictionaries can contain unused IDs. Only zero storage bits prove uniformity.
+                int cells=section.bits()==0?1:64;
+                for(int i=0;i<cells;i++) {
+                    int id=section.get(i);
+                    ids[id>>>6]|=1L<<id;
+                }
+            }
+        }
+        var names=new HashSet<String>();
+        for(int w=0;w<ids.length;w++) for(long remaining=ids[w];remaining!=0;remaining&=remaining-1) {
+            int id=(w<<6)+Long.numberOfTrailingZeros(remaining);
+            names.add(((StringTag)registry.encode(id)).value());
+        }
+        return names;
+    }
+
+    private static Set<String> customBiomes(List<List<RuntimePalette>> quarts,int sections) {
+        var ids=new HashSet<Integer>();
+        for(var column:quarts) {
+            if(column.size()!=sections) throw new IllegalArgumentException("retained biome height mismatch");
+            for(var section:column) {
+                if(section.kind()!=RuntimePalette.Kind.NOISE_BIOMES) throw new IllegalArgumentException("expected noise biomes");
+                for(int i=0;i<64;i++) ids.add(section.get(i));
             }
         }
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
-        var present=new HashSet<String>();
-        for(int id:presentIds) present.add(((StringTag) registry.encode(id)).value());
-        place(region,cx,cz,seed,present,structures);
+        var names=new HashSet<String>();
+        for(int id:ids) names.add(((StringTag)registry.encode(id)).value());
+        return names;
     }
 
     void place(FeatureRegion region,int cx,int cz,long seed,Set<String> present,

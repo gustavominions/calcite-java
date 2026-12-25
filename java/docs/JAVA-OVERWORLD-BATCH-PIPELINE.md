@@ -44,28 +44,18 @@ python3 tools/benchmarks/run_overworld_rank_prefix.py "$RESULTS" \
 
 An independent ext4 A/B/B/A used the callback to frame, force and reopen each result **inside the callback**, before asking for the next. The verifier stores results keyed by coordinate, not callback sequence. At source c504ed56/6958ff2c for the worker, standalone forks took 26.632, 27.471 s; progressive forks took 13.347, 14.206 s. Median wall 27.052 to 13.777 s (1.96×), CPU 26.920 to 13.715 s, main-thread allocation 290.77 to 43.47 MB/center, GC collection 1.308 to 0.489 s. Within-fork p95 26.690 to 13.744 s; p99 27.052 to 13.777 s. First center 7.807 to 12.225 s. Delivering on completion alone does **not** solve the first-center delay: the shared terrain stage still runs first. This is a distinct paired experiment, not an increment to add to the batch result.
 
-## Progressive availability and compact memo controls
+## Compact memo alone: reject as a throughput optimization
 
-The detached progressive route emits completed centers without waiting
-for other centers' final lighting. On another four-fork ext4 ABBA the
-full workload was 27.052 → 13.777 s (1.96×), p95 ready
-26.690 → 13.744 s, p99 27.052 → 13.777 s and first requested center
-7.807 → 12.225 s. Thus it does not fix first-request latency. The
-anchor-first route is separately available; it independently generates
-the first center and reuses only history-keyed base transitions in the
-remaining batch. It does not treat its decorated output as another
-center's empty saved input.
+Same pre-decoration transition keys, exact resolver history replay, same 5,225 hits and 400 misses. Only the compact representation/owner restore policy changes. Its estimated retained memo-entry size dropped from 80,980,992 to 29,681,880 bytes; this is the memo's own estimate, **not peak RSS**. The ext4 A/B/B/A elapsed medians instead went from 28.300 to 29.052 s (2.66% slower); process CPU 28.140 to 28.820 s, allocation 290.52 to 297.17 MB/center, p95 27.811 to 28.698 s, first center 8.507 to 8.611 s. No output mismatch. Do not enable the compact memo unconditionally in the stock Overworld from these results.
 
-An independent stock compact-only control, without batching, was
-28.300 → 29.052 s and CPU 28.140 → 28.820 s. Estimated stored memo
-entry bytes decreased 63.35%, but allocation per center increased from
-290.52 to 297.17 MB; do not enable this in the actual server based on
-memory estimates. The script accepts `--candidate progressive`,
-`--candidate anchor` and `--candidate compact` to measure each against
-the same standalone baseline separately.
+## First-center anchor: a different latency/throughput tradeoff
 
-The 25-center raw same-JVM checks cover all three detached batch return
-modes; two other Overworld seeds had four centers each, checked by
-their baseline/candidate witnesses. Manufactured two-leaf ties tested
-the lane guard and fallback designation in both orders. No actual
-world-save or ticket admission change is made by these tools.
+The first requested center takes its own stock path; subsequent centers use interleaved batching, sharing the anchor's immutable terrain transitions. CPU7/ext4 independent ABBA: 27.200 to 14.655 s (1.86×), process CPU 27.075 to 14.560 s, allocation 290.19 to 58.17 MB/center, GC collection 1.610 to 0.594 s. First requested center was **8.024 to 8.391 s (+4.6%)**; p95 26.679 to 14.622 s, p99 27.200 to 14.655 s. All 25 logical witnesses, wire and reloaded packet bytes matched. This trades some throughput to recover much of first-center responsiveness. It is not evidence of no startup regression or a 2× speedup for this variant.
+
+Each additional mode uses the same runner with a *new* result directory and `--candidate progressive`, `--candidate compact`, or `--candidate anchor`. All three use their own baseline forks. Do not combine improvements or select the fastest single fork.
+
+The machine-readable fork receipts are in
+[`overworld-rank-prefix-cd06c130.json`](../tools/benchmarks/evidence/overworld-rank-prefix-cd06c130.json).
+They contain measured source and asset identities and per-center
+witnesses for 20 forks. They do not contain world saves or the official
+asset bytes.

@@ -71,6 +71,12 @@ final class FeatureRegion {
     private int placementBudget=1<<20;
     private FeatureSchedule placementSchedule;
     private String placementName;
+    private OreFeatures.Workspace oreWorkspace;
+
+    OreFeatures.Workspace oreWorkspace() {
+        if(oreWorkspace==null)oreWorkspace=new OreFeatures.Workspace();
+        return oreWorkspace;
+    }
 
     static final class Chunk {
         private static final WorldChunk.Heightmap[] FINAL_HEIGHTS = {

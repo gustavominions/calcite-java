@@ -37,6 +37,15 @@ public final class StockChunkPipelineBench {
         }
         var generator = StockWorldGeneration.open(settings(args[0]), WORLD,
                 SurfaceAssets.open(Path.of(args[1])), CarverAssets.open(Path.of(args[2])), Path.of(args[3]), definitions);
+        // Optional accounting stays outside the I/O witness and existing CSV schema.
+        var meter = Boolean.getBoolean("calcite.pipelineAccounting")
+                ? java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.ThreadMXBean.class) : null;
+        if (meter != null) {
+            if (!meter.isThreadAllocatedMemorySupported() || !meter.isCurrentThreadCpuTimeSupported())
+                throw new IllegalStateException("thread CPU/allocation accounting unavailable");
+            meter.setThreadAllocatedMemoryEnabled(true);
+            meter.setThreadCpuTimeEnabled(true);
+        }
         var ticks = tickCodec();
         var codec = new TcpFrameCodec(256);
         var root = Files.createTempDirectory("calcite-chunk-pipe-");
@@ -47,6 +56,8 @@ public final class StockChunkPipelineBench {
                 Path region = Files.createDirectory(root.resolve("round-" + r));
                 // Fixed separated coordinates avoid testing only origin and no cohort is reused.
                 for (ChunkPos pos : List.of(new ChunkPos(0, 0), new ChunkPos(-3, 5)).subList(0, centers)) {
+                    long allocated = meter == null ? 0 : meter.getCurrentThreadAllocatedBytes();
+                    long cpu = meter == null ? 0 : meter.getCurrentThreadCpuTime();
                     long start = System.nanoTime();
                     var cohort = generator.begin(pos);
                     while (cohort.advance()) {}
@@ -67,6 +78,12 @@ public final class StockChunkPipelineBench {
                     var fromDisk = SavedChunkFeed.vanilla(region, bounds, FreshStockLighting::project)
                             .read(pos).orElseThrow().encode();
                     long done = System.nanoTime();
+                    if (meter != null) {
+                        long usedCpu = meter.getCurrentThreadCpuTime() - cpu;
+                        long usedBytes = meter.getCurrentThreadAllocatedBytes() - allocated;
+                        System.err.printf(java.util.Locale.ROOT, "accounting,%d,%d,%d,%.6f,%d%n",
+                                r, pos.x(), pos.z(), ms(usedCpu), usedBytes);
+                    }
 
                     // Verification is outside all measured phases. Palette order after reload may
                     // differ from the fresh packet, so retain witnesses for each, not a false equality.
