@@ -166,7 +166,8 @@
         "src/test/render_maps.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Saved-world terrain slice CLI, 7 native line fixtures, 32 cases, 20,348 exact pixels; generator terrain rendering remains separate."
     },
     {
       "commit": "99be0fd5d0e65fadec18208a8cbab46b7aa5e8ef",
@@ -294,7 +295,8 @@
         "site/src/lib/repo.ts"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Native renderer guide and images synced; Java renderer implementation tracked separately."
     },
     {
       "commit": "29b941054bac01d686bb1c79eeca790fe60b9d8b",
@@ -1406,7 +1408,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Detached custom state codec/template facts, client block entity projection, custom feature callback/site and selected pack binding, detached datafix.given. Live mod/ABI remains unsupported."
+      "java_evidence": "Detached custom state codec/template facts, client block entity projection, custom feature callback/site and selected pack binding, detached datafix.given, typed item and custom entity template/default declarations. Live mod/ABI remains unsupported."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1439,7 +1441,8 @@
         "tools/stack_hook.c"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Native Calx/C instrumentation for native stack-depth check, not a Java runtime change. JVM stack constraints are separate."
     },
     {
       "commit": "7c2b42fe1f6f11299bd6786be28c098529855704",
@@ -2588,7 +2591,8 @@
         "site/src/lib/data.ts"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Website settings text snapshot only, retained by source merge; not proof of Java settings behavior."
     },
     {
       "commit": "39813c040aa755f653a8f0235a1b4009c2a9cc09",
@@ -3012,7 +3016,8 @@
         "tools/ci_suite_groups.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "/seed effective dimension owner and fallback; 3 exact seed replies including nested execute-in. Dynamic plugin worlds, live animal/slime spawning and trial dispensing remain unported."
     },
     {
       "commit": "9accfb3d9607a34f44f0a68f8f82040083638d1c",
@@ -3087,7 +3092,8 @@
         "docs/plugins/events.md"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Native event documentation translations synced; Java death/quit contracts are not established by docs."
     },
     {
       "commit": "5e893eacb0cd538098920845bd431e44a37b1f94",
@@ -3205,7 +3211,8 @@
         "src/test/older_dimensions.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Startup old split dimension layout detection and independent warning with paths. Read-only, no automatic migration. Exact cold startup and passive-read exclusion test."
     },
     {
       "commit": "ae6286e2e18f87fe9b38a356cc259587617c67aa",
@@ -3460,7 +3467,8 @@
         "site/src/lib/data.ts"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Website settings text copy only, retained by source merge; CPU-limit implementation tracked separately."
     },
     {
       "commit": "07f44f15fd9035fc33cad65eef1bf87ca5a8e119",
@@ -3596,7 +3604,8 @@
         "site/src/lib/store/seo.test.ts"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Native deployment/store/site sitemap and redirect tools synced, not Java game-server behavior or deployment authorization."
     },
     {
       "commit": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",

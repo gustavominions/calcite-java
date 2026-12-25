@@ -543,7 +543,7 @@ final class OnlineServer {
                         return StockPlayerCommands.execute(command,players,opts.players,commandFeedback.get(),
                                 permission,new StockPlayerCommands.World(java.util.Objects.requireNonNull(commandWorld.get()).seed(),
                                         difficulty.difficulty().name().toLowerCase(java.util.Locale.ROOT)),gameTime,
-                                player.dimension(),clock);
+                                player.dimension(),clock,world);
                     }
                 };
                 PreparedCohortService.AfterTick callbacks=new calcite.plugin.PluginCohortCallbacks(plugins,observer);

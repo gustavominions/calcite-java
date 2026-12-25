@@ -65,3 +65,23 @@ Both commits remain partially attributed in the inventory; no new native source 
 Six focused tests passed together on the integrated candidate, including
 physical Anvil reopen and actual FULL wire projection. That is not an
 exhaustive integration suite or a full source-port percentage.
+
+## Third validated slices
+
+- CAL-2676: detached typed item and entity declaration fields, all 1,686
+  stock item IDs and all 163 stock entity templates. Native 489 f32
+  dimensions and 2,619 serializer indices matched. No live custom data codec.
+- CAL-3259 (#1828): the source dimension's generator seed is used by the
+  live command owner, including nested execute-in. Dynamic plugin world
+  admission and live initial-animal/slime/trial RNG paths remain outstanding.
+- CAL-2497 (#1744): read-only saved-world terrain slice rendering validated
+  in 32 cases and 20,348 independent pixel comparisons. Generator rendering
+  and 3D remain separate.
+- CAL-3246 (#1835): detect old split Nether/End saves on actual cold
+  startup, with independent warnings and no mutation or auto-migration.
+  The focused tests passed; unrelated broad SavedDataMigrationTest has an
+  identical preexisting duplicate scoreboard slot failure on the base.
+- Six website/guide/native-stack-only commits are tracked as synced
+  non-Java changes, separately from functional reviews.
+
+Integrated seed, declaration, saved-renderer and startup tests passed.

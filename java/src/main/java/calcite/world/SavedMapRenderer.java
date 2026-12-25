@@ -28,6 +28,42 @@ public final class SavedMapRenderer {
         public int height(int scale){return (z2-z1)/scale+1;}
     }
     public record Drawn(BufferedImage image,Area area,int chunks,int unreadable,int newer){}
+    /** CAL-2497: both ordered endpoints, one nearest column per rounded Euclidean block. */
+    public record Line(int x1,int z1,int x2,int z2) {
+        public Line {
+            for(int n:new int[]{x1,z1,x2,z2})if(Math.abs((long)n)>30000000L)
+                throw new IllegalArgumentException("slice exceeds world border");
+        }
+        public long blocks() {
+            long dx=(long)x2-x1,dz=(long)z2-z1,n=dx*dx+dz*dz;
+            long root=(long)Math.sqrt(n);
+            while(root*root>n)root--;
+            while((root+1)*(root+1)<=n)root++;
+            return root+(n-root*root>root?1:0)+1;
+        }
+        public Column at(long i) {
+            long count=blocks();
+            if(i<0||i>=count)throw new IllegalArgumentException("slice column outside line");
+            long steps=Math.max(count-1,1);
+            return new Column((int)(x1+Math.floorDiv(2*((long)x2-x1)*i+steps,2*steps)),
+                    (int)(z1+Math.floorDiv(2*((long)z2-z1)*i+steps,2*steps)));
+        }
+    }
+    public record Column(int x,int z) {
+        ChunkPos chunk(){return new ChunkPos(x>>4,z>>4);}
+    }
+    public record HeightRange(int low,int high) {
+        public HeightRange {if(low>high)throw new IllegalArgumentException("unordered slice heights");}
+        public boolean meets(HeightRange other){return low<=other.high&&high>=other.low;}
+    }
+    public record Cut(Line line,HeightRange heights) {
+        public long width(int scale){return (line.blocks()-1)/scale+1;}
+        public long height(int scale){return ((long)heights.high-heights.low)/scale+1;}
+        public int leastScale(){for(int s=1;s<=1024;s++)if(fits(width(s),height(s)))return s;return 0;}
+    }
+    public record SliceDrawn(BufferedImage image,Cut cut,int chunks,int unreadable,int newer,Optional<HeightRange> firstSavedHeights){}
+    private static boolean fits(long w,long h){return w>0&&h>0&&w<=MAX_PIXELS&&h<=MAX_PIXELS&&w*h<=MAX_PIXELS;}
+
     private record Region(int x,int z,byte[] header,boolean readable) {
         boolean present(int index){
             int i=index*4;
@@ -77,8 +113,11 @@ public final class SavedMapRenderer {
             }
             return roof;
         }
+        HeightRange heights(){return new HeightRange(bottom*16,(bottom+layers.length)*16-1);}
         Integer biome(int x,int y,int z){
-            Layer layer=layers[(y>>4)-bottom];
+            int i=(y>>4)-bottom;
+            if(i<0||i>=layers.length)return null;
+            Layer layer=layers[i];
             return layer==null||layer.biomes==null?null:layer.biomes.at(x,y&15,z,layer.biomes.values.getFirst());
         }
         Top top(View view,int x,int z){
@@ -254,4 +293,120 @@ public final class SavedMapRenderer {
         }
         return new Drawn(image,area,drawn,unreadable,newer);
     }
+
+    // Only the sampled runs of the line, in its original direction. Hold one
+    // region file and one decoded chunk; no server, tickets or writes are needed.
+    private record SliceTile(Cells cells,int unreadable,int newer) {
+        static final SliceTile MISSING=new SliceTile(null,0,0),UNREADABLE=new SliceTile(null,1,0),NEWER=new SliceTile(null,0,1);
+    }
+    private static final class SliceReader implements AutoCloseable {
+        final Path folder;
+        final String dimension;
+        final Set<ChunkPos> regions;
+        private ChunkPos current;
+        private SavedMapRegionReader disk;
+        private boolean unreadable;
+        SliceReader(Path folder,String dimension,List<Region> available){
+            this.folder=folder;this.dimension=dimension;regions=new HashSet<>();
+            for(Region r:available)regions.add(new ChunkPos(r.x,r.z));
+        }
+        SliceTile read(ChunkPos pos)throws IOException {
+            var region=new ChunkPos(pos.regionX(),pos.regionZ());
+            if(!region.equals(current)){
+                close();current=region;unreadable=false;
+                if(regions.contains(region))try{disk=SavedMapRegionReader.open(folder,region.x(),region.z());}
+                catch(java.nio.file.NoSuchFileException vanished){}
+                catch(IOException|RuntimeException invalid){unreadable=true;}
+            }
+            if(unreadable)return SliceTile.UNREADABLE;
+            if(disk==null)return SliceTile.MISSING;
+            try{
+                var loaded=disk.read(pos);
+                if(loaded.isEmpty())return SliceTile.MISSING;
+                var doc=loaded.orElseThrow();
+                Integer source=intValue(doc.tag().children().get("DataVersion"));int version=source==null?-1:source;
+                if(version>VERSION)return SliceTile.NEWER;
+                if(version<VERSION)doc=SavedMapHistory.upgrade(doc,version,dimension);
+                if(!Objects.equals(intValue(doc.tag().children().get("xPos")),pos.x())
+                        ||!Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
+                    return SliceTile.UNREADABLE;
+                if(!finished(doc,version))return SliceTile.MISSING;
+                var cell=cells(doc);
+                return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0);
+            }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
+        }
+        public void close()throws IOException{if(disk!=null){disk.close();disk=null;}}
+    }
+    @FunctionalInterface private interface SliceRun {boolean visit(long from,long to,SliceTile tile);}
+    private static void sliceRuns(Path folder,String dimension,List<Region> regions,Line line,int scale,SliceRun run)throws IOException {
+        long width=(line.blocks()-1)/scale+1;
+        try(var reader=new SliceReader(folder,dimension,regions)){
+            for(long from=0;from<width;){
+                var chunk=line.at(from*scale).chunk();long to=from+1;
+                while(to<width&&line.at(to*scale).chunk().equals(chunk))to++;
+                if(!run.visit(from,to,reader.read(chunk)))return;
+                from=to;
+            }
+        }
+    }
+    private static Optional<HeightRange> firstSliceHeights(Path folder,String dimension,List<Region> regions,Line line,int scale)throws IOException {
+        var found=new HeightRange[1];
+        sliceRuns(folder,dimension,regions,line,scale,(from,to,tile)->{
+            if(tile.cells==null)return true;found[0]=tile.cells.heights();return false;
+        });
+        return Optional.ofNullable(found[0]);
+    }
+    public static SliceDrawn drawSlice(Path folder,View view,Line line,HeightRange heights,int scale)throws IOException {
+        return drawSlice(folder,"minecraft:overworld",view,line,heights,scale);
+    }
+    /** The first valid sampled chunk supplies vertical bounds when omitted. */
+    public static SliceDrawn drawSlice(Path folder,String dimension,View view,Line line,HeightRange heights,int scale)throws IOException {
+        Objects.requireNonNull(line);Objects.requireNonNull(view);
+        if(view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
+        if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");
+        var regions=regions(folder);
+        // Native first verifies the dimension has saved chunks.
+        bounds(regions);
+        if(heights==null){
+            if((line.blocks()-1)/scale+1>MAX_PIXELS)throw new IllegalArgumentException("slice exceeds 67108864 pixels");
+            heights=firstSliceHeights(folder,dimension,regions,line,scale).orElse(new HeightRange(0,0));
+        }
+        var cut=new Cut(line,heights);
+        long width=cut.width(scale),height=cut.height(scale);
+        if(!fits(width,height))throw new IllegalArgumentException("slice of "+width+" × "+height+" exceeds 67108864 pixels"
+                +(cut.leastScale()==0?"":"; use --scale "+cut.leastScale()+" or a smaller --slice"));
+        int w=(int)width,h=(int)height;
+        var image=new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);
+        int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData(),counts=new int[3];
+        HeightRange[] first=new HeightRange[1];
+        sliceRuns(folder,dimension,regions,line,scale,(from,to,tile)->{
+            counts[1]+=tile.unreadable;counts[2]+=tile.newer;
+            if(tile.cells==null)return true;
+            var actual=tile.cells.heights();
+            if(first[0]==null)first[0]=actual;
+            if(!cut.heights.meets(actual))return true;
+            try{
+                for(int px=(int)from;px<(int)to;px++){
+                    var col=line.at((long)px*scale);int x=col.x&15,z=col.z&15;
+                    for(int up=0;up<h;up++){
+                        int y=(int)((long)cut.heights.low+(long)up*scale);
+                        var look=tile.cells.at(x,y,z);Integer color;
+                        if(view==View.BIOMES){
+                            color=tile.cells.biome(x,y,z);
+                            if(color!=null&&look.kind==0)color=SavedMapColors.between(color,0xffffff,60,100);
+                        }else color=look.kind==0?null:look.rgb;
+                        if(color!=null)pixels[(h-1-up)*w+px]=0xff000000|color;
+                    }
+                }
+                counts[0]++;
+            }catch(RuntimeException invalid){
+                // A malformed strip leaves no partial image (native panic isolation).
+                for(int row=0;row<h;row++)Arrays.fill(pixels,row*w+(int)from,row*w+(int)to,0);
+                counts[1]++;
+            }
+            return true;
+        });
+        return new SliceDrawn(image,cut,counts[0],counts[1],counts[2],Optional.ofNullable(first[0]));
+    }
+
 }

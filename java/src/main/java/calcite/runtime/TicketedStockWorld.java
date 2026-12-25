@@ -39,6 +39,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             this(generation.dimension(),generation.settings(),ticks,generation,hooks,view,simulation,
                     generation.sky(),workers,workPerTick,runsNormally,dueFunctions);
         }
+        public java.util.OptionalLong generationSeed(){
+            return generation instanceof StockWorldGeneration stock
+                    ?java.util.OptionalLong.of(stock.seed()):java.util.OptionalLong.empty();
+        }
         public Spec {
             Objects.requireNonNull(dimension); Objects.requireNonNull(settings); Objects.requireNonNull(ticks);
             Objects.requireNonNull(generation); Objects.requireNonNull(hooks);
@@ -262,6 +266,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
+    @Override public java.util.OptionalLong generationSeed(String dimension){
+        check();
+        return spec.dimension().equals(dimension)?spec.generationSeed():java.util.OptionalLong.empty();
+    }
     @Override public java.util.Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty() {
         check();return java.util.Optional.of(timeline.difficulty);
     }
@@ -498,6 +506,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         @Override public calcite.world.StockGameRules stockGameRules(){check();return java.util.Objects.requireNonNull(timeline.rules);}
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
+        @Override public java.util.OptionalLong generationSeed(String dimension){
+            return world(dimension).generationSeed(dimension);
+        }
         @Override public calcite.world.PreparedWorldBorder border(String dimension){return world(dimension).border;}
         @Override public Map<String,List<byte[]>> drainBorderUpdates()throws IOException {
             check();

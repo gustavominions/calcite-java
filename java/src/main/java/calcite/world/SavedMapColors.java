@@ -150,7 +150,7 @@ final class SavedMapColors {
         return steps>=0?between(color,0xffffff,steps*6,100):between(color,0,-steps*9,100);
     }
     static int water(int color,int depth){return between(color,0,Math.clamp(depth,1,30)-1,50);}
-    private static int between(int a,int b,int part,int whole){
+    static int between(int a,int b,int part,int whole){
         int out=0;
         for(int shift=0;shift<24;shift+=8){
             int from=(a>>>shift)&255,to=(b>>>shift)&255;

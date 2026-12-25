@@ -346,6 +346,9 @@ public final class PreparedCohortService {
         default Optional<calcite.world.SavedScheduledFunctions> scheduledFunctions(){return Optional.empty();}
         default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
         default Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.empty();}
+        /** Seed of this dimension's generation owner, when present (CAL-3259).
+         * No generator means the caller uses the server's saved seed. */
+        default java.util.OptionalLong generationSeed(String dimension){return java.util.OptionalLong.empty();}
         default Optional<SavedWorldStart.StockStopwatchSave> stopwatches(){return Optional.empty();}
         default java.util.OptionalInt commandRandom(String dimension,int bound){return java.util.OptionalInt.empty();}
         /** Borrow the current level's gameplay RNG on the world owner for one synchronous loot command. */
@@ -571,10 +574,18 @@ public final class PreparedCohortService {
 
     private static SavedWorldStart openWorld(Path path,RescueOptions rescue,boolean stock)throws IOException {
         if(stock){
-            if(rescue==null)return SavedWorldStart.openForStockStartup(path,null,null,0);
-            Path name=path.toAbsolutePath().normalize().getFileName();
-            if(name==null)throw new IOException("rescue requires a named world directory");
-            return SavedWorldStart.openForStockStartup(path,rescue.directory(),name.toString(),rescue.maxBytes());
+            final SavedWorldStart world;
+            if(rescue==null)world=SavedWorldStart.openForStockStartup(path,null,null,0);
+            else {
+                Path name=path.toAbsolutePath().normalize().getFileName();
+                if(name==null)throw new IOException("rescue requires a named world directory");
+                world=SavedWorldStart.openForStockStartup(path,rescue.directory(),name.toString(),rescue.maxBytes());
+            }
+            // Stock cold startup, after metadata migration/recovery and
+            // before any generation, not passive reads or private staging.
+            for(var warning:calcite.world.OlderDimensions.warnings(path))
+                System.err.println("Warning: "+warning.message());
+            return world;
         }
         if(rescue==null)return SavedWorldStart.openWithPlayerPoseContinuity(path);
         Path name=path.toAbsolutePath().normalize().getFileName();

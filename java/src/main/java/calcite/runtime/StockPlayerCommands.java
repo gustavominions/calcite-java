@@ -314,6 +314,16 @@ public final class StockPlayerCommands {
         return List.of(new PlayChatPresentation.SystemMessage(message,false).encode());
     }
 
+    /** Native seed_of(source.dim): prefer the generation owner of the effective
+     * command dimension, including a nested execute context, over the server seed. */
+    public static Optional<List<byte[]>> execute(String command,List<PreparedCohortService.Player> players,
+            int capacity,boolean feedback,int permission,World serverWorld,long gameTime,String dimension,
+            Optional<calcite.world.SavedWorldClocks.Clock> clock,PreparedCohortService.TicketedWorld owner)throws IOException {
+        World effective=command.equals("seed")&&permission>=2&&feedback
+                ?new World(owner.generationSeed(dimension).orElse(serverWorld.seed()),serverWorld.difficulty()):serverWorld;
+        return execute(command,players,capacity,feedback,permission,effective,gameTime,dimension,clock);
+    }
+
     public static Optional<List<byte[]>> execute(String command,List<PreparedCohortService.Player> players,
             int capacity,boolean feedback,int permission,World world,long gameTime,String dimension,
             Optional<calcite.world.SavedWorldClocks.Clock> clock)throws IOException {

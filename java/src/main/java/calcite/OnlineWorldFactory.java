@@ -185,6 +185,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public TicketedStockLevel level() { return world.level(); }
             public calcite.world.StockGameRules stockGameRules(){return rules;}
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
+            public java.util.OptionalLong generationSeed(String dimension) { return world.generationSeed(dimension); }
             public calcite.world.PreparedWorldBorder border(String dimension) { return world.border(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
                     PlayLevelInfoPackets.Time fallback) throws IOException { return world.time(registry, dimension, fallback); }

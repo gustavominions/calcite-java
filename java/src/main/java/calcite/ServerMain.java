@@ -32,7 +32,8 @@ public final class ServerMain {
         World preflight: java -jar calcite-java.jar --check-world DIR --registry-snapshot FILE
         Preflight reads an existing save and exits without listening or admitting a player.
         Saved map: java -jar calcite-java.jar --render WORLD [--view blocks|biomes|heights]
-            [--area X1,Z1,X2,Z2] [--dimension ID] [--scale N] [--out FILE.png]
+            [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2 [--y LOW,HIGH]]
+            [--dimension ID] [--scale N] [--out FILE.png]
         Defaults: 127.0.0.1:25565, ./calcite-data, unlimited ticks, no plugins.
         Port 0 selects a free port. --ticks stops gracefully after COUNT completed ticks.
         Only point --trusted-plugin at locally trusted code; Java plugins are not sandboxed.
