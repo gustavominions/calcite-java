@@ -65,8 +65,9 @@ public final class RankPrefixBatchBench {
                 };
                 switch(args[6]) {
                     case "progressive" -> batch.generate(overworld||!full,ticks,times,accept);
+                    case "anchor-reuse" -> batch.generateAnchorReuse(overworld||!full,ticks,times,accept);
                     case "anchor" -> batch.generateAnchorFirst(overworld||!full,ticks,times,accept);
-                    default -> throw new IllegalArgumentException("progressive|anchor");
+                    default -> throw new IllegalArgumentException("progressive|anchor|anchor-reuse");
                 }
                 actual=Map.copyOf(streamed);
             } else {
@@ -97,7 +98,7 @@ public final class RankPrefixBatchBench {
                 append(hash,normalized(row.document().tag()));
             }
             System.out.printf(java.util.Locale.ROOT,"%s %d %.3f %s %s %s%n",mode,centers.size(),
-                    actual==null?stockMs:batchMs,batch==null?"stock":batch.jobs()+"/"+batch.historyStats()+"/"+batch.residency(),stockMemo.snapshot(),java.util.HexFormat.of().formatHex(hash.digest()));
+                    actual==null?stockMs:batchMs,batch==null?"stock":batch.jobs()+"/"+batch.historyStats()+"/"+batch.residency()+"/"+batch.anchorReuseStats(),stockMemo.snapshot(),java.util.HexFormat.of().formatHex(hash.digest()));
             return;
         }
         for(var center:centers) check(center,level,expected.get(center),actual.get(center));
@@ -111,7 +112,7 @@ public final class RankPrefixBatchBench {
             if(!expectedException.getMessage().contains("5 by 5"))throw expectedException;
         }
         System.out.printf(java.util.Locale.ROOT,"%s %d centers baseline_with_memo_ms %.3f batch_ms %.3f %s %s%n",
-                setting,centers.size(),stockMs,batchMs,batch.jobs()+"/"+batch.historyStats()+"/"+batch.residency(),stockMemo.snapshot());
+                setting,centers.size(),stockMs,batchMs,batch.jobs()+"/"+batch.historyStats()+"/"+batch.residency()+"/"+batch.anchorReuseStats(),stockMemo.snapshot());
     }
 
     private static void append(java.security.MessageDigest hash,byte[] bytes) {
@@ -119,7 +120,7 @@ public final class RankPrefixBatchBench {
         hash.update(bytes);
     }
 
-    private static void check(ChunkPos at,NoiseTerrain.Level level,FreshStockLighting.Generated expected,FreshStockLighting.Generated actual)throws Exception {
+    static void check(ChunkPos at,NoiseTerrain.Level level,FreshStockLighting.Generated expected,FreshStockLighting.Generated actual)throws Exception {
         if(!Arrays.equals(expected.full().packet().encode(),actual.full().packet().encode())
                 || !Arrays.equals(expected.document().bytes(),actual.document().bytes())
                 || !Arrays.equals(ChunkSidecarNbt.write(EntityChunkData.writeCurrent(at,expected.entities())),
@@ -147,7 +148,7 @@ public final class RankPrefixBatchBench {
         return tag;
     }
 
-    private static SavedChunkTicks codec() {
+    static SavedChunkTicks codec() {
         var blocks=VanillaWorldRegistries.v26_4_1();
         return new SavedChunkTicks(new SavedChunkTicks.Names() {
             public String name(int id) {

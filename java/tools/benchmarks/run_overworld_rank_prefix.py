@@ -62,7 +62,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("out",type=pathlib.Path,help="new output directory on the intended filesystem")
     p.add_argument("--summary-only",action="store_true")
-    p.add_argument("--candidate",choices=("batch","progressive","compact","anchor"),default="batch")
+    p.add_argument("--candidate",choices=("batch","progressive","compact","anchor","anchor-reuse"),default="batch")
     p.add_argument("--classes",help="classpath with the benchmark, baseline classes, and resources")
     p.add_argument("--assets",type=pathlib.Path,help="directory containing surface.gz, carver.gz, features.gz, server-26.4.1.jar")
     p.add_argument("--java",default="java");p.add_argument("--cpu",type=int)

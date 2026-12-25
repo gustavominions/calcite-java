@@ -42,6 +42,24 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
         }
+        /** Opaque, detached witness that this lane read an absent generation neighborhood. */
+        interface FreshReadSet { ChunkPos position(); }
+        enum FreshStatus { READY, STALE, WITHDRAWN }
+        record FreshPublication(FreshStatus status,Optional<FreshStockLighting.Full> body) {
+            public FreshPublication {
+                Objects.requireNonNull(status); Objects.requireNonNull(body);
+                if((status==FreshStatus.READY)!=body.isPresent())
+                    throw new IllegalArgumentException("fresh publication status differs from body");
+            }
+        }
+        /** Optional storage capability; no speculative publication if unsupported or not fresh. */
+        default Optional<FreshReadSet> captureFreshReadSet(ChunkPos position,AtomicBoolean permitted)throws IOException {
+            return Optional.empty();
+        }
+        /** Strictly reject changed read sets, including earlier adjacent speculative publications. */
+        default FreshPublication publishFresh(FreshReadSet read,FreshStockLighting.Generated generated)throws IOException {
+            return new FreshPublication(FreshStatus.STALE,Optional.empty());
+        }
         /** Recheck absence and the permit under the storage lock; return the existing column if present. */
         Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos position,FreshStockLighting.Generated generated,
                                                           AtomicBoolean permitted)throws IOException;

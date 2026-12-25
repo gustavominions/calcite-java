@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 
 /** Worker-local history joins for the detached fresh, structure-free Overworld experiment. */
 final class OverworldBatchHistories {
-    record Stats(int terrainVariants,int quartVariants,int terrainRefusals,int quartRefusals,int fallbacks) {}
+    record Stats(int terrainVariants,int quartVariants,int terrainRefusals,int quartRefusals,int fallbacks,int anchorTerrainHits) {}
     private static final class Lane {
         final Set<ChunkPos> terrain,passes;
         final Map<ChunkPos,List<RuntimePalette>> retained=new HashMap<>();
@@ -40,7 +40,7 @@ final class OverworldBatchHistories {
     private final Map<QuartKey,QuartTransition> transitions=new HashMap<>();
     private final List<Lane> pass=new ArrayList<>();
     private final Map<ChunkPos,List<RuntimePalette>> passQuarts=new HashMap<>();
-    private int terrainVariants,quartVariants,terrainRefusals,quartRefusals;
+    private int terrainVariants,quartVariants,terrainRefusals,quartRefusals,anchorTerrainHits;
 
     OverworldBatchHistories(List<ChunkPos> centers,NoiseTerrain.Level level,CarverTerrain terrain,
                             Supplier<CarverTerrain> factory,ClimateBiomeSource.Resolver resolver) {
@@ -54,25 +54,57 @@ final class OverworldBatchHistories {
         primedMemo=Objects.requireNonNull(memo);
     }
 
+    void omitReusedAnchor(ChunkPos pos) {
+        lanes.get(pos).refused=true; // independently completed lane, not a refusal
+    }
+
+    List<RuntimePalette> primeQuart(ChunkPos pos,ClimateBiomeSource.Resolver anchor) {
+        var key=new QuartKey(pos,anchor.history());
+        var q=anchor.quartPalettes(pos,level.minY(),level.height());
+        if(transitions.putIfAbsent(key,new QuartTransition(anchor.history(),q))!=null)
+            throw new IllegalStateException("anchor quart planned more than once");
+        quartVariants++;
+        return q;
+    }
+
     // Restrict the global x/z traversal to each lane's own plan. Both original
     // leaves (surface and carver) are mandatory in the key. Each worker sees
     // a position at most once, so its carver-mask cache cannot replay a mask
     // from another history. Keep only one writable chunk per union position.
-    FeatureRegion.Chunk terrain(ChunkPos pos) {
+    FeatureRegion.Chunk terrain(ChunkPos pos) { return terrain(pos,null); }
+
+    FeatureRegion.Chunk terrain(ChunkPos pos,AnchorTerrainWitness anchor) {
         var variants=new HashMap<StockTerrainMemo.Leaves,TerrainTransition>();
         FeatureRegion.Chunk first=null;
+        int generated=0;
         for(var lane:lanes.values()) {
             if(lane.refused||!lane.terrain.contains(pos)) continue;
             var variant=variants.get(lane.leaves);
             if(variant==null) {
-                int i=variants.size();
-                if(i==workers.size()) workers.add(makeTerrain.get());
-                var w=workers.get(i);
-                w.restoreHistory(lane.leaves);
-                var base=primedMemo==null?w.chunk(pos.x(),pos.z(),level):primedMemo.terrain(w,pos,level);
-                var chunk=FeatureRegion.Chunk.owned(base);
-                if(first==null) first=chunk;
-                variant=new TerrainTransition(w.history(),sameBase(first,chunk));
+                if(anchor!=null&&anchor.before.equals(lane.leaves)) {
+                    // The same stock generator key (seed, setting, source identity,
+                    // position, shape) and BOTH entering leaves. No duplicate
+                    // expansion or generation; replay the exact anchor exits.
+                    variant=new TerrainTransition(anchor.after,true);
+                    anchorTerrainHits++;
+                } else {
+                    int i=generated++;
+                    if(i==workers.size())workers.add(makeTerrain.get());
+                    var w=workers.get(i);
+                    w.restoreHistory(lane.leaves);
+                    var base=primedMemo==null?w.chunk(pos.x(),pos.z(),level):primedMemo.terrain(w,pos,level);
+                    boolean same;
+                    if(anchor!=null) {
+                        // Different history must be generated and matched against
+                        // the immutable BEFORE, never against mutated anchor blocks.
+                        same=anchor.matches(base);
+                    } else {
+                        var chunk=FeatureRegion.Chunk.owned(base);
+                        if(first==null)first=chunk;
+                        same=sameBase(first,chunk);
+                    }
+                    variant=new TerrainTransition(w.history(),same);
+                }
                 variants.put(lane.leaves,variant);
                 terrainVariants++;
             }
@@ -98,10 +130,17 @@ final class OverworldBatchHistories {
     // Reproduce the exact first-read order, including zoom lookups outside
     // the nine explicitly scheduled columns. A lane's local cache hit never
     // advances its leaf. A shared transition hit always replays the exit leaf.
-    List<RuntimePalette> quart(ChunkPos pos) {
+    List<RuntimePalette> quart(ChunkPos pos) { return joinedQuart(pos,null); }
+
+    /** Replays a recorded anchor pass's first observations in this lane's canonical order. */
+    void expectQuart(ChunkPos pos,List<RuntimePalette> value) {
+        joinedQuart(pos,Objects.requireNonNull(value));
+    }
+
+    private List<RuntimePalette> joinedQuart(ChunkPos pos,List<RuntimePalette> expected) {
         var known=passQuarts.get(pos);
         if(known!=null) return known;
-        List<RuntimePalette> first=null;
+        List<RuntimePalette> first=expected;
         for(var lane:pass) {
             if(lane.refused) continue;
             var value=lane.retained.get(pos);
@@ -147,7 +186,7 @@ final class OverworldBatchHistories {
         // read its nine neighboring quart columns. Never advance history here.
         return Objects.requireNonNull(lanes.get(center).retained.get(pos),"missing retained handoff quart");
     }
-    Stats stats() {return new Stats(terrainVariants,quartVariants,terrainRefusals,quartRefusals,terrainRefusals+quartRefusals);}
+    Stats stats() {return new Stats(terrainVariants,quartVariants,terrainRefusals,quartRefusals,terrainRefusals+quartRefusals,anchorTerrainHits);}
     void release() {
         primedMemo=null;
         workers.clear(); transitions.clear(); pass.clear(); passQuarts.clear();

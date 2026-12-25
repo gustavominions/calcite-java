@@ -1,0 +1,348 @@
+{
+  "base": "538873a424f9cd0be4ee16de1bcaf44055b58b22",
+  "base_tree": "05f0e259c8e591a487206e616679a8e163355fdd",
+  "candidate": "detached anchor-owned mutation reuse bench patch (not a live-server mode)",
+  "scope": "fresh stock Overworld seed42, 25 positions x=-3..1,z=-1..3,height=-64..319, structure-disabled; detached same-absent-snapshot generation+lighting+framing+Anvil terrain/entity/POI writes and reopens",
+  "profile": "cold JVM forks A/B/B/A, OpenJDK 21.0.13.1, taskset logical CPU6, -XX:-UsePerfData -Xms1024m -Xmx1024m, default ergonomics SerialGC, ext4",
+  "raw_field_note": "Same-JVM stock comparison all raw packet/terrain/entity/POI bytes and tick queues equal. Between JVM processes, only raw terrain NBT compound key order varied; all length-delimited canonical records exact. No server TPS or live client admission claim.",
+  "witness": "b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5",
+  "assets_sha256": {
+    "surface.gz": "3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b",
+    "carver.gz": "8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e",
+    "features.gz": "7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4",
+    "server-26.4.1.jar": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+  },
+  "production_class_sha256": {
+    "calcite/world/FeatureDependencyPlan.class": "86dc20b0e2beb2738b2a271c06d1f4b4a5bcdec18342151ceb9d152541f1bb33",
+    "calcite/world/FreshStockDecoration.class": "89400538259f5a06283f654b6907e0ee5774f32675680b19eea716061f595089",
+    "calcite/world/FeatureSchedule.class": "d7b63e02e9b922a09e1a09ac83092475b1b1e56046daed62e750bfaa823bc044",
+    "calcite/world/StockWorldGeneration.class": "04bf00fc906746142bd8d7a8450a5e830bf9e6282e0f5f53e0ba9a89d14312ea",
+    "calcite/world/CarverTerrain.class": "10b12bb49eb718d598d02c0bd50345a3605e062b5d6ea5fe43fac1d6b97a53b3",
+    "calcite/world/ClimateBiomeSource.class": "90c422e64553d4d16bf23aec6f2dfb5fd3ab799c1e352dd877562c14ae344423",
+    "calcite/world/FeatureRegion.class": "18094dc0ef56899594add7bf3d15bd6fef6f137e7896aa4e23a87af9103affcf",
+    "calcite/world/StockDecorator.class": "964ee638fecc82d0d47cadc2b60d57e995cdce5bafb697ee1929e10a900ccded",
+    "calcite/world/TerrainHandoff.class": "029a6dd46c60d3db2337834e19afe893b4ca9118ed10bfa437ba11a71bd5b585",
+    "calcite/world/FreshStockLighting.class": "f5d3f9a6dd31729e513a9639789f3e6e755cb30e1fd80f10abd22b2f83e84caf",
+    "calcite/world/StockTerrainMemo.class": "9a4ce78ccceff590dfe8d94bb951a65546e094b1315d766d2dd3305ef6c088d0",
+    "calcite/world/NoiseTerrain.class": "604af36b9e793569199e305f4fca31f793ca8c6c2bb3c5ecb5de1772a185b2ba",
+    "calcite/world/RuntimePalette.class": "7440e391909f79e551b679a9722fafe9d4a6cf11e70553cae1702d7adf40b19d"
+  },
+  "candidate_source_sha256": {
+    "java/tools/benchmarks/AnchorOwnedReuseCheck.java": "3142591b34e0efb53100ff103df6f9d1b0f12a02e6ba356329f2f5998589a2df",
+    "java/tools/benchmarks/AnchorTerrainWitness.java": "f0a54b8c779cccc0510d401102d88751d385a229fdab2bcdfde5dc8ee1b7563b",
+    "java/tools/benchmarks/FreshUnstructuredBatch.java": "013f6ed4aaa03100504152c27b95fa281cc38f7b703e54f04b84b969ed4335a5",
+    "java/tools/benchmarks/OverworldBatchHistories.java": "cc48f451f897b9bda919b53c4aad36aba9ddddc389e6d105300a4e999f293324",
+    "java/tools/benchmarks/OverworldRankPrefixBatchBench.java": "1f732069cbe1285033b171aa92c187b4f9f8d5dc010a4a892583da33ab8210bc",
+    "java/tools/benchmarks/RankPrefixBatchBench.java": "4e539424ad28b973bcd3c809e36a053f1fa324c598fb4a24ab72d78691998c17"
+  },
+  "stock_exact_same_jvm": {
+    "centers": 25,
+    "matched": 25,
+    "anchor_terrain": 225,
+    "anchor_entering_history_hits": 225,
+    "anchor_feature_passes": 94,
+    "non_anchor_feature_passes": 96,
+    "fallbacks": 0,
+    "peak_mutable_bodies": 276
+  },
+  "constructed_tie_exact_same_jvm": [
+    {
+      "order": "normal",
+      "matched": 25,
+      "fallbacks": 10
+    },
+    {
+      "order": "reversed",
+      "matched": 25,
+      "fallbacks": 15
+    }
+  ],
+  "comparisons": [
+    {
+      "control": "anchor",
+      "canonical_bytes_per_run": 5474142,
+      "canonical_records_exact_all_runs": true,
+      "runs": [
+        {
+          "name": "a1",
+          "mode": "anchor",
+          "first_seconds": 8.326255,
+          "result": "result mode=anchor centers=25 wall_s=14.664469 proc_cpu_s=14.660000 generation_light_s=13.961807 centers_per_s=1.704801 allocated_main_B_per_center=54688630.7 gc_count=5 gc_collection_ms=435 ready_p50_s=14.076987 ready_p95_s=14.640758 ready_p99_s=14.664405 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=0] residency=Residency[peakBodies=378, liveAfterLastPass=0, sumBodiesAfterPasses=42597, passes=190, retired=378] anchor_reuse=AnchorReuse[anchorTerrain=0, anchorPasses=0, reusedPasses=0, otherPasses=190]",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 0,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 14.664469,
+            "proc_cpu_s": 14.66,
+            "generation_light_s": 13.961807,
+            "centers_per_s": 1.704801,
+            "allocated_main_B_per_center": 54688630.7,
+            "gc_count": 5.0,
+            "gc_collection_ms": 435.0,
+            "ready_p50_s": 14.076987,
+            "ready_p95_s": 14.640758,
+            "ready_p99_s": 14.664405
+          }
+        },
+        {
+          "name": "b1",
+          "mode": "anchor-reuse",
+          "first_seconds": 7.420476,
+          "result": "result mode=anchor-reuse centers=25 wall_s=13.235249 proc_cpu_s=13.230000 generation_light_s=12.469477 centers_per_s=1.888895 allocated_main_B_per_center=41684155.2 gc_count=4 gc_collection_ms=370 ready_p50_s=12.316016 ready_p95_s=13.192409 ready_p99_s=13.235194 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=225] residency=Residency[peakBodies=276, liveAfterLastPass=0, sumBodiesAfterPasses=31623, passes=190, retired=378] anchor_reuse=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=96]",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 0,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 13.235249,
+            "proc_cpu_s": 13.23,
+            "generation_light_s": 12.469477,
+            "centers_per_s": 1.888895,
+            "allocated_main_B_per_center": 41684155.2,
+            "gc_count": 4.0,
+            "gc_collection_ms": 370.0,
+            "ready_p50_s": 12.316016,
+            "ready_p95_s": 13.192409,
+            "ready_p99_s": 13.235194
+          }
+        },
+        {
+          "name": "b2",
+          "mode": "anchor-reuse",
+          "first_seconds": 8.290256,
+          "result": "result mode=anchor-reuse centers=25 wall_s=13.168222 proc_cpu_s=13.140000 generation_light_s=12.499705 centers_per_s=1.898510 allocated_main_B_per_center=41687865.3 gc_count=4 gc_collection_ms=214 ready_p50_s=12.546581 ready_p95_s=13.143139 ready_p99_s=13.168158 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=225] residency=Residency[peakBodies=276, liveAfterLastPass=0, sumBodiesAfterPasses=31623, passes=190, retired=378] anchor_reuse=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=96]",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 25,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 13.168222,
+            "proc_cpu_s": 13.14,
+            "generation_light_s": 12.499705,
+            "centers_per_s": 1.89851,
+            "allocated_main_B_per_center": 41687865.3,
+            "gc_count": 4.0,
+            "gc_collection_ms": 214.0,
+            "ready_p50_s": 12.546581,
+            "ready_p95_s": 13.143139,
+            "ready_p99_s": 13.168158
+          }
+        },
+        {
+          "name": "a2",
+          "mode": "anchor",
+          "first_seconds": 8.735491,
+          "result": "result mode=anchor centers=25 wall_s=14.990986 proc_cpu_s=14.840000 generation_light_s=14.223857 centers_per_s=1.667669 allocated_main_B_per_center=54670780.8 gc_count=5 gc_collection_ms=755 ready_p50_s=14.369135 ready_p95_s=14.954256 ready_p99_s=14.990938 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=0] residency=Residency[peakBodies=378, liveAfterLastPass=0, sumBodiesAfterPasses=42597, passes=190, retired=378] anchor_reuse=AnchorReuse[anchorTerrain=0, anchorPasses=0, reusedPasses=0, otherPasses=190]",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 0,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 14.990986,
+            "proc_cpu_s": 14.84,
+            "generation_light_s": 14.223857,
+            "centers_per_s": 1.667669,
+            "allocated_main_B_per_center": 54670780.8,
+            "gc_count": 5.0,
+            "gc_collection_ms": 755.0,
+            "ready_p50_s": 14.369135,
+            "ready_p95_s": 14.954256,
+            "ready_p99_s": 14.990938
+          }
+        }
+      ],
+      "medians": {
+        "anchor": {
+          "wall_s": 14.8277275,
+          "proc_cpu_s": 14.75,
+          "generation_light_s": 14.092832000000001,
+          "centers_per_s": 1.686235,
+          "allocated_main_B_per_center": 54679705.75,
+          "gc_count": 5.0,
+          "gc_collection_ms": 595.0,
+          "ready_p50_s": 14.223061000000001,
+          "ready_p95_s": 14.797507,
+          "ready_p99_s": 14.827671500000001,
+          "first_seconds": 8.530873
+        },
+        "anchor-reuse": {
+          "wall_s": 13.2017355,
+          "proc_cpu_s": 13.185,
+          "generation_light_s": 12.484591,
+          "centers_per_s": 1.8937024999999998,
+          "allocated_main_B_per_center": 41686010.25,
+          "gc_count": 4.0,
+          "gc_collection_ms": 292.0,
+          "ready_p50_s": 12.4312985,
+          "ready_p95_s": 13.167774,
+          "ready_p99_s": 13.201675999999999,
+          "first_seconds": 7.855366
+        }
+      }
+    },
+    {
+      "control": "baseline",
+      "canonical_bytes_per_run": 5474142,
+      "canonical_records_exact_all_runs": true,
+      "runs": [
+        {
+          "name": "a1",
+          "mode": "baseline",
+          "first_seconds": 8.721695,
+          "result": "result mode=baseline centers=25 wall_s=27.743949 proc_cpu_s=27.710000 generation_light_s=26.918128 centers_per_s=0.901097 allocated_main_B_per_center=266422491.5 gc_count=26 gc_collection_ms=2443 ready_p50_s=20.997959 ready_p95_s=27.386726 ready_p99_s=27.743942 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=Snapshot[hits=5225, misses=400, entries=400, bytes=80980992, limit=129744896] batch_plan=n/a history=n/a residency=n/a anchor_reuse=n/a",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 0,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 27.743949,
+            "proc_cpu_s": 27.71,
+            "generation_light_s": 26.918128,
+            "centers_per_s": 0.901097,
+            "allocated_main_B_per_center": 266422491.5,
+            "gc_count": 26.0,
+            "gc_collection_ms": 2443.0,
+            "ready_p50_s": 20.997959,
+            "ready_p95_s": 27.386726,
+            "ready_p99_s": 27.743942
+          }
+        },
+        {
+          "name": "b1",
+          "mode": "anchor-reuse",
+          "first_seconds": 8.818705,
+          "result": "result mode=anchor-reuse centers=25 wall_s=13.624174 proc_cpu_s=13.610000 generation_light_s=12.874915 centers_per_s=1.834974 allocated_main_B_per_center=42116764.2 gc_count=4 gc_collection_ms=268 ready_p50_s=12.947427 ready_p95_s=13.593298 ready_p99_s=13.624132 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=225] residency=Residency[peakBodies=276, liveAfterLastPass=0, sumBodiesAfterPasses=31623, passes=190, retired=378] anchor_reuse=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=96]",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 0,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 13.624174,
+            "proc_cpu_s": 13.61,
+            "generation_light_s": 12.874915,
+            "centers_per_s": 1.834974,
+            "allocated_main_B_per_center": 42116764.2,
+            "gc_count": 4.0,
+            "gc_collection_ms": 268.0,
+            "ready_p50_s": 12.947427,
+            "ready_p95_s": 13.593298,
+            "ready_p99_s": 13.624132
+          }
+        },
+        {
+          "name": "b2",
+          "mode": "anchor-reuse",
+          "first_seconds": 8.125562,
+          "result": "result mode=anchor-reuse centers=25 wall_s=12.400636 proc_cpu_s=12.390000 generation_light_s=11.754933 centers_per_s=2.016026 allocated_main_B_per_center=41848648.0 gc_count=4 gc_collection_ms=190 ready_p50_s=11.623384 ready_p95_s=12.371750 ready_p99_s=12.400572 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0, anchorTerrainHits=225] residency=Residency[peakBodies=276, liveAfterLastPass=0, sumBodiesAfterPasses=31623, passes=190, retired=378] anchor_reuse=AnchorReuse[anchorTerrain=225, anchorPasses=94, reusedPasses=94, otherPasses=96]",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 25,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 12.400636,
+            "proc_cpu_s": 12.39,
+            "generation_light_s": 11.754933,
+            "centers_per_s": 2.016026,
+            "allocated_main_B_per_center": 41848648.0,
+            "gc_count": 4.0,
+            "gc_collection_ms": 190.0,
+            "ready_p50_s": 11.623384,
+            "ready_p95_s": 12.37175,
+            "ready_p99_s": 12.400572
+          }
+        },
+        {
+          "name": "a2",
+          "mode": "baseline",
+          "first_seconds": 7.218226,
+          "result": "result mode=baseline centers=25 wall_s=27.413872 proc_cpu_s=27.290000 generation_light_s=26.792843 centers_per_s=0.911947 allocated_main_B_per_center=266953663.4 gc_count=26 gc_collection_ms=1959 ready_p50_s=20.059825 ready_p95_s=27.041288 ready_p99_s=27.413863 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=Snapshot[hits=5225, misses=400, entries=400, bytes=80980992, limit=129744896] batch_plan=n/a history=n/a residency=n/a anchor_reuse=n/a",
+          "canonical_exact": 25,
+          "raw_field_mismatches": {
+            "packet": 0,
+            "frame": 0,
+            "terrain document": 0,
+            "entity sidecar": 0,
+            "poi sidecar": 0,
+            "reload packet": 0
+          },
+          "metrics": {
+            "wall_s": 27.413872,
+            "proc_cpu_s": 27.29,
+            "generation_light_s": 26.792843,
+            "centers_per_s": 0.911947,
+            "allocated_main_B_per_center": 266953663.4,
+            "gc_count": 26.0,
+            "gc_collection_ms": 1959.0,
+            "ready_p50_s": 20.059825,
+            "ready_p95_s": 27.041288,
+            "ready_p99_s": 27.413863
+          }
+        }
+      ],
+      "medians": {
+        "baseline": {
+          "wall_s": 27.5789105,
+          "proc_cpu_s": 27.5,
+          "generation_light_s": 26.8554855,
+          "centers_per_s": 0.906522,
+          "allocated_main_B_per_center": 266688077.45,
+          "gc_count": 26.0,
+          "gc_collection_ms": 2201.0,
+          "ready_p50_s": 20.528892,
+          "ready_p95_s": 27.214007000000002,
+          "ready_p99_s": 27.578902499999998,
+          "first_seconds": 7.9699605
+        },
+        "anchor-reuse": {
+          "wall_s": 13.012405000000001,
+          "proc_cpu_s": 13.0,
+          "generation_light_s": 12.314924,
+          "centers_per_s": 1.9255,
+          "allocated_main_B_per_center": 41982706.1,
+          "gc_count": 4.0,
+          "gc_collection_ms": 229.0,
+          "ready_p50_s": 12.2854055,
+          "ready_p95_s": 12.982524000000002,
+          "ready_p99_s": 13.012352,
+          "first_seconds": 8.4721335
+        }
+      }
+    }
+  ]
+}

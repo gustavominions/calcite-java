@@ -20,9 +20,9 @@ public final class OverworldRankPrefixBatchBench {
     static final com.sun.management.ThreadMXBean THREAD=ManagementFactory.getPlatformMXBean(com.sun.management.ThreadMXBean.class);
 
     public static void main(String[] args)throws Exception {
-        if(args.length<3||args.length>4) throw new IllegalArgumentException("baseline|compact|batch|progressive OUTPUT_NEW_DIR ASSET_DIR [span=5]");
+        if(args.length<3||args.length>4) throw new IllegalArgumentException("baseline|compact|batch|progressive|anchor|anchor-reuse OUTPUT_NEW_DIR ASSET_DIR [span=5]");
         boolean progressive=args[0].equals("progressive"), compact=args[0].equals("compact");
-        boolean batch=switch(args[0]){case "baseline","compact"->false;case "batch","progressive","anchor"->true;default->throw new IllegalArgumentException(args[0]);};
+        boolean batch=switch(args[0]){case "baseline","compact"->false;case "batch","progressive","anchor","anchor-reuse"->true;default->throw new IllegalArgumentException(args[0]);};
         Path out=Files.createDirectory(Path.of(args[1])), assets=Path.of(args[2]);
         int span=args.length==4?Integer.parseInt(args[3]):5;
         if(span<1||span>5)throw new IllegalArgumentException("span not 1..5");
@@ -71,7 +71,8 @@ public final class OverworldRankPrefixBatchBench {
             } catch(Exception ex){throw new IllegalStateException("publication failed at "+at,ex);}
             publishNs[0]+=System.nanoTime()-writing;
         };
-        if(args[0].equals("anchor")){batchWork.generateAnchorFirst(true,ticks,clock,emit);}
+        if(args[0].equals("anchor-reuse")){batchWork.generateAnchorReuse(true,ticks,clock,emit);}
+        else if(args[0].equals("anchor")){batchWork.generateAnchorFirst(true,ticks,clock,emit);}
         else if(progressive){ batchWork.generate(true,ticks,clock,emit); }
         else if(batch){
             while(batchWork.advance()){}
@@ -113,7 +114,7 @@ public final class OverworldRankPrefixBatchBench {
             System.out.printf(Locale.ROOT,"center %s %.3fms %dB %s%n",n,r.completeNs()/1e6,body.length,HexFormat.of().formatHex(digest));
         }
         Arrays.sort(completions);int n=rows.size();
-        System.out.printf(Locale.ROOT,"result mode=%s centers=%d wall_s=%.6f proc_cpu_s=%.6f generation_light_s=%.6f centers_per_s=%.6f allocated_main_B_per_center=%.1f gc_count=%d gc_collection_ms=%d ready_p50_s=%.6f ready_p95_s=%.6f ready_p99_s=%.6f witness=%s baseline_plan=%s memo=%s batch_plan=%s history=%s residency=%s%n",args[0],n,wall/1e9,cpu/1e9,generationAndLight/1e9,n/(wall/1e9),(double)allocated/n,gcCount,gcMs,percentile(completions,.50),percentile(completions,.95),percentile(completions,.99),HexFormat.of().formatHex(total.digest()),Arrays.toString(counts),batch?"n/a":memo.snapshot(),batch?batchWork.jobs():"n/a",batch?batchWork.historyStats():"n/a",batch?batchWork.residency():"n/a");
+        System.out.printf(Locale.ROOT,"result mode=%s centers=%d wall_s=%.6f proc_cpu_s=%.6f generation_light_s=%.6f centers_per_s=%.6f allocated_main_B_per_center=%.1f gc_count=%d gc_collection_ms=%d ready_p50_s=%.6f ready_p95_s=%.6f ready_p99_s=%.6f witness=%s baseline_plan=%s memo=%s batch_plan=%s history=%s residency=%s anchor_reuse=%s%n",args[0],n,wall/1e9,cpu/1e9,generationAndLight/1e9,n/(wall/1e9),(double)allocated/n,gcCount,gcMs,percentile(completions,.50),percentile(completions,.95),percentile(completions,.99),HexFormat.of().formatHex(total.digest()),Arrays.toString(counts),batch?"n/a":memo.snapshot(),batch?batchWork.jobs():"n/a",batch?batchWork.historyStats():"n/a",batch?batchWork.residency():"n/a",batch?batchWork.anchorReuseStats():"n/a");
     }
     static double percentile(long[] values,double q){return values[(int)Math.ceil(values.length*q)-1]/1e9;}
     static void write(Path path,ChunkPos at,byte[] b)throws Exception {try(var mca=AnvilRegionFile.open(path,at.regionX(),at.regionZ(),true)){mca.write(at,b,AnvilCompression.DEFLATE,TIMESTAMP);}}

@@ -84,6 +84,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private boolean initializingStockSpawn;
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
+    // Only the currently registered Overworld adapter may issue fresh read-set witnesses.
+    private StockFreshReadVersions overworldFreshVersions;
     private record StockBootstrap(calcite.runtime.TicketedStockChunks.Generate generation,
             calcite.runtime.TicketedStockChunks.Storage storage, SavedChunkTicks ticks, boolean sky,
             java.util.function.LongSupplier time) {}
@@ -484,6 +486,7 @@ public final class SavedWorldStart implements AutoCloseable {
             publishInitialSpawn(new LevelData.Spawn(OVERWORLD,spawn,0,0),chestWriting[0]);
         }finally {
             stockStorageOpened.remove(OVERWORLD);
+            overworldFreshVersions=null;
             initializingStockSpawn=false;
         }
     }
@@ -665,7 +668,14 @@ public final class SavedWorldStart implements AutoCloseable {
         var feed=chunkFeed(region,realm,projection);
         java.util.Objects.requireNonNull(ticks);
         stockStorageOpened.add(dimension);
+        var freshVersions=new StockFreshReadVersions(128);
+        if(dimension.equals(OVERWORLD))overworldFreshVersions=freshVersions;
         return new calcite.runtime.TicketedStockChunks.Storage() {
+            // Other dimensions may have additional terrain writers (e.g. legacy anchor saves).
+            private boolean freshReadOwner() {
+                return dimension.equals(OVERWORLD)&&stockStorageOpened.contains(dimension)
+                        &&overworldFreshVersions==freshVersions;
+            }
             // Only positions are retained in this index. Region files are reopened for the
             // detached generation snapshot, so live edits remain visible to later jobs.
             private final Map<ChunkPos,java.util.Set<ChunkPos>> oldAreas=new LinkedHashMap<>(16,.75f,true) {
@@ -734,6 +744,67 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                     }
                     return java.util.List.copyOf(found.values());
+                }
+            }
+            /** The fresh capability does not borrow the old-area index: a cached classification
+             * can only accelerate normal reads, not establish this proof of absence. */
+            public Optional<FreshReadSet> captureFreshReadSet(ChunkPos center,
+                    java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
+                synchronized(SavedWorldStart.this) {
+                    check();
+                    Objects.requireNonNull(permitted);
+                    if(!freshReadOwner()||!permitted.get())return Optional.empty();
+                    int radius=16,limit=30_000_000>>4;
+                    if(center.x() < -limit || center.x() >= limit || center.z() < -limit || center.z() >= limit)
+                        return Optional.empty();
+                    var terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
+                    for(var p:terrain) if(p.x() < -limit+1 || p.x() >= limit-1 || p.z() < -limit+1 || p.z() >= limit-1)
+                        return Optional.empty();
+                    int x0=Math.max(-limit,center.x()-radius),x1=Math.min(limit-1,center.x()+radius);
+                    int z0=Math.max(-limit,center.z()-radius),z1=Math.min(limit-1,center.z()+radius);
+                    var regions=new ArrayList<ChunkPos>(4);
+                    for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++) {
+                        if(!permitted.get())return Optional.empty();
+                        regions.add(new ChunkPos(rx,rz));
+                        AnvilRegionFile opened;
+                        try { opened=AnvilRegionFile.openReadOnly(region,rx,rz); }
+                        catch(java.nio.file.NoSuchFileException absent) {
+                            // Absence is witnessed too: later creation advances this region's version.
+                            continue;
+                        }
+                        try(var file=opened) {
+                            if(!file.diagnostics().isEmpty())throw new IOException("unsafe generation neighborhood region");
+                            for(int x=Math.max(x0,rx<<5);x<=Math.min(x1,(rx<<5)+31);x++)
+                                for(int z=Math.max(z0,rz<<5);z<=Math.min(z1,(rz<<5)+31);z++) {
+                                    var at=new ChunkPos(x,z);
+                                    if(!file.hasChunk(at))continue;
+                                    if(terrain.contains(at))return Optional.empty();
+                                    // Even outside the terrain plan, old areas matter to blending.
+                                    var raw=file.read(at).orElseThrow(()->new IOException("generation input disappeared"));
+                                    var fields=ChunkNbtDocument.read(raw).tag().children();
+                                    if(fields.containsKey("blending_data")
+                                            ||integer(fields.get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1)
+                                        return Optional.empty();
+                                }
+                        }
+                    }
+                    // Reuse center-slot diagnostics too (including an orphan external record).
+                    if(VoidChunkFrontier.read(region,center).isPresent()||VoidChunkFrontier.read(entities,center).isPresent()
+                            ||VoidChunkFrontier.read(poi,center).isPresent())return Optional.empty();
+                    return freshVersions.capture(center,regions,permitted);
+                }
+            }
+            public FreshPublication publishFresh(FreshReadSet read,FreshStockLighting.Generated generated)throws IOException {
+                synchronized(SavedWorldStart.this) {
+                    check();
+                    if(!freshReadOwner() || !(read instanceof StockFreshReadVersions.Read stamp) || stamp.owner()!=freshVersions)
+                        return new FreshPublication(FreshStatus.STALE,Optional.empty());
+                    if(!stamp.permit().get())return new FreshPublication(FreshStatus.WITHDRAWN,Optional.empty());
+                    if(!stamp.position().equals(generated.document().position()))throw new IOException("fresh read-set position differs");
+                    if(!freshVersions.current(stamp))return new FreshPublication(FreshStatus.STALE,Optional.empty());
+                    // Keep the ordinary publication preflight, sidecar order and lease-fencing semantics.
+                    var result=publishIfAbsent(stamp.position(),generated,stamp.permit());
+                    return new FreshPublication(result.isPresent()?FreshStatus.READY:FreshStatus.WITHDRAWN,result);
                 }
             }
             // Dropped tickets must not retain their documents while waiting for a POI edit.
@@ -898,6 +969,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                         throw failure;
                     }
+                    freshVersions.written(at);
                     return Optional.of(full);
                 }
             }
@@ -947,6 +1019,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         normalizedForPoi.remove(expected);
                         sourceForPromotion.remove(expected);
                         if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
+                        freshVersions.written(at);
                     }catch(IOException|RuntimeException failure){
                         if(writingPoi){
                             var fenced=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
