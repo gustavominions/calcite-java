@@ -952,6 +952,10 @@ final class LiveResidentMobs {
         if(!world.available(to))return;
         if(!from.equals(to))activate.at(to);
         relocate(m,moved.position());m.ground=moved.onGround();m.velocity=moved.velocity();
+        // CAL-3051 skips the dead body's inside walk, not check_fall_dy.
+        // The witnessed dry ordinary landing still resets the pending fall,
+        // and a corpse cannot be hurt again by that fall.
+        m.fallDistance=0;
         dirty.add(to);
     }
     private static BlockPos eyesAt(Mob m){
@@ -1057,7 +1061,10 @@ final class LiveResidentMobs {
     private void tickAnimal(Mob mob,LiveItemEntities owner,LiveExperienceOrbs.Activate activate)throws IOException{
         if(mob.growth==null)return;
         float oldW=(float)mob.width(),oldH=(float)mob.height();
-        var tick=mob.growth.tick(true,mob.pos,oldW,oldH,mob.growthRandom);
+        // Fall or another late effect may have killed it after the early
+        // death check. Age progression is alive-only; the growth helper still
+        // runs its forced particle clocks in native order.
+        var tick=mob.growth.tick(mob.health>0,mob.pos,oldW,oldH,mob.growthRandom);
         // Natural age-boundary growth occurs after baseTick (the first-tick flag is already clear).
         if(tick.becameAdult())settleGrowth(mob,oldW,oldH,activate);
         mob.growthParticles=tick.particles();
@@ -1066,7 +1073,7 @@ final class LiveResidentMobs {
         if(mob.chickenEgg==null)return;
         var v=mob.velocity;
         if(!mob.ground&&v.y()<0)mob.velocity=new Vec3(v.x(),v.y()*.6,v.z());
-        if(mob.baby()||mob.jockey)return;
+        if(mob.health<=0||mob.baby()||mob.jockey)return;
         if(mob.eggTime>0&&--mob.eggTime>0)return;
         if(!owner.layEgg(mob.pos,mob.chickenEgg))return;
         float pitch=(mob.growthRandom.nextFloat()-mob.growthRandom.nextFloat())*.2f+1;

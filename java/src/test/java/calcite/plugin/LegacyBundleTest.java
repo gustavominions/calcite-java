@@ -28,6 +28,33 @@ public final class LegacyBundleTest {
             check(result.dataEntries().equals(List.of("data/structures/room.nbt")), "data classification");
             check(result.assetEntries().equals(List.of("assets/lang/en_us.json")), "asset classification");
             check(LegacyBundle.sha256(normal).matches("[0-9a-f]{64}"), "digest");
+            // D2686: exact root metadata is separately classified and has the
+            // local 1 MiB entry ceiling, never the store's upload-only limit.
+            var baseEntries=new LinkedHashMap<String,byte[]>();
+            baseEntries.put("plugin.toml",bytes(manifest));
+            baseEntries.put("data/foo/function/test.mcfunction",bytes("say hello"));
+            var noMeta=LegacyBundle.inspect(write(folder,"no-meta",baseEntries));
+            baseEntries.put("pack.mcmeta",pack(false,LegacyBundle.MANIFEST_MAX));
+            var withMetaPath=write(folder,"pack-meta",baseEntries);
+            var withMeta=LegacyBundle.inspect(withMetaPath);
+            check(withMeta.packMeta()&&!noMeta.packMeta(),"root pack.mcmeta classified");
+            check(withMeta.dataEntries().equals(noMeta.dataEntries()),"root metadata is not a data/ entry");
+            // Independent CRC32 and SHA-256 of native rows, including trailing
+            // JSON whitespace at the exact local 1 MiB metadata boundary.
+            check(withMeta.dataHash().equals("ff4821c9bbd6f2d1b4bf556ab8b8b51380db2be3af60d0de7cea92fbefa15548")
+                    &&!withMeta.dataHash().equals(noMeta.dataHash()),"native CRC/size data hash includes pack metadata");
+            baseEntries.put("pack.mcmeta",pack(true,LegacyBundle.MANIFEST_MAX));
+            var below=LegacyBundle.inspect(write(folder,"pack-below",baseEntries));
+            check(below.packMeta()&&below.dataHash().equals("8d14cd34707f0369c985d03d13d9ed5cdb2d7d367417909a1570abdaddabf21d"),
+                    "pack-only change alters reload fingerprint");
+            baseEntries.put("pack.mcmeta",pack(false,LegacyBundle.MANIFEST_MAX+1));
+            reject(write(folder,"pack-oversized",baseEntries),"Entry/archive exceeds size limit: pack.mcmeta");
+            baseEntries.remove("pack.mcmeta");
+            baseEntries.put("data/pack.mcmeta",pack(false,LegacyBundle.MANIFEST_MAX+1));
+            var nested=LegacyBundle.inspect(write(folder,"nested-meta",baseEntries));
+            check(!nested.packMeta()&&nested.dataEntries().contains("data/pack.mcmeta"),"nested data entry retains ordinary entry ceiling");
+            var justMeta=LegacyBundle.inspect(write(folder,"meta-alone",Map.of("plugin.toml",bytes(manifest),"pack.mcmeta",pack(false,128))));
+            check(justMeta.packMeta()&&justMeta.dataHash().isEmpty(),"no data pack hash without data entries");
             reject(write(folder, "traversal", Map.of("plugin.toml", bytes(manifest),
                     "data/../outside", bytes("x"))), "path component");
             reject(write(folder, "reserved", Map.of("plugin.toml", bytes(manifest),
@@ -53,7 +80,11 @@ public final class LegacyBundleTest {
     }
 
     private static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
-
+    private static byte[] pack(boolean below,int size){
+        var header=bytes("{\"pack\":{\"description\":\"fixture\"},\"calcite\":{\"below_world\":"+below+"}}");
+        var out=new byte[size];java.util.Arrays.fill(out,(byte)' ');
+        System.arraycopy(header,0,out,0,header.length);return out;
+    }
     private static Path write(Path folder, String stem, Map<String, byte[]> contents) throws IOException {
         Path path = folder.resolve(stem + ".calcite");
         try (var zip = new ZipOutputStream(Files.newOutputStream(path))) {

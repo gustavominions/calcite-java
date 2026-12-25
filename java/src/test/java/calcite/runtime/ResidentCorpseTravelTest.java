@@ -87,15 +87,17 @@ public final class ResidentCorpseTravelTest {
                     eq(orb.velocity(),new Vec3(3*DRAG,VY,0));
                     eq(orb.health(),0F);
                     var saved=row(storage,EAST,key).children();
-                    eq(saved.get("fall_distance"),new DoubleTag(4.25));eq(saved.get("DeathTime"),new ShortTag((short)1));
+                    eq(saved.get("fall_distance"),new DoubleTag(0));eq(saved.get("DeathTime"),new ShortTag((short)1));
                 }
                 eq(view(owner,4).position(),new Vec3(15.9,-60,2.5));
                 if(owner.mobViews().stream().anyMatch(v->v.uuid().equals(new UUID(3051,5))))throw new AssertionError("death turn moved or retained");
                 eq(view(owner,6).position(),new Vec3(16.1-3,-60,8.5));
                 eq(view(owner,6).velocity(),new Vec3(-3*DRAG,VY,0));
-                eq(row(storage,WEST,6).children().get("fall_distance"),new DoubleTag(4.25));
+                eq(row(storage,WEST,6).children().get("fall_distance"),new DoubleTag(0));
+                eq(row(storage,WEST,4).children().get("fall_distance"),new DoubleTag(4.25));
                 eq(view(owner,7).position(),new Vec3(10.5,-60,8.5));
                 eq(view(owner,7).velocity(),new Vec3(0,VY,0));
+                eq(row(storage,WEST,7).children().get("fall_distance"),new DoubleTag(0));
                 for(var entry:rngBefore.entrySet())
                     eq(owner.bodyRandomState(new UUID(3051,entry.getKey())).orElseThrow(),entry.getValue());
                 eq(storage.read(WEST).entities().size(),3);
@@ -108,7 +110,7 @@ public final class ResidentCorpseTravelTest {
                     eq(orb.position(),new Vec3(18.9+3*DRAG,-60,z));
                     eq(orb.velocity(),new Vec3((3*DRAG)*DRAG,VY,0));
                     var saved=row(storage,EAST,key).children();
-                    eq(saved.get("fall_distance"),new DoubleTag(4.25));eq(saved.get("DeathTime"),new ShortTag((short)2));
+                    eq(saved.get("fall_distance"),new DoubleTag(0));eq(saved.get("DeathTime"),new ShortTag((short)2));
                 }
                 eq(view(owner,6).position(),new Vec3((16.1-3)-3*DRAG,-60,8.5));
                 eq(view(owner,6).velocity(),new Vec3((-3*DRAG)*DRAG,VY,0));

@@ -32,6 +32,9 @@ public final class StockScoreboardCommands {
     private final Writer writer;
     private CompoundTag durable,committed;
     private final Map<String,CompoundTag> objectives=new LinkedHashMap<>();
+    // The original supplies trigger names in OpenHashMap scan order. Keep
+    // that independent ordering witness without changing stored objective data.
+    private ObjectiveSuggestionNames suggestionNames,committedSuggestionNames;
     private record ScoreKey(String holder,String objective) {}
     private final Map<ScoreKey,CompoundTag> scores=new LinkedHashMap<>();
     private final Map<DisplaySlot,String> slots=new LinkedHashMap<>();
@@ -51,6 +54,8 @@ public final class StockScoreboardCommands {
     private StockScoreboardCommands(CompoundTag data,Writer writer){
         this.writer=writer;
         restore(data);
+        suggestionNames=ObjectiveSuggestionNames.from(objectives.keySet());
+        committedSuggestionNames=suggestionNames;
         durable=data;committed=packed();
         // The stock scoreboard currently retains saved Teams without mutating team membership.
         // Parse once when the owner opens it; no NBT copy or linear team scan on a locator tick.
@@ -163,9 +168,11 @@ public final class StockScoreboardCommands {
             // Never publish a speculative mutation after a refused save. A possibly
             // partial physical write also fences further saves of the entire world.
             restore(committed);
+            suggestionNames=committedSuggestionNames;
             throw failure;
         }
         durable=next;committed=next;
+        committedSuggestionNames=suggestionNames;
     }
     private void publish(Set<String> previous,PreparedCohortService.CommandAccess access)throws IOException {
         save();
@@ -201,17 +208,13 @@ public final class StockScoreboardCommands {
         if(typed.indexOf(' ')>=0)return calcite.wire.PlayCommandSuggestions.empty(request);
         String remaining=typed.toLowerCase(java.util.Locale.ROOT);
         var choices=new ArrayList<String>();
-        for(var entry:objectives.entrySet()) {
-            var score=scores.get(new ScoreKey(player.name(),entry.getKey()));
-            if(score==null||locked(score)||!str(entry.getValue(),"CriteriaName","dummy").equals("trigger"))continue;
-            String name=entry.getKey();
+        for(String name:suggestionNames.names()) {
+            var score=scores.get(new ScoreKey(player.name(),name));
+            if(score==null||locked(score)||!str(objectives.get(name),"CriteriaName","dummy").equals("trigger"))continue;
             String lower=name.toLowerCase(java.util.Locale.ROOT);
             if(calcite.command.StockSuggestionMatches.part(remaining,lower)&&!name.equals(typed))choices.add(name);
         }
-        choices.sort(String.CASE_INSENSITIVE_ORDER.thenComparing(java.util.Comparator.naturalOrder()));
-        if(choices.size()>calcite.wire.PlayCommandSuggestions.MAX_SUGGESTIONS)
-            choices.subList(calcite.wire.PlayCommandSuggestions.MAX_SUGGESTIONS,choices.size()).clear();
-        return new calcite.wire.PlayCommandSuggestions.Response(request.id(),prefix,typed.length(),choices);
+        return calcite.command.StockSuggestionOrder.response(request,prefix,choices);
     }
 
     private static CompoundTag newScore(String holder,String objective) {
@@ -312,6 +315,7 @@ public final class StockScoreboardCommands {
                     if(objectives.containsKey(name))return reply(true,true,"commands.scoreboard.objectives.add.duplicate");
                     Tag title=in.more()?component(in.take()):new StringTag(name);
                     objectives.put(name,new CompoundTag(Map.of("Name",new StringTag(name),"CriteriaName",new StringTag(criteria),"DisplayName",title)));
+                    suggestionNames=suggestionNames.added(name);
                     publish(previous,access);
                     return reply(feedback,false,"commands.scoreboard.objectives.add.success",new TranslatableText.Text(title));
                 }
@@ -319,6 +323,7 @@ public final class StockScoreboardCommands {
                 if(obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
                 if(verb.equals("remove")) {
                     objectives.remove(name);scores.keySet().removeIf(k->k.objective.equals(name));slots.values().removeIf(name::equals);
+                    suggestionNames=suggestionNames.removed(name);
                     publish(previous,access);
                     return reply(feedback,false,"commands.scoreboard.objectives.remove.success",new TranslatableText.Text(title(obj,name)));
                 }

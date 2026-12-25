@@ -31,12 +31,25 @@ public final class LegacyBundle {
     public static final long ENTRY_MAX = 128L * 1024 * 1024;
     public static final int MANIFEST_MAX = 1024 * 1024;
     private static final int ENTRY_COUNT_MAX = 65_534;
-    private static final String MANIFEST = "plugin.toml";
+    private static final String MANIFEST = "plugin.toml", PACK_META = "pack.mcmeta";
+
+    /** D2686: an exact root pack.mcmeta has the same local bundle limit as plugin.toml. */
+    static long entryMax(String name){
+        return MANIFEST.equals(name)||PACK_META.equals(name)?MANIFEST_MAX:ENTRY_MAX;
+    }
 
     public record Inspection(String manifest, boolean wasm, boolean source,
                              List<String> nativeTargets, List<String> buildEntries,
                              List<String> dataEntries, List<String> assetEntries,
-                             long packedBytes, long declaredUnpackedBytes) {}
+                             long packedBytes, long declaredUnpackedBytes, boolean packMeta, String dataHash) {
+        /** Older read-only inspection consumers do not supply pack metadata. */
+        public Inspection(String manifest,boolean wasm,boolean source,List<String> nativeTargets,
+                          List<String> buildEntries,List<String> dataEntries,List<String> assetEntries,
+                          long packedBytes,long declaredUnpackedBytes){
+            this(manifest,wasm,source,nativeTargets,buildEntries,dataEntries,assetEntries,
+                    packedBytes,declaredUnpackedBytes,false,"");
+        }
+    }
 
     private LegacyBundle() {}
 
@@ -50,6 +63,8 @@ public final class LegacyBundle {
         var builds = new ArrayList<String>();
         var data = new ArrayList<String>();
         var assets = new ArrayList<String>();
+        var packs = new ArrayList<String>();
+        boolean packMeta = false;
         boolean source = false;
         boolean wasm = false;
         long unpacked = 0;
@@ -65,7 +80,7 @@ public final class LegacyBundle {
                 checkName(name);
                 if (!explicit.add(name.toLowerCase(Locale.ROOT))) throw new IOException("Duplicate entry: " + name);
                 checkPath(name, entry.isDirectory(), paths);
-                long max = MANIFEST.equals(name) ? MANIFEST_MAX : ENTRY_MAX;
+                long max = entryMax(name);
                 long size = entry.getSize();
                 if (size < 0 || size > max || (unpacked += size) > BUNDLE_MAX)
                     throw new IOException("Entry/archive exceeds size limit: " + name);
@@ -75,6 +90,9 @@ public final class LegacyBundle {
                 } else if (name.equals("plugin.wasm")) {
                     builds.add(name);
                     wasm = true;
+                } else if (name.equals(PACK_META)) {
+                    packMeta = true;
+                    packs.add(packEntry(entry));
                 } else if (name.startsWith("native/")) {
                     String tail = name.substring("native/".length());
                     if (tail.indexOf('/') != -1 || !(tail.endsWith(".so") || tail.endsWith(".dll")
@@ -86,6 +104,7 @@ public final class LegacyBundle {
                     source = true;
                 } else if (name.startsWith("data/")) {
                     data.add(name);
+                    packs.add(packEntry(entry));
                 } else if (name.startsWith("assets/")) {
                     assets.add(name);
                 }
@@ -106,10 +125,25 @@ public final class LegacyBundle {
             targets.sort(String::compareTo); builds.sort(String::compareTo);
             data.sort(String::compareTo); assets.sort(String::compareTo);
             return new Inspection(text, wasm, source, List.copyOf(targets), List.copyOf(builds),
-                    List.copyOf(data), List.copyOf(assets), packed, unpacked);
+                    List.copyOf(data), List.copyOf(assets), packed, unpacked, packMeta,
+                    data.isEmpty() ? "" : packHash(packs));
         } catch (IllegalArgumentException e) {
             throw new IOException("Malformed UTF-8 or ZIP archive", e);
         }
+    }
+
+    /** Artifact.data_hash covers exactly the native sorted name, CRC32 and size rows.
+     * Like the native local inspection, it is not an authentication of entries. */
+    private static String packEntry(ZipEntry entry){
+        return entry.getName()+"\0"+entry.getCrc()+"\0"+entry.getSize();
+    }
+
+    private static String packHash(List<String> entries){
+        entries.sort(String::compareTo);
+        try{
+            var digest=MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(String.join("\n",entries).getBytes(StandardCharsets.UTF_8)));
+        }catch(NoSuchAlgorithmException e){throw new IllegalStateException("Missing required SHA-256 algorithm",e);}
     }
 
     /** Digest identifies bytes, not authorship. The requested archive is streamed, not buffered. */

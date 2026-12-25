@@ -39,10 +39,8 @@ public final class StockRecipeArguments {
             int start=++reader.at;
             String typed=command.substring(start);
             if(typed.chars().anyMatch(Character::isWhitespace))return java.util.Optional.empty();
-            var choices=learnable.stream().filter(key->!key.equals(typed)&&StockSuggestionMatches.resource(typed,key))
-                    .sorted(String.CASE_INSENSITIVE_ORDER.thenComparing(java.util.Comparator.naturalOrder()))
-                    .limit(calcite.wire.PlayCommandSuggestions.MAX_SUGGESTIONS).toList();
-            return java.util.Optional.of(new calcite.wire.PlayCommandSuggestions.Response(request.id(),start,typed.length(),choices));
+            var choices=learnable.stream().filter(key->!key.equals(typed)&&StockSuggestionMatches.resource(typed,key)).toList();
+            return java.util.Optional.of(StockSuggestionOrder.response(request,start,choices));
         } catch(CommandReader.Syntax invalid) {return java.util.Optional.empty();}
     }
 

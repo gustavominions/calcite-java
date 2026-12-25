@@ -59,7 +59,7 @@ public final class CalciteV1ResourcePreview {
                 seenNames.add(entry.name());
                 byExactName.putIfAbsent(entry.name(), entry);
             }
-            long ceiling = "plugin.toml".equals(entry.name()) ? LegacyBundle.MANIFEST_MAX : LegacyBundle.ENTRY_MAX;
+            long ceiling = LegacyBundle.entryMax(entry.name());
             long bytes = entry.declaredBytes();
             boolean invalid = bytes < 0 || bytes > ceiling;
             if (bytes >= 0) total = bytes > LegacyBundle.BUNDLE_MAX - total ? LegacyBundle.BUNDLE_MAX + 1 : total + bytes;

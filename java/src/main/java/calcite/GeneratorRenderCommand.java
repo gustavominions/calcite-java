@@ -14,7 +14,7 @@ import javax.imageio.ImageIO;
 /** Offline stock generator picture. Plugin source and active server worlds are not loaded. */
 final class GeneratorRenderCommand {
     private record Job(Path assets,long seed,String dimension,View view,boolean density,String function,Area area,Line line,
-                       HeightRange y,int scale,Path out,Camera camera,int width,int height,String only,String without){}
+                       HeightRange y,int scale,Path out,Camera camera,int width,int height,String only,String without,boolean boxes,String structure){}
     static long seed(String value){
         String trimmed=value.trim();if(trimmed.isEmpty())return 0;
         try{return Long.parseLong(trimmed);}catch(NumberFormatException nonNumeric){return trimmed.hashCode();}
@@ -28,9 +28,10 @@ final class GeneratorRenderCommand {
     private static Job parse(String[] args){
         if(args.length<2||!args[1].equals("vanilla"))throw new IllegalArgumentException("only the stock vanilla generator is available");
         Path assets=null,out=null;long seed=0;String dimension="minecraft:overworld",function=null;
-        View view=View.BLOCKS;boolean density=false;Area area=null;Line line=null;HeightRange y=null;int scale=1;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;String only=null,without=null;
+        View view=View.BLOCKS;boolean density=false;Area area=null;Line line=null;HeightRange y=null;int scale=1;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;String only=null,without=null,structure=null;boolean boxes=false;
         for(int i=2;i<args.length;i++){
-            String option=args[i];if(++i>=args.length)throw new IllegalArgumentException("missing value for "+option);
+            String option=args[i];if(option.equals("--structures")){boxes=true;sight=true;continue;}
+            if(++i>=args.length)throw new IllegalArgumentException("missing value for "+option);
             String value=args[i];
             switch(option){
                 case "--assets"->assets=Path.of(value);
@@ -50,6 +51,7 @@ final class GeneratorRenderCommand {
                 case "--out"->{if(!value.endsWith(".png"))throw new IllegalArgumentException("expected .png path");out=Path.of(value);}
                 case "--only"->only=value;
                 case "--without"->without=value;
+                case "--structure"->{structure=SavedSceneRenderer.structureId(value);sight=true;}
                 case "--look"->look=decimals(value,2);
                 case "--fov"->{fov=Double.parseDouble(value);sight=true;}
                 case "--from"->{double[] n=decimals(value,3);from=new Point(n[0],n[1],n[2]);sight=true;}
@@ -65,11 +67,11 @@ final class GeneratorRenderCommand {
         if(!density&&function!=null)throw new IllegalArgumentException("--function only goes with --view density");
         if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
         if(line!=null&&!density&&view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
-        if(look==null&&sight)throw new IllegalArgumentException("--fov, --from and --size only go with --look");
+        if(look==null&&sight)throw new IllegalArgumentException("camera and structure options only go with --look");
         if(look!=null&&(line!=null||scale!=1||density))throw new IllegalArgumentException("--look can't be used with --slice, a nonunit --scale or --view density");
         if(line==null&&look==null&&y!=null&&(!density||y.low()!=y.high()))throw new IllegalArgumentException("--y needs --slice, --look or a single density height");
         var camera=look==null?null:new Camera(look[0],look[1],fov,from);
-        return new Job(assets,seed,dimension,view,density,function,area,line,y,scale,out,camera,width,height,only,without);
+        return new Job(assets,seed,dimension,view,density,function,area,line,y,scale,out,camera,width,height,only,without,boxes,structure);
     }
     private static double[] decimals(String text,int count){
         String[] f=text.split(",",-1);if(f.length!=count)throw new IllegalArgumentException("expected "+count+" coordinates");
@@ -104,8 +106,11 @@ final class GeneratorRenderCommand {
                         +", "+place(drawn.area(),drawn.cut());
                 range="Its values go from "+drawn.least()+" to "+drawn.most()+": blue below 0, brown above 0, and white at 0";
             }else if(job.camera!=null){
-                var drawn=StockGeneratorRenderer.renderScene(StockGeneratorRenderer.Inputs.in(job.assets),job.seed,job.dimension,
-                        job.view,job.area,job.y,job.camera,job.width,job.height,filter);
+                var scene=StockGeneratorRenderer.renderScene(StockGeneratorRenderer.Inputs.in(job.assets),job.seed,job.dimension,
+                        job.view,job.area,job.y,job.camera,job.width,job.height,filter,job.boxes,job.structure);
+                var drawn=scene.drawn();
+                if(scene.selection()!=null){var b=scene.selection().box();System.out.printf("%s goes from %d, %d, %d to %d, %d, %d%n",
+                        scene.selection().id(),b.x1(),b.y1(),b.z1(),b.x2(),b.y2(),b.z2());}
                 image=drawn.image();
                 if(job.camera.fov()!=null&&job.camera.from()==null){
                     var at=drawn.lens().from();System.out.printf(Locale.ROOT,"The camera is at %.1f, %.1f, %.1f%n",at.x(),at.y(),at.z());

@@ -569,6 +569,80 @@ public final class AnvilRegionFile implements AutoCloseable {
             throw failure;
         }
     }
+    /** The replay owner holds this exact raw journal record; null is an already cleared slot. */
+    record MatchedChunk(ChunkPos position,byte[] record) {}
+    @FunctionalInterface interface MatchedSidecar { void rewrite(Path path,byte[] content)throws IOException; }
+
+    /** CAL-2953: re-issue the matched physical writes, without allocating, changing timestamps,
+     * reconstructing the header, or clearing an already absent slot. A previous failed writeback
+     * may have left these exact bytes visible in the cache only. */
+    synchronized void rewriteMatched(List<MatchedChunk> matches,MatchedSidecar sidecars)throws IOException {
+        ensureWritable();
+        if(!durable)throw new IOException("matched recovery requires a durable region");
+        if(matches.isEmpty())return;
+        var slots=new BitSet(SLOTS);
+        for(var match:matches){
+            int slot=checkedSlot(match.position());
+            if(slots.get(slot))throw new IOException("duplicate matched Anvil slot at "+match.position());
+            slots.set(slot);
+            if(!Arrays.equals(match.record(),readJournalRecord(match.position()).orElse(null)))
+                throw new IOException("matched Anvil record changed at "+match.position());
+        }
+        long size=file.size();
+        if(size==0){file.force(true);return;}
+        var header=ByteBuffer.allocate(HEADER_BYTES);
+        readFully(file,header,0);
+        for(int i=0;i<SLOTS;i++){
+            if(header.getInt(i*4)!=locations[i]||header.getInt((SLOTS+i)*4)!=timestamps[i])
+                throw new IOException("matched Anvil header changed before rewrite");
+        }
+        // The last sector need not be fully padded. Copy only the physical bytes that exist.
+        var part=ByteBuffer.allocate(255*SECTOR_BYTES);
+        boolean wrote=false;
+        try{
+            for(var match:matches){
+                var pos=match.position();int entry=locations[checkedSlot(pos)];
+                if(entry==0)continue;
+                long from=(long)(entry>>>8)*SECTOR_BYTES;
+                int count=(int)Math.min((long)(entry&255)*SECTOR_BYTES,size-from);
+                if(count<5)throw new IOException("matched Anvil sector missing at "+pos);
+                part.clear().limit(count);
+                readFully(file,part,from);
+                byte[] record=match.record();
+                if((part.get(4)&EXTERNAL_FLAG)!=0){
+                    // The bytes the owner compared include the exact external compressed stream.
+                    if(record==null||part.getInt(0)!=1||
+                            (Byte.toUnsignedInt(part.get(4))&~EXTERNAL_FLAG)!=Byte.toUnsignedInt(record[4]))
+                        throw new IOException("matched external pointer changed at "+pos);
+                    sidecars.rewrite(regionDirectory.resolve(pos.externalFilename()),Arrays.copyOfRange(record,5,record.length));
+                }else if(record==null||record.length>count||
+                        !Arrays.equals(part.array(),0,record.length,record,0,record.length)){
+                    throw new IOException("matched inline sector changed at "+pos);
+                }
+                part.flip();
+                writeFully(file,part,from);
+                wrote=true;
+            }
+            if(wrote)file.force(true);
+            if(file.size()!=size)throw new IOException("matched Anvil extent changed during rewrite");
+            var after=ByteBuffer.allocate(HEADER_BYTES);
+            readFully(file,after,0);
+            if(!Arrays.equals(header.array(),after.array()))throw new IOException("matched Anvil header changed during rewrite");
+            header.flip();
+            writeFully(file,header,0);
+            file.force(true);
+            after.clear();
+            readFully(file,after,0);
+            if(!Arrays.equals(header.array(),after.array()))throw new IOException("matched Anvil header did not read back");
+            for(var match:matches)
+                if(!Arrays.equals(match.record(),readJournalRecord(match.position()).orElse(null)))
+                    throw new IOException("matched Anvil record did not read back at "+match.position());
+        }catch(IOException failure){
+            failedWrite=true;
+            throw failure;
+        }
+    }
+
     public synchronized void force() throws IOException {
         ensureOpen();file.force(true);syncCreatedName();
     }

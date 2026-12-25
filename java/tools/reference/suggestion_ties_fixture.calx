@@ -1,0 +1,102 @@
+module rig.port_tie_witness
+import command.dispatcher.{Builder,Suggestion,Suggestions,create,merge}
+import nbt.snbt.{units_of}
+import nbt.tag.{Tag}
+import world.scoreboard.{Objective,Scoreboard}
+
+fn rows(input: String,start: usize,texts: List<String>) -> List<Suggestion> {
+    var out=List<Suggestion>()
+    let end=units_of(input).len()
+    for t in texts {out.push(Suggestion {start:start,end:end,text:t.copy(),tooltip:none})}
+    return out
+}
+
+fn names(texts: List<str>) -> List<String> {return texts.map(|s|String(s))}
+fn shown(label: str,s: Suggestions) {
+    println("{label}\t{s.start}\t{s.end}\t{s.list.map(|v|v.text.copy()).join("|")}")
+}
+
+fn add_board(board: mut Scoreboard, key: String) {
+    board.create(Objective {name:key.copy(),criteria:if key=="dummy" {String("dummy")} else {String("trigger")},display_name:Tag.Str(key.copy())})
+    let fresh=board.touch(String("peer1"),key.copy())
+    if key!="locked" {_=board.unlock(String("peer1"),key.copy(),fresh)}
+}
+
+fn show_board(label: str,board: Scoreboard) {
+    let request=String("/trigger ")
+    let input=board.usable_triggers(String("peer1"))
+    println("{label}-source\t{input.join("|")}")
+    var b=Builder.new(request.copy(),9)
+    b.suggest_matching(input)
+    shown(label,create(request,b.list.copy()))
+}
+
+pub fn main() {
+    let tag=String("tag @s remove ")
+    shown("tags",create(tag.copy(),rows(tag.copy(),14,names(["Foo","foo","FOO","fOo","Bar","bar","BAR"]))))
+    shown("tags-reverse",create(tag.copy(),rows(tag.copy(),14,names(["BAR","bar","Bar","fOo","FOO","foo","Foo"]))))
+    let obj=String("scoreboard objectives remove ")
+    shown("objectives",create(obj.copy(),rows(obj.copy(),29,names(["Kills","kills","KILLS","Deaths","deaths"]))))
+    let tags=names(["Tag0","tag0","Tag1","tag1","Tag2","tag2","Tag3","tag3","Tag4","tag4","Tag5","tag5","Tag6","tag6","Tag7","tag7","Tag8","tag8","Tag9","tag9"])
+    shown("resize",create(tag.copy(),rows(tag.copy(),14,tags)))
+    let one=create(obj.copy(),rows(obj.copy(),29,names(["Kills","kills","KILLS"])))
+    let two=create(obj.copy(),rows(obj.copy(),29,names(["kIlls","Deaths","deaths"])))
+    shown("merged",merge(obj.copy(),[one,two]))
+    shown("dedup",create(tag.copy(),rows(tag.copy(),14,names(["Foo","Foo","foo","FOO","foo","Bar"]))))
+    var mixed=rows(String("15"),0,names(["10","2","15"]))
+    mixed[0].number=some(10)
+    mixed[1].number=some(2)
+    shown("mixed",create(String("15"),mixed))
+    var many=List<Suggestion>()
+    for i in 0..60 {
+        var row=Suggestion {start:0,end:1,text:"{i}",tooltip:none}
+        if i % 2==0 {row.number=some(i)}
+        many.push(row)
+    }
+    shown("many-mixed",create(String("1"),many))
+    let ranges: List<Suggestion>=[
+        Suggestion {start:1,end:2,text:String("X"),tooltip:none},
+        Suggestion {start:2,end:4,text:String("10"),tooltip:none,number:some(10)},
+        Suggestion {start:1,end:4,text:String("x10"),tooltip:none},
+        Suggestion {start:1,end:4,text:String("X10"),tooltip:none}]
+    shown("ranges",create(String("ABCDE"),ranges))
+    let emoji=String("a😀z")
+    shown("utf-range",create(emoji.copy(),[
+        Suggestion {start:1,end:3,text:String("Z"),tooltip:none},
+        Suggestion {start:3,end:4,text:String("q"),tooltip:none}]))
+    shown("unicode",create(tag.copy(),rows(tag.copy(),14,names(["あ","É","é","İ","i","𐐀","𐐨","","A","a","😀"]))))
+    var texts=List<String>()
+    for i in 0..3000 {
+        let n=(i*7919)%2000
+        texts.push(if i%3==0 {"Pack:Shop/{n}"} else {"pack:shop/{n}"})
+    }
+    let made=create(tag.copy(),rows(tag.copy(),14,texts.copy()))
+    shown("thousands",made.copy())
+    let less=create(tag.copy(),rows(tag.copy(),14,texts[500..1500].copy()))
+    shown("thousands-merged",merge(tag.copy(),[made,less]))
+    var board=Scoreboard()
+    for name in ["Foo","foo","FOO","fOo","Bar","bar","BAR","Kills","kills","KILLS","Deaths","deaths","locked","dummy"] {
+        add_board(mut board,String(name))
+    }
+    show_board("board-owner",board)
+    for i in 0..26 {
+        add_board(mut board,"Tag{i}")
+        add_board(mut board,"tag{i}")
+    }
+    show_board("board-grown",board)
+    for i in 0..26 {
+        _=board.remove("Tag{i}")
+        _=board.remove("tag{i}")
+    }
+    for name in ["Bar","bar","BAR","Kills","kills","KILLS","Deaths","deaths"] {_=board.remove(String(name))}
+    show_board("board-shrunk",board)
+    for name in ["bar","BAR","Bar"] {add_board(mut board,String(name))}
+    show_board("board-readded",board)
+    // Reopen from the same ordered objective rows that the Java fixture saves.
+    // This is not a comparison of the complete native scoreboard NBT save.
+    var loaded=Scoreboard()
+    for name in ["Foo","foo","FOO","fOo","locked","dummy","bar","BAR","Bar"] {
+        add_board(mut loaded,String(name))
+    }
+    show_board("board-load-rows",loaded)
+}

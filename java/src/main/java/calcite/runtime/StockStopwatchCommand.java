@@ -107,9 +107,7 @@ public final class StockStopwatchCommand {
         if(start<0)return Optional.empty();
         String typed=command.substring(start);
         if(typed.chars().anyMatch(Character::isWhitespace))return Optional.empty();
-        var choices=owner.orElseThrow().ids().stream().filter(id->!id.equals(typed)&&StockSuggestionMatches.resource(typed,id))
-                .sorted(String.CASE_INSENSITIVE_ORDER.thenComparing(java.util.Comparator.naturalOrder()))
-                .limit(PlayCommandSuggestions.MAX_SUGGESTIONS).toList();
-        return Optional.of(new PlayCommandSuggestions.Response(request.id(),start,typed.length(),choices));
+        var choices=owner.orElseThrow().ids().stream().filter(id->!id.equals(typed)&&StockSuggestionMatches.resource(typed,id)).toList();
+        return Optional.of(calcite.command.StockSuggestionOrder.response(request,start,choices));
     }
 }

@@ -239,7 +239,8 @@
         "src/worldgen/locate.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native /locate search/replay owner is absent from Java actual live command dispatcher. No disconnected synthetic replay claim."
     },
     {
       "commit": "ac5b32c37c1967189c8e9b8adb200a8fbc70b87b",
@@ -328,7 +329,8 @@
         "src/test/cal_3049.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native two-step asynchronous autosave journal publication model not current Java synchronized owner. Actual storage reliability slices tracked separately."
     },
     {
       "commit": "d23e8c68e6a266a1025a376284cddb9fe471165e",
@@ -772,7 +774,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Saved and generator 3D camera/filter, raw structure start/reference overlays and nearest structure selection for saved Anvil, exact native boxes and visible/occluded stroke checks. Generated external-owner overlays remain separate."
+      "java_evidence": "Saved and stock generator 3D camera/material filters and actual structure start/ref overlays incl external owner and selected bbox. Mixed binary palette renderer decoder fix: 11520/11520 exact native image pixels, and 4/4 native dense raw centers exact 393216 block/biome IDs and 4096 height cells. 3/4 canonical metadata exact; owner block entity order differs, values exact. Other custom generator/3D concerns open."
     },
     {
       "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
@@ -1757,7 +1759,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider bounds; all 68 LOCATION; item/orb landing RNG/honey; zombie/blaze resident targeting; bounded flat corpse travel; actual player health gate after lethal vitals before inside checks. Other native ticket/species/travel behavior remains."
+      "java_evidence": "Oversize collider bounds, 68/68 LOCATION, item/orb landing RNG/honey, zombie/blaze targets, bounded flat corpse residual slide with exact grounded fall reset; stale player health gate, late animal death before growth/egg with actual owner tests. Other native tickets/species/travel/inside event remain."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2007,7 +2009,8 @@
         "src/test/cal_2953.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Ordinary startup replay reissues exact matched level/inline/external/cleared sectors rather than force-only after uncertain sync, raw allocation and timestamps preserved. Real refusal retains original journal; live checkpoints unchanged. Native failed actual sync injection/past marks/provider and empty terrain remain absent."
     },
     {
       "commit": "b5778093ee09d079829d4fcfbd51837b30e50298",
@@ -2177,7 +2180,8 @@
         "src/test/suggestion_ties.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Native order/dedup/tie/range scalar comparator, 2667 exact choices and cap1000, 23 native witness rows. Trigger real source name projection lifecycle and refused-save rollback; recipe and stopwatch cap. Other completion suppliers/optimization remain separate."
     },
     {
       "commit": "2c0d98be2fbf68b80dcf75f56a85b5d1e4b907da",
@@ -3101,7 +3105,8 @@
         "src/world/entities.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native flat motion fast cache/read-air/ticket order has no equivalent current Java ordinary geometry owner. No fake performance parity."
     },
     {
       "commit": "f2ce3fc59e32a2294672710dffb0290f64434d77",
@@ -3283,7 +3288,8 @@
         "src/test/plugin_pack.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual local bundle root pack.mcmeta 1MiB limit and sorted CRC/name/size content fingerprint, exact validated ZIP boundaries and reference hashes. No plugin directory upload/store 8192 bound or dynamic admission."
     },
     {
       "commit": "590e3f0b55ef0964d993ed3e252477e5c719d6b3",

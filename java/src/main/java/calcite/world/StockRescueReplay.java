@@ -124,7 +124,7 @@ final class StockRescueReplay implements AutoCloseable {
         if(!ready.oversized.isEmpty())return false; // Never retire omitted data at a save barrier.
         if(ready.files.stream().anyMatch(FileTarget::changed)||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite))
             return false;
-        new StockRescueReplay(world,null,lease).syncBeforeRetirement(ready);
+        new StockRescueReplay(world,null,lease).syncBeforeRetirement(ready,false);
         return true;
     }
 
@@ -204,25 +204,40 @@ final class StockRescueReplay implements AutoCloseable {
                 }
             }
         }
-        if(retiring)syncBeforeRetirement(ready);
+        if(retiring)syncBeforeRetirement(ready,true);
         uncertain = false;
         return new Report(new Applied(fileWrites,recordWrites),ready.oversized);
     }
 
-    /** Read-back can hit the page cache after a failed Anvil sync. Don't retire the last journal on that evidence. */
-    private void syncBeforeRetirement(Prepared ready)throws IOException {
+    /** Read-back can hit the page cache after a failed sync. At startup re-issue equal writes:
+     * a previous failed writeback might not be retried by just force()ing the existing file.
+     * A live successful full-save checkpoint keeps its normal force-only fence. */
+    private void syncBeforeRetirement(Prepared ready,boolean replay)throws IOException {
         var directories=new java.util.LinkedHashSet<Path>();
         for(var row:ready.files){
-            if(!row.changed)forceFile(row.path); // changed files were forced before their rename
+            if(!row.changed){
+                if(replay)rewriteSameFile(row.path,row.bytes);
+                else forceFile(row.path);
+            } // changed files were forced before their rename
             directories.add(row.path.getParent());
         }
         for(var entry:ready.regions.entrySet()){
             var target=entry.getKey();
-            try(var region=AnvilRegionFile.openReadOnly(target.folder,target.x,target.z)){
-                for(var edit:entry.getValue().chunks)if(!edit.changed()&&region.isExternal(edit.position))
-                    forceFile(target.folder.resolve(edit.position.externalFilename()));
+            if(replay){
+                var matches=entry.getValue().chunks.stream().filter(edit->!edit.changed())
+                        .map(edit->new AnvilRegionFile.MatchedChunk(edit.position(),edit.record())).toList();
+                if(!matches.isEmpty()){
+                    try(var region=AnvilRegionFile.openForReplay(target.folder,target.x,target.z,false)){
+                        region.rewriteMatched(matches,StockRescueReplay::rewriteSameFile);
+                    }
+                }
+            }else{
+                try(var region=AnvilRegionFile.openReadOnly(target.folder,target.x,target.z)){
+                    for(var edit:entry.getValue().chunks)if(!edit.changed()&&region.isExternal(edit.position))
+                        forceFile(target.folder.resolve(edit.position.externalFilename()));
+                }
+                if(!entry.getValue().needsWrite())forceFile(target.path());
             }
-            if(!entry.getValue().needsWrite())forceFile(target.path());
             directories.add(target.folder);
         }
         var parents=new java.util.TreeSet<Path>(java.util.Comparator.comparingInt(Path::getNameCount).reversed()
@@ -541,6 +556,34 @@ final class StockRescueReplay implements AutoCloseable {
         }
     }
 
+    /** Open the matched existing file writable before atomic re-publication, as native replace_file(anew). */
+    private static void rewriteSameFile(Path path,byte[] expected)throws IOException{
+        var prior=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!prior.isRegularFile())throw new IOException("matched rescue file is not regular: "+path);
+        try(var file=FileChannel.open(path,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+            if(file.size()!=expected.length)throw new IOException("matched rescue file changed: "+path);
+            var block=ByteBuffer.allocate(Math.min(Math.max(expected.length,1),64*1024));
+            int offset=0;
+            while(offset<expected.length){
+                block.clear().limit(Math.min(block.capacity(),expected.length-offset));
+                int n=file.read(block);
+                if(n<=0||!Arrays.equals(block.array(),0,n,expected,offset,offset+n))
+                    throw new IOException("matched rescue file changed: "+path);
+                offset+=n;
+            }
+            if(file.size()!=expected.length)throw new IOException("matched rescue file changed: "+path);
+        }
+        var found=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!found.isRegularFile()||found.size()!=expected.length||
+                prior.fileKey()!=null&&!prior.fileKey().equals(found.fileKey()))
+            throw new IOException("matched rescue file changed: "+path);
+        java.util.Set<java.nio.file.attribute.PosixFilePermission> permissions=null;
+        try{permissions=Files.getPosixFilePermissions(path,NOFOLLOW_LINKS);}
+        catch(UnsupportedOperationException unsupported){}
+        replace(path,expected,permissions);
+        if(!Arrays.equals(expected,read(path)))throw new IOException("matched rescue rewrite did not read back: "+path);
+    }
+
     private static void forceFile(Path path)throws IOException {
         try(var file=FileChannel.open(path,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){file.force(true);}
     }
@@ -556,12 +599,18 @@ final class StockRescueReplay implements AutoCloseable {
         return attributesIfPresent(path) == null ? null : read(path);
     }
 
-    private static void replace(Path path, byte[] bytes) throws IOException {
-        Path tmp = Files.createTempFile(path.getParent(), "calcite-replay-", ".dat");
+    private static void replace(Path path,byte[] bytes)throws IOException{replace(path,bytes,null);}
+
+    private static void replace(Path path,byte[] bytes,java.util.Set<java.nio.file.attribute.PosixFilePermission> permissions)
+            throws IOException {
+        Path tmp=Files.createTempFile(path.getParent(),"calcite-replay-",".dat");
         try {
             try (var output = FileChannel.open(tmp, StandardOpenOption.WRITE, NOFOLLOW_LINKS)) {
                 var data = ByteBuffer.wrap(bytes);
-                while (data.hasRemaining()) output.write(data);
+                while(data.hasRemaining()){
+                    if(output.write(data)<=0)throw new IOException("rescue file write made no progress");
+                }
+                if(permissions!=null)Files.setPosixFilePermissions(tmp,permissions);
                 output.force(true);
             }
             Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

@@ -68,6 +68,13 @@ public final class CalciteV1ResourcePreviewTest {
         eq(tooBig.translations(), new ResourceIssue(TRANSLATIONS,ResourceFault.DECLARED_SIZE));
         if (!tooBig.headers().isEmpty()) throw new AssertionError("listing limit confused with runtime archive limit");
 
+        int manifestCap=LegacyBundle.MANIFEST_MAX;
+        var packCaps=inspect(List.of(new Header("pack.mcmeta",manifestCap),
+                new Header("data/pack.mcmeta",manifestCap+1)),NONE);
+        if(!packCaps.headers().isEmpty())throw new AssertionError("local root/nested pack limits");
+        var tooBigPack=inspect(List.of(new Header("pack.mcmeta",manifestCap+1)),NONE);
+        if(tooBigPack.headers().size()!=1||!tooBigPack.headers().getFirst().invalidDeclaredSize())
+            throw new AssertionError("root pack metadata size cap missing");
         long cap = LegacyBundle.ENTRY_MAX;
         var four = List.of(new Header("assets/a",cap),new Header("assets/b",cap),
                 new Header("assets/c",cap),new Header("assets/d",cap));

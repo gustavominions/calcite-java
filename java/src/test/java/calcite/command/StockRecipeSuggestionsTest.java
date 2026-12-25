@@ -48,12 +48,13 @@ public final class StockRecipeSuggestionsTest {
         }
         assert learned.size()==1791&&special==316:learned.size()+"/"+special;
         var all=StockRecipeArguments.suggestions(new Request(81,"/recipe give @s "),4,learned).orElseThrow();
-        assert all.suggestions().size()==1791;
+        assert all.suggestions().size()==1000;
+        assert all.suggestions().equals(learned.stream().distinct().sorted().limit(1000).toList());
         assert all.start()==16&&all.length()==0;
         assert !all.suggestions().contains("minecraft:repair_item");
         var reader=new PacketReader(all.encode());
         assert reader.varInt()==PlayCommandSuggestions.RESPONSE;
-        assert reader.varInt()==81&&reader.varInt()==16&&reader.varInt()==0&&reader.varInt()==1791;
+        assert reader.varInt()==81&&reader.varInt()==16&&reader.varInt()==0&&reader.varInt()==1000;
         for(String name:all.suggestions()){
             assert reader.string(32767).equals(name);
             assert !reader.bool();

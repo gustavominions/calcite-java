@@ -84,11 +84,16 @@ public final class SavedMapRenderer {
         static <T> Grid<T> read(Tag entry,int least,int each,java.util.function.Function<Tag,T> decode){
             if(!(entry instanceof CompoundTag tag)||!(tag.children().get("palette") instanceof ListTag list)
                     ||list.elements().isEmpty())throw new IllegalArgumentException("invalid render palette");
-            var values=list.elements().stream().map(decode).toList();
-            if(values.size()==1)return new Grid<>(values,null,each);
+            // The binary NBT list of mixed simple names and full state
+            // compounds wraps each simple element under the anonymous key.
+            // Match the ordinary chunk reader's one-level unwrapping;
+            // only a compound containing exactly that key is a wrapper.
+            var values=new ArrayList<T>(list.elements().size());
+            for(int i=0;i<list.elements().size();i++)values.add(decode.apply(ChunkSidecarNbt.item(list,i)));
+            if(values.size()==1)return new Grid<>(List.copyOf(values),null,each);
             if(!(tag.children().get("data") instanceof LongArrayTag data))throw new IllegalArgumentException("missing palette data");
             int n=16/each, bits=Math.max(least,32-Integer.numberOfLeadingZeros(values.size()-1));
-            return new Grid<>(values,new BitStorage(bits,n*n*n,data.value()),each);
+            return new Grid<>(List.copyOf(values),new BitStorage(bits,n*n*n,data.value()),each);
         }
     }
     record Layer(Grid<Look> blocks,Grid<Integer> biomes,boolean clear){}

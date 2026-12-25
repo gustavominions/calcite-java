@@ -245,3 +245,28 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   owner after the first recipe match, using its admitted recipe book.
   Real menu clicks cover a locked ordinary first match and special
   firework, grant/revoke/toggle and ingredient/stat preservation.
+
+## Twelfth validated slices
+
+- CAL-2498 (#1767): stock generator actual outside-owner structure
+  selection/overlay. Physical NBT mixed-palette decoding corrected; strict
+  independent native structure fixture now 11,520/11,520 scene pixels.
+  All four raw dense terrain center receipts were exact (393,216 block
+  and biome IDs each, 4,096 height entries). A separate block entity list
+  order difference remains, values by position exact; not terrain divergence.
+- CAL-2953 (#1795): cold replay explicitly reissues identical matched disk
+  sectors/files before retirement, preserves matched allocation/header and
+  timestamps, while normal live checkpoints remain force-only. Real denied
+  rewrite retains the original journal and cold restart succeeds.
+- #1790 native suggestion ties/ranges and cap1000, 2,667 choices and 23
+  native rows, actual trigger source projection and refused-write rollback,
+  stopwatch and recipe book stock cap.
+- #1833: local pack metadata size bound, root metadata classification and
+  exact data fingerprint from physical ZIP, separate from upload/store
+  owner which is absent. Additional native /locate, flat-cache and
+  async autosave owner gaps reviewed explicitly.
+- #1785 follow-through corrects the previous scoped corpse assertion:
+  actual native grounded fall settlement resets fall distance. Lethal
+  calf and chicken owner turns keep age/egg timer unchanged while living
+  controls proceed; Anvil reopen verified. No generalized dead-travel
+  implementation claimed.

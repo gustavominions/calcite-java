@@ -40,7 +40,7 @@ public final class ServerMain {
         Generator picture: java -jar calcite-java.jar --render-generator vanilla --assets DIR
             [--seed N] [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2] [--view blocks|biomes|heights]
             [--view density --function OVERWORLD_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]
-            [--look YAW,PITCH [--fov DEGREES] [--from X,Y,Z] [--size W,H]]
+            [--look YAW,PITCH [--fov DEGREES] [--from X,Y,Z] [--size W,H] [--structures] [--structure ID]]
         Render filters: [--only BLOCKS_OR_TAGS] [--without BLOCKS_OR_TAGS] (comma-separated)
             for saved views use --assets DIR if tags occur.
         Defaults: 127.0.0.1:25565, ./calcite-data, unlimited ticks, no plugins.
