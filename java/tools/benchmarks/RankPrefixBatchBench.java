@@ -97,7 +97,7 @@ public final class RankPrefixBatchBench {
                 append(hash,normalized(row.document().tag()));
             }
             System.out.printf(java.util.Locale.ROOT,"%s %d %.3f %s %s %s%n",mode,centers.size(),
-                    actual==null?stockMs:batchMs,batch==null?"stock":batch.jobs()+"/"+batch.historyStats(),stockMemo.snapshot(),java.util.HexFormat.of().formatHex(hash.digest()));
+                    actual==null?stockMs:batchMs,batch==null?"stock":batch.jobs()+"/"+batch.historyStats()+"/"+batch.residency(),stockMemo.snapshot(),java.util.HexFormat.of().formatHex(hash.digest()));
             return;
         }
         for(var center:centers) check(center,level,expected.get(center),actual.get(center));
@@ -111,7 +111,7 @@ public final class RankPrefixBatchBench {
             if(!expectedException.getMessage().contains("5 by 5"))throw expectedException;
         }
         System.out.printf(java.util.Locale.ROOT,"%s %d centers baseline_with_memo_ms %.3f batch_ms %.3f %s %s%n",
-                setting,centers.size(),stockMs,batchMs,batch.jobs()+"/"+batch.historyStats(),stockMemo.snapshot());
+                setting,centers.size(),stockMs,batchMs,batch.jobs()+"/"+batch.historyStats()+"/"+batch.residency(),stockMemo.snapshot());
     }
 
     private static void append(java.security.MessageDigest hash,byte[] bytes) {

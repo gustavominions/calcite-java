@@ -21,6 +21,7 @@ import java.util.function.BiConsumer;
 final class FreshUnstructuredBatch {
     private record Prefix(ChunkPos column, ChunkPos lastWriter) {}
     record Jobs(int terrain, int decoration, int snapshots) {}
+    record Residency(int peakBodies,int liveAfterLastPass,long sumBodiesAfterPasses,int passes,int retired) {}
     private final long seed;
     private final NoiseTerrain.Level level;
     private final SurfaceAssets surfaces;
@@ -36,6 +37,9 @@ final class FreshUnstructuredBatch {
     private final Map<ChunkPos, List<RuntimePalette>> quarts = new HashMap<>();
     private final Map<Prefix, FreshStockDecoration.Column> snapshots = new HashMap<>();
     private final Jobs jobs;
+    private final List<List<ChunkPos>> retireAfter;
+    private int peakBodies,liveAfterLastPass,retired;
+    private long sumBodiesAfterPasses;
     private int terrainNext, decorationNext;
     private boolean closed;
 
@@ -131,6 +135,28 @@ final class FreshUnstructuredBatch {
         for(int i=0;i<passes.size();i++)passIndex.put(passes.get(i),i);
         for(var c:centers) lastPassIndex.put(c,passIndex.get(FeatureDependencyPlan.passes(c,1).getLast()));
         terrainPlan=FeatureDependencyPlan.terrainFor(passes).stream().sorted(order).toList();
+
+        // FeatureRegion only reads its explicit nine-column local array; wider
+        // biome zoom accesses retained quart palettes, not mutable terrain bodies.
+        // Every snapshot capture is a column within its writer's own window and
+        // materializes a detached WorldChunk plus copied marks and sidecars.
+        // A position can therefore be discarded immediately after its final
+        // window AND prefix capture, independent of whether any lanes refused.
+        var lastUse=new HashMap<ChunkPos,Integer>();
+        var retirement=new ArrayList<List<ChunkPos>>(passes.size());
+        for(int i=0;i<passes.size();i++) {
+            var at=passes.get(i);
+            for(var p:FeatureDependencyPlan.window(at,1))lastUse.put(p,i);
+            for(var cap:atWriter.getOrDefault(at,List.of())) {
+                if(lastUse.getOrDefault(cap.column(),-1)!=i)
+                    throw new IllegalStateException("capture lies outside writer window");
+            }
+            retirement.add(new ArrayList<>());
+        }
+        if(!lastUse.keySet().equals(new HashSet<>(terrainPlan)))
+            throw new IllegalStateException("terrain residency plan does not cover every body");
+        lastUse.forEach((pos,end)->retirement.get(end).add(pos));
+        retireAfter=retirement.stream().map(List::copyOf).toList();
         int limit=30_000_000>>4;
         for (var pos : terrainPlan) {
             if (pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
@@ -140,6 +166,14 @@ final class FreshUnstructuredBatch {
     }
 
     Jobs jobs() { return jobs; }
+    Residency residency() { return new Residency(peakBodies,liveAfterLastPass,
+            sumBodiesAfterPasses,decorationNext,retired); }
+
+    private void retirePass(int passIndex) {
+        for(var pos:retireAfter.get(passIndex)) if(chunks.remove(pos)!=null)retired++;
+        liveAfterLastPass=chunks.size();
+        sumBodiesAfterPasses+=liveAfterLastPass;
+    }
 
     boolean advance() {
         if (closed) return false;
@@ -147,14 +181,24 @@ final class FreshUnstructuredBatch {
             if (terrainNext<terrainPlan.size()) {
                 var at=terrainPlan.get(terrainNext++);
                 var base=histories==null?new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)):histories.terrain(at);
-                if(base!=null) chunks.put(at,base);
+                if(base!=null) {
+                    chunks.put(at,base);
+                    peakBodies=Math.max(peakBodies,chunks.size());
+                }
                 return true;
             }
-            if (decorationNext==passes.size()) return false;
+            if (decorationNext==passes.size()) {
+                if(!chunks.isEmpty())throw new IllegalStateException("unreleased terrain bodies");
+                return false;
+            }
             var at=passes.get(decorationNext++);
-            if(histories!=null&&!histories.beginPass(at))return true;
+            if(histories!=null&&!histories.beginPass(at)) {
+                retirePass(decorationNext-1);
+                return true;
+            }
             var neighbors=FeatureDependencyPlan.window(at,1);
-            var local=neighbors.stream().map(chunks::get).toList();
+            var local=neighbors.stream().map(p->Objects.requireNonNull(chunks.get(p),
+                    "missing terrain body for planned pass")).toList();
             var region=FeatureRegion.withRetainedBiomes(at.x(),at.z(),facts,local,seed,this::biome,
                     surfaces,settings.sea(),settings.height(),settings.legacy())
                     .withSkyLight(!settings.name().equals("minecraft:nether")&&!settings.name().equals("minecraft:end"));
@@ -180,6 +224,7 @@ final class FreshUnstructuredBatch {
                 snapshots.put(capture,new FreshStockDecoration.Column(column.terrain(),column.ticks(),column.structures(),
                         FeatureRegion.blockEntityTags(chunk),FeatureRegion.entityTags(pos,chunk),chunk.savedPois()));
             }
+            retirePass(decorationNext-1);
             return true;
         } catch (RuntimeException error) {
             clear();

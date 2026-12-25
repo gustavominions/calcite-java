@@ -60,6 +60,20 @@ public final class OverworldBatchHistoryCheck {
             }
             if(OverworldBatchHistories.sameBase(bare,edit)) throw new AssertionError("missed terrain field "+mutation);
         }
+        var palette=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,128,1);
+        var equal=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,128,1);
+        var unequal=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,128,2);
+        var mixed=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,128,1);
+        var otherMixed=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,128,1);
+        mixed.set(63,2); otherMixed.set(63,2);
+        if(!OverworldBatchHistories.sameQuarts(List.of(palette,mixed),List.of(equal,otherMixed))
+                ||!OverworldBatchHistories.sameQuarts(List.of(palette),List.of(palette))
+                ||OverworldBatchHistories.sameQuarts(List.of(palette),List.of(unequal))
+                ||OverworldBatchHistories.sameQuarts(List.of(palette),List.of(mixed)))
+            throw new AssertionError("incorrect singleton/reference biome equality");
+        otherMixed.set(63,3);
+        if(OverworldBatchHistories.sameQuarts(List.of(mixed),List.of(otherMixed)))
+            throw new AssertionError("missed last biome cell");
         System.out.println("two orderings retained the correct tied leaf and refused the other lane; four terrain mutations detected");
     }
 

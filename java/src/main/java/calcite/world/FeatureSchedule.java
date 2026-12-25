@@ -14,7 +14,9 @@ import java.util.TreeSet;
 final class FeatureSchedule {
     record Entry(int step,int index,String key) {}
     private final List<List<String>> steps;
-    private final Map<String,List<List<String>>> selectors;
+    private final Entry[] ranked;
+    private final Map<String,Selection> selections;
+    private record Selection(long[] mask,List<Entry> items) {}
     private final Map<String,Set<String>> memberships;
     private final Map<String,Object> inline;
 
@@ -76,7 +78,32 @@ final class FeatureSchedule {
             result.get((int)(point>>>32)).add(names.get((int)point));
         }
         steps=result.stream().map(List::copyOf).toList();
-        selectors=Map.copyOf(sourceOrder);
+        ranked=new Entry[graph.size()];
+        var masks=new HashMap<String,long[]>();
+        for(var source:sourceOrder.keySet()) masks.put(source,new long[(ranked.length+63)>>>6]);
+        int rank=0;
+        for(int s=0;s<steps.size();s++) {
+            var ranks=new HashMap<String,Integer>();
+            var features=steps.get(s);
+            for(int order=0;order<features.size();order++) {
+                String key=features.get(order);
+                ranks.put(key,rank);
+                ranked[rank++]=new Entry(s,order,key);
+            }
+            for(var source:sourceOrder.entrySet()) {
+                var groups=source.getValue();
+                if(s>=groups.size()) continue;
+                long[] mask=masks.get(source.getKey());
+                for(String key:groups.get(s)) {
+                    int at=ranks.get(key);
+                    mask[at>>>6]|=1L<<at;
+                }
+            }
+        }
+        var prepared=new HashMap<String,Selection>();
+        for(var source:masks.entrySet())
+            prepared.put(source.getKey(),new Selection(source.getValue(),select(source.getValue())));
+        selections=Map.copyOf(prepared);
         memberships=Map.copyOf(match);
     }
 
@@ -102,20 +129,31 @@ final class FeatureSchedule {
     Object placement(String key) { return inline.getOrDefault(key,key); }
     boolean enabled(String biome,String name) { return memberships.getOrDefault(biome,Set.of()).contains(name); }
 
+    /** A bit is the absolute flattened step/index rank, never the feature key alone. */
     List<Entry> forBiomes(Set<String> local) {
-        var items=new ArrayList<Entry>();
-        for(int s=0;s<steps.size();s++) {
-            var active=new HashSet<String>();
-            for(String biome:local) {
-                var groups=selectors.getOrDefault(biome,List.of());
-                if(s<groups.size()) active.addAll(groups.get(s));
-            }
-            var features=steps.get(s);
-            for(int order=0;order<features.size();order++) {
-                String key=features.get(order);
-                if(active.contains(key)) items.add(new Entry(s,order,key));
+        if(steps.isEmpty()) return List.of();
+        Selection first=null;
+        long[] union=null;
+        for(String biome:local) {
+            var next=selections.get(biome);
+            if(next==null||next.items.isEmpty()) continue;
+            if(first==null) first=next;
+            else {
+                if(union==null) union=first.mask.clone();
+                for(int w=0;w<union.length;w++) union[w]|=next.mask[w];
             }
         }
-        return List.copyOf(items);
+        if(union!=null) return select(union);
+        return first==null?List.of():first.items;
+    }
+
+    private List<Entry> select(long[] mask) {
+        int count=0;
+        for(long bits:mask) count+=Long.bitCount(bits);
+        var items=new Entry[count];
+        int i=0;
+        for(int w=0;w<mask.length;w++) for(long bits=mask[w];bits!=0;bits&=bits-1)
+            items[i++]=ranked[(w<<6)+Long.numberOfTrailingZeros(bits)];
+        return List.of(items);
     }
 }

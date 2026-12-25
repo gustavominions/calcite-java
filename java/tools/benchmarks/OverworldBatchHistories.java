@@ -131,6 +131,11 @@ final class OverworldBatchHistories {
         if(a.size()!=b.size()) return false;
         for(int s=0;s<a.size();s++) {
             var x=a.get(s); var y=b.get(s);
+            if(x==y)continue;
+            if(x.bits()==0&&y.bits()==0) {
+                if(x.get(0)!=y.get(0))return false;
+                continue;
+            }
             for(int i=0;i<64;i++) if(x.get(i)!=y.get(i)) return false;
         }
         return true;
