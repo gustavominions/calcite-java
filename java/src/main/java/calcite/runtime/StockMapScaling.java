@@ -167,8 +167,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
     private final Store store;
     private StockLockedMapDelivery delivery;
     StockLockedMapDelivery.Carrier carrier(StockPlayInventoryOwner inventory,java.util.function.BooleanSupplier active){
+        return carrier(inventory,active,()->null);
+    }
+    StockLockedMapDelivery.Carrier carrier(StockPlayInventoryOwner inventory,java.util.function.BooleanSupplier active,
+            java.util.function.Supplier<StockLockedMapDelivery.Pose> pose){
         if(delivery==null)delivery=new StockLockedMapDelivery(this);
-        return delivery.open(inventory,active);
+        return delivery.open(inventory,active,pose);
     }
     public StockMapScaling(Store store) { this.store = Objects.requireNonNull(store); }
 

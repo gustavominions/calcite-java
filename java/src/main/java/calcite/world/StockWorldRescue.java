@@ -102,6 +102,19 @@ final class StockWorldRescue implements AutoCloseable {
         append(records);
     }
 
+    // Journal the already captured immutable metadata images before the
+    // target writer is allowed to advance. Only the owned world paths qualify.
+    synchronized void metadataImages(java.util.Map<Path,byte[]> images,long capturedTick)throws IOException {
+        var records=new ArrayList<RescueJournalFrames.Record>();
+        for(var image:images.entrySet()){
+            if(!image.getKey().startsWith(world))throw new IOException("journal target outside world");
+            String key=world.relativize(image.getKey()).toString().replace('\\','/');
+            if(!key.equals("level.dat")&&!((key.startsWith("data/")||key.startsWith("dimensions/"))&&key.endsWith(".dat")))continue;
+            records.add(new RescueJournalFrames.Record(1,capturedTick,key,image.getValue()));
+        }
+        append(capturedTick,records);
+    }
+
     synchronized void terrain(String folder, ChunkPos pos, NbtCodec.CompoundTag root, byte[] bytes) throws IOException {
         long savedTick = root.children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
         var payload = compressed(AnvilCompression.DEFLATE.compress(bytes));

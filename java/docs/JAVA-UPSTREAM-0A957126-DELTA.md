@@ -716,3 +716,17 @@ supervisor support is claimed beyond the tested owner slices.
   fields/level float draws, 9 rays) and target block placement
   normalization, 7 physical placement/release publications and reopen.
   No new remote authority, stats, arrow or unsupported block callbacks.
+
+## Thirty-eighth implementation slice
+
+- #1748 actual stock clock/rule metadata autosave stages a one-use
+  captured journal image before publishing targets; no mutable temp
+  reread, preserved order and prior source fence, direct/worker byte
+  equality across a real interleaved terrain save, physical failure and
+  recovery cases. Production remains synchronous; native large journal
+  rollover/concurrent save not yet equivalent.
+- #1791 actual locked stock carrier map tracking for Overworld/End uses
+  its own authoritative pose and negotiated invisibility equipment,
+  54/54 native observations, 5 full and 7 marker-only packet bodies and
+  42 silences exact, save unchanged. Nether rotation, raster drawing and
+  frame tracker still unsupported.

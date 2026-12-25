@@ -235,6 +235,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
     private StockLockedMapDelivery.Carrier mapCarrier;
+    private java.util.Set<Integer> mapHiddenEquipment;
     private PlayerAdvancementLedger advancementLedger;
     private long advancementTime=System.currentTimeMillis();
     private LiveStockItemUseWorld itemUseWorld;
@@ -1036,6 +1037,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     /** Drive at the caller's recorded owner time in milliseconds. */
+    private StockLockedMapDelivery.Pose stockMapPose(){
+        if(mapHiddenEquipment==null||entry==null||stockInventory==null)return null;
+        boolean hidden=false;
+        var inv=stockInventory.inventory();
+        for(var slot:calcite.game.PlayerInventory.Equipment.values()){
+            if(slot==calcite.game.PlayerInventory.Equipment.MAINHAND||slot==calcite.game.PlayerInventory.Equipment.OFFHAND)continue;
+            var stack=inv.worn(slot);
+            if(stack!=null&&mapHiddenEquipment.contains(stack.item())){hidden=true;break;}
+        }
+        var motion=entry.motion().snapshot();var pos=motion.position();
+        return new StockLockedMapDelivery.Pose(admitted.profile().name(),currentDimension(entry.join().dimension()),pos.x(),pos.z(),motion.facing().yaw(),hidden);
+    }
+
     public void tick(long now) {
         bindOwner();
         advancementTime=System.currentTimeMillis();
@@ -1107,7 +1121,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         if(stockInventory!=null&&ticketWorld!=null&&entry!=null&&vitals!=null&&play.hasActivePreparedPlay()&&!deathSettled&&vitals.health()>0){
             try{
-                if(mapCarrier==null)mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0);
+                if(mapCarrier==null){
+                    mapHiddenEquipment=StockLockedMapDelivery.hiddenEquipment(ticketRegistries);
+                    mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0,this::stockMapPose);
+                }
                 mapCarrier.tick(play::emitPreparedPeer);
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }

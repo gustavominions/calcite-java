@@ -309,8 +309,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     world.checkpointEntities();
                     world.checkpointTickets();
                     save.checkpointStockPois();
-                    clockSave.checkpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
-                            world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
+                    try(var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
+                            world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings())){
+                        checkpoint.publish();
+                    }
                 }
                 return due;
             }

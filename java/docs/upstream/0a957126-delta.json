@@ -331,8 +331,8 @@
         "src/test/cal_3049.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native two-step asynchronous autosave journal publication model not current Java synchronized owner. Actual storage reliability slices tracked separately."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual stock clock/rule metadata autosave staged one-use journal image receipt before durable targets; exact source/rechecks and physical interleaved terrain, direct/worker byte equality, cold recovery and failure fencing. Production still synchronous; full async journal rollover/base generations and concurrent retry absent."
     },
     {
       "commit": "d23e8c68e6a266a1025a376284cddb9fe471165e",
@@ -2228,7 +2228,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Stock fixed frame signals in actual comparator, 384 native signals exact. Actual map raster/decorations owner, 49152 pixels and 16 native reads exact. Actual PreparedWorldPlay tick now delivers locked stock maps only to their current holder, native 4 raw bodies and 4 silent results exact, no socket E2E. Mutable map drawing, frame tracker and updates still absent."
+      "java_evidence": "Stock fixed frame signals in actual comparator, 384 native signals exact. Actual map raster/decorations owner, 49152 pixels and 16 native reads exact. Actual PreparedWorldPlay tick now delivers locked stock maps only to their current holder, native 4 raw bodies and 4 silent results exact, no socket E2E. Actual locked map tracking Overworld/End with verified stock equipment visibility, 54 native observations, 5 full/7 marker-only/42 silence exact. Mutable raster drawing, Nether game-time marker rotation, frame tracker and unrestricted updates still absent."
     },
     {
       "commit": "ce444328b8e85de3e410f1525b72fa3137758473",

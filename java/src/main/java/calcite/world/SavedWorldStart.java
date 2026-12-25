@@ -212,6 +212,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized boolean checkpointDrainedRescue()throws IOException {
         active();requireKnownSave();
         if(rescue==null)return false;
+        if(stockClockSave!=null&&stockClockSave.inFlight!=null)return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
         }
@@ -1629,6 +1630,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private SavedWorldWeather.Banks publishedWeather;
         private Map<String,PreparedWorldBorder.Settings> publishedBorders;
         private boolean used;
+        private Checkpoint inFlight;
         private StockGameRules liveRules;
         private StockGameRules.Snapshot publishedRules;
         public void bindRules(StockGameRules rules) {
@@ -1659,12 +1661,21 @@ public final class SavedWorldStart implements AutoCloseable {
                                SavedWorldWeather.Banks weather,Map<String,PreparedWorldBorder.Settings> borders)throws IOException {
             publish(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
         }
-        private void publish(long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,
-                             SavedWorldWeather.Banks weather,Map<String,PreparedWorldBorder.Settings> borders,
-                             boolean drained)throws IOException {
+        /** Stage the actual stock owner's current immutable metadata family and
+         * sync its journal witness before any target is published. A second
+         * checkpoint cannot overtake this one, even while physical I/O waits. */
+        public Checkpoint stageCheckpoint(long gameTime,WorldClockBanks clocks,long lastPlayed,
+                PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
+                Map<String,PreparedWorldBorder.Settings> borders)throws IOException {
+            return stage(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
+        }
+
+        private Checkpoint stage(long gameTime,WorldClockBanks clocks,long lastPlayed,
+                PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
+                Map<String,PreparedWorldBorder.Settings> borders,boolean drained)throws IOException {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
-                if(used)throw new IOException("stock clock save already used");
+                if(used||inFlight!=null)throw new IOException("stock clock save already used or awaiting publication");
                 var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
                 if(!ownedClocks.equals(clocks.overrides().keySet()))
                     throw new IOException("stock clock override ownership changed");
@@ -1673,24 +1684,91 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(borders!=null&&!sources.borders().keySet().equals(borders.keySet()))
                     throw new IOException("stock border ownership changed");
                 if(drained)used=true;
-                var publication=new SavePublication();
+                String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
+                        ?null:difficulty.name().toLowerCase(Locale.ROOT);
+                var capturedRules=liveRules==null?null:liveRules.snapshot();
+                var capturedBorders=borders==null?null:Map.copyOf(borders);
+                long savedTick=capturedRescueTick();
+                var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
+                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed);
                 try{
-                    String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
-                            ?null:difficulty.name().toLowerCase(Locale.ROOT);
-                    sources=WorldTimeFiles.writeStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
-                            borders,publishedBorders,liveRules==null?null:liveRules.snapshot(),publishedRules,lastPlayed,changed,
-                            ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{},SavedWorldStart.this::rescueStages);
-                    publishedClocks=clocks;
-                    if(liveRules!=null)publishedRules=liveRules.snapshot();
-                    if(weather!=null)publishedWeather=weather;
-                    if(borders!=null)publishedBorders=Map.copyOf(borders);
-                    if(changed!=null)persistedDifficulty=changed;
+                    plan.seal(ignored->{
+                        if(rescue!=null)rescue.metadataImages(plan.journalImages(),savedTick);
+                    });
+                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null);
+                    inFlight=next;
+                    return next;
                 }catch(IOException|RuntimeException failure){
-                    if(publication.part==null)throw failure;
-                    var uncertain=new SaveWriteUncertain(publication.part,failure);
-                    uncertainSave=uncertain;
-                    throw uncertain;
+                    try{plan.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                    throw failure;
                 }
+            }
+        }
+
+        public final class Checkpoint implements AutoCloseable {
+            private final WorldTimeFiles.StockPlan plan;
+            private final WorldClockBanks clocks;
+            private final SavedWorldWeather.Banks weather;
+            private final Map<String,PreparedWorldBorder.Settings> borders;
+            private final StockGameRules.Snapshot rules;
+            private final String difficulty;
+            private final boolean journaled;
+            private boolean retired;
+            private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
+                    Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled){
+                this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
+                this.difficulty=difficulty;this.journaled=journaled;
+            }
+
+            public void publish()throws IOException{
+                synchronized(SavedWorldStart.this){
+                    if(retired||inFlight!=this)throw new IOException("stock clock checkpoint is stale or used");
+                    var publication=new SavePublication();
+                    try(plan){
+                        active();requireKnownSave();
+                        sources=plan.publish(()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
+                        publishedClocks=clocks;
+                        if(rules!=null)publishedRules=rules;
+                        if(weather!=null)publishedWeather=weather;
+                        if(borders!=null)publishedBorders=borders;
+                        if(difficulty!=null)persistedDifficulty=difficulty;
+                    }catch(IOException|RuntimeException failure){
+                        if(!journaled&&publication.part==null)throw failure;
+                        throw fence(failure);
+                    }finally{retired=true;inFlight=null;}
+                }
+            }
+            private SaveWriteUncertain fence(Throwable failure){
+                var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failure);
+                if(uncertainSave==null)uncertainSave=uncertain;
+                return uncertain;
+            }
+
+            /** A sealed durable journal cannot be abandoned as if no save was
+             * attempted. In-memory/no-journal cancellation has no live writes. */
+            @Override public void close()throws IOException{
+                synchronized(SavedWorldStart.this){
+                    if(retired)return;
+                    if(inFlight!=this)throw new IOException("stock clock checkpoint is not owned");
+                    retired=true;inFlight=null;
+                    if(journaled){
+                        var failure=fence(new IOException("sealed stock metadata checkpoint abandoned"));
+                        try{plan.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                        throw failure;
+                    }
+                    plan.close();
+                }
+            }
+        }
+
+        private void publish(long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,
+                             SavedWorldWeather.Banks weather,Map<String,PreparedWorldBorder.Settings> borders,
+                             boolean drained)throws IOException {
+            // Existing synchronous route still holds the world monitor from
+            // capture through publication; callers with a real handoff use
+            // the distinct stage and publish operations.
+            synchronized(SavedWorldStart.this){
+                try(var receipt=stage(gameTime,clocks,lastPlayed,difficulty,weather,borders,drained)){receipt.publish();}
             }
         }
     }
@@ -3738,6 +3816,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!closed){
             closed=true;
             try(var channel=lockFile;var lease=lock;var journal=rescue){
+                if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)
                     throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
                 var journalFailed=rescueFailure();

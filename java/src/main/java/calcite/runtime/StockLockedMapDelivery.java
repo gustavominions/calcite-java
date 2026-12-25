@@ -12,10 +12,11 @@ import java.io.IOException;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
- * A bounded stock subset of MapItemSavedData holding. A non-tracking, locked
- * raster without any decorations cannot grow dirty after the initial packet.
+ * A bounded stock subset of MapItemSavedData holding. The locked raster stays
+ * fixed; an ordinary tracked map can publish the native holder's marker deltas.
  * State is shared by the actual world owner, not by world coordinates or
  * unrelated connection IDs; one Carrier represents one live player life.
  */
@@ -31,8 +32,23 @@ final class StockLockedMapDelivery {
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
+    /** Use the actual negotiated stock tag, never a guessed equipment item. */
+    static Set<Integer> hiddenEquipment(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
+        if(registry==null)return null;
+        for(var group:calcite.wire.ConfigurationPackets.readTags(registry.tagPacket())){
+            if(!"minecraft:item".equals(group.registry()))continue;
+            for(var tag:group.tags())if("minecraft:map_invisibility_equipment".equals(tag.name()))return Set.copyOf(tag.ids());
+        }
+        return null;
+    }
+    record Pose(String name,String dimension,double x,double z,float yaw,boolean hidden){
+        Pose {Objects.requireNonNull(name);Objects.requireNonNull(dimension);}
+    }
     Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay){
-        check();return new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay));
+        return open(inventory,inPlay,()->null);
+    }
+    Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> pose){
+        check();return new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose));
     }
 
     private static MapStack map(Stack stack){
@@ -60,7 +76,8 @@ final class StockLockedMapDelivery {
         return tag==null||tag instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty();
     }
     private static boolean supported(StockMapScaling.MapData d){
-        return d!=null&&d.locked()&&!d.tracking()&&none(d.contents().banners())&&none(d.contents().frames())&&d.contents().marks()==null;
+        return d!=null&&d.locked()&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension()))
+                &&none(d.contents().banners())&&none(d.contents().frames())&&d.contents().marks()==null;
     }
     private StockMapScaling.MapData read(int id){
         if(unreadable.contains(id))return null;
@@ -76,38 +93,96 @@ final class StockLockedMapDelivery {
     }
     private static final class Holding {
         final Carrier player;
-        boolean sent;
-        Holding(Carrier player){this.player=player;}
+        final String name;
+        boolean sent,dirtyDecorations=true;
+        int decorationTick;
+        Holding(Carrier player,String name){this.player=player;this.name=name;}
     }
     private static final class MapState {
+        final int id;
         final StockMapScaling.MapData data;
         final ArrayList<Holding> holders=new ArrayList<>();
-        final List<byte[]> packet;
+        final LinkedHashMap<String,PlayMapPackets.Decoration> decorations=new LinkedHashMap<>();
+        final PlayMapPackets.ColorPatch raster;
+        final List<byte[]> initialPacket;
         MapState(int id,StockMapScaling.MapData data)throws IOException{
-            this.data=data;
-            // Keep pre-encoded immutable bytes; transport frames remain connection-specific
-            // where codecs differ, exactly as ordinary shared packet groups.
-            var pixels=new PlayMapPackets.ColorPatch(0,0,128,128,data.contents().colors().value());
-            var body=new PlayMapPackets.Update(id,(byte)data.scale(),true,Optional.of(List.of()),Optional.of(pixels)).encode();
-            packet=SharedPlayPackets.forRecipients(List.of(body),2);
+            this.id=id;this.data=data;
+            raster=new PlayMapPackets.ColorPatch(0,0,128,128,data.contents().colors().value());
+            initialPacket=SharedPlayPackets.forRecipients(List.of(new PlayMapPackets.Update(id,(byte)data.scale(),true,
+                    Optional.of(List.of()),Optional.of(raster)).encode()),2);
         }
         Holding find(Carrier carrier){for(var h:holders)if(h.player==carrier)return h;return null;}
-        void tick(Carrier carrier,int id){
-            if(find(carrier)==null)holders.add(new Holding(carrier));
-            // Native tickCarriedBy removes a departed holder, and then advances
-            // the index, skipping the holder shifted into the removed slot.
-            for(int i=0;i<holders.size();i++) {
-                var h=holders.get(i);
-                if(h.player!=carrier&&!h.player.has(id))holders.remove(i);
+        private void decorationsDirty(){for(var h:holders)h.dirtyDecorations=true;}
+        private void remove(String key){decorations.remove(key);decorationsDirty();}
+        private void mark(String name,Pose pose){
+            float scale=(float)(1<<data.scale());
+            float dx=(float)(pose.x()-data.centerX())/scale,dz=(float)(pose.z()-data.centerZ())/scale;
+            int kind=0;
+            if(dx < -63F||dx > 63F||dz < -63F||dz > 63F){
+                if(Math.abs(dx)<320F&&Math.abs(dz)<320F)kind=6;
+                else if(data.unlimited())kind=7;
+                else{remove(name);return;}
             }
+            double yaw=pose.yaw();int rotation=(int)((yaw+(yaw<0?-8D:8D))*16D/360D)&15;
+            var marker=new PlayMapPackets.Decoration(kind,coordinate(dx),coordinate(dz),(byte)rotation,Optional.empty());
+            if(!marker.equals(decorations.put(name,marker)))decorationsDirty();
+        }
+        private static byte coordinate(float value){
+            if(value<=-63F)return (byte)-128;
+            if(value>=63F)return (byte)127;
+            return (byte)(int)((double)(value*2F)+.5D);
+        }
+        boolean tick(Carrier carrier){
+            var current=carrier.pose();
+            if(data.tracking()&&current==null)return false;
+            if(find(carrier)==null)holders.add(new Holding(carrier,current==null?"":current.name()));
+            // The native ordered removal deliberately advances past the next slot
+            // after removal, including when its decoration was already absent.
+            for(int i=0;i<holders.size();i++){
+                var h=holders.get(i);
+                boolean gone=h.player!=carrier&&!h.player.has(id);
+                if(gone){holders.remove(i);remove(h.name);continue;}
+                var at=h.player==carrier?current:h.player.pose();
+                if(data.tracking()){
+                    if(at==null)return false;
+                    if(data.dimension().equals(at.dimension()))mark(h.name,at);
+                }
+                // Native removes another hidden holder's decoration even on
+                // non-tracking maps (and the remove dirties the list even if absent).
+                if(at!=null&&at.hidden()&&h.player!=carrier)remove(h.name);
+            }
+            return true;
+        }
+        boolean send(Holding h,Predicate<List<byte[]>> output)throws IOException{
+            boolean dirty=h.dirtyDecorations;
+            boolean show=dirty&&h.decorationTick%5==0;
+            if(h.sent&&!show){if(dirty)h.decorationTick++;return true;}
+            List<byte[]> group;
+            if(!h.sent&&show&&decorations.isEmpty())group=initialPacket;
+            else {
+                var dec=show?Optional.of(List.copyOf(decorations.values())):Optional.<List<PlayMapPackets.Decoration>>empty();
+                var pixels=h.sent?Optional.<PlayMapPackets.ColorPatch>empty():Optional.of(raster);
+                group=List.of(new PlayMapPackets.Update(id,(byte)data.scale(),true,dec,pixels).encode());
+            }
+            if(!output.test(group))return false;
+            h.sent=true;
+            if(dirty)h.decorationTick++;
+            if(show)h.dirtyDecorations=false;
+            return true;
         }
     }
 
     final class Carrier implements AutoCloseable {
         private StockPlayInventoryOwner inventory;
         private BooleanSupplier inPlay;
-        private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay){
-            this.inventory=inventory;this.inPlay=inPlay;
+        private Supplier<Pose> position;
+        private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> position){
+            this.inventory=inventory;this.inPlay=inPlay;this.position=position;
+        }
+        private Pose pose(){
+            if(position==null)return null;
+            var p=position.get();
+            return p!=null&&Double.isFinite(p.x())&&Double.isFinite(p.z())&&Float.isFinite(p.yaw())?p:null;
         }
         private boolean has(int id){
             if(inventory==null||!inPlay.getAsBoolean())return false;
@@ -137,7 +212,12 @@ final class StockLockedMapDelivery {
                     if(read(row.id())!=null){named.add(row.id());state.remove(row.id());}
                 }
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
-                var held=get(row.id());if(held!=null)held.tick(this,row.id());
+                var held=get(row.id());
+                if(held!=null&&!held.tick(this)){
+                    // A missing authoritative position/visibility receipt must not
+                    // expose a stale or guessed icon to another connection.
+                    named.add(row.id());state.remove(row.id());
+                }
             }
             for(var row:ordinary(inv,SEND)){
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
@@ -145,12 +225,9 @@ final class StockLockedMapDelivery {
                 if(held==null)continue;
                 var h=held.find(this);
                 // Mark the receipt only after the live owner's ordinary send accepts it.
-                if(h!=null&&!h.sent){
-                    if(!output.test(held.packet))return;
-                    h.sent=true;
-                }
+                if(h!=null&&!held.send(h,output))return;
             }
         }
-        @Override public void close(){check();inventory=null;inPlay=null;}
+        @Override public void close(){check();inventory=null;inPlay=null;position=null;}
     }
 }

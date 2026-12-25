@@ -195,6 +195,20 @@ final class WorldTimeFiles {
                            Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
                            StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
                            long lastPlayed,String difficulty,Runnable begins,Witness witness,StagedWitness observer)throws IOException {
+        try(var plan=prepareStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,
+                borders,publishedBorders,rules,publishedRules,lastPlayed,difficulty)){
+            plan.seal(observer);
+            return plan.publish(begins,witness);
+        }
+    }
+
+    /** Finish every immutable image and force the temporary files; this step
+     * cannot replace a live target. The caller owns the journal/lease. */
+    static StockPlan prepareStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
+                           long lastPlayed,String difficulty)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
         var levelRoot=(CompoundTag)levelDoc.tag();
@@ -309,20 +323,77 @@ final class WorldTimeFiles {
                 stageSaved(staged,image,encode(doc.name(),(CompoundTag)doc.tag()));
             }
             var expected=source.withStages(staged);
+            return new StockPlan(source,expected,staged);
+        }catch(IOException|RuntimeException failure) {
+            try{closeStages(staged);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+            throw failure;
+        }
+    }
+
+    private static void closeStages(List<Stage> staged)throws IOException {
+        IOException failure=null;
+        for(var stage:staged)try{stage.close();}catch(IOException ex){if(failure==null)failure=ex;else failure.addSuppressed(ex);}
+        if(failure!=null)throw failure;
+    }
+
+    /** Exact once-only before/after images across a journal witness and the
+     * later actual filesystem write. Only the world owner may use the plan. */
+    static final class StockPlan implements AutoCloseable {
+        private final StockSources source,expected;
+        private final List<Stage> stages;
+        private boolean sealed,used,closed;
+        private StockPlan(StockSources source,StockSources expected,List<Stage> stages){
+            this.source=source;this.expected=expected;this.stages=List.copyOf(stages);
+        }
+
+        private Image expectedImage(Path target)throws IOException{
+            if(target.equals(expected.global.level.path()))return expected.global.level;
+            if(target.equals(expected.global.backup.path()))return expected.global.backup;
+            if(target.equals(expected.global.clocks.path()))return expected.global.clocks;
+            if(target.equals(expected.weather.path()))return expected.weather;
+            if(target.equals(expected.rules.path()))return expected.rules;
+            return expected.borders.values().stream().filter(row->row.path().equals(target)).findFirst()
+                    .orElseThrow(()->new IOException("unknown staged stock time target"));
+        }
+        private void verifyStages()throws IOException{
+            for(var stage:stages)if(!Objects.equals(expectedImage(stage.target()).digest(),stage.image().digest()))
+                throw new IOException("staged time save changed: "+stage.target().getFileName());
+        }
+        /** The exact images against which later physical publication is checked,
+         * not a second read from potentially changing temporary filenames. */
+        Map<Path,byte[]> journalImages()throws IOException{
+            if(used||closed)throw new IOException("stock time plan already used");
+            var images=new LinkedHashMap<Path,byte[]>();
+            for(var stage:stages)images.put(stage.target(),expectedImage(stage.target()).bytes().clone());
+            return images;
+        }
+
+        void seal(StagedWitness witness)throws IOException{
+            if(sealed||used||closed)throw new IOException("stock time plan already sealed or used");
             source.verify();
-            notifyStaged(observer,staged);
+            verifyStages();
+            verifySavedTargets(stages);
+            notifyStaged(witness,stages);
+            sealed=true;
+        }
+
+        StockSources publish(Runnable begins,Witness witness)throws IOException{
+            if(!sealed||used||closed)throw new IOException("stock time plan is not sealed or already used");
+            used=true;
+            source.verify();
+            verifyStages();
             begins.run();
-            verifySavedTargets(staged);
-            for(var stage:staged){
+            verifySavedTargets(stages);
+            for(var stage:stages){
                 if(stage.target().equals(source.global.level.path())||stage.target().equals(source.global.backup.path()))
                     stage.publishMetadata(witness);
                 else stage.publish(witness);
             }
             return expected;
-        }finally {
-            IOException failure=null;
-            for(var stage:staged)try{stage.close();}catch(IOException ex){if(failure==null)failure=ex;else failure.addSuppressed(ex);}
-            if(failure!=null)throw failure;
+        }
+
+        @Override public void close()throws IOException{
+            if(!closed){closed=true;closeStages(stages);}
         }
     }
 
