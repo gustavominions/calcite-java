@@ -27,7 +27,8 @@ final class NativeRecoveryAttempt {
     private static final int BUDGET=768<<20, MARKER_LIMIT=1<<20;
     private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss").withZone(ZoneOffset.UTC);
     private record Journal(long size,String sha) {}
-    private record Marker(String id,String plan,Set<String> stores,Map<String,Journal> journals,Set<String> older) {}
+    private record Marker(String id,String plan,Set<String> stores,Map<String,Journal> journals,Set<String> older,String digest) {}
+    private static final String TIMED_PAST="timed-past.bin";
 
     private NativeRecoveryAttempt() {}
 
@@ -78,16 +79,32 @@ final class NativeRecoveryAttempt {
         for(String key:plan.older())text.append("older=").append(key).append('\n');
         byte[] marker=text.toString().getBytes(StandardCharsets.UTF_8);
         if(marker.length>MARKER_LIMIT)throw new IOException("attempt marker exceeds bound");
+        var timed=plan.timedWitness();
+        if(timed!=null&&!timed.equals(RescuePastMarks.requireTimed(world,timed.name())))
+            throw new IOException("native timed written-past mark changed during initial selection");
         Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
         Files.createDirectory(part);
         Files.write(part.resolve("attempt.bin"),marker,StandardOpenOption.CREATE_NEW);
         try(var output=FileChannel.open(part.resolve("attempt.bin"),StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
             output.force(true);
         }
+        // Keep attempt.bin's native format. The sidecar binds this Java owner's
+        // initial timed-marker observation to its exact persisted older lines,
+        // also when no record is older. Publish both files in the same directory move.
+        if(timed!=null){
+            Path witness=part.resolve(TIMED_PAST);
+            Files.write(witness,timedWitness(SavedWorldWritePlan.digest(marker),timed),StandardOpenOption.CREATE_NEW);
+            try(var output=FileChannel.open(witness,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){output.force(true);}
+        }
         RescueFilesystem.syncDirectory(part);
         Files.move(part,attempt,StandardCopyOption.ATOMIC_MOVE);
         RescueFilesystem.syncDirectory(rescue);
         return attempt;
+    }
+
+    private static byte[] timedWitness(String markerDigest,RescuePastMarks.Timed mark){
+        return ("calcite-rescue-timed-past\nformat=1\nmark="+mark.name()+"\nsecond="+mark.second()+
+                "\nmodified-ms="+mark.modifiedMillis()+"\nattempt-sha256="+markerDigest+"\n").getBytes(StandardCharsets.UTF_8);
     }
 
     /** Only the inert marker files can exist before a directory becomes a changing attempt. */
@@ -96,12 +113,13 @@ final class NativeRecoveryAttempt {
             for(var part:names)if(part.getFileName().toString().matches("recovering-[0-9a-fA-F]{32}\\.part")){
                 requireDirectory(part);
                 try(var files=Files.newDirectoryStream(part)){
-                    for(var file:files)if(!Set.of("attempt.bin","attempt.bin.part").contains(file.getFileName().toString())
+                    for(var file:files)if(!Set.of("attempt.bin","attempt.bin.part",TIMED_PAST).contains(file.getFileName().toString())
                             ||!Files.isRegularFile(file,NOFOLLOW_LINKS))
                         throw new IOException("cut attempt holds data; refusing cleanup: "+part);
                 }
                 Files.deleteIfExists(part.resolve("attempt.bin"));
                 Files.deleteIfExists(part.resolve("attempt.bin.part"));
+                Files.deleteIfExists(part.resolve(TIMED_PAST));
                 Files.delete(part);
                 RescueFilesystem.syncDirectory(rescue);
             }
@@ -122,11 +140,20 @@ final class NativeRecoveryAttempt {
         var plan=RescueLevelIdentity.plan(world,level,journals,true);
         if(plan.batches()==0||!marker.plan.equals(plan.fingerprint()))
             throw new IOException("attempt plan differs from its marker");
-        // Fully-past admission is deterministic: every latest key must be older,
-        // and the same mark must still be present. Never infer a new skip set
-        // from a partially applied old-format attempt or from current timestamps.
-        if(!marker.older.equals(Set.copyOf(plan.older())))
-            throw new IOException("native written-past mark differs from attempt's persisted older selection");
+        var timed=plan.timedWitness();
+        Path timedFile=attempt.resolve(TIMED_PAST);
+        StockRescueReplay.TimedSelection selection=null;
+        if(timed!=null){
+            if(attributes(timedFile)==null||!Arrays.equals(timedWitness(marker.digest,timed),read(timedFile,MARKER_LIMIT))||
+                    !plan.markedKeys().containsAll(marker.older))
+                throw new IOException("native timed written-past mark differs from attempt's persisted selection");
+            selection=new StockRescueReplay.TimedSelection(timed,marker.older);
+        }else{
+            // Fully-past admission is deterministic. With no timed witness or
+            // a changed native mark, never reinterpret a previous attempt.
+            if(attributes(timedFile)!=null||!marker.older.equals(Set.copyOf(plan.older())))
+                throw new IOException("native written-past mark differs from attempt's persisted older selection");
+        }
         var stores=new HashSet<String>();
         for(var region:plan.regions())stores.add(region.folder());
         if(!stores.equals(marker.stores))throw new IOException("attempt Anvil store set differs from its marker");
@@ -136,8 +163,11 @@ final class NativeRecoveryAttempt {
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
         if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
         Path active=attempt;
-        var recovered=StockRescueReplay.applyOwnedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
-                target->keep(world,replaced,target));
+        var recovered=selection==null?
+                StockRescueReplay.applyOwnedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
+                        target->keep(world,replaced,target)):
+                StockRescueReplay.applyOwnedTimedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
+                        target->keep(world,replaced,target),selection);
         // Move the exact logs into the attempt before archiving it. A cut during these
         // renames is recoverable from the union of the two folders.
         for(var entry:rootLogs.entrySet()){
@@ -194,7 +224,8 @@ final class NativeRecoveryAttempt {
     }
 
     private static Marker marker(Path attempt,String level)throws IOException {
-        String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(read(attempt.resolve("attempt.bin"),MARKER_LIMIT))).toString();
+        byte[] raw=read(attempt.resolve("attempt.bin"),MARKER_LIMIT);
+        String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
         if(!text.startsWith("calcite-rescue-attempt\n")||!text.endsWith("\n"))
             throw new IOException("invalid attempt marker");
         var fields=new LinkedHashMap<String,String>();
@@ -240,7 +271,7 @@ final class NativeRecoveryAttempt {
             throw new IOException("invalid stock Anvil attempt marker or world");
         if(!"changing".equals(phase)&&!("begun".equals(phase)&&Files.isRegularFile(attempt.resolve("changing"),NOFOLLOW_LINKS)))
             throw new IOException("unsupported attempt phase");
-        return new Marker(id,plan,Set.copyOf(stores),Map.copyOf(journals),Set.copyOf(older));
+        return new Marker(id,plan,Set.copyOf(stores),Map.copyOf(journals),Set.copyOf(older),SavedWorldWritePlan.digest(raw));
     }
 
     private static void keep(Path world,Path replaced,Path target)throws IOException {

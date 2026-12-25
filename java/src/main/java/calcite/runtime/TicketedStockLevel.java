@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.ChunkDistanceManager;
+import calcite.game.Vec3;
 import calcite.world.ChunkPos;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedChunkFeed;
@@ -26,7 +27,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
     private java.util.function.Consumer<calcite.world.LiveChunkEditor.Edit> lightPublished=ignored->{};
     private boolean lightBound;
-    private record Player(ChunkPos position,boolean holds) {}
+    private record Player(ChunkPos position,boolean holds,Vec3 location) {}
     private final Map<Integer,Player> players=new HashMap<>();
     private final int simulationDistance;
     private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new LinkedHashMap<>();
@@ -213,6 +214,38 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.readsBorder()?graph.activeChunks().stream()
                 .filter(k->graph.loadingLevel(k)==ChunkDistanceManager.LIGHT_BORDER).map(ChunkPos::unpack).toList():List.of();
     }
+    /** Native collectSpawningChunks takes the natural-counter table order,
+     * sendable ticking chunk bodies and strict horizontal distance to a
+     * non-spectating player's exact position. The global cap uses the
+     * complete tracker count, not the filtered list length. */
+    record SpawnCandidates(int tracked,List<ChunkPos> ordered) {
+        SpawnCandidates{ordered=List.copyOf(ordered);}
+    }
+    SpawnCandidates spawnCandidates(){
+        check();
+        return spawnCandidates(players.values().stream().filter(Player::holds).map(Player::location).toList());
+    }
+    // Like native Level.spawning_chunks, the near-player positions are a
+    // separate input from the distance tracker (temporary spawn holds can
+    // belong to the latter without being actual players).
+    SpawnCandidates spawnCandidates(List<Vec3> near){
+        check();
+        var tracked=graph.spawnCandidates();
+        var ordered=new java.util.ArrayList<ChunkPos>();
+        if(!near.isEmpty())for(long key:tracked){
+            var pos=ChunkPos.unpack(key);
+            // CF_TICKING/sendable, not entity attachment, light's client
+            // send-ready response or the simulation distance predicate.
+            if(!hasBlockBody(key)||chunks.ready(pos).isEmpty())continue;
+            double x=pos.x()*16.0+8.0,z=pos.z()*16.0+8.0;
+            for(var player:near){
+                double dx=x-player.x(),dz=z-player.z();
+                double dx2=dx*dx;
+                if(dx2<16384.0&&dx2+dz*dz<16384.0){ordered.add(pos);break;}
+            }
+        }
+        return new SpawnCandidates(tracked.size(),ordered);
+    }
     boolean blocksTicking(ChunkPos at) {
         check();
         long key=at.pack();
@@ -378,7 +411,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     void enter(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);
         boolean holds=player.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR;
-        if(entity<0||players.putIfAbsent(entity,new Player(at,holds))!=null)throw new IllegalStateException("duplicate ticket player");
+        if(entity<0||players.putIfAbsent(entity,new Player(at,holds,player.position()))!=null)throw new IllegalStateException("duplicate ticket player");
         if(holds){graph.addPlayer(at.pack(),entity);dirty=true;}
     }
     void moved(int entity,AuthoritativeMovement.Snapshot player){
@@ -388,8 +421,12 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(!old.position().equals(at)||old.holds()!=holds){
             if(old.holds())graph.removePlayer(old.position().pack(),entity);
             if(holds)graph.addPlayer(at.pack(),entity);
-            players.put(entity,new Player(at,holds));dirty=true;
+            dirty=true;
         }
+        // Movement within the same chunk changes spawning's exact distance,
+        // even though none of the distance tracker edges changed.
+        if(!old.position().equals(at)||old.holds()!=holds||!old.location().equals(player.position()))
+            players.put(entity,new Player(at,holds,player.position()));
     }
     void restoreTickets(java.util.List<TicketSavedData.Restored> restored){
         check();

@@ -520,3 +520,22 @@ supervisor support is claimed beyond the tested owner slices.
   unconditional native shuffle and subsequent execution eligibility
   (320 source-derived tapes); not bound into live phase until actual
   candidate table order and level stream prerequisites are verified.
+
+## Twenty-fifth implementation slices
+
+- CAL-2676 actual stock world inventory owner consumes the immutable
+  codec from its own saved-world holder rather than independent
+  creation. Stock initialized/click/retained bytes exact, detached
+  typed named holder has no stock wire codec.
+- Native timed written-past ordinary inline terrain: signed physical
+  chunk timestamp earlier/equal/later selection, native marker mtime
+  captured, selection and witness persisted before write (even zero
+  retained records). Private copy and actual cold replay honor that
+  first decision, changed/missing markers refuse. Current bounded
+  one-journal slice only; metadata/mixed/unsupported remain fenced.
+- #1806 actual ticketed candidate producer reads the real sendable body
+  cut in tracker order, strict horizontal range and exact player
+  position; full tracked count and immutable ordered list separate
+  from entity ticking eligibility. Java actual history and holder
+  regression passed; independent native executable still pending and
+  live phase/shared stream not yet bound. No cache or speed claim.

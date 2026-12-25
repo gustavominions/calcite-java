@@ -356,6 +356,11 @@ public final class SavedWorldStart implements AutoCloseable {
     public LevelData metadata(){return level;}
 
     /** One world-wide map store shared by all crafting owners. */
+    /** The world's existing ordinary stock inventory persistence and codec binding. */
+    public calcite.runtime.PlayerInventoryStorage<calcite.wire.ScalarItemStacks.Stack> stockPlayerInventory(){
+        active();return players.stockInventory();
+    }
+
     public synchronized calcite.runtime.StockMapScaling stockMapScaling() {
         active();
         if(lock.isShared())throw new IllegalStateException("map storage requires an exclusive world lease");

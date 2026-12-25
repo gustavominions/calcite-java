@@ -80,6 +80,7 @@ final class RescueLevelIdentity {
         var original=source(world);
         var plan=RescueJournalPlan.plan(level,original.bytes(),journals,fingerprint,RescuePastMarks.names(world));
         if(plan.allPastMark()!=null)RescuePastMarks.requireAll(world,plan.allPastMark());
+        if(plan.timedPastMark()!=null)plan=plan.withTimed(RescuePastMarks.requireTimed(world,plan.timedPastMark()));
         if(original.previous()){
             // Do not implicitly restore a backup or retire a journal that cannot restore the primary.
             // The known bytes must identify the world and a current pending level write must be present.

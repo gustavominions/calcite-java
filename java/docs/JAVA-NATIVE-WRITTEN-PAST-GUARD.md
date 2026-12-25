@@ -1,6 +1,6 @@
 # Guard against unsupported native written-past recovery markers
 
-Historical guard: the subsequent [bounded mark-all slice](JAVA-NATIVE-ALL-PAST-RECOVERY.md) now accepts one narrow ordinary case. All other unsupported marks remain fenced.
+Historical guard: the subsequent [bounded mark-all slice](JAVA-NATIVE-ALL-PAST-RECOVERY.md) now accepts one narrow ordinary case; the subsequent [timed terrain slice](JAVA-NATIVE-TIMED-PAST-RECOVERY.md) adds a persisted selection for one matching timed mark. All other unsupported marks remain fenced.
 
 Source: upstream #1838 (CAL-3247/CAL-3267), merge
 `51b92b4ddb324e4d7ac360b6e753dc1d966f07c3`, and its underlying

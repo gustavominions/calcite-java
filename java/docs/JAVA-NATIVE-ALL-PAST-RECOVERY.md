@@ -1,5 +1,7 @@
 # Native written-past recovery: bounded ordinary mark-all
 
+Historical first subset. See [timed ordinary inline terrain](JAVA-NATIVE-TIMED-PAST-RECOVERY.md) for the subsequent separate timed-mark case. Its narrower retained-decision witness does not enable mixed or other target classes.
+
 Native source: CAL-2891, CAL-2953 and CAL-3247 (upstream #1745, #1795
 and #1838, head 0a957126). In `src/storage/rescue.calx`, the
 `mark_all_past` rename says every record of that journal has been

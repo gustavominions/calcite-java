@@ -1,0 +1,151 @@
+package calcite.runtime;
+
+import calcite.game.AuthoritativeMovement.*;
+import calcite.game.ChunkDistanceManager;
+import calcite.game.Vec3;
+import calcite.wire.NbtCodec.*;
+import calcite.world.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** D315 native ordered spawn candidates on actual distance and saved-body owners. */
+public final class StockSpawnCandidatesOrderTest {
+    private static final String EXPECTED="88cb4237f4b76424b6df7ada2f02eda01a3fd0a026ff1b9278a1b034a325db68";
+    private static final SavedChunkTicks.Queues EMPTY=new SavedChunkTicks.Queues(List.of(),List.of());
+    private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
+    private static void yes(boolean a,String msg){if(!a)throw new AssertionError(msg);}
+    private static long key(int x,int z){return new ChunkPos(x,z).pack();}
+
+    public static void main(String[] args)throws Exception{
+        var out=new StringBuilder();tracker(out);levels(out);
+        if(args.length==1&&args[0].equals("--witness")){System.out.print(out);return;}
+        String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(out.toString().getBytes(StandardCharsets.UTF_8)));
+        eq(sha,EXPECTED);
+        System.out.println("Stock spawn candidate order, actual sendable bodies and post-shuffle RNG witness: "+sha);
+    }
+    private static void row(StringBuilder out,String label,List<Long> keys,int count){
+        out.append(label).append(':').append(count).append(':');
+        for(int i=0;i<keys.size();i++){if(i!=0)out.append(',');out.append(keys.get(i));}
+        out.append('\n');
+    }
+    private static void trackerRow(StringBuilder out,ChunkDistanceManager dm,String label){
+        int count=dm.spawnCount();var ordered=dm.spawnCandidates();
+        eq(count,ordered.size());eq(new HashSet<>(ordered).size(),count);eq(dm.spawnCandidates(),ordered);
+        row(out,label,ordered,count);
+    }
+    private static void tracker(StringBuilder out){
+        var dm=new ChunkDistanceManager();
+        trackerRow(out,dm,"empty");
+        dm.addPlayer(key(0,0),1);trackerRow(out,dm,"origin");
+        dm.addPlayer(key(0,0),2);trackerRow(out,dm,"same");
+        dm.addPlayer(key(3,-4),3);trackerRow(out,dm,"overlap");
+        dm.addPlayer(key(50,50),4);trackerRow(out,dm,"distant");
+        dm.removePlayer(key(0,0),1);trackerRow(out,dm,"keep");
+        dm.removePlayer(key(0,0),2);dm.nearby(key(0,0));trackerRow(out,dm,"remove");
+        dm.removePlayer(key(3,-4),3);dm.addPlayer(key(-31,29),3);trackerRow(out,dm,"move");
+        dm.addPlayer(key(-100,-100),5);dm.addPlayer(key(100,-100),6);dm.addPlayer(key(-100,100),7);trackerRow(out,dm,"grow");
+        dm.removePlayer(key(50,50),4);dm.removePlayer(key(-31,29),3);dm.removePlayer(key(-100,-100),5);
+        dm.removePlayer(key(100,-100),6);dm.removePlayer(key(-100,100),7);trackerRow(out,dm,"shrink");
+        dm.addPlayer(key(0,0),8);trackerRow(out,dm,"return");
+    }
+
+    private static void levelRow(StringBuilder out,String label,TicketedStockLevel.SpawnCandidates batch){
+        var keys=new ArrayList<>(batch.ordered().stream().map(ChunkPos::pack).toList());
+        yes(batch.tracked()>=keys.size(),"candidate count");
+        eq(new HashSet<>(keys).size(),keys.size());
+        row(out,label,keys,batch.tracked());
+        var random=new WorldgenRandom.Legacy(1103);
+        for(int i=keys.size();i>1;i--)Collections.swap(keys,i-1,random.nextInt(i));
+        row(out,label+"-shuffled",keys,batch.tracked());
+        out.append(label).append("-rng:").append(random.rawSeed()).append('\n');
+    }
+    private static Snapshot motion(double x,double z,Mode mode){
+        var p=new Vec3(x,64,z);var zero=new Vec3(0,0,0);
+        var profile=new Profile(mode,new Abilities(true,true,.05f),Posture.ON_FOOT,Body.PLAYER);
+        return new Snapshot(new Physics(p,zero,false,false,false,false,null,false),new Angles(0,0),profile,p,p,zero,
+                0,0,0,false,0,true,false);
+    }
+    private static TicketedStockLevel level(int view,int simulation){
+        var storage=new TicketedStockChunks.Storage(){
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos)throws IOException{
+                var doc=ChunkNbtDocument.createFull(pos,-4);
+                var tags=new LinkedHashMap<>(doc.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
+                doc=ChunkNbtDocument.read(doc.withTag(new CompoundTag(tags)).bytes());
+                var decoded=SavedChunkFeed.decodeStock(doc,new SavedChunkFeed.Dimension(-64,24,true));
+                return Optional.of(new FreshStockLighting.Full(decoded.packet(),EMPTY,doc));
+            }
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit){
+                throw new AssertionError("spawn candidates unexpectedly generated terrain");
+            }
+        };
+        var names=new SavedChunkTicks.Names(){
+            public String name(int kind){throw new AssertionError();}
+            public int id(String name){throw new AssertionError();}
+        };
+        return new TicketedStockLevel(view,simulation,storage,at->{throw new AssertionError("unexpected generation");},
+                new Immediate(),true,new SavedChunkTicks(names,names),()->0L);
+    }
+    private static final class Immediate extends AbstractExecutorService{
+        public void execute(Runnable job){job.run();}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long time,TimeUnit unit){return false;}
+    }
+    private static void pump(TicketedStockLevel level)throws IOException{
+        for(int round=0;round<1000;round++){
+            level.settleBetweenTicks();
+            var before=level.entityListing();
+            boolean work=false;
+            for(var at:level.fullDemand())if(!level.available(at)){
+                level.startWork(at,true);level.startWork(at,false);work=true;
+            }
+            level.promoteWaitingBodies();level.settleBetweenTicks();
+            // Completing a body future can release more dispatcher slots even
+            // when every existing FULL demand was already ready. Those slots
+            // may add another waiting holder over already-ready columns.
+            if(!work&&before.equals(level.entityListing())&&level.fullDemand().stream().allMatch(level::available))return;
+        }
+        throw new AssertionError("stock full demand did not settle");
+    }
+    private static void levels(StringBuilder out)throws Exception{
+        try(var small=level(4,1)){
+            small.enter(1,motion(56,-24,Mode.SURVIVAL));pump(small);
+            var batch=small.spawnCandidates();yes(!batch.ordered().isEmpty(),"small nonempty");
+            yes(batch.ordered().stream().anyMatch(p->!small.entitiesTicking(p)),"sendable is not entity ticking");
+            levelRow(out,"small",batch);
+            levelRow(out,"no-near",small.spawnCandidates(List.of()));
+            levelRow(out,"far",small.spawnCandidates(List.of(new Vec3(456,64,-24))));
+            // Spectators remain in the ticket roster but are not native near
+            // players. A temporary tracker-only spawn hold adds count, not a
+            // near player. Both can reuse the same real body owner.
+            small.enter(2,motion(56,-24,Mode.SPECTATOR));
+            eq(small.spawnCandidates(),batch);
+            try(var hold=small.holdSpawn(new ChunkPos(200,200))){
+                var held=small.spawnCandidates();
+                eq(held.tracked(),batch.tracked()+289);eq(new HashSet<>(held.ordered()),new HashSet<>(batch.ordered()));
+            }
+        }
+        try(var wide=level(8,2)){
+            wide.enter(1,motion(56,-24,Mode.SURVIVAL));pump(wide);
+            var center=wide.spawnCandidates();
+            levelRow(out,"wide-center",center);
+            yes(!center.ordered().contains(new ChunkPos(11,-2)),"strict 128 boundary");
+            wide.moved(1,motion(63.75,-17.25,Mode.SURVIVAL));
+            var moved=wide.spawnCandidates();
+            eq(moved.tracked(),center.tracked());yes(!moved.ordered().equals(center.ordered()),"same-chunk position must change distance");
+            levelRow(out,"wide-inner-move",moved);
+            wide.moved(1,motion(48,-24,Mode.SURVIVAL));
+            levelRow(out,"wide-boundary",wide.spawnCandidates());
+            wide.moved(1,motion(72,-24,Mode.SURVIVAL));pump(wide);
+            levelRow(out,"wide-chunk-move",wide.spawnCandidates());
+            wide.leave(1);pump(wide);
+            levelRow(out,"wide-withdraw",wide.spawnCandidates());
+        }
+    }
+}

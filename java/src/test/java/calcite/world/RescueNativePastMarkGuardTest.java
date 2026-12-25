@@ -50,7 +50,7 @@ public final class RescueNativePastMarkGuardTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("RescueNativePastMarkGuardTest: timed matching mark, active/retiring refusal, unrelated/inert mark control");
+        System.out.println("RescueNativePastMarkGuardTest: ambiguous timed marks, active/retiring refusal, unrelated/inert mark control");
     }
 
     private static Fixture fixture(Path parent)throws Exception{
@@ -91,6 +91,9 @@ public final class RescueNativePastMarkGuardTest {
     private static void refuse(Path parent,String suffix)throws Exception{
         var f=fixture(parent);
         Path marker=mark(f.world,"rescue-past-"+ID+"-"+suffix);
+        // A valid second matching mark is not yet supported. Keep this guard
+        // test for ambiguity rather than the newly admitted one-mark subset.
+        mark(f.world,"rescue-past-"+ID+"-101");
         Path dest=parent.resolve("copy");
         reject(()->OfflineWorldRecovery.preview(f.world,f.rescue,"world"),"native written-past mark");
         reject(()->OfflineWorldRecovery.recover(f.world,f.rescue,dest,"world",120),"native written-past mark");

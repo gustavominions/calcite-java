@@ -10,7 +10,7 @@ import java.util.TreeMap;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Narrow mark-all witness; keep timed and ambiguous native written-past markers fenced. */
+/** Narrow ordinary mark witnesses; ambiguous native written-past markers stay fenced. */
 final class RescuePastMarks {
     private static final String PREFIX="rescue-past-";
     private RescuePastMarks() {}
@@ -36,10 +36,42 @@ final class RescuePastMarks {
     }
 
     static void requireAll(Path world,String mark)throws IOException{
-        Path path=world.resolve(mark);
+        requireEmpty(world.resolve(mark));
+    }
+
+    record Timed(String name,long second,long modifiedMillis) {}
+
+    /** One matching timed mark, with its actual filesystem timestamp.
+     * Native chooses an all mark over timed, and otherwise first timed; this
+     * narrow owner instead refuses multiple matching marks before writes. */
+    static Timed requireTimed(Path world,String mark)throws IOException{
+        if(!mark.startsWith(PREFIX))throw new IOException("invalid native timed written-past mark");
+        String[] fields=mark.substring(PREFIX.length()).split("-",-1);
+        if(fields.length!=2||!fields[0].matches("[0-9a-f]{1,64}")||!fields[1].matches("[+]?[0-9]+"))
+            throw new IOException("invalid native timed written-past mark");
+        long second;
+        try{second=Long.parseLong(fields[1]);}
+        catch(NumberFormatException bad){throw new IOException("invalid native timed written-past second",bad);}
+        int count=0;
+        try(var entries=Files.newDirectoryStream(world,PREFIX+fields[0]+"-*")){
+            for(Path entry:entries){
+                String suffix=entry.getFileName().toString().substring((PREFIX+fields[0]+"-").length());
+                if(suffix.equals("all"))count++;
+                else if(suffix.matches("[+]?[0-9]+")){
+                    try{Long.parseLong(suffix);count++;}catch(NumberFormatException invalid){}
+                }
+            }
+        }
+        if(count!=1)throw new IOException("ambiguous native written-past marks for "+fields[0]);
+        var attrs=requireEmpty(world.resolve(mark));
+        return new Timed(mark,second,attrs.lastModifiedTime().toMillis());
+    }
+
+    private static BasicFileAttributes requireEmpty(Path path)throws IOException{
         var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.size()!=0)
             throw new IOException("native written-past mark is not an empty regular file: "+path);
+        return attrs;
     }
 
     /** A pending retirement may already have moved its logs. Do not guess their IDs from an

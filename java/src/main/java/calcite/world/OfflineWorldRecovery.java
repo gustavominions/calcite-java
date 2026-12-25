@@ -168,7 +168,12 @@ public final class OfflineWorldRecovery {
             var logs = journals(journal);
             var plan=RescueLevelIdentity.plan(source,level,logs,false);
             if (plan.batches() == 0)throw new IOException("no complete stock journal batches to replay");
-            if(!plan.older().isEmpty())StockRescueReplay.preview(source,level,logs);
+            var preview=plan.markedPast()?StockRescueReplay.preview(source,level,logs):null;
+            // A private copy is never resumed in place. Its incomplete marker
+            // is retained on any failure. Use the source's first exact selection
+            // and preserve the timed mark mtime in the new copy.
+            var timed=preview==null?null:preview.timedWitness();
+            var selection=timed==null?null:new StockRescueReplay.TimedSelection(timed,java.util.Set.copyOf(preview.older()));
 
             createPrivateDirectory(copy);
             var incomplete = copy.resolve(INCOMPLETE);
@@ -177,9 +182,11 @@ public final class OfflineWorldRecovery {
                 // Closing a second descriptor to the source lock can drop the process's POSIX lock.
                 Files.createFile(copy.resolve("session.lock"));
                 copyWorld(source, copy, sourceLock);
+                if(timed!=null)Files.setLastModifiedTime(copy.resolve(timed.name()),
+                        java.nio.file.attribute.FileTime.fromMillis(timed.modifiedMillis()));
                 StockRescueReplay.Report applied;
                 try (var replay = StockRescueReplay.lockPrivateCopy(copy)) {
-                    applied = replay.applyReport(level,logs,timestamp);
+                    applied = selection==null?replay.applyReport(level,logs,timestamp):replay.applyTimedCopy(level,logs,timestamp,selection);
                 }
                 Files.delete(incomplete);
                 return applied;

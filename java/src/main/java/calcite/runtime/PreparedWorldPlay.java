@@ -689,7 +689,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (ticketWorld != null) {
             stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
-                    ticketWorld.crafting().orElse(null), world.stockMapScaling());
+                    ticketWorld.crafting().orElse(null), world.stockMapScaling(),world.stockPlayerInventory());
             try {
                 var rules=ticketWorld.stockGameRules();
                 stockInventory.bindCraftUsability(()->rules.flag("limited_crafting"),

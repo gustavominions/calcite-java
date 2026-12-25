@@ -40,8 +40,11 @@ final class StockRescueReplay implements AutoCloseable {
         Report { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
-                   List<LargeTerrain> oversized,List<String> older) {
+                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness) {
         Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); }
+    }
+    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older) {
+        TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); }
     }
     private record FileTarget(Path path, byte[] bytes, boolean changed) {}
     private record RegionTarget(Path folder, int x, int z) {
@@ -106,13 +109,20 @@ final class StockRescueReplay implements AutoCloseable {
         return new StockRescueReplay(world,null,lease).replay(level,journals,timestamp,key->{},true,before);
     }
 
+    static Report applyOwnedTimedReport(Path world,FileLock lease,String level,Map<String,byte[]> journals,
+                                        int timestamp,BeforeWrite before,TimedSelection selection)throws IOException {
+        if(!lease.isValid()||lease.isShared()||before==null||selection==null)
+            throw new IOException("timed written-past recovery requires its held marked attempt");
+        return new StockRescueReplay(world,null,lease).replay(level,journals,timestamp,key->{},true,before,selection);
+    }
+
     /** Validate the ordinary replay strictly before creating an attempt marker. */
     static RescueJournalPlan.Plan attemptPlan(Path world,FileLock lease,String level,Map<String,byte[]> journals)throws IOException {
         if(!lease.isValid()||lease.isShared())throw new IOException("attempt requires an exclusive world lease");
         var ready=prepare(world,level,journals,true,false,true);
         // A no-op with omitted data must still archive its complete original journal;
         // the ordinary no-op retirement deletes logs and cannot be used here.
-        return !ready.plan.older().isEmpty()||!ready.oversized.isEmpty()||ready.files.stream().anyMatch(FileTarget::changed)
+        return ready.plan.markedPast()||!ready.oversized.isEmpty()||ready.files.stream().anyMatch(FileTarget::changed)
                 ||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite)?ready.plan:null;
     }
 
@@ -120,7 +130,7 @@ final class StockRescueReplay implements AutoCloseable {
     static boolean durableCheckpoint(Path world,FileLock lease,String level,Map<String,byte[]> journals)throws IOException {
         if(!lease.isValid()||lease.isShared())throw new IOException("checkpoint requires an exclusive world lease");
         var ready=prepare(world,level,journals,true);
-        if(!ready.plan.older().isEmpty())throw new IOException("native written-past mark requires cold recovery");
+        if(ready.plan.markedPast())throw new IOException("native written-past mark requires cold recovery");
         if(ready.plan.tornBytes()!=0)throw new IOException("journal is torn at the full-save barrier");
         if(!ready.oversized.isEmpty())return false; // Never retire omitted data at a save barrier.
         if(ready.files.stream().anyMatch(FileTarget::changed)||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite))
@@ -142,12 +152,23 @@ final class StockRescueReplay implements AutoCloseable {
         return replay(level,journals,timestamp,key->{},false,null);
     }
 
+    synchronized Report applyTimedCopy(String level,Map<String,byte[]> journals,int timestamp,TimedSelection selection)throws IOException{
+        return replay(level,journals,timestamp,key->{},false,null,selection);
+    }
+
     private Report replay(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,BeforeWrite before)
             throws IOException {
+        return replay(level,journals,timestamp,witness,retiring,before,null);
+    }
+
+    private Report replay(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,
+                          BeforeWrite before,TimedSelection selection)throws IOException {
         if (!lease.isValid()) throw new IOException("offline replay requires a held session.lock");
         if (uncertain) throw new IOException("replay interrupted: close and inspect the copy before applying again");
-        var ready = prepare(world, level, journals, true,before!=null);
-        if(retiring&&before==null&&!ready.plan.older().isEmpty())
+        var ready = prepare(world, level, journals, true,before!=null,false,selection);
+        if(ready.plan.timedWitness()!=null&&selection==null)
+            throw new IOException("native timed written-past recovery requires persisted selection");
+        if(retiring&&before==null&&ready.plan.markedPast())
             throw new IOException("native written-past mark requires a marked recovery that archives its journal");
         if(retiring&&before==null&&!ready.oversized.isEmpty())
             throw new IOException("oversized terrain requires a marked recovery that archives its journal");
@@ -210,7 +231,7 @@ final class StockRescueReplay implements AutoCloseable {
         if(retiring){
             // Reissuing current inline bytes in a fully-past attempt still writes the disk.
             // Preserve each exact region before-image before the first such force/rewrite.
-            if(!ready.plan.older().isEmpty())for(var target:ready.regions.keySet())before.keep(target.path());
+            if(ready.plan.markedPast())for(var target:ready.regions.keySet())before.keep(target.path());
             syncBeforeRetirement(ready,true);
         }
         uncertain = false;
@@ -264,7 +285,7 @@ final class StockRescueReplay implements AutoCloseable {
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older());
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness());
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -279,9 +300,18 @@ final class StockRescueReplay implements AutoCloseable {
 
     private static Prepared prepare(Path world,String level,Map<String,byte[]> journals,boolean privateCopy,
                                     boolean verifiedAttempt,boolean fingerprint)throws IOException {
+        return prepare(world,level,journals,privateCopy,verifiedAttempt,fingerprint,null);
+    }
+
+    private static Prepared prepare(Path world,String level,Map<String,byte[]> journals,boolean privateCopy,
+                                    boolean verifiedAttempt,boolean fingerprint,TimedSelection selection)throws IOException {
         requireDirectory(world);
         StorageProviderPin.requireAnvil(world);
         var plan = RescueLevelIdentity.plan(world,level,journals,fingerprint);
+        if(selection!=null&&(!selection.witness().equals(plan.timedWitness())||
+                !plan.markedKeys().containsAll(selection.older())))
+            throw new IOException("native timed written-past mark/selection differs from its persisted plan");
+        var retained=new java.util.HashSet<String>();
         var files = new ArrayList<FileTarget>();
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());
@@ -325,14 +355,19 @@ final class StockRescueReplay implements AutoCloseable {
                         var record = edit.delete() ? null : edit.payload();
                         if (folderExists) checkSidecar(key, edit.position(), privateCopy, record,verifiedAttempt);
                         var before=readBefore(region,key.folder,edit.position(),verifiedAttempt);
-                        if(plan.allPastMark()!=null){
-                            // Native older=all leaves the region as saved. This first
-                            // slice requires a present, readable inline record; no
-                            // unsupported tombstone, external stream or guessed image.
+                        if(plan.markedPast()){
+                            // Narrow mark-all/timed owner: existing readable inline saved terrain.
                             if(region==null||before.missingExternal()||before.record()==null||region.isExternal(edit.position()))
                                 throw new IOException("native written-past mark requires readable inline saved terrain at "+edit.position());
                             RescueJournalPlan.validateRetainedTerrain(edit.position(),before.record());
-                            record=before.record();
+                            String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
+                            // Native storage/rescue.calx::older_than_world compares the
+                            // signed raw i32 slot time to the marker's i64 second.
+                            // On resume the first decision is authoritative; a successful
+                            // previous write may now have a time after the mark.
+                            boolean keep=plan.allPastMark()!=null||(selection!=null?selection.older().contains(journalKey):
+                                    (long)region.timestamp(edit.position())>=plan.timedWitness().second());
+                            if(keep){record=before.record();retained.add(journalKey);}
                         }
                         if(edit.newestOversized()){
                             String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
@@ -356,6 +391,11 @@ final class StockRescueReplay implements AutoCloseable {
                 }
                 regions.put(key, new RegionPlan(missing, chunks));
             }
+        }
+        if(plan.markedPast()){
+            if(selection!=null&&!retained.equals(selection.older()))
+                throw new IOException("native timed written-past selection changed");
+            plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList());
         }
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
                 .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());

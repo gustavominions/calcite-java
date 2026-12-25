@@ -21,8 +21,9 @@ public final class PlayerInventoryStorage<T> {
 
     private final PlayerSaveFiles files;
     private final Layout<T> layout;
-    private PlayerInventoryStorage(PlayerSaveFiles files,Layout<T> layout){
-        this.files=Objects.requireNonNull(files);this.layout=Objects.requireNonNull(layout);
+    private final ScalarItemStacks stockCodec;
+    private PlayerInventoryStorage(PlayerSaveFiles files,Layout<T> layout,ScalarItemStacks stockCodec){
+        this.files=Objects.requireNonNull(files);this.layout=Objects.requireNonNull(layout);this.stockCodec=stockCodec;
     }
 
     static PlayerInventoryStorage<ScalarItemStacks.Stack> stock(PlayerSaveFiles files){
@@ -34,7 +35,7 @@ public final class PlayerInventoryStorage<T> {
                     throws ProtocolException {
                 return StockPlayerSlots.write(prior,inventory,selected);
             }
-        });
+        },ScalarItemStacks.builtin());
     }
     static PlayerInventoryStorage<DeclaredItemSave.NamedStack> declared(PlayerSaveFiles files,TypedItemEntityRegistry registry){
         var slots=new DeclaredPlayerSlots(Objects.requireNonNull(registry));
@@ -46,7 +47,7 @@ public final class PlayerInventoryStorage<T> {
                     throws ProtocolException {
                 return slots.write(prior,inventory,selected);
             }
-        });
+        },null);
     }
 
     /** The actual current source and its inventory, tied to the storage holder
@@ -69,7 +70,20 @@ public final class PlayerInventoryStorage<T> {
         var capture=files.captureCheckpoint(player);
         if(capture.current().isEmpty())return Optional.empty();
         var prior=capture.current().orElseThrow();
-        return Optional.of(new Captured<>(this,capture.source(),prior,layout.restore(prior)));
+        return Optional.of(new Captured<>(this,capture.source(),prior,restore(prior)));
+    }
+
+    /** Decode an admitted owner's already supplied saved data. No file read or
+     * player admission is performed here. */
+    public PlayerInventory<T> restore(CompoundTag saved)throws ProtocolException {
+        return layout.restore(saved);
+    }
+
+    /** The same immutable stock codec used by the ordinary live inventory.
+     * The typed named-only holder has no stock wire/creative representation. */
+    public ScalarItemStacks stockCodec(){
+        if(stockCodec==null)throw new IllegalStateException("declared named persistence has no stock wire codec");
+        return stockCodec;
     }
 
     /** Pure ordinary snapshot replacement shared with the live stock world owner. */

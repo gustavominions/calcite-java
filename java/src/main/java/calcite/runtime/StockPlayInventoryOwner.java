@@ -36,8 +36,8 @@ import java.util.function.Consumer;
 public final class StockPlayInventoryOwner {
     private final Thread owner = Thread.currentThread();
     private final PlayerInventory<Stack> inventory;
-    private final ScalarItemStacks items = ScalarItemStacks.builtin();
-    private final BundleContents bundles=new BundleContents(items);
+    private final ScalarItemStacks items;
+    private final BundleContents bundles;
     private final ItemCooldowns cooldowns = new ItemCooldowns();
     private final BooleanSupplier ready;
     private java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode=
@@ -171,9 +171,20 @@ public final class StockPlayInventoryOwner {
     }
     public StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
             BooleanSupplier ready, StockCraftingRecipes catalog, StockMapScaling mapScaling) throws ProtocolException {
+        this(saved,selected,ready,catalog,mapScaling,null);
+    }
+
+    /** Existing ticketed player owner consumes its world's ordinary storage codec.
+     * Detached stock callers retain the same pinned stock fallback. */
+    StockPlayInventoryOwner(calcite.wire.NbtCodec.CompoundTag saved, int selected,
+            BooleanSupplier ready, StockCraftingRecipes catalog, StockMapScaling mapScaling,
+            PlayerInventoryStorage<Stack> storage) throws ProtocolException {
         if (selected < 0 || selected >= PlayerInventory.HOTBAR_SLOTS)
             throw new ProtocolException("invalid saved hotbar selection");
-        this.inventory = StockPlayerSlots.restore(saved == null ? new calcite.wire.NbtCodec.CompoundTag(Map.of()) : saved);
+        var data=saved == null ? new calcite.wire.NbtCodec.CompoundTag(Map.of()) : saved;
+        this.items=storage==null?ScalarItemStacks.builtin():storage.stockCodec();
+        this.bundles=new BundleContents(items);
+        this.inventory=storage==null?StockPlayerSlots.restore(data):storage.restore(data);
         this.selected = selected;
         inventory.watchHand(selected);
         this.ready = Objects.requireNonNull(ready);

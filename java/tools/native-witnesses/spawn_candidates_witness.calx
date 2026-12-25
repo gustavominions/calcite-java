@@ -1,0 +1,97 @@
+// D315: actual DistanceManager, Level.spawning_chunks and source shuffle.
+module rig.spawn_candidates_witness
+
+import world.distance.{DistanceManager}
+import world.tickets.{TicketStorage}
+import world.pos.{ChunkPos}
+import server.level.{Level}
+import random.legacy.{LegacyRandom}
+import random.source.{shuffle}
+
+fn pos(x: i32,z: i32) -> ChunkPos { return ChunkPos {x:x,z:z} }
+
+fn row(label: String,keys: List<i64>,count: usize) {
+    var text = List<String>()
+    for k in keys { text.push("{k}") }
+    println("{label}:{count}:{text.join(",")}")
+}
+
+fn dm_row(dm: mut DistanceManager,label: str) {
+    let count = dm.natural_spawn_chunk_count()
+    let keys = dm.spawn_candidates()
+    row(String(label),keys,count)
+    assert(count == keys.len())
+}
+
+fn tracker() {
+    var dm = DistanceManager.new(TicketStorage.new())
+    dm_row(mut dm,"empty")
+    dm.add_player(pos(0,0).pack(),1)
+    dm_row(mut dm,"origin")
+    dm.add_player(pos(0,0).pack(),2)
+    dm_row(mut dm,"same")
+    dm.add_player(pos(3,-4).pack(),3)
+    dm_row(mut dm,"overlap")
+    dm.add_player(pos(50,50).pack(),4)
+    dm_row(mut dm,"distant")
+    dm.remove_player(pos(0,0).pack(),1)
+    dm_row(mut dm,"keep")
+    dm.remove_player(pos(0,0).pack(),2)
+    _ = dm.players_nearby(pos(0,0).pack())
+    dm_row(mut dm,"remove")
+    dm.remove_player(pos(3,-4).pack(),3)
+    dm.add_player(pos(-31,29).pack(),3)
+    dm_row(mut dm,"move")
+    dm.add_player(pos(-100,-100).pack(),5)
+    dm.add_player(pos(100,-100).pack(),6)
+    dm.add_player(pos(-100,100).pack(),7)
+    dm_row(mut dm,"grow")
+    dm.remove_player(pos(50,50).pack(),4)
+    dm.remove_player(pos(-31,29).pack(),3)
+    dm.remove_player(pos(-100,-100).pack(),5)
+    dm.remove_player(pos(100,-100).pack(),6)
+    dm.remove_player(pos(-100,100).pack(),7)
+    dm_row(mut dm,"shrink")
+    dm.add_player(pos(0,0).pack(),8)
+    dm_row(mut dm,"return")
+}
+
+fn level_row(level: mut Level,label: str,players: List<(f64,f64)>) {
+    let count = usize.wrap(level.natural_spawn_chunk_count())
+    let candidates = level.spawning_chunks(players)
+    var keys = List<i64>()
+    for p in candidates { keys.push(p.pack()) }
+    row(String(label),keys,count)
+    var random = LegacyRandom.new(1103)
+    shuffle(mut keys, mut random)
+    row("{label}-shuffled",keys,count)
+    println("{label}-rng:{random.raw_seed()}")
+}
+
+fn levels() {
+    let at = pos(3,-2)
+    var small = Level.new(4,1)
+    small.add_player(at,1)
+    small.pump()
+    level_row(mut small,"small",[(56.0,-24.0)])
+    level_row(mut small,"no-near",[])
+    level_row(mut small,"far",[(456.0,-24.0)])
+    var wide = Level.new(8,2)
+    wide.add_player(at,1)
+    wide.pump()
+    level_row(mut wide,"wide-center",[(56.0,-24.0)])
+    level_row(mut wide,"wide-inner-move",[(63.75,-17.25)])
+    level_row(mut wide,"wide-boundary",[(48.0,-24.0)])
+    let next = pos(4,-2)
+    wide.move_player(at,next,1)
+    wide.pump()
+    level_row(mut wide,"wide-chunk-move",[(72.0,-24.0)])
+    wide.remove_player(next,1)
+    wide.pump()
+    level_row(mut wide,"wide-withdraw",[])
+}
+
+pub fn main() {
+    tracker()
+    levels()
+}

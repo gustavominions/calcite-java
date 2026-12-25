@@ -263,6 +263,12 @@ public final class ChunkDistanceManager {
         spawnGraph.runUpdates(Integer.MAX_VALUE,natural,this::playerSource);
         return natural.values.size();
     }
+    /** The natural-spawn counter's settled fastutil table order (D315), not
+     * simulation/holder order or sorted coordinate order. */
+    public List<Long> spawnCandidates() {
+        spawnGraph.runUpdates(Integer.MAX_VALUE,natural,this::playerSource);
+        return List.copyOf(natural.values.keySet());
+    }
     public Proximity nearby(long chunk) {
         spawnGraph.runUpdates(Integer.MAX_VALUE,natural,this::playerSource);
         int distance = natural.level(chunk);
