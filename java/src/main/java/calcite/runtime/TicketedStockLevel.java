@@ -38,7 +38,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         }
         void current(int wanted){
             check();
-            if(stage!=wanted||epoch!=locateEpoch)
+            // An already displayed zero-read/zero-scan second reply has nothing
+            // left to apply to a later holder generation.
+            boolean emptyReads=wanted==2&&proof.reads().scans().isEmpty()&&proof.reads().reads().isEmpty();
+            if(stage!=wanted||(epoch!=locateEpoch&&!emptyReads))
                 throw new IllegalStateException("stale or consumed locate receipt");
         }
         LocateSearchTape.Found answer(){current(1);return proof.answer();}
@@ -51,6 +54,13 @@ public final class TicketedStockLevel implements AutoCloseable {
     Optional<PendingLocate> prepareLocate(String structure,BlockPos from)throws IOException{
         check();return knownLocate(structure,from).map(PendingLocate::new);
     }
+    Optional<PendingLocate> prepareLocateCached(String structure,BlockPos from)throws IOException{
+        check();
+        return chunks.knownLocate(structure,from,at->chunks.locateStarts(at,locatedStarts.get(at),false))
+                .filter(p->p.answer().scans().isEmpty()&&p.reads().scans().isEmpty()&&p.reads().reads().isEmpty())
+                .map(PendingLocate::new);
+    }
+    java.util.Set<String> knownLocateNames()throws IOException{check();return chunks.knownLocateNames();}
     private void keepLocateScans(LocateSearchTape.Found body){
         if(!body.reads().isEmpty())throw new IllegalStateException("locate receipt requires generated reads");
         var accepted=new LinkedHashMap<ChunkPos,java.util.Set<String>>();

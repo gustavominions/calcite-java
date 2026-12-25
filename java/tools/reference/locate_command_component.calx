@@ -1,0 +1,24 @@
+module locate_command_component
+import chat.component.{Component, Argument, ClickEvent, HoverEvent}
+import nbt.tag.{Tag}
+import std.bytes.{hex}
+
+pub fn main(){
+    let fromx = 415
+    let fromz = 415
+    let fx = 304
+    let fz = 480
+    let dx = fx.wrapping_sub(fromx)
+    let dz = fz.wrapping_sub(fromz)
+    let square = dx.wrapping_mul(dx).wrapping_add(dz.wrapping_mul(dz))
+    let across = f32.nearest(f64(f32.nearest(square)).sqrt())
+    let distance = i32.wrap(i64.saturate(f64(across).floor()))
+    let place = Component.translatable_args("chat.coordinates", [Argument.Number(Tag.Int(fx)),Argument.Text(Component.literal("~")),Argument.Number(Tag.Int(fz))])
+    var link = Component.translatable("chat.square_brackets",[place]).colored("green")
+    link.style.click_event=some(ClickEvent.SuggestCommand("/tp @s 304 ~ 480"))
+    link.style.hover_event=some(HoverEvent.ShowText(Box(Component.translatable("chat.coordinates.tooltip",[]))))
+    let said=Component.translatable_args("commands.locate.structure.success",[Argument.Text(Component.literal("minecraft:fortress")),Argument.Text(link),Argument.Number(Tag.Int(distance))])
+    var bytes=List<u8>()
+    said.to_nbt().write_any(mut bytes)!
+    println(hex(bytes))
+}

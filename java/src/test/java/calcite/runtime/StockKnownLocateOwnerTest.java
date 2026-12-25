@@ -96,6 +96,22 @@ public final class StockKnownLocateOwnerTest {
                     if(level.available(CLOSE)||level.editable(CLOSE).isPresent()||level.loadingLevel(CLOSE)<=33)
                         throw new AssertionError("locate promoted a ticket");
                     unchanged(before,images(region));
+                    // Actual cached-only command adapter refuses raw saved candidates before
+                    // any owner accepted them. It does not read disk to answer a command.
+                    var zeros=new calcite.game.Vec3(0,0,0);
+                    var position=new calcite.game.Vec3(FROM.x(),FROM.y(),FROM.z());
+                    var motion=new calcite.game.AuthoritativeMovement.Snapshot(
+                            new calcite.game.AuthoritativeMovement.Physics(position,zeros,false,false,false,false,null,false),
+                            new calcite.game.AuthoritativeMovement.Angles(0,0),calcite.game.AuthoritativeMovement.Profile.SURVIVAL,
+                            position,position,zeros,0,0,0,false,0,true,false);
+                    var player=new PreparedCohortService.Player(new UUID(819,1),"fixture",17,DIM,motion);
+                    try(var adapter=StockLiveLocate.open(level,1,null).orElseThrow()){
+                        eq(adapter.command("locate structure fortress",4,player),Optional.empty());
+                        eq(adapter.afterPeers().reads(),List.of());
+                    }
+                    try(var liveDisabled=ReplayInputTape.record(root.resolve("disabled-live.input"))){
+                        eq(StockLiveLocate.open(level,1,liveDisabled),Optional.empty());
+                    }
                     // Two late requests, out-of-order readiness, an immediate request
                     // during the next cut, then stop with an unanswered request.
                     Path phases=root.resolve("phase.input");
@@ -129,6 +145,13 @@ public final class StockKnownLocateOwnerTest {
                     try(var tape=ReplayInputTape.replay(bad);var phase=new StockLocatePhase(tape,Map.of(1,level))){
                         try{phase.ask(1,FORT,FROM,false);throw new AssertionError("wrong recorded answer");}
                         catch(calcite.wire.ProtocolException expected){reject(phase::waiting);}
+                    }
+                    try(var adapter=StockLiveLocate.open(level,1,null).orElseThrow()){
+                        eq(adapter.command("locate structure fortress",1,player),Optional.empty());
+                        var located=adapter.command("locate structure fortress",2,player).orElseThrow();
+                        eq(located.found().at().orElseThrow(),new BlockPos(304,0,480));
+                        eq(adapter.afterPeers().reads(),List.of(1L));
+                        eq(adapter.afterPeers().reads(),List.of());
                     }
                     // Pending proof becomes stale when the real level publishes a new FULL
                     // holder. It cannot subsequently record an answer.

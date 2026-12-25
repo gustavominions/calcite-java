@@ -29,12 +29,12 @@ predicate, validates the known-only payload against that level's proof
 legacy synchronous search, generated STRUCTURE_STARTS read, provider,
 new authority or raw arbitrary recorded answer is admitted.
 
-The live packet/command dispatcher still has no locate worker and no
-invocation of this phase. Do not claim the user-facing locate command,
-production packet-phase schedule, or general native/Java replay is
-implemented. The whole-server tag-80 guard remains in place. The explicit
-phase API is tested with controlled eligibility (the same kind of cut the
-native CAL-3075 tests hold/release), not a claim about actual worker timing.
+The general live locate worker and whole-server replay are still absent.
+See JAVA-STOCK-LIVE-KNOWN-LOCATE.md for the subsequently bound narrower
+ordinary live cached-only subset, whose second receipt has no reads to
+apply. The whole-server tag-80 guard remains in place. This explicit
+phase API is tested with controlled eligibility, not a claim about
+actual asynchronous worker timing.
 
 ## actual owner fixture
 

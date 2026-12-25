@@ -124,18 +124,29 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * Reject missing/unknown starts because the currently FULL-only ticket owner cannot
      * reproduce the locate's ordered STRUCTURE_STARTS publication. */
     public Optional<StockKnownLocate.Proof> knownLocate(String id,calcite.game.BlockPos from,StockKnownLocate.Read read)throws IOException{
+        var place=knownLocatePlacement(id);
+        return place.isEmpty()?Optional.empty():StockKnownLocate.prove(seed,place.orElseThrow(),id,from,read);
+    }
+
+    /** Registry names backed by the actual pinned supported generator, not a guessed parser registry. */
+    public Set<String> knownLocateNames(){
+        var names=new java.util.HashSet<String>();
+        for(String id:List.of("minecraft:fortress","minecraft:bastion_remnant"))
+            if(knownLocatePlacement(id).isPresent())names.add(id);
+        return Set.copyOf(names);
+    }
+
+    private Optional<StructurePlacements.RandomSpread> knownLocatePlacement(String id){
         if(!structures||kind!=Kind.NOISE||!dimension.equals("minecraft:the_nether")
                 ||!Set.of("minecraft:fortress","minecraft:bastion_remnant").contains(id))return Optional.empty();
         var entries=structureAssets.assets().sets().stream()
                 .filter(e->e.members().stream().anyMatch(m->m.name().equals(id))).toList();
         if(entries.size()!=1)return Optional.empty();
-        var e=entries.getFirst();
-        var possible=Set.copyOf(source.possibleBiomes());
+        var e=entries.getFirst();var possible=Set.copyOf(source.possibleBiomes());
         if(!e.name().equals("minecraft:nether_complexes")||!(e.placement() instanceof StructurePlacements.RandomSpread p)
                 ||e.members().stream().noneMatch(m->m.name().equals(id)
                   &&m.biomes().stream().anyMatch(possible::contains)))return Optional.empty();
-        // The pinned nether_complexes asset has zero locate offset in all three axes.
-        return StockKnownLocate.prove(seed,p,id,from,read);
+        return Optional.of(p);
     }
 
     public Optional<BlockPos> uniformInitialSpawn() {

@@ -484,7 +484,10 @@ final class OnlineServer {
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
-                        return dispatch(player,command,players,access,operatorLevel(player.id()));
+                        int permission=operatorLevel(player.id());
+                        var locate=calcite.runtime.StockLocateCommand.execute(command,permission,commandFeedback.get(),player,access);
+                        if(locate.isPresent())return locate;
+                        return dispatch(player,command,players,access,permission);
                     }
                     private Optional<List<byte[]>> dispatch(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access,

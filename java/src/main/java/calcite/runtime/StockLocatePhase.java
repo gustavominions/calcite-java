@@ -36,11 +36,19 @@ public final class StockLocatePhase implements AutoCloseable {
     /** The caller has already decided command eligibility; unsupported searches produce no acceptance. */
     public Optional<Acceptance> ask(int dimension,String structure,
                                     BlockPos from,boolean inTime)throws IOException{
+        return ask(dimension,structure,from,inTime,false);
+    }
+    Optional<Acceptance> askCached(int dimension,String structure,BlockPos from)throws IOException{
+        if(tape.mode()!=ReplayInputTape.Mode.LIVE)throw new IllegalStateException("cached live locate is not a recording owner");
+        return ask(dimension,structure,from,true,true);
+    }
+    private Optional<Acceptance> ask(int dimension,String structure,BlockPos from,boolean inTime,
+            boolean cachedOnly)throws IOException{
         check();busy=true;TicketedStockLevel.PendingLocate receipt=null;
         try{
             var level=levels.get(dimension);
             if(level==null)throw new IllegalArgumentException("unknown locate level slot");
-            var made=level.prepareLocate(structure,from);
+            var made=cachedOnly?level.prepareLocateCached(structure,from):level.prepareLocate(structure,from);
             if(made.isEmpty())return Optional.empty();
             receipt=made.get();receipt.admit();
             var pending=new Pending(Math.incrementExact(next),receipt);

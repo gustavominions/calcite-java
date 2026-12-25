@@ -1416,6 +1416,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         Optional<List<byte[]>> execute(String command)throws IOException;
         default Optional<String> preprocess(String command)throws IOException{return Optional.of(command);}
         default int permission(){return 0;}
+        default java.util.Set<String> commandRegistryNames(String registry){return null;}
         default calcite.wire.PlayCommandSuggestions.Response suggestions(
                 calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
             return calcite.wire.PlayCommandSuggestions.empty(request);

@@ -662,12 +662,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return stock.knownLocate(id,at,read);
     }
 
+    java.util.Set<String> knownLocateNames()throws IOException{
+        check();
+        return storage.stockLocateUnkeyed()&&generate instanceof StockWorldGeneration stock
+                ?stock.knownLocateNames():java.util.Set.of();
+    }
+
     StockLocateStarts locateStarts(ChunkPos at,java.util.Set<String> cached)throws IOException {
+        return locateStarts(at,cached,true);
+    }
+    StockLocateStarts locateStarts(ChunkPos at,java.util.Set<String> cached,boolean readDisk)throws IOException {
         check();
         var held=editable(at);
         if(held.isPresent())return StockLocateStarts.held(at,structureIndex(held.get().originalDocument()).startNames());
         if(cached!=null)return StockLocateStarts.held(at,cached);
-        return storage.locateStarts(at);
+        return readDisk?storage.locateStarts(at):StockLocateStarts.unknown(at);
     }
 
     calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document) {

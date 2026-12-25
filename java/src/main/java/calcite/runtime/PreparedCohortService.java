@@ -126,6 +126,8 @@ public final class PreparedCohortService {
                 Optional<calcite.wire.NbtCodec.Tag> shown)throws IOException {
             throw new IllegalStateException("no signed chat owner");
         }
+        /** A complete no-read locate proof on the same direct operator command source. */
+        default Optional<StockLocateCommand.Located> knownLocate(String command)throws IOException{return Optional.empty();}
         default int editRecipes(List<UUID> players,boolean give,String key)throws IOException {return -1;}
         default Optional<calcite.wire.ScalarItemStacks.Stack> commandHand(UUID player,boolean offhand)throws IOException {
             return Optional.empty();
@@ -408,6 +410,8 @@ public final class PreparedCohortService {
         default calcite.world.PreparedWorldBorder border(String dimension)throws IOException {
             throw new IOException("world border is unavailable");
         }
+        /** Explicit stock level admission for the bounded no-read locate caller. */
+        default Optional<TicketedStockLevel> locateLevel(String dimension){return Optional.empty();}
         /** Resolve on the world owner when a verified player joins a saved dimension. */
         default TicketedStockLevel level(String dimension)throws IOException {
             if(!"minecraft:overworld".equals(dimension))throw new IOException("dimension is not available in this world owner");
@@ -659,6 +663,7 @@ public final class PreparedCohortService {
         var plates=new LivePressurePlates();
         var tickSamples=new TickDebugSamples<Slot>();
         var ticketed=new CompletableFuture<TicketedWorld>();
+        var stockLocate=new AtomicReference<StockLiveLocate>();
         var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
         var shutdown=policy.shutdownStatus();
         shutdown.enter("saved world startup");
@@ -869,6 +874,13 @@ public final class PreparedCohortService {
                                     var source=owner.peerState().orElse(null);
                                     return source==null?0:afterTick.operatorLevel(player(source).id());
                                   }
+                                  @Override public java.util.Set<String> commandRegistryNames(String registry){
+                                    if(!registry.equals(StockLocateCommand.REGISTRY))return null;
+                                    var locate=stockLocate.get();var source=owner.peerState().orElse(null);
+                                    if(locate==null||source==null||permission()<2||permission()>4)return null;
+                                    var names=locate.names(source.dimension());
+                                    return names.isEmpty()?null:names;
+                                  }
                                   @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(
                                           calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
                                     var source=owner.peerState().orElse(null);
@@ -903,6 +915,19 @@ public final class PreparedCohortService {
                                         private void check() {
                                             if(!active[0]||Thread.currentThread()!=caller)
                                                 throw new IllegalStateException("command access expired");
+                                        }
+                                        @Override public Optional<StockLocateCommand.Located> knownLocate(String requested)throws IOException{
+                                            check();
+                                            // The observer/plugin wrappers may not use a nested/rewritten context
+                                            // to borrow this direct command's source or operator authority.
+                                            if(tape!=null||!requested.equals(command)||slot.finished||slot.closed)return Optional.empty();
+                                            var locate=stockLocate.get();var current=owner.peerState().orElse(null);
+                                            if(locate==null||current==null||current.entity()!=source.entity()
+                                                    ||!current.tab().id().equals(source.tab().id())
+                                                    ||!current.dimension().equals(source.dimension())
+                                                    ||!current.motion().position().equals(source.motion().position()))return Optional.empty();
+                                            int permission=afterTick.operatorLevel(current.tab().id());
+                                            return locate.command(requested,permission,selectorPlayer(current,owner));
                                         }
                                         @Override public void broadcast(List<byte[]> packets) {
                                             check();
@@ -1171,6 +1196,18 @@ public final class PreparedCohortService {
                                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
                                             slot.owner.liftFromBlock(dimension,pos);
                                     });
+                                    // Do not admit a new action into a recording that lacks the live
+                                    // replay dispatcher for this command. The ordinary parser path remains.
+                                    if(tape==null){
+                                        for(int dim=0;dim<world.realms().size();dim++){
+                                            String name=world.realms().get(dim).name();
+                                            if(name.equals("minecraft:the_nether")){
+                                                var level=opened.locateLevel(name);
+                                                if(level.isPresent())stockLocate.set(StockLiveLocate.open(level.get(),dim,null).orElse(null));
+                                                break;
+                                            }
+                                        }
+                                    }
                                 }
                                 catch(IOException|RuntimeException failure){try{opened.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;}
                                 ticketed.complete(opened);
@@ -1351,6 +1388,10 @@ public final class PreparedCohortService {
                             }
                         }
                     }
+                    // The peer turns above have accepted direct commands. Known-only locate
+                    // answers already shown to their source leave only zero-read map receipts.
+                    var locate=stockLocate.get();
+                    if(locate!=null)locate.afterPeers();
                     if(worldFactory!=null)finishSleeping(live,world,ticketed.getNow(null));
                     if(publications!=null){
                         var changes=publications.drain();
@@ -1462,6 +1503,10 @@ public final class PreparedCohortService {
                 try{afterTick.stopped();}
                 catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
                         failure instanceof IOException io?io:new IOException("cohort stop callback failed",failure));}
+                var locate=stockLocate.getAndSet(null);
+                if(locate!=null)try{locate.close();}catch(RuntimeException failure){
+                    tickFailure.compareAndSet(null,new IOException("locate owner close failed",failure));
+                }
                 shutdown.enter("transfer and peer owner shutdown");
                 for(var slot:slots){
                     if(slot.landing!=null){

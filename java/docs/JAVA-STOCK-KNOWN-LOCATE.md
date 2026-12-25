@@ -27,12 +27,12 @@ positive proof is returned. No fallback dimension, negated result,
 structure tag, protected seed, non-stock registry, timing claim or
 generated read is supplied. `nanos` remains zero on these proof payloads.
 
-This is not a live player command yet: the production scheduler still
-needs to install the delayed second receipt at the actual recorded tick,
-apply any new STRUCTURE_STARTS reads on the owner, and retain native
-per-level known-start scans across commands. The existing command
-permissions and dispatcher are unchanged. The whole-server replay guard
-from tag 80 remains in effect; this proof does not loosen it.
+This proof alone does not execute a command. A subsequent scoped phase
+and actual cached-only live command are documented separately in
+JAVA-STOCK-LOCATE-PHASE.md and JAVA-STOCK-LIVE-KNOWN-LOCATE.md. The
+production scheduler still needs to apply new STRUCTURE_STARTS reads
+and install late receipts at their recorded ticks. The whole-server
+replay guard from tag 80 remains in effect.
 
 ## focused physical receipt
 

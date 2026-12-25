@@ -1185,7 +1185,7 @@ public final class BoundedPlayTranscript {
                         endKeepAlive(e,outputs);return;
                     }
                 }else if(s.peerCommand!=null&&e.chat!=null&&AuthenticatedPlayChat.supportsCommandPacketId(id)){
-                    var decision=e.chat.routeCommand(packet,s.peerCommand.permission(),name->null);
+                    var decision=e.chat.routeCommand(packet,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
                     if(decision instanceof AuthenticatedPlayChat.Close close){
                         endWithTranslation(e,outputs.bodies,close.translationKey(),CloseReason.REJECTED_PACKET);return;
                     }
@@ -1197,7 +1197,7 @@ public final class BoundedPlayTranscript {
                             String text=edited.orElseThrow();
                             if(text.equals(command.command()))commandReplies(e,s.peerCommand.executeValidated(command),outputs);
                             else {
-                                var unsigned=e.chat.validateRewrittenCommand(text,s.peerCommand.permission(),name->null);
+                                var unsigned=e.chat.validateRewrittenCommand(text,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
                                 if(unsigned instanceof AuthenticatedPlayChat.Notice notice)
                                     outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
                                 else if(unsigned instanceof AuthenticatedPlayChat.CommandAccepted)

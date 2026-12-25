@@ -730,3 +730,14 @@ supervisor support is claimed beyond the tested owner slices.
   54/54 native observations, 5 full and 7 marker-only packet bodies and
   42 silences exact, save unchanged. Nether rotation, raster drawing and
   frame tracker still unsupported.
+
+## Thirty-ninth implementation slice
+
+- #1749 actual ordinary direct operator locate structure command for
+  complete held/cached-only stock Nether fortress/bastion proof.
+  Native show_located component bytes match exactly, real two encrypted
+  local protocol-779 clients with authenticated command routing and
+  ephemeral test authority: operator same-source response, ordinary,
+  nested, unknown and preprocessing-canceled commands refused, deferred
+  zero-read receipt and next command healthy. Live generated starts,
+  recording/replay and other locate routes remain unsupported.

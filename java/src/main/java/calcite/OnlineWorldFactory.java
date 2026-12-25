@@ -210,6 +210,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return world.drainClientRuleUpdates();
             }
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
+            @Override public Optional<TicketedStockLevel> locateLevel(String dimension){
+                return dimension.equals("minecraft:the_nether")&&levelRandoms.containsKey(dimension)
+                        ?Optional.of(world.level(dimension)):Optional.empty();
+            }
             public java.util.OptionalLong generationSeed(String dimension) { return world.generationSeed(dimension); }
             public calcite.world.PreparedWorldBorder border(String dimension) { return world.border(dimension); }
             public PlayLevelInfoPackets.Time time(PinnedVanillaRegistrySnapshot registry, String dimension,
