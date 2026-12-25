@@ -104,6 +104,15 @@ public final class LiveItemEntities {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
     }
     public record ItemSurface(float speed,float friction) {}
+    /** Ordinary supported resident inside effects, consumed by its next self move. */
+    public enum ResidentStuck {
+        NONE(1,1,1), WEB(.25,(double).05F,.25), YOUNG_BERRY((double).8F,.75,(double).8F);
+        private final double x,y,z;
+        ResidentStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
+        Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
+    }
+    public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
+
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
@@ -154,6 +163,10 @@ public final class LiveItemEntities {
         default calcite.game.BodyKinematics.Fall residentLivingFall(Aabb box,Vec3 feet,float width,float height,
                                                                      Vec3 ask,Vec3 moved,double prior,boolean land){
             return residentFall(box,ask,moved,prior,land);
+        }
+        default LivingFall residentLivingEffects(Aabb box,Vec3 feet,float width,float height,
+                                                  Vec3 ask,Vec3 moved,double prior,boolean land){
+            return new LivingFall(residentLivingFall(box,feet,width,height,ask,moved,prior,land),ResidentStuck.NONE);
         }
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){return 0;}
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier,
@@ -1137,13 +1150,13 @@ public final class LiveItemEntities {
         if(!tickPrepared(cut,ticking,listing,gameTime,difficulty))throw new IllegalStateException("resident cut changed in its owner turn");
     }
     void tickOwnedNatural(TicketedStockLevel.SpawnCandidates candidates,Collection<ChunkPos> active,
-            Map<ChunkPos,Long> listing,long time,int difficulty,java.util.random.RandomGenerator ownerRandom)throws IOException{
+            Map<ChunkPos,Long> listing,long time,int difficulty,java.util.random.RandomGenerator ownerRandom,LiveNaturalSpawning.Inhabit inhabit)throws IOException{
         check();
-        if(spawning==null)return;
+        if(spawning==null){for(var pos:candidates.ordered())inhabit.tick(pos);return;}
         var listed=java.util.Collections.unmodifiableSet(new LinkedHashSet<>(listing.keySet()));
         for(var pos:listed)if(world.available(pos))activate(pos);
         spawning.tickOwnedCandidates(candidates.tracked(),candidates.ordered(),listed,new LinkedHashSet<>(active),
-                time,difficulty,this::activate,this::untouchedCount,ownerRandom);
+                time,difficulty,this::activate,this::untouchedCount,ownerRandom,inhabit);
     }
     void tickAfterNatural(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException{
         var cut=prepareResidents(ticking,Objects.requireNonNull(listing));

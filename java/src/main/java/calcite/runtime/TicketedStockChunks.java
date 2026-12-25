@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.ChunkDistanceManager;
+import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPacket;
 import calcite.world.ChunkPos;
 import calcite.world.StockWorldGeneration;
@@ -15,6 +16,9 @@ import calcite.world.LiveChunkEditor;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.OptionalLong;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -156,6 +160,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         long haloRevision;
         boolean haloPreparing;
         long readyOrder;
+        long inhabitedDelta;
         boolean beenFull;
         Boolean generated = false;
         SavedChunkFeed.LoadedChunk editable;
@@ -205,6 +210,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Map<ChunkPos,FreshStockLighting.Full> lightWrites=new java.util.LinkedHashMap<>();
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
+    private final LinkedHashSet<ChunkPos> inhabitedDirty=new LinkedHashSet<>();
     private final Map<ChunkPos,Future<?>> withdrawing=new HashMap<>();
     // Track writes while detached halo reads are outstanding. Old entries are bounded;
     // eviction forces a conservative reread for older snapshots.
@@ -773,23 +779,80 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         saveOwned(position,updated);
     }
 
-    private void saveOwned(ChunkPos position,FreshStockLighting.Full updated)throws IOException {
+    private static long inhabited(ChunkNbtDocument doc){
+        return switch(doc.tag().children().get("InhabitedTime")){
+            case LongTag n -> n.value(); case IntTag n -> n.value();
+            case ShortTag n -> n.value(); case ByteTag n -> n.value();
+            case DoubleTag n -> (long)n.value(); case FloatTag n -> (long)n.value();
+            case null,default -> 0L;
+        };
+    }
+    void inhabit(ChunkPos at)throws IOException{
+        check();var body=sendable(at);
+        if(body==null||body.full.document()==null||!body.permitted.get())
+            throw new IOException("inhabited column is no longer a held FULL body");
+        body.inhabitedDelta++;inhabitedDirty.add(at);
+    }
+    OptionalLong inhabitedTime(ChunkPos at){
+        check();var body=sendable(at);
+        return body==null||body.full.document()==null?OptionalLong.empty():OptionalLong.of(inhabited(body.full.document())+body.inhabitedDelta);
+    }
+    private ChunkNbtDocument withLiveInhabited(ChunkPos at,ChunkNbtDocument snapshot){
+        if(snapshot==null||!inhabitedDirty.contains(at))return snapshot;
+        var body=work.get(at);var fields=new LinkedHashMap<>(snapshot.tag().children());
+        fields.put("InhabitedTime",new LongTag(inhabited(body.full.document())+body.inhabitedDelta));
+        return snapshot.withTag(new CompoundTag(fields));
+    }
+    Optional<ChunkNbtDocument> liveSnapshot(ChunkPos at){
+        check();var body=sendable(at);
+        if(body==null)return Optional.empty();
+        return lighting.snapshot(at).or(()->Optional.ofNullable(body.full.document())).map(doc->withLiveInhabited(at,doc));
+    }
+    private void saveOwned(ChunkPos position,FreshStockLighting.Full updated)throws IOException{
+        saveOwned(position,updated,gameTime.getAsLong());
+    }
+    private void saveOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException {
         var current=work.get(position);
         if(current==null||current.full==null)throw new IOException("stock chunk is no longer owned");
         var before=current.full.document();var after=updated.document();
         if(before==null||after==null||!position.equals(updated.packet().position())||!position.equals(after.position()))
             throw new IOException("edited stock chunk lacks a matching document");
+        if(!current.permitted.get())throw new IOException("stock save permit withdrawn");
+        boolean dirty=inhabitedDirty.contains(position);
+        Tag wanted=dirty?new LongTag(inhabited(before)+current.inhabitedDelta):before.tag().children().get("InhabitedTime");
+        if(dirty||!Objects.equals(after.tag().children().get("InhabitedTime"),wanted)){
+            var fields=new LinkedHashMap<>(after.tag().children());
+            if(wanted==null)fields.remove("InhabitedTime");else fields.put("InhabitedTime",wanted);
+            if(dirty)fields.put("LastUpdate",new LongTag(saveTime));
+            after=after.withTag(new CompoundTag(fields));updated=new FreshStockLighting.Full(updated.packet(),updated.ticks(),after);
+        }
         SavedChunkFeed.LoadedChunk decoded=null;
         if(current.editable!=null)decoded=SavedChunkFeed.decodeStock(after,dimension);
         storage.save(position,before,after,current.permitted);
+        if(!current.permitted.get())throw new IOException("stock save permit withdrawn during commit");
         recordWrite(position);
         current.full=updated;
+        if(dirty){current.inhabitedDelta=0;inhabitedDirty.remove(position);}
         if(decoded!=null){
             var prior=current.editable;
             current.editable=new SavedChunkFeed.LoadedChunk(position,prior.world(),decoded.sky(),decoded.block(),
                     decoded.projected(),decoded.entityPositions(),after,null);
             lighting.rebase(current.editable);
         }
+    }
+
+    private void persistInhabited(ChunkPos at,long time)throws IOException{
+        if(!inhabitedDirty.contains(at))return;
+        var body=work.get(at);
+        if(body==null||body.full==null)throw new IOException("inhabited holder lost before save");
+        saveOwned(at,body.full,time);
+    }
+    void checkpointInhabited(long time)throws IOException{
+        check();flushLighting();Exception first=null;
+        for(var at:List.copyOf(inhabitedDirty))try{persistInhabited(at,time);}
+        catch(IOException|RuntimeException error){if(first==null)first=error;else if(first!=error)first.addSuppressed(error);}
+        if(first instanceof IOException e)throw e;
+        if(first instanceof RuntimeException e)throw e;
     }
 
     void pin(ChunkPos position){
@@ -823,12 +886,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     collectLighting();
                     flushLighting();
                 }
+                persistInhabited(position,gameTime.getAsLong());
                 beforeEviction(position,current);
                 lighting.withdraw(position);
                 collectLighting();
                 flushLighting();
             }catch(IOException failure){throw new UncheckedIOException(failure);}
-        } else beforeEviction(position,current);
+        } else {
+            if(inhabitedDirty.contains(position))throw new IllegalStateException("inhabited holder lost its editable body");
+            beforeEviction(position,current);
+        }
         current.permitted.set(false);
         // The old result is no longer admissible, but its worker may still be finishing the slot.
         if(work.remove(position,current)&&!current.job.isDone())withdrawing.put(position,current.job);
@@ -839,7 +906,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     @Override public void close(){
         check();
         try {
-            flushLighting();
+            checkpointInhabited(gameTime.getAsLong());
             for(var slot:List.copyOf(work.entrySet()))beforeEviction(slot.getKey(),slot.getValue());
         }
         catch(IOException failure){throw new UncheckedIOException(failure);}
@@ -847,7 +914,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             closed=true;
             for(var current:work.values())current.permitted.set(false);
             for(var border:borders.values())border.permit.set(false);
-            borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();
+            borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();inhabitedDirty.clear();
         }
     }
 }

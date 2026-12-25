@@ -317,6 +317,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             if(b.isEmpty()&&f.isEmpty()&&previous.blocks().isEmpty()&&previous.fluids().isEmpty())continue;
             hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime);
         }
+        level.checkpointInhabited(gameTime);
     }
     private void release(ChunkPos at,long gameTime)throws IOException{
         var b=blocks.save(at,gameTime).orElseThrow();

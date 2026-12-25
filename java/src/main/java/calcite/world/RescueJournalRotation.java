@@ -23,6 +23,7 @@ final class RescueJournalRotation implements AutoCloseable {
     private record Meta(long tick, int length, long checksum, long generation) {}
     private record Named(long number, Path path) {}
 
+    private static final long MERGE_FROM=8L<<20;
     private static final Pattern COLUMN = Pattern.compile("c\\.-?[0-9]+\\.-?[0-9]+\\.chunk");
     private final Path directory;
     private final String prefix;
@@ -37,6 +38,21 @@ final class RescueJournalRotation implements AutoCloseable {
     private Long oldest;
     private volatile Throwable failure;
     private boolean closed, compactionDeferred;
+    private MetadataBase writingBase;
+    private final Map<String,Meta> afterBase=new LinkedHashMap<>();
+
+    /** Exact closed extent of the earlier journal while a new unnamed
+     * generation is accepting records. Not a general full-save receipt. */
+    private record Source(Path path,long size,Object key,byte[] header) {}
+    static final class MetadataBase {
+        private final Source prior;
+        private final long generation;
+        private final String levelHash;
+        private MetadataBase(Source prior,long generation,String levelHash){
+            this.prior=prior;this.generation=generation;this.levelHash=levelHash;
+        }
+    }
+    private Source activeSource(){return new Source(path,size,activeFileKey,activeHeader);}
 
     private RescueJournalRotation(Path directory, String prefix, long maxBytes, HeaderSource headers) {
         this.directory = directory;
@@ -59,6 +75,10 @@ final class RescueJournalRotation implements AutoCloseable {
 
     /** Appends one durable batch, then compacts if the size threshold was crossed. */
     synchronized boolean append(long tick, List<Entry> entries) throws IOException {
+        return append(tick,entries,true);
+    }
+
+    private boolean append(long tick,List<Entry> entries,boolean compact)throws IOException{
         requireActive();
         var changes = new LinkedHashMap<String, Meta>();
         var records = new ArrayList<RescueJournalFrames.Record>();
@@ -71,6 +91,10 @@ final class RescueJournalRotation implements AutoCloseable {
             crc.update(payload, 0, payload.length);
             var meta = new Meta(record.tick(), payload.length, crc.getValue(), entry.generation);
             var previous = changes.getOrDefault(record.key(), metadata.get(record.key()));
+            if(writingBase!=null&&(record.key().equals("level.dat")
+                    ||Long.compareUnsigned(entry.generation,writingBase.generation)<0
+                    ||previous!=null&&spatial(record.key())&&Long.compareUnsigned(previous.tick,meta.tick)>0))
+                throw new IOException("record cannot cross the held metadata base");
             if (previous != null && !entry.force && previous.length == meta.length
                     && previous.checksum == meta.checksum
                     && Long.compareUnsigned(previous.generation, meta.generation) >= 0
@@ -88,16 +112,158 @@ final class RescueJournalRotation implements AutoCloseable {
             throw failure;
         }
         metadata.putAll(changes);
+        if(writingBase!=null)afterBase.putAll(changes);
         if (batchOldest != null) oldest = lower(oldest, batchOldest);
         size = nextSize;
-        if (size > compactAt) rotate(true, false, 0, true);
+        if (compact&&writingBase==null&&size>compactAt) rotate(true, false, 0, true);
         return true;
+    }
+
+    /** Ordinary stock metadata subset of native begin_base. The whole file
+     * batch is durable before the unnamed successor can become active. The
+     * small-journal and already-deferred paths keep their existing writer. */
+    synchronized MetadataBase appendMetadataBase(long tick,List<Entry> entries,long generation,String levelHash)throws IOException{
+        requireActive();
+        if(writingBase!=null)throw new IOException("metadata journal base already held");
+        if(generation<=0||levelHash==null||!levelHash.matches("[0-9a-f]{64}"))
+            throw new IOException("metadata journal base has no level identity or generation");
+        int levels=0;
+        for(var entry:entries){
+            if(Long.compareUnsigned(entry.generation,generation)>=0)
+                throw new IOException("metadata journal base batch is not before its generation");
+            if(entry.record.key().equals("level.dat")){
+                levels++;
+                if(!SavedWorldWritePlan.digest(entry.record.payload()).equals(levelHash))
+                    throw new IOException("metadata journal base level image differs");
+            }
+        }
+        if(levels!=1)throw new IOException("metadata journal base requires one level image");
+        boolean appended=append(tick,entries,false);
+        if(!appended||!prefix.equals("journal")||size<=MERGE_FROM||compactionDeferred||metadata.isEmpty()){
+            if(appended&&size>compactAt)rotate(true,false,0,true);
+            return null;
+        }
+        RescueJournalFile replacement=null;
+        try{
+            var prior=listed();
+            // Cold startup retires all earlier journals before creating this
+            // owner. Do not start a two-source rewrite over ambiguous extra files.
+            checkCheckpointFile();
+            var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+            metadata.forEach((key,meta)->expected.put(key,expectation(meta)));
+            // Before allowing the actual target writer to start, make sure
+            // the older journal still contains all exact live source records.
+            try(var checked=retain(activeSource(),expected)){checked.verifySource();}
+            long number=nextApart(prior.getLast().number);
+            Path next=directory.resolve(prefix+"-"+Long.toUnsignedString(number)+".bin");
+            var named=headers.current();
+            if(named.levelHash().isEmpty())throw new IOException("current level identity unavailable before metadata base");
+            var unnamed=new RescueJournalFrames.Header(named.level(),named.dataVersion(),named.id(),"",named.startedMs());
+            byte[] header=RescueJournalWriter.start(unnamed);
+            try{replacement=RescueJournalFile.createForCompaction(next,unnamed);}
+            catch(RescueJournalFile.OpenRefused refused){
+                if(!canDeferCompaction(prior,next))throw refused;
+                compactionDeferred=true;compactAt=saturatedAdd(size,maxBytes);
+                return null;
+            }
+            var identity=Files.readAttributes(next,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!identity.isRegularFile()||identity.size()!=header.length)
+                throw new IOException("unnamed journal changed before publication");
+            syncDirectory();
+            var base=new MetadataBase(activeSource(),generation,levelHash);
+            file.close();
+            file=replacement;replacement=null;
+            path=next;size=header.length;activeHeader=header;activeFileKey=identity.fileKey();
+            writingBase=base;afterBase.clear();
+            return base;
+        }catch(IOException|RuntimeException failed){
+            failure=failed;
+            if(replacement!=null)try{replacement.close();}catch(IOException close){failed.addSuppressed(close);}
+            throw failed;
+        }
+    }
+
+    private static long nextApart(long number)throws IOException{
+        long next=number+2;
+        if(Long.compareUnsigned(next,number)<=0)throw new IOException("journal ordinal exhausted");
+        return next;
+    }
+
+    private static RescueJournalRetained.Expected expectation(Meta m){
+        return new RescueJournalRetained.Expected(m.tick,m.length,m.checksum);
+    }
+    private static RescueJournalRetained retain(Source source,Map<String,RescueJournalRetained.Expected> expected)throws IOException{
+        return RescueJournalRetained.open(source.path,source.size,source.key,source.header,expected);
+    }
+    private record Run(boolean later,List<String> keys) {}
+
+    /** The actual metadata files are durable. Name their current level, then
+     * retain every latest record from both checked extents. This is not a
+     * complete native full-save/prune: unrelated pre-base keys are retained. */
+    synchronized void endMetadataBase(MetadataBase exact)throws IOException{
+        requireActive();
+        if(exact==null||writingBase!=exact)throw new IOException("stale metadata journal base receipt");
+        RescueJournalFile replacement=null;
+        try{
+            var prior=listed();
+            if(prior.size()!=2||!prior.getFirst().path.equals(exact.prior.path)||!prior.getLast().path.equals(path))
+                throw new IOException("metadata base journal set changed");
+            var header=headers.current();
+            if(header.levelHash().isEmpty()||!header.levelHash().equals(exact.levelHash))
+                throw new IOException("published level identity differs from held metadata base");
+            var before=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+            var later=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+            var runs=new ArrayList<Run>();
+            ArrayList<String> run=null;boolean fromLater=false;
+            for(var entry:metadata.entrySet()){
+                boolean there=afterBase.containsKey(entry.getKey());
+                (there?later:before).put(entry.getKey(),expectation(entry.getValue()));
+                if(run==null||there!=fromLater){
+                    run=new ArrayList<>();fromLater=there;runs.add(new Run(there,run));
+                }
+                run.add(entry.getKey());
+            }
+            long number=nextApart(prior.getLast().number);
+            Path next=directory.resolve(prefix+"-"+Long.toUnsignedString(number)+".bin");
+            byte[] nextHeader=RescueJournalWriter.start(header);
+            long nextSize=nextHeader.length;
+            try(var old=retain(exact.prior,before);var active=retain(activeSource(),later)){
+                long tick=Long.compareUnsigned(old.tick(),active.tick())>=0?old.tick():active.tick();
+                replacement=RescueJournalFile.create(next,header);
+                for(var part:runs){
+                    var source=part.later?active:old;
+                    for(var piece:source.piecesFor(part.keys)){
+                        replacement.appendRetained(tick,source,piece);
+                        nextSize=addSize(nextSize,piece.bytes());
+                    }
+                }
+                old.verifySource();active.verifySource();
+            }
+            var identity=Files.readAttributes(next,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!identity.isRegularFile()||identity.size()!=nextSize)
+                throw new IOException("named metadata base journal changed before publication");
+            syncDirectory();
+            file.close();
+            file=replacement;replacement=null;
+            path=next;size=nextSize;activeHeader=nextHeader;activeFileKey=identity.fileKey();
+            compactAt=size>=maxBytes?saturatedAdd(size,maxBytes):maxBytes;
+            // Only the already fully synced exact union can replace these
+            // earlier journals. Oldest first, same refusal rule as rotate.
+            try{for(var retired:prior)Files.deleteIfExists(retired.path);}
+            catch(IOException failed){try{syncDirectory();}catch(IOException sync){failed.addSuppressed(sync);}throw failed;}
+            syncDirectory();
+            writingBase=null;afterBase.clear();compactionDeferred=false;
+        }catch(IOException|RuntimeException failed){
+            failure=failed;
+            if(replacement!=null)try{replacement.close();}catch(IOException close){failed.addSuppressed(close);}
+            throw failed;
+        }
     }
 
     /** Only the active, completely synced journal is eligible for a clean-stop checkpoint. */
     synchronized Map<String,byte[]> checkpointImage(long budget)throws IOException {
         requireActive();
-        if(metadata.isEmpty()||size>budget)return Map.of();
+        if(writingBase!=null||metadata.isEmpty()||size>budget)return Map.of();
         var image=readCheckpointImage();
         verifyCheckpointImage(image);
         return Map.of(path.getFileName().toString(),image);
@@ -149,6 +315,7 @@ final class RescueJournalRotation implements AutoCloseable {
     /** After syncing the matched targets, retire only the same journal which was checked. */
     synchronized void pruneCheckpoint(Map<String,byte[]> snapshot,long generation)throws IOException {
         requireActive();
+        if(writingBase!=null)throw new IOException("metadata journal base still held");
         var image=snapshot.get(path.getFileName().toString());
         if(snapshot.size()!=1||image==null||!java.util.Arrays.equals(image,readCheckpointImage()))
             throw new IOException("journal changed during the full-save barrier");
@@ -158,12 +325,14 @@ final class RescueJournalRotation implements AutoCloseable {
     /** Full save reached disk. Preserve spatial records until their workers have flushed. */
     synchronized void base() throws IOException {
         requireActive();
+        if(writingBase!=null)throw new IOException("metadata journal base still held");
         rotate(true, true, 0);
     }
 
     /** Workers flushed records older than this full-save generation. */
     synchronized void prune(long generation) throws IOException {
         requireActive();
+        if(writingBase!=null)throw new IOException("metadata journal base still held");
         if (oldest != null && Long.compareUnsigned(oldest, generation) < 0)
             rotate(true, true, generation);
     }
@@ -292,7 +461,7 @@ final class RescueJournalRotation implements AutoCloseable {
         return result;
     }
 
-    private static boolean spatial(String key) {
+    static boolean spatial(String key) {
         int slash = key.lastIndexOf('/');
         if (slash < 0 || !COLUMN.matcher(key.substring(slash + 1)).matches()) return false;
         int parent = key.lastIndexOf('/', slash - 1);

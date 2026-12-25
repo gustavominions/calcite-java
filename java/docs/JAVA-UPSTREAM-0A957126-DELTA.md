@@ -754,3 +754,22 @@ supervisor support is claimed beyond the tested owner slices.
   shutoff and catalyst bloom release. Physical saved queues and block
   entities exact after reopen. No expanded book menu or catalyst cursor
   behavior claimed.
+
+## Forty-first implementation slice
+
+- #1800 actual inhabited increment per source ordered candidate, even
+  disabled/not-listed, without per-turn disk I/O. Native shuffle-order
+  callback and eligible origin-before-attempt proof; real physical
+  metadata checkpoint, stale CAS, pinned/unpinned retirement and close
+  reopen, failure fencing and independent body persistence. Local
+  difficulty consumers and full thunder ordering remain gaps.
+- #1829 actual living ordered web and young berry contacts reset fall
+  and consume the native one-use multiplier for dry noGravity travel;
+  six physical Anvil scenarios, ordered source vectors and controls.
+  Full surrounding ordinary gravity/fluid travel still differs.
+- #1748 actual ordinary >8MiB metadata base rollover opens unnamed
+  successor while retaining verified journal, then streams exact latest
+  union into named current-level journal before retirement; physical
+  old/new cuts, interleaved command/terrain, refused-start fallback,
+  second base and exact drain. Full native asynchronous save/dropping
+  remains unported.

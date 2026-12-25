@@ -12,6 +12,10 @@ final class ResidentFallContact {
     // The nine entries of 26.4.1 #climbable within #fall_damage_resetting.
     // Web/berry bush have independent makeStuck effects not yet owned here.
     private static final boolean[] CLIMBABLE=climbable();
+    private static final int WEB=REG.blockTypeId("minecraft:cobweb"),BERRY=REG.blockTypeId("minecraft:sweet_berry_bush"),
+            POWDER=REG.blockTypeId("minecraft:powder_snow");
+    private enum WalkMode { WATER, CLIMBABLE, LIVING }
+
     private static boolean[] climbable(){
         var names=Set.of("minecraft:ladder","minecraft:vine","minecraft:scaffolding",
                 "minecraft:weeping_vines","minecraft:weeping_vines_plant","minecraft:twisting_vines",
@@ -37,8 +41,23 @@ final class ResidentFallContact {
         if(!wet&&Double.doubleToRawLongBits(prior)!=0&&touchesClimbable(cells,feet,width,height,ask,moved))prior=0;
         return BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand);
     }
+    /** Ordinary web and age-zero berry effects share the native inside
+     * iterator and last distinct contact wins. In the current owner they
+     * do not implement weaving, growing berries' damage or powder freezing. */
+    static LiveItemEntities.LivingFall afterLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
+                                                         Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
+        var before=FluidCurrents.at(cells,body,true,null);
+        boolean wet=before.waterDepth()>0||touchesWater(cells,body,ask,moved);
+        var walk=new Walk(cells,WalkMode.LIVING);
+        livingWalk(walk,feet,width,height,ask,moved);
+        if(walk.resetFall)prior=0;
+        return new LiveItemEntities.LivingFall(BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand),
+                walk.unsupportedStick?LiveItemEntities.ResidentStuck.NONE:walk.stuck);
+    }
     static boolean touchesClimbable(FluidCurrents.Blocks cells,Vec3 feet,float width,float height,Vec3 ask,Vec3 moved){
-        var walk=new Walk(cells,true);
+        return livingWalk(new Walk(cells,WalkMode.CLIMBABLE),feet,width,height,ask,moved);
+    }
+    private static boolean livingWalk(Walk walk,Vec3 feet,float width,float height,Vec3 ask,Vec3 moved){
         if(moved.y()==0&&moved.x()==0&&moved.z()==0){
             var b=boxAt(feet,width,height);return walk.leg(b,b,feet,1,0);
         }
@@ -82,10 +101,12 @@ final class ResidentFallContact {
         final FluidCurrents.Blocks cells;
         final HashSet<BlockPos> visited=new HashSet<>();
         int left=16;
-        final boolean climbable;
+        final WalkMode mode;
         Vec3 feet;
-        Walk(FluidCurrents.Blocks cells){this(cells,false);}
-        Walk(FluidCurrents.Blocks cells,boolean climbable){this.cells=cells;this.climbable=climbable;}
+        boolean resetFall,unsupportedStick;
+        LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
+        Walk(FluidCurrents.Blocks cells){this(cells,WalkMode.WATER);}
+        Walk(FluidCurrents.Blocks cells,WalkMode mode){this.cells=cells;this.mode=mode;}
         boolean leg(Aabb start,int axis,double delta){return leg(start,shift(start,axis,delta),null,axis,delta);}
         boolean leg(Aabb start,Aabb target,Vec3 feet,int axis,double delta){
             this.feet=feet;
@@ -153,11 +174,26 @@ final class ResidentFallContact {
             var p=new BlockPos(x,y,z);
             if(seen!=null&&!seen.add(p))return false;
             int state=cells.state(p);
-            if(climbable){
-                // Native Inside records an ordinary tagged cell only at its
-                // first body contact, including one whose center missed.
-                if(state<0||state>=REG.blockStates().size()||!CLIMBABLE[REG.blockType(state)]||!visited.add(p))return false;
-                return centerInside(feet,axis,delta,x,y,z);
+            if(mode!=WalkMode.WATER){
+                if(state<=0||state>=REG.blockStates().size())return false;
+                int type=REG.blockType(state);
+                if(mode==WalkMode.CLIMBABLE){
+                    // Native Inside records an ordinary tagged cell only at its
+                    // first body contact, including one whose center missed.
+                    return CLIMBABLE[type]&&visited.add(p)&&centerInside(feet,axis,delta,x,y,z);
+                }
+                if(!(CLIMBABLE[type]||type==WEB||type==BERRY||type==POWDER)||!visited.add(p))return false;
+                if(CLIMBABLE[type]&&centerInside(feet,axis,delta,x,y,z))resetFall=true;
+                else if(type==WEB){
+                    resetFall=true;stuck=LiveItemEntities.ResidentStuck.WEB;
+                }else if(type==BERRY){
+                    // The age > 0 hurt branch needs a separate damage/living
+                    // effect owner. Don't issue an incomplete mixed multiplier.
+                    if(REG.commandText(state).equals("minecraft:sweet_berry_bush[age=0]")){
+                        resetFall=true;stuck=LiveItemEntities.ResidentStuck.YOUNG_BERRY;
+                    }else unsupportedStick=true;
+                }else if(type==POWDER)unsupportedStick=true;
+                return false;
             }
             var fluid=cells.fluid(state);
             if(!cells.water(fluid.id())||!visited.add(p))return false;

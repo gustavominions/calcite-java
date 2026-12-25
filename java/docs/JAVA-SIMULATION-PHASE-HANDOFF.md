@@ -119,3 +119,17 @@ trace and real item age/pickup persistence pass. Enabled candidate
 attempts retain their independent RNG; thunder retains its prior
 candidate behavior. Native inhabited counters, unsupported categories,
 strike/special-spawner ordering and player interleaving remain gaps.
+
+## Inhabited time
+
+The current authoritative candidate cut records one inhabited increment
+per confirmed sendable body before its attempted natural-spawn origin.
+Even disabled/no-listed centers receive the exact shuffle-order
+callback; the active fallback keeps its independent RNG.
+The counter is accumulated in the held chunk owner, exposed by the
+current live snapshot but never by changing the durable CAS before-image.
+Ordinary saves merge the owner counter. Empty-queue checkpoint,
+pinned/unpinned retirement and close/reopen preserve it without a write
+for each increment. Physical fixture A/B 10/20 → 15/24, injected refusal
+retains pending and independent body writes, no duplicate increment.
+Thunder strike ordering and local difficulty consumers remain unported.

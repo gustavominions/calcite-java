@@ -161,6 +161,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return residentFluids==null?LiveItemEntities.World.super.residentLivingFall(box,feet,width,height,ask,moved,prior,land)
                 :ResidentFallContact.afterLiving(residentFluids,box,feet,width,height,ask,moved,prior,land);
     }
+    @Override public LiveItemEntities.LivingFall residentLivingEffects(Aabb box,Vec3 feet,float width,float height,
+                                                                       Vec3 ask,Vec3 moved,double prior,boolean land){
+        if(residentFluids==null)return LiveItemEntities.World.super.residentLivingEffects(box,feet,width,height,ask,moved,prior,land);
+        // The existing pure held-row proof covers the enclosing inside span.
+        // No fluid or sticky candidate lives in these certified empty rows.
+        // Include arithmetic rounding from the source's rebuilt endpoint
+        // boxes, including exact integer bounds in either axial direction.
+        var sweep=box.sweep(moved.x(),moved.y(),moved.z()).inflate(.001,.001,.001);
+        var bounds=new ColliderBounds(floor(sweep.minX()),floor(sweep.minY()),floor(sweep.minZ()),
+                floor(sweep.maxX()),floor(sweep.maxY()),floor(sweep.maxZ()));
+        if(heldAirRows(bounds))return new LiveItemEntities.LivingFall(ResidentFallContact.after(residentFluids,box,ask,moved,prior,land),
+                LiveItemEntities.ResidentStuck.NONE);
+        return ResidentFallContact.afterLivingEffects(residentFluids,box,feet,width,height,ask,moved,prior,land);
+    }
     @Override public int minimumY(){return minY;}
     @Override public java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){
         return blocks(area,true);

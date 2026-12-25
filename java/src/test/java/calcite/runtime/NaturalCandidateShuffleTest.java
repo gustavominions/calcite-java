@@ -20,14 +20,14 @@ public final class NaturalCandidateShuffleTest {
     private static final Vec3 PLAYER=new Vec3(64,-63,8);
     private static void eq(Object got,Object wanted){if(!Objects.equals(got,wanted))throw new AssertionError(got+" != "+wanted);}
     private static final class Terrain implements LiveItemEntities.World{
-        final boolean closed,forbidReads;final List<String> origins=new ArrayList<>();int factReads;
+        final boolean closed,forbidReads;final List<String> origins=new ArrayList<>();int factReads;boolean requireInhabited;ChunkPos lastInhabited;
         Terrain(boolean closed,boolean forbidReads){this.closed=closed;this.forbidReads=forbidReads;}
         public boolean available(ChunkPos p){if(forbidReads)throw new AssertionError("disabled shuffle touched a world column");return true;}
         public LiveItemEntities.Move move(Vec3 p,Vec3 v){throw new AssertionError();}
         public LiveItemEntities.Fluid fluid(Vec3 p){return LiveItemEntities.Fluid.NONE;}
         public double groundFriction(Vec3 p){return .6;}
         public int minY(){return -64;}
-        public OptionalInt surface(int x,int z){origins.add(x+":"+z);return OptionalInt.of(-60);}
+        public OptionalInt surface(int x,int z){if(requireInhabited)eq(lastInhabited,new ChunkPos(x>>4,z>>4));origins.add(x+":"+z);return OptionalInt.of(-60);}
         public boolean spawnOriginOpen(BlockPos p){return !closed;}
         public boolean spawnPosition(String type,BlockPos p){factReads++;return false;}
         public Optional<String> biome(BlockPos p){factReads++;if(!closed)throw new AssertionError("partial neighbor must be rejected before selection");return Optional.of("minecraft:plains");}
@@ -98,9 +98,18 @@ public final class NaturalCandidateShuffleTest {
         eq(made,0);eq(rng.i,rng.ints.length);eq(rng.j,rng.floats.length);eq(f.world.factReads,0);
         System.out.println("crossed partial-border neighbor rejected before biome/spawner RNG");
     }
+    private static void inhabitBeforeAttempt(StockSpawnSettings settings)throws Exception{
+        var f=fixture(settings,true,false,true);f.world.requireInhabited=true;
+        var touched=new ArrayList<ChunkPos>();var level=new WorldgenRandom.Legacy(1103);long before=level.rawSeed();
+        f.spawner.tickOwnedCandidates(289,ORDER,ACTIVE,ACTIVE,1,1,p->{},c->0,level,at->{
+            touched.add(at);f.world.lastInhabited=at;
+        });
+        eq(new HashSet<>(touched),new HashSet<>(ORDER));eq(touched.size(),ORDER.size());
+        eq(f.world.origins.size(),LEGAL.size());eq(level.rawSeed(),before);
+    }
     public static void main(String[] args)throws Exception{
         var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");if(bundle==null){StandaloneSkip.missing("stock server bundle");return;}
         var settings=StockSpawnSettings.load(Path.of(bundle));if(args.length==1&&args[0].equals("edge")){crossedBorder(settings);return;}
-        tapes(settings);boundary(settings);crossedBorder(settings);
+        tapes(settings);boundary(settings);crossedBorder(settings);inhabitBeforeAttempt(settings);
     }
 }

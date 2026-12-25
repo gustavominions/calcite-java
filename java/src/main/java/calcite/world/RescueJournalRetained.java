@@ -38,6 +38,7 @@ final class RescueJournalRetained implements AutoCloseable {
     private final FileChannel input;
     private final byte[] copyBuffer=new byte[BUFFER];
     private List<Piece> pieces=List.of();
+    private Map<String,Slice> indexed=Map.of();
     private long tick, rewrittenBytes;
 
     private RescueJournalRetained(Path path,long size,Object fileKey,FileChannel input){
@@ -89,6 +90,7 @@ final class RescueJournalRetained implements AutoCloseable {
         var rowFields=ByteBuffer.wrap(recordHead).order(ByteOrder.LITTLE_ENDIAN);
         var lengthFields=ByteBuffer.wrap(lengthHead).order(ByteOrder.LITTLE_ENDIAN);
         var crc=new CRC32C();var recordCRC=new CRC32C();var payloadCRC=new CRC32C();
+        long nextSequence=1;
         while(scan.at()<size){
             scan.take(frameHead,FRAME,null,null,null);
             int body=frameFields.getInt(0),sum=frameFields.getInt(4);
@@ -97,6 +99,7 @@ final class RescueJournalRetained implements AutoCloseable {
             long end=scan.at()+body;
             crc.reset();
             scan.take(batchHead,BATCH,crc,null,null);
+            if(batchFields.getLong(0)!=nextSequence++)throw new IOException("active journal sequence changed");
             long batchTick=batchFields.getLong(8);
             if(Long.compareUnsigned(batchTick,tick)>0)tick=batchTick;
             int count=batchFields.getInt(16);
@@ -120,35 +123,49 @@ final class RescueJournalRetained implements AutoCloseable {
                     recordCRC.reset();payloadCRC.reset();
                     recordCRC.update(recordHead);recordCRC.update(keyBytes);recordCRC.update(lengthHead);
                     scan.take(null,length,crc,recordCRC,payloadCRC);
-                    latest.put(key,new Slice(key,kind,rowTick,offset,Math.toIntExact(scan.at()-offset),
-                            length,payloadCRC.getValue(),recordCRC.getValue()));
+                    var previous=latest.get(key);
+                    if(previous==null||!RescueJournalRotation.spatial(key)
+                            ||Long.compareUnsigned(previous.tick(),rowTick)<=0)
+                        latest.put(key,new Slice(key,kind,rowTick,offset,Math.toIntExact(scan.at()-offset),
+                                length,payloadCRC.getValue(),recordCRC.getValue()));
                 }else scan.take(null,length,crc,null,null);
             }
             if(scan.at()!=end||(int)crc.getValue()!=sum)throw new IOException("invalid active journal frame checksum or extent");
         }
 
-        // Same first-insertion order as metadata; later occurrences replace their bytes, not their order.
-        var out=new ArrayList<Piece>();var rows=new ArrayList<Slice>();
-        long bytes=FRAME+BATCH;
+        // Validate every retained key before admitting any of its offsets.
+        var indexedKeys=new LinkedHashMap<String,Slice>();
         for(var entry:expected.entrySet()){
             var found=latest.get(entry.getKey());var want=entry.getValue();
             if(found==null||found.kind()!=1||found.tick()!=want.tick())
                 throw new IOException("missing retained journal record");
             if(found.length()!=want.length()||found.payloadSum()!=want.checksum())
                 throw new IOException("retained journal record differs");
+            indexedKeys.put(entry.getKey(),found);
+        }
+        indexed=Map.copyOf(indexedKeys);
+        pieces=piecesFor(expected.keySet());
+        for(var p:pieces)rewrittenBytes=add(rewrittenBytes,p.bytes());
+    }
+
+    /** A staged base may have interleaved latest keys in two checked files.
+     * Reframe exactly the requested source run, without retaining its payloads. */
+    List<Piece> piecesFor(Iterable<String> keys)throws IOException{
+        var out=new ArrayList<Piece>();var rows=new ArrayList<Slice>();
+        long bytes=FRAME+BATCH;
+        for(var key:keys){
+            var found=indexed.get(key);
+            if(found==null)throw new IOException("unindexed retained journal key");
             if(!rows.isEmpty()&&bytes+found.bytes()>RescueJournalWriter.REWRITE_PIECE){
                 out.add(new Piece(rows,Math.toIntExact(bytes)));
-                rewrittenBytes=add(rewrittenBytes,bytes);rows.clear();bytes=FRAME+BATCH;
+                rows.clear();bytes=FRAME+BATCH;
             }
             bytes+=found.bytes();
             if(bytes>Integer.MAX_VALUE)throw new IOException("retained journal frame exceeds Java format limits");
             rows.add(found);
         }
-        if(!rows.isEmpty()){
-            out.add(new Piece(rows,Math.toIntExact(bytes)));
-            rewrittenBytes=add(rewrittenBytes,bytes);
-        }
-        pieces=List.copyOf(out);
+        if(!rows.isEmpty())out.add(new Piece(rows,Math.toIntExact(bytes)));
+        return List.copyOf(out);
     }
 
     private static long add(long a,long b)throws IOException{

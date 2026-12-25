@@ -29,10 +29,43 @@ publication in the gap, checks exact ordered metadata/terrain recovery, and
 exercises duplicate/overtaking receipt, clean-stop pruning, altered staged
 image, abandoned sealed receipt, and unjournaled cancellation refusals.
 
-This is a bounded prerequisite, not the native complete asynchronous saver:
-the ordinary production autosave still publishes the receipt at the same call
-site; other file families and the journal's unnamed/retained large-base
-rollover, last-level identity, provider/refused-file retry, worker completion,
-and generation-aware pruning remain unported. No extra retiring/pruning,
-new file format, concurrent full-save claim, changed fallback or latency
-improvement is asserted.
+## ordinary large-journal metadata base
+
+The same actual stock metadata receipt now uses the >8 MiB ordinary saver
+boundary from native Journal.apart / begin_base. After its exact metadata
+batch has synced and the prior active extent has been checked, an empty
+successor with no level.dat hash becomes the journal writer, while the
+previous named journal and all records are retained. Its journal number
+advances by two, leaving the merge ordinal available as in native rotate.
+Clean refusal to create that new file before any bytes were written selects
+the existing synchronous path; ambiguous sources or incomplete replacements
+fence rather than discard either history.
+
+Later ordinary records enter the unnamed file with the new local captured
+base generation. Their spatial ticks may not regress, a second pending
+metadata level or base is refused, and neither clean checkpoint nor prune
+can retire the held pair. Once the actual target files have published,
+the exact level hash must match the held metadata batch. The owner streams
+the latest union of both validated journal extents in key order to a named
+replacement, retaining all keys and per-record ticks, then syncs its directory
+entry before retiring the earlier files oldest first. Predecessor and later
+data are both kept: this stock metadata subset is not proof that every
+earlier full-save file or chunk is durable. Ordinary exact clean-drain
+retirement does cover the latest local generation, after the existing
+physical-file verification. No new file format is introduced.
+
+StockLargeMetadataBaseTest builds an actual >8 MiB journal with owned
+command-storage writes, stages stock metadata over its unnamed successor
+and interleaves owned command and terrain writes. It checks the unchanged
+earlier journal, exact named latest union and key order, old-level and
+new-level cold recovery cuts, refused new-file creation with fallback, and
+two consecutive accepted large generations followed by an exact clean drain.
+
+This remains a bounded prerequisite, not a complete native asynchronous
+saver: the ordinary production autosave still publishes the receipt at the
+same call site. Native separate writer scheduling of all autosave file
+families, background merge/whole-file retention, pre-base key forgetting
+only after all-file success, provider/refused-file retry and native prune
+generation/worker acknowledgements are not implemented. The conservative
+stock rollover retains the entire latest union rather than claiming the
+native complete full-save base. No latency improvement is asserted.

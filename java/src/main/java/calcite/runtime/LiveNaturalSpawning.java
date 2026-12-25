@@ -92,20 +92,22 @@ final class LiveNaturalSpawning {
                 random,players.size(),new SpawnPlayerIndex(players),spawnMobs.getAsBoolean(),true);
     }
 
+    @FunctionalInterface interface Inhabit{void tick(ChunkPos at)throws IOException;}
+
     /** Actual owner phase. Only a proven shuffle-only native scope borrows the level stream. */
     void tickOwnedCandidates(int tracked,List<ChunkPos> ordered,Set<ChunkPos> listed,Set<ChunkPos> active,long time,int difficulty,
-            LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator levelRandom)throws IOException{
-        Objects.requireNonNull(ordered);Objects.requireNonNull(listed);Objects.requireNonNull(active);Objects.requireNonNull(levelRandom);
+            LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator levelRandom,Inhabit inhabit)throws IOException{
+        Objects.requireNonNull(ordered);Objects.requireNonNull(listed);Objects.requireNonNull(active);Objects.requireNonNull(levelRandom);Objects.requireNonNull(inhabit);
         if(tracked<0)throw new IllegalArgumentException("negative natural spawn tracker count");
         // Native thunder interleaves strike and per-chunk spawning draws.
-        if(thundering.getAsBoolean()){tick(active,time,difficulty,activate,untouched);return;}
+        if(thundering.getAsBoolean()){for(var at:ordered)inhabit.tick(at);tick(active,time,difficulty,activate,untouched);return;}
         final boolean enabled=spawnMobs.getAsBoolean();
         boolean shuffleOnly=!enabled||ordered.stream().noneMatch(listed::contains);
-        if(shuffleOnly){shuffle(new ArrayList<>(ordered),levelRandom);return;}
+        if(shuffleOnly){var shuffled=new ArrayList<>(ordered);shuffle(shuffled,levelRandom);for(var at:shuffled)inhabit.tick(at);return;}
         // Unported category/cap/constructor draws must not consume the authoritative stream.
         var players=mobs.playerPositions();
         tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
-                ThreadLocalRandom.current(),players.size(),new SpawnPlayerIndex(players),true,true);
+                ThreadLocalRandom.current(),players.size(),new SpawnPlayerIndex(players),true,true,inhabit);
     }
 
     private static void shuffle(List<ChunkPos> chunks,RandomGenerator random){
@@ -120,6 +122,11 @@ final class LiveNaturalSpawning {
     private void tickChunkOrder(int tracked,List<ChunkPos> chunks,Set<ChunkPos> ticking,long time,int difficulty,
                        LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator random,
                        int playerCount,SpawnPlayerIndex playerIndex,boolean enabled,boolean ownerOrdered)throws IOException{
+        tickChunkOrder(tracked,chunks,ticking,time,difficulty,activate,untouched,random,playerCount,playerIndex,enabled,ownerOrdered,null);
+    }
+    private void tickChunkOrder(int tracked,List<ChunkPos> chunks,Set<ChunkPos> ticking,long time,int difficulty,
+                       LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator random,
+                       int playerCount,SpawnPlayerIndex playerIndex,boolean enabled,boolean ownerOrdered,Inhabit inhabit)throws IOException{
         if(chunks.isEmpty())return;
         charges.clear();
         // ServerLevel.tickChunks filters globally once, before the shuffle.
@@ -154,8 +161,10 @@ final class LiveNaturalSpawning {
         // No category, gamerule, border or entity-ticking check may remove an
         // authoritative ordered candidate before that draw.
         shuffle(chunks,random);
-        if(eligible.isEmpty())return;
+        if(eligible.isEmpty()&&inhabit==null)return;
         for(var chunk:chunks){
+            if(inhabit!=null)inhabit.tick(chunk);
+            if(eligible.isEmpty())continue;
             if(ownerOrdered&&(!ticking.contains(chunk)||!world.available(chunk)||!wholeChunkInsideBorder(chunk)))continue;
             for(var category:eligible){
                 if(playerIndex.allowed(chunk,category.local(),category.cap()))

@@ -283,6 +283,29 @@ public final class TicketedStockLevel implements AutoCloseable {
     record SpawnCandidates(int tracked,List<ChunkPos> ordered) {
         SpawnCandidates{ordered=List.copyOf(ordered);}
     }
+    private record InhabitedStamp(long full,ChunkDistanceManager.Demand body){}
+    final class InhabitedCut{
+        private final Map<ChunkPos,InhabitedStamp> pending=new LinkedHashMap<>();
+        private boolean finished;
+        private InhabitedCut(SpawnCandidates batch){
+            for(var pos:batch.ordered()){
+                long stamp=chunks.readyOrder(pos);var body=blockBodies.get(pos.pack());
+                if(stamp==0||!hasBlockBody(pos.pack())||pending.putIfAbsent(pos,new InhabitedStamp(stamp,body))!=null)
+                    throw new IllegalStateException("invalid inhabited cut");
+            }
+        }
+        void accept(ChunkPos pos)throws IOException{
+            check();var expected=pending.get(pos);
+            if(finished||expected==null||chunks.readyOrder(pos)!=expected.full()||
+                    !expected.body().equals(blockBodies.get(pos.pack()))||!hasBlockBody(pos.pack()))
+                throw new IOException("stale/duplicate inhabited candidate");
+            chunks.inhabit(pos);pending.remove(pos);
+        }
+        void finish(){check();if(finished||!pending.isEmpty())throw new IllegalStateException("unfinished inhabited cut");finished=true;}
+    }
+    InhabitedCut inhabitCut(SpawnCandidates batch){check();return new InhabitedCut(batch);}
+    java.util.OptionalLong inhabitedTime(ChunkPos at){check();return chunks.inhabitedTime(at);}
+    void checkpointInhabited(long time)throws IOException{check();chunks.checkpointInhabited(time);}
     SpawnCandidates spawnCandidates(){
         check();
         return spawnCandidates(players.values().stream().filter(Player::holds).map(Player::location).toList());
@@ -417,7 +440,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** No disk I/O, ticket or light-engine advancement on a plugin snapshot. */
     public java.util.Optional<calcite.world.ChunkNbtDocument> fullSnapshot(ChunkPos at) {
         if (!fullResident(at)) return java.util.Optional.empty();
-        return chunks.lighting().snapshot(at).or(() -> chunks.full(at).map(calcite.world.FreshStockLighting.Full::document));
+        return chunks.liveSnapshot(at);
     }
 
     // A loan of origin facts only. FULL and entity-list receipts must both still be current:

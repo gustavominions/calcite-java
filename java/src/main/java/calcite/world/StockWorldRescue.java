@@ -21,6 +21,7 @@ final class StockWorldRescue implements AutoCloseable {
     private final String level;
     private final RescueJournalRotation rotation;
     private volatile long tick;
+    private long generation; // serial journal owner; advances only on an accepted large metadata base
 
     private StockWorldRescue(Path world, String level, RescueJournalRotation rotation) {
         this.world = world;
@@ -104,15 +105,25 @@ final class StockWorldRescue implements AutoCloseable {
 
     // Journal the already captured immutable metadata images before the
     // target writer is allowed to advance. Only the owned world paths qualify.
-    synchronized void metadataImages(java.util.Map<Path,byte[]> images,long capturedTick)throws IOException {
+    synchronized RescueJournalRotation.MetadataBase metadataImages(java.util.Map<Path,byte[]> images,long capturedTick)throws IOException {
         var records=new ArrayList<RescueJournalFrames.Record>();
+        String levelHash=null;
         for(var image:images.entrySet()){
             if(!image.getKey().startsWith(world))throw new IOException("journal target outside world");
             String key=world.relativize(image.getKey()).toString().replace('\\','/');
             if(!key.equals("level.dat")&&!((key.startsWith("data/")||key.startsWith("dimensions/"))&&key.endsWith(".dat")))continue;
+            if(key.equals("level.dat"))levelHash=SavedWorldWritePlan.digest(image.getValue());
             records.add(new RescueJournalFrames.Record(1,capturedTick,key,image.getValue()));
         }
-        append(capturedTick,records);
+        if(generation==Long.MAX_VALUE)throw new IOException("stock rescue generation exhausted");
+        var base=rotation.appendMetadataBase(capturedTick,records.stream()
+                .map(r->new RescueJournalRotation.Entry(r,generation,false)).toList(),generation+1,levelHash);
+        if(base!=null)generation++;
+        return base;
+    }
+
+    synchronized void endMetadataBase(RescueJournalRotation.MetadataBase base)throws IOException{
+        rotation.endMetadataBase(base);
     }
 
     synchronized void terrain(String folder, ChunkPos pos, NbtCodec.CompoundTag root, byte[] bytes) throws IOException {
@@ -168,7 +179,7 @@ final class StockWorldRescue implements AutoCloseable {
     }
 
     private void append(long savedTick,List<RescueJournalFrames.Record> records)throws IOException{
-        rotation.append(savedTick,records.stream().map(r->new RescueJournalRotation.Entry(r,0,false)).toList());
+        rotation.append(savedTick,records.stream().map(r->new RescueJournalRotation.Entry(r,generation,false)).toList());
     }
 
     synchronized boolean finishFullSave(FileLock lease)throws IOException {
@@ -176,8 +187,10 @@ final class StockWorldRescue implements AutoCloseable {
         long budget=Math.min(32L<<20,Runtime.getRuntime().maxMemory()/32);
         var snapshot=rotation.checkpointImage(budget);
         if(snapshot.isEmpty()||!StockRescueReplay.durableCheckpoint(world,lease,level,snapshot))return false;
-        // This synchronous writer stamps every entry with generation zero. All named targets just passed.
-        rotation.pruneCheckpoint(snapshot,1);
+        // Every exact record of this writer just passed the full drained
+        // physical barrier, including those of later staged generations.
+        if(generation==Long.MAX_VALUE)return false;
+        rotation.pruneCheckpoint(snapshot,generation+1);
         return true;
     }
 

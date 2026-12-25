@@ -168,6 +168,8 @@ final class LiveResidentMobs {
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
+        // Body.stuck is transient; native body NBT never retains this multiplier.
+        LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
         ResidentCombatAttributes.Defense equippedDefense,defense;
         final double followRange;
         final float attackDamage;
@@ -898,10 +900,20 @@ final class LiveResidentMobs {
                         residentAim==null?null:Double.valueOf(residentAim.pos.y()+residentAim.eyeHeight());
                 vy=m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),aimEye,m.aiRandom);
             }else vy=v.y()-(m.noGravity?0:.08);
-            if(world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
+            var fluid=world.fluid(m.pos);
+            if(fluid!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
                 vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
+            // Native unstuck_move consumes the multiplier and sets delta
+            // movement to zero before collision. Only the dry no-gravity
+            // ordinary travel subset is complete here: the legacy Java
+            // gravity/fluid integrator is not native travel_in_air yet.
+            boolean dryNoGravity=m.noGravity&&m.blaze==null&&fluid==LiveItemEntities.Fluid.NONE
+                    &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
+            boolean unstuck=dryNoGravity&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
+            if(unstuck)ask=m.stuck.scale(ask);
+            m.stuck=LiveItemEntities.ResidentStuck.NONE;
             var moved=world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
             if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
@@ -909,11 +921,12 @@ final class LiveResidentMobs {
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
-            var fall=world.residentLivingFall(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
-            m.fallDistance=fall.pendingDistance();
+            var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
+            var fall=inside.fall();m.fallDistance=fall.pendingDistance();
+            if(dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
-            m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
+            m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();
                 // Native fallOn records its damage using the original landing

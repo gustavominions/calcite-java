@@ -86,7 +86,14 @@ public final class StockSpawnCandidatesOrderTest {
             sim.bindRandomTicks(()->3,random);var turn=sim.prepareBeforeTickets(true,1);
             sim.drainScheduled(turn);sim.advanceChunkPhase(turn,0);
             try{sim.runWeather(turn);throw new AssertionError("weather before natural");}catch(IllegalStateException ok){}
-            sim.runNaturalSpawn(turn,r->items.tickOwnedNatural(level.spawnCandidates(),level.entityTickingColumns(),level.entityListing(),1,1,r));
+            var inhabitants=new ArrayList<ChunkPos>();var batch=level.spawnCandidates();var listed=level.entityListing();
+            sim.runNaturalSpawn(turn,r->items.tickOwnedNatural(batch,level.entityTickingColumns(),listed,1,1,r,inhabitants::add));
+            eq(inhabitants.size(),batch.ordered().size());eq(new HashSet<>(inhabitants),new HashSet<>(batch.ordered()));
+            if(!thunder&&(!enabled||batch.ordered().stream().noneMatch(listed::containsKey))){
+                var shuffled=new ArrayList<>(batch.ordered());var r=new WorldgenRandom.Legacy(1103);
+                for(int i=shuffled.size();i>1;i--)Collections.swap(shuffled,i-1,r.nextInt(i));
+                eq(inhabitants,shuffled);eq(r.rawSeed(),afterShuffle);
+            }else if(thunder)eq(inhabitants,batch.ordered());
             eq(random.snapshot().seed(),afterShuffle);eq(calls.get(),1);
             if(before!=null)eq(items.views().getFirst().position(),before.position());
             try{sim.runNaturalSpawn(turn,r->{throw new AssertionError("duplicate action");});throw new AssertionError("duplicate accepted");}catch(IllegalStateException ok){}

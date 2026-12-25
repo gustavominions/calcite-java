@@ -1692,10 +1692,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
                         capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed);
                 try{
+                    RescueJournalRotation.MetadataBase[] base={null};
                     plan.seal(ignored->{
-                        if(rescue!=null)rescue.metadataImages(plan.journalImages(),savedTick);
+                        if(rescue!=null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
                     });
-                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null);
+                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0]);
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
@@ -1713,11 +1714,13 @@ public final class SavedWorldStart implements AutoCloseable {
             private final StockGameRules.Snapshot rules;
             private final String difficulty;
             private final boolean journaled;
+            private final RescueJournalRotation.MetadataBase base;
             private boolean retired;
             private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
-                    Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled){
+                    Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
+                    RescueJournalRotation.MetadataBase base){
                 this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
-                this.difficulty=difficulty;this.journaled=journaled;
+                this.difficulty=difficulty;this.journaled=journaled;this.base=base;
             }
 
             public void publish()throws IOException{
@@ -1727,6 +1730,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     try(plan){
                         active();requireKnownSave();
                         sources=plan.publish(()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
+                        if(base!=null)rescue.endMetadataBase(base);
                         publishedClocks=clocks;
                         if(rules!=null)publishedRules=rules;
                         if(weather!=null)publishedWeather=weather;

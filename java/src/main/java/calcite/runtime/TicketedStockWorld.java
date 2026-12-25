@@ -377,8 +377,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     private void runNaturalTurn(java.util.random.RandomGenerator random)throws IOException{
-        if(items!=null)items.tickOwnedNatural(level.spawnCandidates(),level.entityTickingColumns(),level.entityListing(),
-                timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal(),random);
+        var batch=level.spawnCandidates();var cut=level.inhabitCut(batch);
+        if(items!=null)items.tickOwnedNatural(batch,level.entityTickingColumns(),level.entityListing(),
+                timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal(),random,cut::accept);
+        else for(var at:batch.ordered())cut.accept(at);
+        cut.finish();
     }
 
     private void runResidentTurn()throws IOException{
