@@ -173,12 +173,14 @@ final class LocalServerHolder {
         }
     }
 
-    private record Active(Process child,Path directory,String nonce) {}
+    private record Active(LocalHolderLifecycle.Child generation,Path directory,String nonce) {
+        Process child(){return generation.process();}
+    }
     private final Object lock=new Object();
     private final String entryClass;
     private final String[] playArgs;
     private Active active;
-    private final AtomicBoolean stopping=new AtomicBoolean();
+    private final LocalHolderLifecycle lifecycle=new LocalHolderLifecycle();
 
     // Package-private injection is used only by standalone disposable tests.
     // The production entry fixes this to ServerMain.class.
@@ -194,26 +196,37 @@ final class LocalServerHolder {
             while(true){
                 Active now;
                 synchronized(lock){
-                    if(stopping.get())return 0;
-                    now=start();
+                    var permit=lifecycle.beginStart();
+                    if(permit.isEmpty())return 0;
+                    try{now=start(permit.orElseThrow());}
+                    catch(IOException|RuntimeException failure){
+                        lifecycle.startFailed(permit.orElseThrow());
+                        throw failure;
+                    }
                     active=now;
                 }
-                int result=now.child.waitFor();
-                boolean again=false;
+                now.child().waitFor();
                 synchronized(lock){
                     active=null;
+                    LocalHolderLifecycle.Decision decision;
                     // A clean exit alone isn't a restart order. A fresh marker from
                     // this exact child is required and a requested stop takes precedence.
                     try{
-                        if(!stopping.get()&&result==0&&!Files.exists(now.directory.resolve("stop"),LinkOption.NOFOLLOW_LINKS)){
+                        boolean stop=Files.exists(now.directory.resolve("stop"),LinkOption.NOFOLLOW_LINKS);
+                        var completion=LocalHolderLifecycle.Completion.NONE;
+                        if(!lifecycle.stopping()&&now.child().exitValue()==0&&!stop){
                             Path request=now.directory.resolve("restart");
                             if(Files.exists(request,LinkOption.NOFOLLOW_LINKS)){
-                                if(!matches(request,now.nonce))throw new IOException("invalid local holder restart request");
-                                again=true;
+                                if(matches(request,now.nonce))completion=LocalHolderLifecycle.Completion.RESTART;
+                                else{
+                                    completion=LocalHolderLifecycle.Completion.INVALID;
+                                    System.err.println("Local holder failed: invalid local holder restart request");
+                                }
                             }
                         }
+                        decision=lifecycle.exited(now.generation,completion,stop);
                     }finally{cleanup(now.directory);}
-                    if(!again)return result;
+                    if(!decision.startAgain())return decision.status();
                 }
             }
         }catch(InterruptedException interrupted){
@@ -228,7 +241,7 @@ final class LocalServerHolder {
         }
     }
 
-    private Active start()throws IOException{
+    private Active start(LocalHolderLifecycle.Start permit)throws IOException{
         var dir=Files.createTempDirectory(PREFIX).toAbsolutePath().normalize();
         try{
             String nonce=UUID.randomUUID().toString();
@@ -245,7 +258,7 @@ final class LocalServerHolder {
             command.add(dir.toString());command.add(nonce);
             Collections.addAll(command,playArgs);
             Process child=new ProcessBuilder(command).inheritIO().start();
-            return new Active(child,dir,nonce);
+            return new Active(lifecycle.started(permit,child),dir,nonce);
         }catch(IOException|RuntimeException failure){
             try{cleanup(dir);}catch(IOException closing){failure.addSuppressed(closing);}
             throw failure;
@@ -253,17 +266,17 @@ final class LocalServerHolder {
     }
 
     void stopAndWait(){
-        stopping.set(true);
+        lifecycle.requestStop();
         Active child;
         synchronized(lock){
             child=active;
             if(child==null)return;
-            try{if(child.child.isAlive()&&!Files.exists(child.directory.resolve("stop"),LinkOption.NOFOLLOW_LINKS))
+            try{if(child.child().isAlive()&&!Files.exists(child.directory.resolve("stop"),LinkOption.NOFOLLOW_LINKS))
                 writeMarker(child.directory.resolve("stop"),child.nonce);}
             catch(IOException failure){System.err.println("Could not signal local server stop: "+failure.getMessage());}
         }
         try{
-            if(!child.child.waitFor(STOP_WAIT.toMillis(),TimeUnit.MILLISECONDS))
+            if(!child.child().waitFor(STOP_WAIT.toMillis(),TimeUnit.MILLISECONDS))
                 System.err.println("Local server still stopping; holder will not force termination.");
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
     }

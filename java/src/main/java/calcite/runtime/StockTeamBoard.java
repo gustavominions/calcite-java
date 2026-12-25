@@ -44,7 +44,7 @@ final class StockTeamBoard {
                     Collision.values()[COLL.indexOf(string(raw,"CollisionRule","always"))],color,options);
         }
         CompoundTag saved(){
-            // Canonicalize only recognized plain/default teams on a team
+            // Canonicalize only recognized static/default teams on a team
             // mutation. Native's codec always emits Name and DisplayName,
             // and omits empty/default fields. Unknown policy rows stay raw.
             if(!mutable)return raw;
@@ -64,6 +64,11 @@ final class StockTeamBoard {
             if(next.inserted.isEmpty())fields.remove("Players");
             else fields.put("Players",new ListTag(8,next.names().stream().map(n->(Tag)new StringTag(n)).toList()));
             return new Team(name,new CompoundTag(fields),next,mutable);
+        }
+        Team changedText(String field,Tag next){
+            var fields=new LinkedHashMap<>(raw.children());
+            fields.put(field,next);
+            return new Team(name,new CompoundTag(fields),members,mutable);
         }
         Team changedColor(String next){
             var fields=new LinkedHashMap<>(raw.children());
@@ -88,12 +93,14 @@ final class StockTeamBoard {
             String color=string(c,"TeamColor",null);
             if(color!=null&&!COLORS.contains(color))throw new IllegalArgumentException("invalid team color");
             Tag display=component(c,"DisplayName",name),prefix=component(c,"MemberNamePrefix",""),suffix=component(c,"MemberNameSuffix","");
-            boolean plain=display instanceof StringTag&&prefix instanceof StringTag&&suffix instanceof StringTag;
+            boolean staticVisual=true;
+            try{display=StockTeamText.canonical(display);prefix=StockTeamText.canonical(prefix);suffix=StockTeamText.canonical(suffix);}
+            catch(IllegalArgumentException unsupported){staticVisual=false;}
             String visibility=string(c,"NameTagVisibility","always"),death=string(c,"DeathMessageVisibility","always"),
                     collision=string(c,"CollisionRule","always");
             if(!VIS.contains(visibility)||!VIS.contains(death)||!COLL.contains(collision))throw new IllegalArgumentException("invalid team policy");
             boolean friendly=flag(c,"AllowFriendlyFire"),invisible=flag(c,"SeeFriendlyInvisibles");
-            boolean mutable=plain&&friendly&&invisible&&visibility.equals("always")
+            boolean mutable=staticVisual&&friendly&&invisible&&visibility.equals("always")
                     &&death.equals("always")&&collision.equals("always")&&FIELDS.containsAll(c.children().keySet());
             var set=new Members();Tag names=c.children().get("Players");
             if(names!=null){
@@ -103,7 +110,14 @@ final class StockTeamBoard {
                     set.add(n.value());
                 }
             }
-            out.teams.put(name,new Team(name,c,set,mutable));out.order=out.order.added(name);
+            CompoundTag stored=c;
+            if(mutable){
+                var fields=new LinkedHashMap<>(c.children());
+                fields.put("DisplayName",display);
+                fields.put("MemberNamePrefix",prefix);fields.put("MemberNameSuffix",suffix);
+                stored=new CompoundTag(fields);
+            }
+            out.teams.put(name,new Team(name,stored,set,mutable));out.order=out.order.added(name);
         }
         return out;
     }
@@ -137,6 +151,7 @@ final class StockTeamBoard {
     }
     void remove(String name){teams.remove(name);order=order.removed(name);}
     void color(String name,String color){teams.put(name,team(name).changedColor(color));}
+    void visual(String name,String field,Tag value){teams.put(name,team(name).changedText(field,value));}
     void addMember(String name,String member){
         var old=team(name);var set=new Members(old.members);set.add(member);teams.put(name,old.changedMembers(set));
     }

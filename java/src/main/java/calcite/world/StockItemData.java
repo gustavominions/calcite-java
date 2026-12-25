@@ -253,14 +253,10 @@ public final class StockItemData {
                 } else why = (nbt ? "Not a map: " : "Not a JSON object: ") + display(value, nbt);
             } else if (type == Component.CUSTOM_NAME) {
                 if (detached) {
-                    var label = StockItemText.read(value, nbt);
-                    if (label != null) { typed = label.text(); why = label.error(); }
-                    else if (tree.extended || tree.savedCosmetics) {
-                        var styled=StockItemText.styled(value,nbt);
-                        if (styled==null) return Read.unsupported("item label outside the passive literal subset");
-                        why=styled.error();
-                        if (why==null) typed=new StockItemLabel(styled.tag());
-                    } else return Read.unsupported("only bounded plain stock item labels are supported");
+                    var label = readPassiveCustomName(value, nbt, tree.extended || tree.savedCosmetics);
+                    if (label == null) return Read.unsupported(tree.extended || tree.savedCosmetics
+                            ? "item label outside the passive literal subset" : "only bounded plain stock item labels are supported");
+                    typed = label.value(); why = label.error();
                 } else {
                     String text = literal(value);
                     if (text == null) return Read.unsupported("only bounded plain stock item labels are supported");
@@ -278,20 +274,9 @@ public final class StockItemData {
                                 + ", expected range [0-" + StockItemLabel.MAX_LORE_LINES + "]");
                         continue;
                     }
-                    var lines=new ArrayList<StockItemLabel>(entries.size());
-                    for (Object line:entries) {
-                        var plain=StockItemText.read(line,nbt);
-                        if (plain!=null) {
-                            if (plain.error()!=null) why=StockItemText.prepend(why,plain.error());
-                            else lines.add(new StockItemLabel(plain.text().saved()));
-                            continue;
-                        }
-                        var styled=StockItemText.styled(line,nbt);
-                        if (styled==null) return Read.unsupported("lore line outside the passive literal subset");
-                        if (styled.error()!=null) why=StockItemText.prepend(why,styled.error());
-                        else lines.add(new StockItemLabel(styled.tag()));
-                    }
-                    typed=lines.isEmpty()?ItemLore.EMPTY:new StockItemLabel.Lore(lines);
+                    var lore=readPassiveLore(entries,nbt);
+                    if (lore==null) return Read.unsupported("lore line outside the passive literal subset");
+                    typed=lore.value(); why=lore.error();
                 }
             } else if (type == Component.LORE) {
                 List<?> entries = detached ? StockItemText.elements(value, nbt)
@@ -397,15 +382,9 @@ public final class StockItemData {
                 typed = enchantments.value();
                 why = enchantments.error();
             } else if (type == Component.ITEM_NAME) {
-                typed = readItemName(value);
-                if (typed == null && tree.extended) {
-                    var styled = StockItemText.styled(value, nbt);
-                    if (styled != null) {
-                        why = styled.error();
-                        if (why == null) typed = new StockItemLabel(styled.tag());
-                    }
-                }
-                if (typed == null && why == null) return Read.unsupported("item name outside the passive stock subset");
+                var label=readPassiveItemName(value,nbt,tree.extended);
+                if (label==null) return Read.unsupported("item name outside the passive stock subset");
+                typed=label.value(); why=label.error();
             } else if (type == Component.ITEM_MODEL) {
                 String id = string(value);
                 if (id == null || !ScalarItemStacks.stockModelId(whole(id)))
@@ -735,6 +714,77 @@ public final class StockItemData {
 
     private static String colorEitherError(Object raw, boolean nbt, String error) {
         return "Failed to parse either. First: " + numberError(raw, nbt) + "; Second: " + error;
+    }
+
+    private static Utility readPassiveCustomName(Object value, boolean nbt, boolean styledAllowed) {
+        var plain=StockItemText.read(value,nbt);
+        if (plain!=null) return new Utility(plain.text(),plain.error());
+        if (!styledAllowed) return null;
+        var styled=StockItemText.styled(value,nbt);
+        return styled==null?null:new Utility(styled.error()==null?new StockItemLabel(styled.tag()):null,styled.error());
+    }
+
+    private static Utility readPassiveItemName(Object value, boolean nbt, boolean styledAllowed) {
+        var plain=readItemName(value);
+        if (plain!=null) return new Utility(plain,null);
+        if (!styledAllowed) return null;
+        var styled=StockItemText.styled(value,nbt);
+        return styled==null?null:new Utility(styled.error()==null?new StockItemLabel(styled.tag()):null,styled.error());
+    }
+
+    private static Utility readPassiveLore(List<?> entries, boolean nbt) {
+        var lines=new ArrayList<StockItemLabel>(entries.size());
+        String why=null;
+        for (Object line:entries) {
+            var plain=StockItemText.read(line,nbt);
+            if (plain!=null) {
+                if (plain.error()!=null) why=StockItemText.prepend(why,plain.error());
+                else lines.add(new StockItemLabel(plain.text().saved()));
+                continue;
+            }
+            var styled=StockItemText.styled(line,nbt);
+            if (styled==null) return null;
+            if (styled.error()!=null) why=StockItemText.prepend(why,styled.error());
+            else lines.add(new StockItemLabel(styled.tag()));
+        }
+        return new Utility(lines.isEmpty()?ItemLore.EMPTY:new StockItemLabel.Lore(lines),why);
+    }
+
+    /**
+     * Item-independent saved codecs for the explicitly bound named inventory.
+     * Reuses the stock persistent parsers, not a substitute stock item, whose
+     * default patch and authority would differ. Partial/unsupported reads fail.
+     */
+    static Tag namedPersistentComponent(String name,Tag input)throws ProtocolException {
+        var type=COMPONENTS.get(name);
+        Utility decoded=null;
+        try {
+            if (type!=null) switch(type) {
+                case ENCHANTMENTS,STORED_ENCHANTMENTS -> {
+                    var enchantments=readEnchantments(input,true,true);
+                    if(enchantments!=null) decoded=new Utility(enchantments.value(),enchantments.error());
+                }
+                case CUSTOM_NAME -> decoded=readPassiveCustomName(input,true,true);
+                case ITEM_NAME -> decoded=readPassiveItemName(input,true,true);
+                case ITEM_MODEL -> {
+                    String id=string(input);
+                    if(id!=null&&ScalarItemStacks.stockModelId(whole(id))) decoded=new Utility(new ItemModel(whole(id)),null);
+                }
+                case RARITY -> {
+                    String rarity=string(input);
+                    if(rarity!=null) decoded=new Utility(ItemRarity.fromSaved(rarity),null);
+                }
+                case LORE -> {
+                    var entries=ChunkSidecarNbt.elements(input);
+                    if(entries!=null&&entries.size()<=StockItemLabel.MAX_LORE_LINES) decoded=readPassiveLore(entries,true);
+                }
+                case CUSTOM_MODEL_DATA -> decoded=new Utility(readModelData(input,true,true),null);
+                default -> { }
+            }
+            if(decoded!=null&&decoded.error()==null&&decoded.value()!=null)
+                return savedComponent(decoded.value(),true);
+        } catch(IllegalArgumentException unsupported) { /* same bounded passive codec subset */ }
+        throw new ProtocolException("unsupported or invalid declared component "+name);
     }
 
     private record EnchantmentInput(Value value, String error) {}

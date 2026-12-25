@@ -398,14 +398,16 @@ public final class StockScoreboardCommands {
             }
             String name=in.take();var t=teams.team(name);
             if(verb.equals("add")){
-                if(in.more())return Optional.empty(); // dynamic/custom component resolution not installed
+                Tag display=in.more()?StockTeamText.read(in.take()):new StringTag(name);
+                if(in.more())return Optional.empty();
                 if(t!=null)return reply(true,true,"commands.team.add.duplicate");
                 var made=next.create(name);
                 packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Add(made.params(),List.of())));
-                // Native add always also sends the display-name update, even without an explicit name.
-                packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Update(made.params())));
+                // Native first adds the default team, then updates the display.
+                next.visual(name,"DisplayName",display);var updated=next.team(name);
+                packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Update(updated.params())));
                 commitTeams(next,packets,access);
-                return reply(feedback,false,"commands.team.add.success",teamShown(made));
+                return reply(feedback,false,"commands.team.add.success",teamShown(updated));
             }
             if(t==null)return reply(true,true,"team.notFound",text(name));
             if(verb.equals("list")){
@@ -451,7 +453,24 @@ public final class StockScoreboardCommands {
                             reply(feedback,false,"commands.team.join.success.multiple",number(holders.size()),teamShown(t));
                 }
                 case "modify" -> {
-                    if(!in.take().equals("color"))return Optional.empty();
+                    String option=in.take();
+                    if(List.of("displayName","prefix","suffix").contains(option)){
+                        Tag visual=StockTeamText.read(in.take());
+                        if(in.more())return Optional.empty();
+                        String field=switch(option){
+                            case "displayName"->"DisplayName";
+                            case "prefix"->"MemberNamePrefix";
+                            default ->"MemberNameSuffix";
+                        };
+                        if(option.equals("displayName")&&visual.equals(t.display()))
+                            return reply(true,true,"commands.team.option.name.unchanged");
+                        next.visual(name,field,visual);var updated=next.team(name);
+                        packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Update(updated.params())));
+                        commitTeams(next,packets,access);
+                        return option.equals("displayName")?reply(feedback,false,"commands.team.option.name.success",teamShown(updated)):
+                                reply(feedback,false,"commands.team.option."+option+".success",new TranslatableText.Text(visual));
+                    }
+                    if(!option.equals("color"))return Optional.empty();
                     String color=in.take();if(color.equals("reset"))color=null;
                     else if(!StockTeamBoard.COLORS.contains(color))return Optional.empty();
                     if(java.util.Objects.equals(color,t.color()))return reply(true,true,"commands.team.option.color.unchanged");

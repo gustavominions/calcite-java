@@ -16,10 +16,17 @@ actual typed registry identity and cannot be passed as a stock wire stack.
 A reopened named stack resolves its ID in the new registry; an old in-memory
 custom value cannot be written by a different registry, even with the same names.
 
-This initial custom saved codec accepts the bounded existing custom_data compound
-(or its supported SNBT string), numeric max-stack/damage/repair fields, empty
-enchantments and default dispense behavior. Supported definition defaults are
-normalized once per registry. Persistent patch additions/removals normalize
+The custom saved codec accepts the bounded existing custom_data compound (or its
+supported SNBT string), numeric max-stack/damage/repair fields and the default
+dispense behavior. It also accepts the existing pinned stock enchantment maps
+(including nonempty and stored enchantments, levels 1..255), passive
+custom/item names and lore, model identifiers, rarity and all four bounded
+custom model data channels. Native `bind_item_views` merges shared components
+into each declaration; the supported shared lore and rarity defaults are [] and
+common respectively. Explicit declaration values override them. Each value uses
+the existing item-independent stock persistent codec (not a surrogate stock
+carrier, which would have the wrong defaults); unsupported or partial component
+reads are refused. Supported definition defaults are normalized once per registry. Persistent patch additions/removals normalize
 against those defaults with explicit removals and duplicate-key checks. It
 retains the existing Java ordinary inventory's strict effective max-stack and
 damageable-item guard; unsupported component codecs/defaults, reserved item
@@ -44,6 +51,17 @@ equipment fails identically on the pre-extraction baseline and the candidate
 (the current stock owner already supports equipment); no behavior was changed
 to satisfy that stale assertion. SavedPlayerPoseContinuityTest requires the
 unavailable verified registry snapshot.
+
+DeclaredPersistentComponentsTest adds physical named checkpoint/reopen through
+the real PlayerSaveFiles holder with all eight decoded component types, canonical
+default elision, explicit shared default removal, non-default override and
+custom registry reorder. It refuses duplicate aliases, unknown enchantments,
+invalid levels, partial maps, unsupported/interactive text and components,
+oversized lore, invalid model values and the reserved client-carrier marker.
+Stock save bytes retain the prior digest; twelve regressions (including 56
+official stock clientbound bodies, 207,378 default lookups and the six native
+stock literal text vectors) pass. These are bounded existing persistent-codec
+and physical Java owner proofs, not a newly executed native custom-item fixture.
 
 No custom stack stream codec/marker view, reverse client mapping, new guest
 registration, inventory gameplay, typed entity lifecycle, ABI/permission changes

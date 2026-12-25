@@ -1,0 +1,102 @@
+module rig.port_stock_team_visual_witness
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import chat.component.{Component}
+import protocol.play.{ClientboundSetPlayerTeam,TeamBody,TeamParams}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import world.scoreboard.{Scoreboard,Team}
+import server.log.{Entry}
+
+fn hex(bytes: List<u8>)->String {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn packet(name: String,body: TeamBody)->String{
+    var w=Writer.new()
+    write_packet(ClientboundSetPlayerTeam{name:name.copy(),body:body.copy()},State.Play,mut w)
+    assert(w.problem()==none,"team packet")
+    return hex(w.into_bytes())
+}
+fn params(t: Team)->TeamParams{
+    return TeamParams{display_name:t.display_name.copy(),prefix:t.prefix.copy(),suffix:t.suffix.copy(),
+        name_tags:t.name_tags,collision:t.collision,color:t.color,options:t.options()}
+}
+fn joined(values: List<String>)->String{
+    var out=String()
+    for s in values{if not out.is_empty(){out.push_str(",")};out.push_str(s)}
+    return out
+}
+fn rows(b: Scoreboard)->String{
+    let Tag.Compound(data)=b.pack() else panic("pack")
+    if data.contains("Teams"){return data[String("Teams")].to_snbt()}
+    return String("[]")
+}
+fn text(raw: String)->Tag {return Component.from_nbt(parse(raw)!)!.to_nbt()}
+fn show(b: Scoreboard,command: String,feedback: str,packets: List<String>){
+    println("{command}\t{feedback}\t{joined(packets)}\t{rows(b)}")
+}
+fn add(b: mut Scoreboard,name: String,raw: String){
+    let display=text(raw.copy())
+    b.add_team(name.copy())
+    var t=b.teams[name].copy()
+    let one=packet(name.copy(),TeamBody{method:0,params:some(params(t))})
+    t.display_name=display
+    b.change_team(t.copy())
+    let two=packet(name.copy(),TeamBody{method:2,params:some(params(t))})
+    show(b,"team add {name} {raw}","commands.team.add.success",[one,two])
+}
+fn modify(b: mut Scoreboard,name: String,field: str,raw: String){
+    let visual=text(raw.copy())
+    var t=b.teams[name].copy()
+    if field=="displayName" and t.display_name==visual{
+        show(b,"team modify {name} {field} {raw}","commands.team.option.name.unchanged",[])
+        return
+    }
+    let feedback=if field=="displayName"{"commands.team.option.name.success"}else if field=="prefix"{"commands.team.option.prefix.success"}else{"commands.team.option.suffix.success"}
+    if field=="displayName"{t.display_name=visual}
+    else if field=="prefix"{t.prefix=visual}
+    else {t.suffix=visual}
+    b.change_team(t.copy())
+    show(b,"team modify {name} {field} {raw}",feedback,[packet(name.copy(),TeamBody{method:2,params:some(params(t))})])
+}
+fn join(b: mut Scoreboard,name: String,member: String){
+    _=b.join_team(member.copy(),name.copy())
+    show(b,"team join {name} {member}","commands.team.join.success.single",[packet(name.copy(),TeamBody{method:3,players:[member.copy()]})])
+}
+fn snapshot(b: Scoreboard,label: String){
+    var packets=List<String>()
+    for(name,t) in b.teams{
+        var players=List<String>()
+        for p in t.players{players.push(p.copy())}
+        packets.push(packet(name.copy(),TeamBody{method:0,params:some(params(t)),players:players}))
+    }
+    show(b,label,"",packets)
+}
+pub fn main(){
+    var b=Scoreboard.fresh()
+    add(mut b,String("alpha"),String("\"Alpha Team\""))
+    add(mut b,String("blue"),String("\{text:\"Blue\",color:\"blue\",bold:1b\}"))
+    join(mut b,String("alpha"),String("Alice"))
+    modify(mut b,String("alpha"),"displayName",String("\{text:\"Alpha Team\"\}"))
+    modify(mut b,String("alpha"),"displayName",String("\{text:\"Equipe 🌊\",color:\"#a0b1c2\",italic:0b\}"))
+    modify(mut b,String("alpha"),"prefix",String("\"[A] \""))
+    modify(mut b,String("alpha"),"prefix",String("\{text:\"[\",color:\"red\",bold:1b,extra:[\{text:\"A\",color:\"gold\"\},\"] \"]\}"))
+    modify(mut b,String("alpha"),"prefix",String("\{text:\"[\",color:\"red\",bold:1b,extra:[\{text:\"A\",color:\"gold\"\},\"] \"]\}"))
+    modify(mut b,String("alpha"),"suffix",String("[\" ~\",\{text:\"★\",underlined:1b,italic:0b\}]"))
+    modify(mut b,String("blue"),"suffix",String("\{text:\"!\",obfuscated:0b,strikethrough:1b\}"))
+    snapshot(b,String("snapshot"))
+    modify(mut b,String("alpha"),"prefix",String("\"\""))
+    modify(mut b,String("alpha"),"suffix",String("\{text:\"\"\}"))
+    modify(mut b,String("alpha"),"prefix",String("\"\""))
+    modify(mut b,String("blue"),"displayName",String("\"Azure\""))
+    snapshot(b,String("before-reopen"))
+    var root=JavaHashMap<String,Tag>()
+    root.insert(String("data"),b.pack())
+    var lines=List<Entry>()
+    let loaded=Scoreboard.load(root,mut lines)
+    assert(lines.is_empty(),"reopen")
+    snapshot(loaded,String("reopen"))
+}

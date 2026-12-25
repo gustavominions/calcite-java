@@ -154,11 +154,12 @@ public final class StockTeamOwnerTest {
                     .equals(List.of("list","add","remove","empty","join","leave","modify")))throw new AssertionError(children);
             var modify=children.getLast();
             var team=tree.nodes().get(modify.children().getFirst());
-            var color=tree.nodes().get(team.children().getFirst());
-            if(team.children().size()!=1||!color.kind().equals(new CommandTreePacket.Literal("color")))
+            var options=team.children().stream().map(tree.nodes()::get).map(n->((CommandTreePacket.Literal)n.kind()).name()).toList();
+            if(!options.equals(List.of("displayName","color","prefix","suffix")))
                 throw new AssertionError("unsupported policies advertised");
-            var add=children.get(1);
-            if(!tree.nodes().get(add.children().getFirst()).children().isEmpty())throw new AssertionError("dynamic display advertised");
+            var add=children.get(1);var name=tree.nodes().get(add.children().getFirst());
+            if(name.children().size()!=1||!(tree.nodes().get(name.children().getFirst()).kind() instanceof CommandTreePacket.Argument arg)
+                    ||arg.parser()!=6)throw new AssertionError("static display argument");
         }
     }
     private static void policy(Path root)throws Exception{
@@ -170,7 +171,7 @@ public final class StockTeamOwnerTest {
         try(var world=SavedWorldStart.open(root)){
             var board=StockScoreboardCommands.open(world);
             for(String command:List.of("team join locked bob","team remove locked","team leave Alice","team empty locked","team modify locked color red",
-                    "team modify locked friendlyFire true","team modify locked collisionRule never","team add tmp 'dynamic'")){
+                    "team modify locked friendlyFire true","team modify locked collisionRule never","team add tmp {selector:'@a'}")){
                 if(board.execute(command,4,true,null,List.of(),access).isPresent())throw new AssertionError("unsafe policy "+command);
             }
             if(!access.bodies.isEmpty()||!Arrays.equals(bytes,Files.readAllBytes(file))||!teamRows(board.chatData()).equals(rows))

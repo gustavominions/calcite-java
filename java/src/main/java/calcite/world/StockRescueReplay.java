@@ -40,13 +40,14 @@ final class StockRescueReplay implements AutoCloseable {
         Report { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
-                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness) {
-        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); }
+                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles) {
+        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); }
     }
-    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older) {
-        TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); }
+    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests) {
+        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older){this(witness,older,Map.of());}
+        TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); fileDigests=Map.copyOf(fileDigests); }
     }
-    private record FileTarget(Path path, byte[] bytes, boolean changed) {}
+    private record FileTarget(Path path, byte[] bytes, boolean changed,String beforeDigest) {}
     private record RegionTarget(Path folder, int x, int z) {
         Path path() { return folder.resolve("r." + x + "." + z + ".mca"); }
     }
@@ -183,6 +184,8 @@ final class StockRescueReplay implements AutoCloseable {
             if (row.changed) {
                 replayDirectories(world, row.path.getParent(), true);
                 if (attributesIfPresent(row.path) != null) requireRegular(row.path);
+                if(row.beforeDigest()!=null&&!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
+                    throw new IOException("native timed written-past current player changed after preflight: "+row.path);
                 if(before!=null)before.keep(row.path);
                 replace(row.path, row.bytes);
                 fileWrites++;
@@ -231,7 +234,10 @@ final class StockRescueReplay implements AutoCloseable {
         if(retiring){
             // Reissuing current inline bytes in a fully-past attempt still writes the disk.
             // Preserve each exact region before-image before the first such force/rewrite.
-            if(ready.plan.markedPast())for(var target:ready.regions.keySet())before.keep(target.path());
+            if(ready.plan.markedPast()){
+                for(var target:ready.regions.keySet())before.keep(target.path());
+                for(var row:ready.files)before.keep(row.path());
+            }
             syncBeforeRetirement(ready,true);
         }
         uncertain = false;
@@ -285,7 +291,7 @@ final class StockRescueReplay implements AutoCloseable {
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness());
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles());
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -313,11 +319,42 @@ final class StockRescueReplay implements AutoCloseable {
             throw new IOException("native timed written-past mark/selection differs from its persisted plan");
         var retained=new java.util.HashSet<String>();
         var files = new ArrayList<FileTarget>();
+        var fileDigests=new LinkedHashMap<String,String>();
+        var fileKeys=plan.files().stream().map(RescueJournalPlan.FileWrite::key).collect(java.util.stream.Collectors.toSet());
+        if(selection!=null&&!fileKeys.equals(selection.fileDigests().keySet()))
+            throw new IOException("native timed written-past player witness set differs");
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());
-            byte[] bytes = row.payload();
-            var prior = replayDirectories(world, path.getParent(), false) ? readIfPresent(path) : null;
-            files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, prior)));
+            byte[] bytes = row.payload(),prior;
+            String beforeDigest=null;
+            if(plan.timedWitness()!=null){
+                if(!replayDirectories(world,path.getParent(),false))
+                    throw new IOException("native timed written-past current player directory missing: "+path);
+                var attrs=attributesIfPresent(path);
+                if(attrs==null||!attrs.isRegularFile()||attrs.size()==0)
+                    throw new IOException("native timed written-past requires current nonempty player primary: "+path);
+                if(privateCopy)requireUnshared(path);
+                prior=read(path);
+                var after=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(!after.isRegularFile()||after.size()!=attrs.size()||prior.length!=attrs.size()||
+                        !after.lastModifiedTime().equals(attrs.lastModifiedTime())||
+                        attrs.fileKey()!=null&&!attrs.fileKey().equals(after.fileKey()))
+                    throw new IOException("native timed written-past current player changed during read: "+path);
+                RescueJournalPlan.validateTimedPlayer(row.key(),prior);
+                beforeDigest=SavedWorldWritePlan.digest(prior);
+                // Native older_than_world uses nonempty current file and strictly
+                // later modification milliseconds. Unlike terrain's >= seconds,
+                // a file at precisely the mark time is NOT already newer.
+                boolean keep=selection!=null?selection.older().contains(row.key()):
+                        attrs.lastModifiedTime().toMillis()>plan.timedWitness().modifiedMillis();
+                String original=selection==null?beforeDigest:selection.fileDigests().get(row.key());
+                if(original==null||(!original.equals(beforeDigest)&&(keep||
+                        !SavedWorldWritePlan.digest(bytes).equals(beforeDigest))))
+                    throw new IOException("native timed written-past player bytes differ from persisted input and journal: "+path);
+                fileDigests.put(row.key(),original);
+                if(keep){bytes=prior;retained.add(row.key());}
+            }else prior=replayDirectories(world,path.getParent(),false)?readIfPresent(path):null;
+            files.add(new FileTarget(path,bytes,!Arrays.equals(bytes,prior),beforeDigest));
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
         var oversized=new LinkedHashMap<String,Boolean>();
@@ -395,7 +432,7 @@ final class StockRescueReplay implements AutoCloseable {
         if(plan.markedPast()){
             if(selection!=null&&!retained.equals(selection.older()))
                 throw new IOException("native timed written-past selection changed");
-            plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList());
+            plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList()).withTimedFiles(fileDigests);
         }
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
                 .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());

@@ -82,6 +82,8 @@ final class NativeRecoveryAttempt {
         var timed=plan.timedWitness();
         if(timed!=null&&!timed.equals(RescuePastMarks.requireTimed(world,timed.name())))
             throw new IOException("native timed written-past mark changed during initial selection");
+        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles());
+        if(timedBytes!=null&&timedBytes.length>MARKER_LIMIT)throw new IOException("timed written-past witness exceeds bound");
         Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
         Files.createDirectory(part);
         Files.write(part.resolve("attempt.bin"),marker,StandardOpenOption.CREATE_NEW);
@@ -93,7 +95,7 @@ final class NativeRecoveryAttempt {
         // also when no record is older. Publish both files in the same directory move.
         if(timed!=null){
             Path witness=part.resolve(TIMED_PAST);
-            Files.write(witness,timedWitness(SavedWorldWritePlan.digest(marker),timed),StandardOpenOption.CREATE_NEW);
+            Files.write(witness,timedBytes,StandardOpenOption.CREATE_NEW);
             try(var output=FileChannel.open(witness,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){output.force(true);}
         }
         RescueFilesystem.syncDirectory(part);
@@ -102,9 +104,50 @@ final class NativeRecoveryAttempt {
         return attempt;
     }
 
-    private static byte[] timedWitness(String markerDigest,RescuePastMarks.Timed mark){
-        return ("calcite-rescue-timed-past\nformat=1\nmark="+mark.name()+"\nsecond="+mark.second()+
-                "\nmodified-ms="+mark.modifiedMillis()+"\nattempt-sha256="+markerDigest+"\n").getBytes(StandardCharsets.UTF_8);
+    private static byte[] timedWitness(String markerDigest,RescuePastMarks.Timed mark,Map<String,String> files){
+        var text=new StringBuilder("calcite-rescue-timed-past\nformat=1\nmark=").append(mark.name())
+                .append("\nsecond=").append(mark.second()).append("\nmodified-ms=").append(mark.modifiedMillis())
+                .append("\nattempt-sha256=").append(markerDigest).append('\n');
+        // Preserve the earlier terrain-only sidecar byte-for-byte. The
+        // metadata case binds each exact original primary file separately.
+        if(!files.isEmpty()){
+            var rows=new StringBuilder();
+            for(var row:new java.util.TreeMap<>(files).entrySet())rows.append("player=").append(row.getValue())
+                    .append(' ').append(row.getKey()).append('\n');
+            text.append("players-sha256=").append(SavedWorldWritePlan.digest(rows.toString().getBytes(StandardCharsets.UTF_8)))
+                    .append('\n').append(rows);
+        }
+        return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Map<String,String> verifyTimedWitness(byte[] raw,String markerDigest,RescuePastMarks.Timed mark,
+                                                         Set<String> fileKeys)throws IOException{
+        String prefix=new String(timedWitness(markerDigest,mark,Map.of()),StandardCharsets.UTF_8);
+        String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
+        if(!text.startsWith(prefix)||!text.endsWith("\n"))
+            throw new IOException("native timed written-past mark differs from attempt's persisted selection");
+        var files=new LinkedHashMap<String,String>();
+        String rest=text.substring(prefix.length());
+        if(!fileKeys.isEmpty()){
+            int newline=rest.indexOf('\n');
+            if(newline<0||!rest.substring(0,newline).matches("players-sha256=[0-9a-f]{64}"))
+                throw new IOException("missing native timed written-past player witness checksum");
+            String checksum=rest.substring("players-sha256=".length(),newline);
+            rest=rest.substring(newline+1);
+            if(!checksum.equals(SavedWorldWritePlan.digest(rest.getBytes(StandardCharsets.UTF_8))))
+                throw new IOException("native timed written-past player witness checksum differs");
+        }
+        if(!rest.isEmpty())for(String line:rest.split("\n",-1)){
+            if(line.isEmpty())continue;
+            if(!line.startsWith("player="))throw new IOException("invalid native timed written-past player witness");
+            String[] fields=line.substring(7).split(" ",-1);
+            if(fields.length!=2||!fields[0].matches("[0-9a-f]{64}")||!fileKeys.contains(fields[1])||
+                    files.putIfAbsent(fields[1],fields[0])!=null)
+                throw new IOException("invalid native timed written-past player witness");
+        }
+        if(!files.keySet().equals(fileKeys)||!Arrays.equals(raw,timedWitness(markerDigest,mark,files)))
+            throw new IOException("native timed written-past player witness set differs");
+        return Map.copyOf(files);
     }
 
     /** Only the inert marker files can exist before a directory becomes a changing attempt. */
@@ -144,10 +187,11 @@ final class NativeRecoveryAttempt {
         Path timedFile=attempt.resolve(TIMED_PAST);
         StockRescueReplay.TimedSelection selection=null;
         if(timed!=null){
-            if(attributes(timedFile)==null||!Arrays.equals(timedWitness(marker.digest,timed),read(timedFile,MARKER_LIMIT))||
-                    !plan.markedKeys().containsAll(marker.older))
+            if(attributes(timedFile)==null||!plan.markedKeys().containsAll(marker.older))
                 throw new IOException("native timed written-past mark differs from attempt's persisted selection");
-            selection=new StockRescueReplay.TimedSelection(timed,marker.older);
+            var fileKeys=plan.files().stream().map(RescueJournalPlan.FileWrite::key).collect(java.util.stream.Collectors.toSet());
+            var fileDigests=verifyTimedWitness(read(timedFile,MARKER_LIMIT),marker.digest,timed,fileKeys);
+            selection=new StockRescueReplay.TimedSelection(timed,marker.older,fileDigests);
         }else{
             // Fully-past admission is deterministic. With no timed witness or
             // a changed native mark, never reinterpret a previous attempt.
@@ -160,6 +204,8 @@ final class NativeRecoveryAttempt {
 
         // Keep every existing before-image, including the copies made by native before the cut.
         Path replaced=attempt.resolve("replaced");
+        if(selection!=null&&!selection.fileDigests().isEmpty())
+            verifyTimedPlayerBeforeImages(world,replaced,selection.fileDigests());
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
         if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
         Path active=attempt;
@@ -181,8 +227,39 @@ final class NativeRecoveryAttempt {
         moveRecovery(active,destination,20);
         RescueFilesystem.syncDirectory(rescue);
         if(!recovered.older().isEmpty())System.err.println("Retained "+recovered.older().size()+
-                " written-past terrain records as saved; journal kept at "+destination);
+                " written-past records as saved; journal kept at "+destination);
         for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
+    }
+
+    private static void verifyTimedPlayerBeforeImages(Path world,Path replaced,Map<String,String> originals)throws IOException{
+        // A changed primary is only repeatable with the exact earlier image
+        // that should have been synced before its first publication. Refuse
+        // missing/damaged kept images rather than replacing them with new bytes.
+        for(var row:originals.entrySet()){
+            var current=playerImage(world,row.getKey(),false);
+            var kept=playerImage(replaced,row.getKey(),true);
+            String original=row.getValue();
+            if(kept!=null&&!original.equals(SavedWorldWritePlan.digest(read(kept,AnvilCompression.MAX_COMPRESSED_BYTES))))
+                throw new IOException("native timed written-past player before-image differs: "+row.getKey());
+            if(!original.equals(SavedWorldWritePlan.digest(read(current,AnvilCompression.MAX_COMPRESSED_BYTES)))&&kept==null)
+                throw new IOException("native timed written-past player before-image missing: "+row.getKey());
+        }
+    }
+
+    private static Path playerImage(Path base,String key,boolean optional)throws IOException{
+        // key was already validated as canonical players/data/<UUID>.dat.
+        var parts=key.split("/");
+        Path current=base;
+        for(int i=0;i<parts.length;i++){
+            var attrs=attributes(current);
+            if(attrs==null&&optional)return null;
+            if(attrs==null||!attrs.isDirectory())throw new IOException("unsafe timed player image directory: "+current);
+            current=current.resolve(parts[i]);
+        }
+        var attrs=attributes(current);
+        if(attrs==null&&optional)return null;
+        if(attrs==null||!attrs.isRegularFile())throw new IOException("unsafe timed player image: "+current);
+        return current;
     }
 
     @FunctionalInterface interface RecoveryMove { void run()throws IOException; }

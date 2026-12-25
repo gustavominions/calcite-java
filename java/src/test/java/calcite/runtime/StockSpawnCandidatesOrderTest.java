@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** D315 native ordered spawn candidates on actual distance and saved-body owners. */
 public final class StockSpawnCandidatesOrderTest {
+    private static final String NATIVE_TRACKER="6b0963042611639fade3cc1bda3be5d1c3e25a7ab01d054602ac270fa78268c0";
     private static final String EXPECTED="88cb4237f4b76424b6df7ada2f02eda01a3fd0a026ff1b9278a1b034a325db68";
     private static final SavedChunkTicks.Queues EMPTY=new SavedChunkTicks.Queues(List.of(),List.of());
     private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
@@ -21,11 +22,16 @@ public final class StockSpawnCandidatesOrderTest {
     private static long key(int x,int z){return new ChunkPos(x,z).pack();}
 
     public static void main(String[] args)throws Exception{
-        var out=new StringBuilder();tracker(out);levels(out);
+        var out=new StringBuilder();tracker(out);
+        eq(digest(out.toString()),NATIVE_TRACKER);
+        levels(out);
         if(args.length==1&&args[0].equals("--witness")){System.out.print(out);return;}
-        String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(out.toString().getBytes(StandardCharsets.UTF_8)));
+        String sha=digest(out.toString());
         eq(sha,EXPECTED);
-        System.out.println("Stock spawn candidate order, actual sendable bodies and post-shuffle RNG witness: "+sha);
+        System.out.println("Native tracker order exact: "+NATIVE_TRACKER+"; actual native Level/sendable lists, shuffle order and post-shuffle RNG exact: "+sha);
+    }
+    private static String digest(String text)throws Exception{
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     }
     private static void row(StringBuilder out,String label,List<Long> keys,int count){
         out.append(label).append(':').append(count).append(':');

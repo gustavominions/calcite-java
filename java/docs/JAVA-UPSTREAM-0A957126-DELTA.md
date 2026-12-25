@@ -539,3 +539,33 @@ supervisor support is claimed beyond the tested owner slices.
   from entity ticking eligibility. Java actual history and holder
   regression passed; independent native executable still pending and
   live phase/shared stream not yet bound. No cache or speed claim.
+
+## Twenty-sixth implementation slices
+
+- CAL-2676 eight existing supported persistent item codecs now usable
+  through explicit named-only typed save owner, native shared defaults,
+  real physical typed rebind and unchanged stock named NBT. No custom
+  stream codec, live admission or expanded authority.
+- Native timed ordinary player UUID metadata subset uses strict physical
+  FileTime comparison (equality applies; strictly later retained),
+  exact persisted initial SHA-256/selection, required original before-image
+  on already written resume. Copy/cold restart and 17 refused cases
+  passed. No mixed terrain/files, generic metadata, level replacement
+  or fallback to missing primary admitted.
+- #1806 direct native DistanceManager candidate history receipt now
+  independently matches all 11 table-order rows (65,833 bytes). The
+  live Level sendable owner and shared RNG binding still require exact
+  direct equivalence before activation; no speed claim.
+- #1806 direct native Level witness finished after the isolated debug
+  build: all 11 tracker and eight actual sendable list/shuffle/terminal
+  RNG cuts, 87,345 bytes identical. No longer a pending executable
+  receipt. Actual live phase cut remains unbound.
+- #1787 visual team literal display/prefix/suffix: 14 native outcomes,
+  21 exact wire packets, 11 exact durable batches, existing owner chat
+  name projection and cold reopen. Dynamic components/gameplay policies
+  still refused at this scope.
+- #1756 existing opt-in LocalServerHolder now uses a generation-qualified
+  real-process lifecycle state machine. No overlapping generations,
+  stale/premature exits refused, stop precedence and unavailable sleep
+  fails closed. The persistent listener/status/wake gate is still
+  entirely absent; no deep sleep feature or external listener claim.

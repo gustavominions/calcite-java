@@ -42,9 +42,22 @@ The direct native witness source
 `java/tools/native-witnesses/spawn_candidates_witness.calx` uses the actual
 native DistanceManager, Level.new/Level.pump/Level.spawning_chunks and
 random.source.shuffle at source `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`.
-Native executable comparison is pending; the pinned raw Java digest is not
-yet a native equivalence receipt. The default Java test checks its digest;
-`--witness` emits the literal stream for comparison.
+The minimal direct native tracker witness, `spawn_candidate_tracker_witness.calx`,
+was separately compiled with the same pinned compiler `ff3db0faa` in debug
+mode (no LTO). All 11 actual DistanceManager rows matched byte-for-byte
+through growth, overlapping/removing/moving and a table re-entry, SHA-256:
+`6b0963042611639fade3cc1bda3be5d1c3e25a7ab01d054602ac270fa78268c0`.
+Its prefix digest is checked separately by the Java regression. The
+larger direct Level witness was then built successfully with the same
+pinned compiler in debug mode in an isolated bounded cache. Native
+actual `Level.new/pump/spawning_chunks` and `random.source.shuffle`
+agree with the Java owner on all eight actual level ordered lists,
+their shuffled lists and terminal raw RNG states, in addition to the
+11 tracker-history rows. The full native and Java streams are byte-for-byte
+identical (87,345 bytes, digest above). The earlier release/LTO build was
+stopped before producing an executable; no optimized native timing is
+claimed. The default Java test checks both native digests; `--witness`
+emits the literal stream for comparison.
 
 Existing `ChunkDistanceManagerTest`, `RegionSplitPolicyTest`,
 `TicketedStockReadinessTest` and `StockNativeRandomTickScanTest` also passed.

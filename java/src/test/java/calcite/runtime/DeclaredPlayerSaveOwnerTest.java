@@ -43,7 +43,7 @@ public final class DeclaredPlayerSaveOwnerTest {
         var tool=new TypedItemEntityRegistry.Named(TOOL,tag(Map.of("max_stack",new IntTag(1),
                 "components",tag(Map.of("minecraft:max_damage",new IntTag(100))))));
         var unsupported=new TypedItemEntityRegistry.Named(UNSUPPORTED,tag(Map.of(
-                "components",tag(Map.of("minecraft:custom_name",new StringTag("unbound"))))));
+                "components",tag(Map.of("minecraft:food",new StringTag("unbound"))))));
         return new TypedItemEntityRegistry(reverse?List.of(tool,token,unsupported):List.of(token,tool,unsupported),
                 List.of(),GeneratedStateCodec.stock(),Map.of(),false);
     }
@@ -121,7 +121,7 @@ public final class DeclaredPlayerSaveOwnerTest {
             reject(()->items.read(item(TOKEN,new StringTag("invalid"),null)));
             reject(()->items.read(item(TOKEN,new IntTag(2),tag(Map.of("!max_stack_size",tag(Map.of()))))));
             reject(()->items.read(item(TOKEN,new IntTag(1),tag(Map.of("max_damage",new IntTag(100))))));
-            reject(()->items.read(item(TOKEN,new IntTag(1),tag(Map.of("minecraft:custom_name",new StringTag("not bound"))))));
+            reject(()->items.read(item(TOKEN,new IntTag(1),tag(Map.of("minecraft:food",new StringTag("not bound"))))));
             reject(()->items.read(item(TOKEN,new IntTag(1),tag(Map.of("custom_data",tag(Map.of("calcite:item",new IntTag(1))))))));
             reject(()->items.read(item(TOKEN,new IntTag(1),tag(Map.of("repair_cost",new IntTag(2),"minecraft:repair_cost",new IntTag(2))))));
             reject(()->items.read(item(UNSUPPORTED,new IntTag(1),null)));

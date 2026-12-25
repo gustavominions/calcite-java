@@ -1435,7 +1435,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Typed state/item/entity declarations and selected features, explicit approved recipient views, generated ordering retained; actual immutable stock world/player inventory owner consumes bound codec and same stock saves/clicks, explicit detached named custom owner storage safe. Full live custom guest admission/wire remains absent."
+      "java_evidence": "Typed selected features/predicates, explicit approved shown and entity sync projection, native generated entity order, wide storage, named item persistence and actual stock world codec owner. Eight further named persistent component codecs with canonical shared defaults and physical rebind; live custom wire/inventory/guest admission still absent."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1902,7 +1902,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual player scoreboard holder membership/order incl native wildcard and rollback; current stock team owner limited supported add/list/remove/empty/join/leave and visual color, 78 native outcomes/154 packet bodies/70 durable batches. First owner Play snapshot before input, later delta only. No unsupported gameplay teams policy/resident UUID/perf authority change."
+      "java_evidence": "Actual stock holder membership, supported default team commands, initial owner scoreboard snapshot, literal static team display/prefix/suffix with native exact component order. Native 78+14 command outcome,154+21 packets,70+11 batches. Dynamic/gameplay team policy and performance remain unsupported."
     },
     {
       "commit": "6ef0c3732f1eec3e38e0ed2cdea62e939de44eb2",
@@ -2461,7 +2461,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Supported FAR distance and native RNG rejection, chunk-major initial cap scan; explicit ordered shuffle consumer and actual ticketed sendable-body horizontal list owner with immutable precise positions. Java actual candidate history witness, native direct executable pending, no live phase binding/parallel or full species claim."
+      "java_evidence": "Stock FAR/native rejected-monster RNG and chunk/category initial cap; exact ordered sendable consumer, producer and independent native DistanceManager+actual Level all 11 tracker+8 level shuffle receipts, 87345 bytes and terminal RNG exact. Shared owner phase/stream still not activated; missing regional/cache optimization and full species."
     },
     {
       "commit": "89ba09234298348691e65f050aefb3bc9375b794",
@@ -2641,7 +2641,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native external process sleep/supervisor/wake lifecycle absent, existing Java normal shutdown closes listener and world lease. No pretend server wake."
+      "java_evidence": "Native persistent gate same listener, status/login wake and process handoff absent. Actual opt-in local holder now uses generation-qualified Lifecycle and refuses overlap, stale exit, unavailable sleep, stop/crash precedence. Precondition only; no deep sleep activation or externally exposed listener."
     },
     {
       "commit": "59c1e138db0d9bc625bfc2e06ddc823f1f797720",
@@ -3453,7 +3453,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Five split archive interruption proofs, safe native matching guard, bounded ordinary inline all-past and timed single-journal selection signed earlier/equal/later slot seconds. Exact journal+marker preserved, persisted first decisions even empty retained set, changed witness/ambiguous refusal, cold replay. Native metadata/mixed/provider broader semantics still pending."
+      "java_evidence": "Five split archive interruption proofs, bounded -all and timed ordinary inline terrain initial immutable selection, matching native marker witness. Additional homogeneous timed player UUID primary mtime strict >, exact stored first content digest/before-image and resumed decisions, actual private/cold recovery and 17 refusals. Mixed/generic/level/missing/external/provider cases still guarded."
     },
     {
       "commit": "013dcd4801fea28f7d7498a62675e40f7fe3cc04",

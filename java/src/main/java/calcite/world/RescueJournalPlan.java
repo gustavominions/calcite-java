@@ -49,17 +49,21 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
-            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); }
+            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles);
+        }
+        Plan withTimedFiles(Map<String,String> witnesses){
+            return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses);
         }
     }
 
@@ -117,6 +121,7 @@ final class RescueJournalPlan {
         var oversized=new LinkedHashMap<String,Long>();
         Log previous = null;
         String allPastMark=null,timedPastMark=null;
+        Kind markedKind=null;
         long tick = 0, batches = 0, torn = 0;
         for (var log : logs) {
             if (previous != null && previous.prefix.equals(log.prefix) && previous.number == log.number)
@@ -158,9 +163,15 @@ final class RescueJournalPlan {
                         if (record.kind() != FILE_RECORD) throw new IOException("non-file record past the header");
                         Target target = target(key);
                         byte[] payload = record.payload();
-                        if(mark!=null&&(target.kind!=Kind.TERRAIN||payload.length==0||
-                                payload.length>255L*AnvilRegionFile.SECTOR_BYTES))
-                            throw unsupportedMark(log.name,mark);
+                        if(mark!=null){
+                            // Timed metadata is deliberately the homogeneous UUID
+                            // player-file family only. All-past remains terrain-only.
+                            boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
+                            boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
+                            if(payload.length==0||(!terrain&&!player)||markedKind!=null&&markedKind!=target.kind)
+                                throw unsupportedMark(log.name,mark);
+                            markedKind=target.kind;
+                        }
                         try { validate(target,payload); }
                         catch(AnvilCompression.SizeLimit quota){
                             if(mark!=null)throw unsupportedMark(log.name,mark);
@@ -213,12 +224,19 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()));
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of());
     }
 
     private static IOException unsupportedMark(String journal,String mark){
         return new IOException(journal+": native written-past mark "+mark+
                 " requires supported recovery; journal and save retained");
+    }
+
+    static void validateTimedPlayer(String key,byte[] bytes)throws IOException{
+        var target=target(key);
+        if(target.kind!=Kind.PLAYER||bytes==null||bytes.length==0)
+            throw new IOException("native timed written-past mark requires a readable current player primary: "+key);
+        validate(target,bytes);
     }
 
     static void validateRetainedTerrain(ChunkPos at,byte[] record)throws IOException{

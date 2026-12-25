@@ -1,5 +1,7 @@
 # Native timed written-past recovery: single ordinary inline terrain journal
 
+Historical terrain-only step. A separate [timed UUID player-file subset](JAVA-NATIVE-TIMED-PLAYER-RECOVERY.md) now also uses the persisted mark's strict file-mtime comparison. Mixed and other metadata families are still fenced.
+
 Native source reviewed at 0a957126: CAL-2891 / #1745,
 CAL-2953 / #1795 (D2667), CAL-3247 / #1838. In
 src/storage/rescue.calx::mark_past the mark is for the next whole
