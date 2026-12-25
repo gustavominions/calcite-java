@@ -3,7 +3,7 @@ package calcite.runtime;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Key-order projection of native Scoreboard.objectives OpenHashMap(16, .5).
+/** Key-order projection of native Scoreboard objectives/holders OpenHashMap(16, .5).
  * The stored objective/score state and its authority remain in the owner.
  * Only membership writes copy this projection, so a refused save can
  * retain the exact previous scan order. */
@@ -30,11 +30,17 @@ final class ObjectiveSuggestionNames {
     ObjectiveSuggestionNames removed(String name) {
         var next=new ObjectiveSuggestionNames(this);
         int at=next.find(name);
-        if(at<0)throw new IllegalStateException("missing objective order key");
+        if(at<0)throw new IllegalStateException("missing scoreboard order key");
         next.shift(at);
         next.size--;
         if(next.keys.length>MIN&&next.size<next.keys.length/8)next.rehash(next.keys.length/2);
         return next;
+    }
+    boolean contains(String name){return find(name)>=0;}
+    List<String> ascending() {
+        var out=new ArrayList<String>(size);
+        for(String key:keys)if(key!=null)out.add(key);
+        return out;
     }
     List<String> names() {
         var out=new ArrayList<String>(size);

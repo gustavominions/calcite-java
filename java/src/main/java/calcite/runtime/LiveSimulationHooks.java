@@ -82,7 +82,13 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public calcite.game.FluidCurrents.Blocks currents() { return currents; }
 
     /** Bind the current weather, sky darkening and entity displacement for random block ticks. */
+    private Consumer<BlockPos> soilPushUp;
+    boolean residentSoilPushUp(BlockPos pos){
+        if(soilPushUp==null)return false;
+        soilPushUp.accept(pos);return true;
+    }
     public void randomEnvironment(Predicate<BlockPos> rainingAt, IntSupplier skyDarken, Consumer<BlockPos> pushUp) {
+        soilPushUp=Objects.requireNonNull(pushUp);
         randomBlocks.environment(rainingAt, skyDarken, pushUp);
         blocks.soilPushUp(pushUp);
     }

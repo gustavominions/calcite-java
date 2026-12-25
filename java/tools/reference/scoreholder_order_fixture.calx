@@ -1,0 +1,93 @@
+module rig.port_score_holders_witness
+import world.scoreboard.{Scoreboard,Objective}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+
+fn create(b: mut Scoreboard,n: str){b.create(Objective{name:String(n),criteria:String("dummy"),display_name:Tag.Str(String(n))})}
+fn set(b: mut Scoreboard,h: String,n: str,v: i32){
+    let fresh=b.touch(h.copy(),String(n))
+    _=b.set_value(h.copy(),String(n),v,none,fresh)
+}
+fn show(b: Scoreboard,label: str){
+    var joined=String()
+    for n in b.holders(){
+        if not joined.is_empty(){joined.push_str(", ")}
+        joined.push_str(n)
+    }
+    println("{label}\t{joined}")
+}
+pub fn main(){
+    var b=Scoreboard.fresh()
+    show(b,"empty")
+    create(mut b,"keep")
+    create(mut b,"drop")
+    create(mut b,"result")
+    for i in 0..64{
+        let h="#h{i}"
+        if i<8 {set(mut b,h,"keep",i+1)}
+        else {set(mut b,h,"drop",i+1)}
+    }
+    show(b,"growth")
+    _=b.remove(String("drop"))
+    show(b,"empty-retained")
+    // ScoreboardAction.ChangeScores resolves wildcard through holders().
+    let names=b.holders()
+    for h in names{set(mut b,h,"result",1)}
+    show(b,"wildcard")
+    for i in 0..64{set(mut b,"#h{i}","result",i+101)}
+    // ScoreboardAction.Operation uses the resolved sources in this order.
+    let sources=b.holders()
+    _=b.touch(String("#out"),String("keep"))
+    for h in sources{
+        let n=b.score_value(h.copy(),String("result"))!
+        set(mut b,String("#out"),"keep",n)
+    }
+    show(b,"operation")
+    let result=b.score_value(String("#out"),String("keep"))!
+    println("assigned\t{result}")
+    for i in 8..64{_=b.reset_one("#h{i}",String("result"))}
+    show(b,"shrink")
+    _=b.reset_all(String("#out"))
+    show(b,"reset-all")
+    for (name,n) in [("#Aa",201),("#BB",202),("#h62",203),("#foo",204),("#fOo",205)]{
+        set(mut b,String(name),"keep",n)
+    }
+    show(b,"readd")
+    create(mut b,"temporary")
+    set(mut b,String("#empty"),"temporary",1)
+    _=b.remove(String("temporary"))
+    show(b,"sole-empty")
+    _=b.reset_one(String("#empty"),String("result"))
+    show(b,"no-byte-reset")
+    create(mut b,"gone")
+    set(mut b,String("#ephemeral"),"gone",3)
+    _=b.remove(String("gone"))
+    show(b,"before-reopen")
+    // Load the same preserved physical PlayerScores row order as Java.
+    // Existing Java storage preserves insertion-ordered score rows.
+    var rows=List<Tag>()
+    for i in 0..8{
+        rows.push(parse("\{Name:\"#h{i}\",Objective:\"keep\",Score:{i+1}\}")!)
+    }
+    for h in names {
+        // Initial wildcard result rows are inserted in native holder order.
+        for i in 0..8{
+            if h=="#h{i}" {
+                rows.push(parse("\{Name:\"#h{i}\",Objective:\"result\",Score:{i+101}\}")!)
+            }
+        }
+    }
+    for (name,n) in [("#Aa",201),("#BB",202),("#h62",203),("#foo",204),("#fOo",205)]{
+        rows.push(parse("\{Name:\"{name}\",Objective:\"keep\",Score:{n}\}")!)
+    }
+    var data=JavaHashMap<String,Tag>()
+    data.insert(String("Objectives"),parse(String("[\{Name:\"keep\",CriteriaName:\"dummy\",DisplayName:\"keep\"\},\{Name:\"result\",CriteriaName:\"dummy\",DisplayName:\"result\"\}]"))!)
+    data.insert(String("PlayerScores"),Tag.List(rows))
+    var root=JavaHashMap<String,Tag>()
+    root.insert(String("data"),Tag.Compound(data))
+    var lines=List<Entry>()
+    let reloaded=Scoreboard.load(root,mut lines)
+    assert(lines.is_empty(),"unexpected reload diagnostics")
+    show(reloaded,"reopen")
+}

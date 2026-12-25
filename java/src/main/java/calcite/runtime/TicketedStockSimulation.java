@@ -71,6 +71,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     float nextSunWearFloat(){check();return levelRandom.nextFloat();}
     // Entity fallOn consumes this draw even when a nonliving body cannot trample.
     void drawFarmlandFall(){check();levelRandom.nextFloat();}
+    boolean mobFarmlandFall(double distance){check();return (double)levelRandom.nextFloat()<distance-0.5;}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
         blockRandom=levelRandom.nextInt();

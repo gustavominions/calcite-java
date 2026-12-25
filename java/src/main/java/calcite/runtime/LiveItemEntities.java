@@ -160,6 +160,7 @@ public final class LiveItemEntities {
         default boolean residentPowderEndpoint(Aabb body,double fall){return false;}
         default Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){return null;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
+        default void mobFarmlandLanded(Aabb body,Vec3 feet,Vec3 moved,double distance,float width,float height)throws IOException{}
         // Free rocket landings use the projectile's own presentation, not the
         // loose-item AMBIENT sound. Return the non-sound honey event even when silent.
         default boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}

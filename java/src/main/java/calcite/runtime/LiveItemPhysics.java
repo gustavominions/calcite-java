@@ -54,6 +54,28 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
     private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
     private Runnable farmlandDraw=()->{};
+    private java.util.function.DoublePredicate mobFarmlandDraw=distance->false;
+    private java.util.function.Predicate<BlockPos> residentSoilPushUp;
+    void mobFarmlandDraw(java.util.function.DoublePredicate draw){mobFarmlandDraw=Objects.requireNonNull(draw);}
+    void residentSoilPushUp(java.util.function.Predicate<BlockPos> pushUp){residentSoilPushUp=Objects.requireNonNull(pushUp);}
+    @Override public void mobFarmlandLanded(Aabb body,Vec3 feet,Vec3 moved,double distance,float width,float height)throws IOException{
+        // Use the same actual support as living fall damage, not the center's
+        // arbitrary block or an unloaded neighboring column.
+        var here=ChunkPos.containing(feet.x(),feet.z());
+        var before=ChunkPos.containing(feet.x()-moved.x(),feet.z()-moved.z());
+        boolean missingSolid=!here.equals(before)||!available(here);
+        var support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid),body,feet,moved.x(),moved.z(),false).orElse(null);
+        var on=StockLanding.onBlock(level,feet,support);
+        int state=level.block(on).orElse(0);
+        if(registry.blockType(state)!=FARMLAND)return;
+        // Native fallOn draws even where this body is too small, or mob griefing is off.
+        boolean trampled=mobFarmlandDraw.test(distance);
+        if(!trampled||!(width*width*height>0.512F)||!mobGriefing()||grazingEdits==null||residentSoilPushUp==null)return;
+        // Use the standing-soil owner path (including its registered players and
+        // supported residents/items), before the dirt shape grows by 1/16.
+        if(!residentSoilPushUp.test(on))return;
+        grazingEdits.replace(on,LiveSoilCover.DIRT,3);
+    }
     void farmlandDraw(Runnable draw){farmlandDraw=Objects.requireNonNull(draw);}
     private java.util.function.Consumer<Vec3> honeySound=at->{};
     void honeySound(java.util.function.Consumer<Vec3> sink){honeySound=Objects.requireNonNull(sink);}

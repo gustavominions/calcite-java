@@ -743,7 +743,8 @@
         "src/rig/hot_restart.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native hot restart rig recognizes reopened journal IDs; underlying process/socket handoff absent. No Java hot restart claim."
     },
     {
       "commit": "f1d87082ffd0b58d79f211140ca115226d289bf3",
@@ -1513,7 +1514,8 @@
         "src/test/updater.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native external process supervisor/Windows restart holder lifecycle unavailable in Java OnlineServer same-process listener; normal stops remain unchanged."
     },
     {
       "commit": "6736137a6e2f167a15d862e0b30bcbb90bec1424",
@@ -1776,7 +1778,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider, LOCATION owner, item/orb/rocket falling/RNG and honey presentation, resident zombie/blaze targets, corpse late-death settlement, living player stale health gate. Other native ticket/species/travel/inside event remain."
+      "java_evidence": "Oversize collider bounds, 68 LOCATION, item/orb/rocket landing RNG/honey, zombie/blaze alerts, corpse late-death/living health gates, actual stock resident farmland trample draw/strict size/griefing/height/lift and damage. Other native tickets/species/travel/events remain."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -1897,7 +1899,8 @@
         "src/world/scoreboard.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual native holder membership+order across growth/shrink/removal and retained empty holders, wildcard order/owner rollback, 202 exact journal batches, native 12 lists, 64 wildcard scores. Native team/packet/format/perf remain separate."
     },
     {
       "commit": "6ef0c3732f1eec3e38e0ed2cdea62e939de44eb2",
@@ -2075,7 +2078,8 @@
         "src/test/plugin_io.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native SQL active local plugin database/budget owner absent. No timeout loosening or database copy."
     },
     {
       "commit": "5714abd937fd7d4308cc8562521e29074df2c55f",
@@ -2278,7 +2282,8 @@
         "src/test/support/directory_web.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native plugin directory server/client upload and header-admission owner absent in Java; local verified parser only."
     },
     {
       "commit": "95a0b8341800c0c3f66c9e7e1d245a2de4155c08",
@@ -2339,7 +2344,8 @@
         "src/test/velocity.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native regional split owner and ordered worker publication absent in Java live runtime; standalone policy/ticket single-owner tests and deterministic regional spawn RNG separately exist. Native auto selection cannot be claimed without real region execution."
     },
     {
       "commit": "d088dd20291efd9f2ebb2d8d19b4fc814d20580e",
@@ -2366,7 +2372,8 @@
         "src/test/plugin_held_back.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native platform-specific plugin wall/CPU timing and held-back budget owner absent in Java fixed-fuel runtime. No budget change."
     },
     {
       "commit": "3554400de214d109ad60ed613dff36bdf498f84e",
@@ -2431,7 +2438,8 @@
         "src/test/plugin_loader.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native active plugin relative movement owner/ABI unavailable. Existing detached ordinary packet vector projection not live plugin move. No new authority."
     },
     {
       "commit": "208953400d07803da59b357a5072002683410241",
@@ -2627,7 +2635,8 @@
         "src/test/velocity.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native external process sleep/supervisor/wake lifecycle absent, existing Java normal shutdown closes listener and world lease. No pretend server wake."
     },
     {
       "commit": "59c1e138db0d9bc625bfc2e06ddc823f1f797720",
@@ -3065,7 +3074,8 @@
         "src/test/support/plugin_terrain_replay.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native dynamic plugin world close/replay lifecycle absent in Java. Ordinary held snapshot/replay tests are not equivalent."
     },
     {
       "commit": "bdaf2b5b0da181edd88a616b3b213dd91b6a0d06",
@@ -3420,7 +3430,8 @@
         "tools/ci_suite_groups.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native plugin command permissions provider integration not active in current Java owner. Existing authorization behavior retained; no new acceptance/scope rules."
     },
     {
       "commit": "51b92b4ddb324e4d7ac360b6e753dc1d966f07c3",

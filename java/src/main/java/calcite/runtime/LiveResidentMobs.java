@@ -914,17 +914,25 @@ final class LiveResidentMobs {
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
             m.velocity=new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
-            if(fall.landedDistance().isPresent()&&m.landing!=null){
-                boolean immune=StockLanding.immuneResident(m.name);
-                boolean capped=m.impulse!=null&&m.impulse.at!=null;
-                if(!immune||capped){
-                    var distance=fall.landedDistance().getAsDouble();
-                    int damage=!capped?world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),m.landing.multiplier()):
-                            world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
-                    if(damage>0){
-                        if(m.impulse!=null)m.impulse.clear();
-                        if(!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
+            if(fall.landedDistance().isPresent()){
+                double distance=fall.landedDistance().getAsDouble();
+                // Native fallOn records its damage using the original landing
+                // pose, then tramples resolves the level draw and any soil lift
+                // before the damage effect is delivered. Fall immunity alone is
+                // not a reason to skip the farmland draw.
+                int damage=0;
+                if(m.landing!=null){
+                    boolean immune=StockLanding.immuneResident(m.name);
+                    boolean capped=m.impulse!=null&&m.impulse.at!=null;
+                    if(!immune||capped){
+                        damage=!capped?world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),m.landing.multiplier()):
+                                world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
                     }
+                }
+                world.mobFarmlandLanded(m.box(),m.pos,delta,distance,(float)m.width(),(float)m.height());
+                if(damage>0){
+                    if(m.impulse!=null)m.impulse.clear();
+                    if(!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
                 }
             }
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);

@@ -35,6 +35,9 @@ public final class StockScoreboardCommands {
     // The original supplies trigger names in OpenHashMap scan order. Keep
     // that independent ordering witness without changing stored objective data.
     private ObjectiveSuggestionNames suggestionNames,committedSuggestionNames;
+    // Native holder membership persists in memory even when objective removal
+    // leaves the holder without any score; it is not an extra saved-data field.
+    private ObjectiveSuggestionNames holderNames,committedHolderNames;
     private record ScoreKey(String holder,String objective) {}
     private final Map<ScoreKey,CompoundTag> scores=new LinkedHashMap<>();
     private final Map<DisplaySlot,String> slots=new LinkedHashMap<>();
@@ -56,6 +59,8 @@ public final class StockScoreboardCommands {
         restore(data);
         suggestionNames=ObjectiveSuggestionNames.from(objectives.keySet());
         committedSuggestionNames=suggestionNames;
+        holderNames=ObjectiveSuggestionNames.from(scores.keySet().stream().map(ScoreKey::holder).toList());
+        committedHolderNames=holderNames;
         durable=data;committed=packed();
         // The stock scoreboard currently retains saved Teams without mutating team membership.
         // Parse once when the owner opens it; no NBT copy or linear team scan on a locator tick.
@@ -161,7 +166,12 @@ public final class StockScoreboardCommands {
     }
     private void save()throws IOException {
         var next=packed();
-        if(next.equals(committed))return;
+        if(next.equals(committed)){
+            // A reset can remove a holder whose last objective was already
+            // removed. No physical bytes change, but membership is committed.
+            committedHolderNames=holderNames;
+            return;
+        }
         try{
             writer.write(durable,next);
         }catch(IOException|RuntimeException failure){
@@ -169,10 +179,12 @@ public final class StockScoreboardCommands {
             // partial physical write also fences further saves of the entire world.
             restore(committed);
             suggestionNames=committedSuggestionNames;
+            holderNames=committedHolderNames;
             throw failure;
         }
         durable=next;committed=next;
         committedSuggestionNames=suggestionNames;
+        committedHolderNames=holderNames;
     }
     private void publish(Set<String> previous,PreparedCohortService.CommandAccess access)throws IOException {
         save();
@@ -193,9 +205,9 @@ public final class StockScoreboardCommands {
         try{return StatisticRegistry.VANILLA_26_4_1.criterion(s).isPresent();}
         catch(IllegalArgumentException bad){return false;}
     }
-    private static List<String> holders(String arg,PreparedCohortService.Player source,
-            List<PreparedCohortService.Player> players,Set<ScoreKey> existing) {
-        if(arg.equals("*"))return existing.stream().map(ScoreKey::holder).distinct().toList();
+    private List<String> holders(String arg,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players) {
+        if(arg.equals("*"))return holderNames.ascending();
         if(arg.startsWith("@"))return StockPlayerSelectors.select(arg,source,players).stream().map(PreparedCohortService.Player::name).toList();
         return List.of(arg);
     }
@@ -217,6 +229,15 @@ public final class StockScoreboardCommands {
         return calcite.command.StockSuggestionOrder.response(request,prefix,choices);
     }
 
+    private void putScore(ScoreKey key,CompoundTag score){
+        if(!holderNames.contains(key.holder))holderNames=holderNames.added(key.holder);
+        scores.put(key,score);
+    }
+    private void restoreCommitted(){
+        restore(committed);
+        suggestionNames=committedSuggestionNames;
+        holderNames=committedHolderNames;
+    }
     private static CompoundTag newScore(String holder,String objective) {
         return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
                 "Score",new IntTag(0),"Locked",new ByteTag((byte)1)));
@@ -273,7 +294,7 @@ public final class StockScoreboardCommands {
             if(shown.isPresent())updated=with(updated,"display",shown.orElseThrow());
         }
         boolean changed=after!=before||!java.util.Objects.equals(score.children().get("display"),updated.children().get("display"));
-        scores.put(key,updated);
+        putScore(key,updated);
         save();
         if(changed&&tracked().contains(name))
             access.broadcast(List.of(new SetScore(source.name(),name,after,
@@ -343,13 +364,15 @@ public final class StockScoreboardCommands {
             }
             if(!group.equals("players"))return Optional.empty();
             if(verb.equals("list")&&!in.more()) {
-                var names=scores.keySet().stream().map(ScoreKey::holder).distinct().toList();
+                var names=holderNames.ascending();
                 return names.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.empty"):
                         reply(feedback,false,"commands.scoreboard.players.list.success",number(names.size()),text(String.join(", ",names)));
             }
             String target=in.take();
-            var who=holders(target,source,players,scores.keySet());
-            if(who.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+            if(target.equals("*")&&(verb.equals("list")||verb.equals("get")))
+                return reply(true,true,"argument.scoreHolder.empty");
+            var who=holders(target,source,players);
+            if(who.isEmpty())return reply(true,true,target.equals("*")?"argument.scoreHolder.empty":"argument.entity.notfound.entity");
             if(verb.equals("list")) {
                 String h=who.getFirst();
                 var entries=scores.entrySet().stream().filter(e->e.getKey().holder.equals(h)).toList();
@@ -364,6 +387,8 @@ public final class StockScoreboardCommands {
                 for(String h:who) {
                     var keys=scores.keySet().stream().filter(k->k.holder.equals(h)&&(name==null||k.objective.equals(name))).toList();
                     for(var k:keys){scores.remove(k);count++;}
+                    if(holderNames.contains(h)&&(name==null||scores.keySet().stream().noneMatch(k->k.holder.equals(h))))
+                        holderNames=holderNames.removed(h);
                 }
                 publish(previous,access);
                 if(name==null)return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.all.single",text(who.getFirst())):
@@ -385,7 +410,7 @@ public final class StockScoreboardCommands {
                     var key=new ScoreKey(h,name);var score=scores.get(key);
                     if(score!=null&&!locked(score))continue;
                     if(score==null)score=newScore(h,name);
-                    scores.put(key,with(score,"Locked",null));changed++;
+                    putScore(key,with(score,"Locked",null));changed++;
                 }
                 if(changed==0)return reply(true,true,"commands.scoreboard.players.enable.failed");
                 publish(previous,access);
@@ -396,8 +421,8 @@ public final class StockScoreboardCommands {
                 String op=in.take(),from=in.take(),fromName=in.take();
                 var fromObj=objectives.get(fromName);
                 if(fromObj==null)return reply(true,true,"arguments.objective.notFound",text(fromName));
-                var sources=holders(from,source,players,scores.keySet());
-                if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                var sources=holders(from,source,players);
+                if(sources.isEmpty())return reply(true,true,from.equals("*")?"argument.scoreHolder.empty":"argument.entity.notfound.entity");
                 if(READ_ONLY.contains(str(obj,"CriteriaName","dummy"))||op.equals("><")&&READ_ONLY.contains(str(fromObj,"CriteriaName","dummy")))
                     return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
                 if(!List.of("=","+=","-=","*=","/=","%=","<",">","><").contains(op))return Optional.empty();
@@ -407,11 +432,14 @@ public final class StockScoreboardCommands {
                     var targetScore=scores.getOrDefault(targetKey,newScore(h,name));
                     var sourceScore=scores.getOrDefault(sourceKey,newScore(s,fromName));
                     int a=value(targetScore),b=value(sourceScore);
-                    if((op.equals("/=")||op.equals("%="))&&b==0)return reply(true,true,"arguments.operation.div0");
+                    if((op.equals("/=")||op.equals("%="))&&b==0){
+                        restoreCommitted();
+                        return reply(true,true,"arguments.operation.div0");
+                    }
                     int after=switch(op){case "=" , "><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
                         case "/=" -> Math.floorDiv(a,b);case "%=" -> Math.floorMod(a,b);case "<" -> Math.min(a,b);default -> Math.max(a,b);};
-                    if(op.equals("><"))scores.put(sourceKey,with(sourceScore,"Score",new IntTag(a)));
-                    scores.put(targetKey,with(targetScore,"Score",new IntTag(after)));total+=after;
+                    if(op.equals("><"))putScore(sourceKey,with(sourceScore,"Score",new IntTag(a)));
+                    putScore(targetKey,with(targetScore,"Score",new IntTag(after)));total+=after;
                 }
                 publish(previous,access);
                 return who.size()==1?reply(feedback,false,"commands.scoreboard.players.operation.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(total)):
@@ -424,7 +452,7 @@ public final class StockScoreboardCommands {
                 var key=new ScoreKey(h,name);var score=scores.get(key);
                 if(score==null)score=newScore(h,name);
                 int after=verb.equals("set")?amount:verb.equals("add")?value(score)+amount:value(score)-amount;
-                total+=after;scores.put(key,with(score,"Score",new IntTag(after)));
+                total+=after;putScore(key,with(score,"Score",new IntTag(after)));
             }
             publish(previous,access);
             if(verb.equals("set"))return who.size()==1?reply(feedback,false,"commands.scoreboard.players.set.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(amount)):

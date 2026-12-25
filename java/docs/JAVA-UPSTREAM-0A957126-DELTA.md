@@ -390,3 +390,30 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   plugin-world snapshots, virtual menus and live frame owners audited
   as absent. Native local-file lookup/boot-cache/CPU-quota refactors
   tracked separately as `deferred_perf`, not implemented.
+
+## Nineteenth validated slice
+
+- #1787 actual scoreboard holder membership and iteration: twelve native
+  lists, sixty-four wildcard values, 202 durable batches, growth/shrink,
+  objective removal leaving holders, reset/readd and exact cold replay;
+  save refusal rolls back source projection. Teams and other packet
+  formats and native performance implementation remain separate.
+- Additional existing runtime-owner audit
+  [JAVA-PENDING-RUNTIME-OWNERS](JAVA-PENDING-RUNTIME-OWNERS.md) records
+  that native default parallel-region execution (#1800) is not active
+  in the current Java single-owner server. Existing policy/RNG tests
+  check detached supported boundaries, not live split execution.
+- Actual original source patches reviewed for #1770 (native hot restart
+  rig only), #1771 (external supervisor/Windows child owner), #1792
+  (native SQL), #1794 (directory admission server), #1801 (native
+  held-back timing), #1802 (plugin relative movement), #1756 (deep
+  sleep process), #1824 (dynamic world close replay), #1841 (plugin
+  command permissions service). These owners are absent or native QA;
+  native sources were synced, no Java authority or automatic update
+  change and no equivalence claimed. See individual ledger rows.
+- #1785 actual resident farmland landing: owner RNG draw with native
+  strict threshold, volume and mob-griefing gates; supported occupants
+  lifted and damage computed from pre-lift state, real Anvil reopen.
+  18 stock physical cases, not crop-loot or unsupported mob claims.
+- Further native runtime absence recorded in
+  [JAVA-PENDING-PLUGIN-LIFECYCLE](JAVA-PENDING-PLUGIN-LIFECYCLE.md).
