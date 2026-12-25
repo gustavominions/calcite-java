@@ -90,6 +90,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private final java.util.Map<String,String> defaultClock=new java.util.HashMap<>();
         private record ClockNotice(String dimension,long age,List<PinnedJoinWire.NamedClock> readings){}
         private final java.util.List<ClockNotice> clockNotices=new java.util.ArrayList<>();
+        private final java.util.List<StockGameRuleCommands.ClientChange> ruleNotices=new java.util.ArrayList<>();
         Timeline(SavedWorldStart world)throws IOException {
             this(world.stockClockStart());
             clockSave=world.prepareStockClockSave();
@@ -120,7 +121,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 var readings=clocks.effective(dimension).clocks().stream().map(this::clockWire).toList();
                 clockNotices.add(new ClockNotice(dimension,gameTime,readings));
             }
+            if(modified) {
+                var rule=StockGameRuleCommands.ClientRule.of(name);
+                if(rule!=null)ruleNotices.add(new StockGameRuleCommands.ClientChange(rule,value!=0));
+            }
             return modified;
+        }
+        List<StockGameRuleCommands.ClientChange> drainClientRuleUpdates() {
+            var changes=List.copyOf(ruleNotices);
+            ruleNotices.clear();
+            return changes;
         }
         java.util.Map<String,List<byte[]>> drainPluginClocks(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
             if(clockNotices.isEmpty())return Map.of();
@@ -520,6 +530,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public calcite.world.StockGameRules stockGameRules(){check();return java.util.Objects.requireNonNull(timeline.rules);}
         @Override public boolean setGameRule(String name,int value){
             check();return timeline.setGameRule(name,value,dimensions.keySet());
+        }
+        @Override public List<StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){
+            check();return timeline.drainClientRuleUpdates();
         }
         @Override public TicketedStockLevel level(String dimension){return world(dimension).level;}
         @Override public java.util.OptionalLong generationSeed(String dimension){

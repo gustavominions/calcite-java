@@ -222,3 +222,26 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   upon cold open. Full native timed retry/rollback remains absent.
 - #1807 async start-time saver is a distinct absent native owner, not
   established by synchronous staged publication.
+
+## Eleventh validated slices
+
+- #1689: actual shared-world reduced-debug, immediate-respawn and
+  limited-crafting client notifications, exact seven ordered changes
+  and eight login flag combinations. Current respawn rule read; no new
+  ABI or recipe-eligibility claim.
+- #1785: current living-player health gate prevents stale movement
+  snapshots after a lethal effect from reading blocks or changing air.
+  Real lethal vitals turn, zero erroneous block reads, live control.
+- #1760: save-only adjacent light survives either real ticket withdrawal
+  order. Exact 27,269 reopened roof bytes, seam light 14, separate
+  packet topology, nearby sky invalidation, ordinary removal and return;
+  native cross-engine/bulk handoff still open. Two old golden failures
+  (block and sky) are identical to unmodified baseline, not counted.
+- #1775: existing ordinary held stock pause/checkpoint regression verifies
+  actual two-dimension journal recovery of two missing region files,
+  four NBT roots and five unique entity identities. Native dynamic
+  unloaded-destination owner remains absent.
+- #1689 limited-crafting also checked at the actual 2x2 and 3x3
+  owner after the first recipe match, using its admitted recipe book.
+  Real menu clicks cover a locked ordinary first match and special
+  firework, grant/revoke/toggle and ingredient/stat preservation.

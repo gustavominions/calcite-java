@@ -178,7 +178,11 @@ public final class WorldLighting {
         }
         if (order.size() != positions.size() || !positions.equals(new HashSet<>(order)))
             throw new IllegalArgumentException("section order must cover the arrivals exactly once");
-        for (var arrival : arrivals) queueArrival(arrival);
+        for (var arrival : arrivals) {
+            block.setHere(arrival.position(),true);
+            if(sky!=null)sky.setHere(arrival.position(),true);
+            queueArrival(arrival);
+        }
         for (var at : order) initializeChunkSections(at);
         var published = runLightUpdates();
         for (var arrival : arrivals) {
@@ -223,6 +227,8 @@ public final class WorldLighting {
         Objects.requireNonNull(position, "position");
         if (chunks.get(position) != null || sky != null && sources.get(position) != null)
             throw new IllegalStateException("remove the column and its sky sources before withdrawing light");
+        block.setHere(position,false);
+        if(sky!=null)sky.setHere(position,false);
         retainData(position, false);
         setLightEnabled(position, false);
         for (int y = minSection - 1; y <= minSection + sections; y++) {
@@ -230,8 +236,11 @@ public final class WorldLighting {
             queueSectionData(false, at, null);
             queueSectionData(true, at, null);
         }
-        for (int y = minSection; y < minSection + sections; y++)
-            updateSectionStatus(new Section(position.x(), y, position.z()), true);
+        for (int y = minSection; y < minSection + sections; y++){
+            var section=new Section(position.x(),y,position.z());
+            block.updateSectionStatus(section,true,true);
+            if(sky!=null)sky.updateSectionStatus(section,true,true);
+        }
         if (position.equals(freshCenter)) {
             freshCenter = null;
             freshPhase = null;
@@ -370,6 +379,10 @@ public final class WorldLighting {
 
     public Optional<NibbleLayer> dataForPacket(boolean forSky, Section section) {
         return !forSky ? block.dataForPacket(section) : sky == null ? Optional.empty() : sky.dataForPacket(section);
+    }
+
+    Optional<NibbleLayer> dataForSave(boolean forSky,Section section){
+        return !forSky?block.dataForSave(section):sky==null?Optional.empty():sky.dataForSave(section);
     }
 
     public ChunkPacket.Light lightData(ChunkPos pos) {

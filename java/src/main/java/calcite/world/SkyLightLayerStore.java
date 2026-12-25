@@ -71,6 +71,11 @@ public final class SkyLightLayerStore {
     }
 
     public void updateSectionStatus(Section section, boolean empty) { layers.updateSectionStatus(section, empty); }
+    void updateSectionStatus(Section section,boolean empty,boolean leaving){layers.updateSectionStatus(section,empty,leaving);}
+    void setHere(ChunkPos chunk,boolean present){layers.setHere(chunk,present);}
+    Optional<NibbleLayer> dataForSave(Section section){return layers.dataForSave(section);}
+    boolean hasSaveOnly(){return layers.hasSaveOnly();}
+    void dropChangedSaveOnly(Set<ChunkPos> checked){layers.dropChangedSaveOnly(checked);}
     public void queueSectionData(Section section, NibbleLayer data) { layers.queueSectionData(section, data); }
     public void retainData(ChunkPos chunk, boolean retain) { layers.retainData(chunk, retain); }
     public void setStoredLevel(BlockPos pos, int level) { layers.setStoredLevel(pos, level); }

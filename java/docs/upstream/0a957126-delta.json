@@ -587,7 +587,8 @@
         "src/world/light.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Save-only adjacent light layer retained on withdrawal; actual ticket owner roof/glowstone 27269 bytes equal after opposite unload orders, live packet isolation, nearby invalidation and returning neighbor. Native cross-engine ghost/bulk reuse not implemented."
     },
     {
       "commit": "cae113d4d2970d61612ba2996b1842848ae192ba",
@@ -820,7 +821,8 @@
         "src/test/storage_refused.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native dynamic external-provider half-generated world snapshots and saver quotas have no active Java stock Anvil provider owner. Ordinary saved proto path separate."
     },
     {
       "commit": "5e31929d0fad651158ca993a9cdd2dafe396c388",
@@ -1633,7 +1635,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Dynamic plugin-world unload/reload and asynchronous pending entity reads absent; current Java saved entity owner is synchronous."
+      "java_evidence": "Dynamic unloaded destination teleport and plugin-world unload/reload absent. Existing held ordinary two-dimension pause/checkpoint/close owner passed real journal recovery regression: two lost entity region files, four exact roots, five identities, unknown row preserved. Not native equivalence."
     },
     {
       "commit": "f606a6500648990c59ec95a05da13b57c4f5c736",
@@ -1755,7 +1757,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider bounds, all 68 LOCATION, item/orb landing RNG/honey, zombie/blaze resident targeting, bounded flat corpse residual travel across loaded seams; normal default dry flat floor only. Other native ticket/species/travel behavior remains."
+      "java_evidence": "Oversize collider bounds; all 68 LOCATION; item/orb landing RNG/honey; zombie/blaze resident targeting; bounded flat corpse travel; actual player health gate after lethal vitals before inside checks. Other native ticket/species/travel behavior remains."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2159,7 +2161,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Underlying advance_time existing shared/local rule owner sends full effective clock bank immediately before feedback, ordered prior plugin update, rate/age preserved. Native ABI 1.23 world-state/game-rule access and events not implemented."
+      "java_evidence": "Underlying advance_time effective clock banks, reduced-debug/immediate-respawn/limited-crafting notifications, live login snapshot, post-first-match limited-crafting owner gate (special recipe/book). Exact 2x2/3x3 real menu tests. Native ABI 1.23 owner reads/events and broader retained-preview/hints remain outstanding."
     },
     {
       "commit": "b751251e319a3e336c0861c046103bd4d8a76a94",

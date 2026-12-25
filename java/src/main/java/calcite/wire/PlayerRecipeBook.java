@@ -206,6 +206,14 @@ public final class PlayerRecipeBook {
     }
     public boolean highlighted(String key) { return highlighted.contains(canonical(key)); }
 
+    /** Native RecipeCraftingHolder.setRecipeUsed: special recipes bypass the book;
+     * ordinary recipes use the same registered identity as the admitted recipe book. */
+    public boolean usableForLimitedCrafting(String key) {
+        String id=canonical(key);
+        var recipe=catalog.recipes.get(id);
+        return recipe!=null&&(recipe.special()||known.contains(id));
+    }
+
     /** Registered recipes eligible for the stock recipe command. */
     public List<String> commandKeys() {
         return catalog.recipes.values().stream().filter(r -> !r.special()).map(Recipe::key).sorted().toList();

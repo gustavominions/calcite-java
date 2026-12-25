@@ -45,6 +45,10 @@ public final class PlayerCrafting<S> {
     public interface Stacks<S> {
         S remainder(S stack);
         boolean enabled(Recipe<S> recipe);
+        /** Native setRecipeUsed checks book usability only after finding the recipe.
+         * An unknown first match must not fall through to a different matching recipe. */
+        default boolean usable(Recipe<S> recipe) { return true; }
+        default boolean usable(Computed<S> recipe) { return true; }
         /** Optional recipes whose result is computed from the occupied grid cells. */
         default S special(List<S> grid, int width, int height) { return null; }
         /** A verified special may carry the resource key of the same matched result. */
@@ -91,7 +95,7 @@ public final class PlayerCrafting<S> {
                 int present = 0;
                 for (int n = 1; n <= layout.cells(); n++) if (slots.get(n) != null) present++;
                 if (present == recipe.ingredients().size() && assign(recipe, slots, 0, used))
-                    return new Match<>(recipe.result(), used, recipe, null);
+                    return stacks.usable(recipe)?new Match<>(recipe.result(), used, recipe, null):null;
             } else {
                 for (int y = 0; y <= layout.height() - recipe.height(); y++) for (int x = 0; x <= layout.width() - recipe.width(); x++)
                     for (boolean mirror : new boolean[]{false, true}) {
@@ -105,7 +109,7 @@ public final class PlayerCrafting<S> {
                             if (!ingredient.matches(slots.get(slot + 1))) { ok = false; break; }
                             used[slot] = ingredient.accepts() != null;
                         }
-                        if (ok) return new Match<>(recipe.result(), used, recipe, null);
+                        if (ok) return stacks.usable(recipe)?new Match<>(recipe.result(), used, recipe, null):null;
                     }
             }
         }
@@ -117,7 +121,7 @@ public final class PlayerCrafting<S> {
             used[i] = stack != null;
         }
         var found = stacks.computed(Collections.unmodifiableList(grid), layout.width(), layout.height());
-        return found == null ? null : new Match<>(found.result(), used, null, found.specialRecipe());
+        return found == null || !stacks.usable(found) ? null : new Match<>(found.result(), used, null, found.specialRecipe());
     }
     private boolean assign(Recipe<S> recipe, List<S> slots, int index, boolean[] used) {
         if (index == recipe.ingredients().size()) return true;

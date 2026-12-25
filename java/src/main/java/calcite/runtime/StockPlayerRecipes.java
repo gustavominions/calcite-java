@@ -105,6 +105,12 @@ public final class StockPlayerRecipes {
     static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
             Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
             Function<String,Consumer<List<Stack>>> specialReceipts, IntFunction<Integer> mapScales) {
+        return stacks(enabled,catalog,receipts,specialReceipts,mapScales,ignored->true);
+    }
+    static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
+            Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
+            Function<String,Consumer<List<Stack>>> specialReceipts, IntFunction<Integer> mapScales,
+            Predicate<String> usable) {
         return new PlayerCrafting.Stacks<>() {
             @Override public Stack craftedResult(Stack result) {
                 return mapScales instanceof StockMapScaling maps ? maps.process(result) : result;
@@ -119,6 +125,15 @@ public final class StockPlayerRecipes {
                 };
             }
             @Override public boolean enabled(Recipe<Stack> recipe) { return enabled.test(recipe); }
+            @Override public boolean usable(Recipe<Stack> recipe) {
+                return usable.test(catalog==null?null:catalog.recipeId(recipe));
+            }
+            @Override public boolean usable(Computed<Stack> recipe) {
+                // The two legacy computed recipes (repair and book cloning) carry no
+                // key, but both are special. Catalog-computed transmute/dye/imbue
+                // carry keys and are not all special.
+                return recipe.specialRecipe()==null||usable.test(recipe.specialRecipe());
+            }
             @Override public Stack special(List<Stack> grid, int width, int height) {
                 var match=computed(grid,width,height);
                 return match==null?null:match.result();

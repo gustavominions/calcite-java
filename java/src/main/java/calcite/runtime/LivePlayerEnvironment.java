@@ -190,7 +190,9 @@ final class LivePlayerEnvironment {
     List<byte[]> acceptedMove(int entity,AuthoritativeMovement.Snapshot motion,calcite.game.Vec3 previous,
             TicketedStockLevel level,calcite.game.FluidCurrents.Blocks cells,Rules rules,StockPlayVitals vitals,
             StockPlayInventoryOwner inventory)throws IOException{
-        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive())return List.of();
+        // A lethal vitals effect can run before the movement profile's death settles.
+        // Native player_inside uses current player_alive, not an earlier body snapshot.
+        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0))return List.of();
         var hit=move(motion,level,previous,inWater,inLava,cells,rules,vitals,inventory);
         if(hit==null||!hit.accepted())return List.of();
         var packets=new ArrayList<byte[]>();
@@ -217,7 +219,7 @@ final class LivePlayerEnvironment {
     List<byte[]> tick(int entity,AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,Rules rules,
                       StockPlayVitals vitals,StockPlayInventoryOwner inventory,
                       java.util.function.Consumer<byte[]> tracked)throws IOException {
-        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()){
+        if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0)){
             forgetMovement();return List.of();
         }
         var box=motion.box().deflate((double)1e-5F);

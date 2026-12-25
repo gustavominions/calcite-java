@@ -621,9 +621,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         if(ticketWorld!=null) {
             var difficulty=ticketWorld.difficulty(joined.dimension());
-            if(difficulty.isPresent()) {
-                var oldPrefix=bootstrap.prefix();
-                var prefix=new calcite.wire.PlayJoinPackets.Prefix(oldPrefix.login(),difficulty.orElseThrow(),oldPrefix.abilities(),oldPrefix.heldSlot());
+            var oldPrefix=bootstrap.prefix();
+            var login=oldPrefix.login();
+            try { login=StockGameRuleCommands.currentLogin(login,ticketWorld.stockGameRules()); }
+            catch(UnsupportedOperationException unavailable) { /* Detached owners retain saved flags. */ }
+            if(difficulty.isPresent()||login!=oldPrefix.login()) {
+                var prefix=new calcite.wire.PlayJoinPackets.Prefix(login,difficulty.orElse(oldPrefix.difficulty()),oldPrefix.abilities(),oldPrefix.heldSlot());
                 bootstrap=new PlayJoinBootstrap.Bootstrap(prefix,bootstrap.recipes(),bootstrap.permissions(),bootstrap.commands(),
                         bootstrap.bookSettings(),bootstrap.book(),bootstrap.position(),bootstrap.data());
             }
@@ -687,6 +690,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
             stockInventory = new StockPlayInventoryOwner(joined.savedData(), joined.selectedSlot(),
                     () -> motion.snapshot().loaded() && motion.snapshot().profile().body().alive(),
                     ticketWorld.crafting().orElse(null), world.stockMapScaling());
+            try {
+                var rules=ticketWorld.stockGameRules();
+                stockInventory.bindCraftUsability(()->rules.flag("limited_crafting"),
+                        key->savedRecipeBook!=null&&savedRecipeBook.usableForLimitedCrafting(key));
+            } catch(UnsupportedOperationException unavailable) { /* Detached owner. */ }
             stockInventory.withMode(()->motion.snapshot().profile().mode());
             if(inventoryClick!=null)stockInventory.withClickGate(listensForInventoryClick,inventoryClick);
             stockInventory.withItemTransfers(this::itemTransfers);
@@ -1074,7 +1082,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         play.tick(now);
         if(deathSettled&&play.hasActivePreparedPlay()){
             try{
-                if(play.takeTicketRespawnRequest()||prepared.immediateRespawn())respawnRequested=true;
+                if(play.takeTicketRespawnRequest()||immediateRespawn())respawnRequested=true;
                 if(respawnRequested)tryTicketRespawn();
                 if(deathSettled)play.tickPreparedDeath(vitals.tickDeath(),()->publishDeathEvent((byte)60));
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
@@ -1155,6 +1163,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if (localPresence != null && play.hasActivePreparedPlay()) localPresence.joined(entry.motion().snapshot());
+    }
+
+    private boolean immediateRespawn()throws IOException {
+        if(ticketWorld!=null)try{return ticketWorld.gameRule("immediate_respawn")!=0;}
+        catch(UnsupportedOperationException unavailable){ /* Detached owner. */ }
+        return prepared.immediateRespawn();
     }
 
     private void awardFurnaceCooked(StockStationMenu.Cooked receipt)throws IOException {

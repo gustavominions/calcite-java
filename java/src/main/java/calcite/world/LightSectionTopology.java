@@ -74,11 +74,16 @@ public final class LightSectionTopology {
 
     /** The section and its 26 neighbors change only on a real EMPTY/DATA transition. */
     public void update(Section section, boolean empty) {
+        update(section,empty,null);
+    }
+
+    /** Identify only topology removals caused by a departing column. */
+    void update(Section section,boolean empty,Set<Section> departed) {
         Objects.requireNonNull(section, "section");
         int had = stateBits(section);
         int next = empty ? had & ~DATA : had | DATA;
         if (had == next) return;
-        put(section, next);
+        put(section, next, departed);
         int step = empty ? -1 : 1;
         for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
             if ((dx | dy | dz) == 0) continue;
@@ -86,7 +91,7 @@ public final class LightSectionTopology {
             int before = stateBits(neighbor);
             int count = (before & NEIGHBORS) + step;
             if (count < 0 || count > 26) throw new IllegalStateException("invalid light section neighbor count " + count);
-            put(neighbor, (before & DATA) | count);
+            put(neighbor, (before & DATA) | count, departed);
         }
     }
 
@@ -113,11 +118,14 @@ public final class LightSectionTopology {
 
     public Pending pending() { return new Pending(states, updating, removing, changed, affected, inconsistent); }
 
-    private void put(Section section, int state) {
+    Set<Section> pendingChanges(){return Set.copyOf(changed);}
+
+    private void put(Section section, int state, Set<Section> departed) {
         if (state != 0) {
             if (states.put(section, state) == null) initialize(section);
         } else if (states.remove(section) != null) {
             removing.add(section);
+            if(departed!=null)departed.add(section);
             inconsistent = true;
         }
     }

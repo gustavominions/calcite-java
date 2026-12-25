@@ -56,6 +56,13 @@ public final class StockPlayInventoryOwner {
     private int selected;
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
+    private java.util.function.Predicate<String> craftUsability=ignored->true;
+
+    /** Only the admitted book and live world rule decide if a matched recipe is usable. */
+    void bindCraftUsability(BooleanSupplier limited,java.util.function.Predicate<String> book) {
+        check();Objects.requireNonNull(limited);Objects.requireNonNull(book);
+        craftUsability=id->!limited.getAsBoolean()||id!=null&&book.test(id);
+    }
     @FunctionalInterface interface StationAwards { void award(StockStationMenu.Cooked receipt)throws IOException; }
     private java.util.function.Supplier<java.util.random.RandomGenerator> stationRandom=java.util.concurrent.ThreadLocalRandom::current;
     private StationAwards stationAwards=receipt->{};
@@ -181,7 +188,8 @@ public final class StockPlayInventoryOwner {
             var built = new InventoryMenu<>(world, 1);
             built.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
                     StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt,
-                    mapScaling == null ? ignored -> null : mapScaling), recipes);
+                    mapScaling == null ? ignored -> null : mapScaling,
+                    key->craftUsability.test(key)), recipes);
             built.seedInitialContent();
             menus.add(built);
             return built;
@@ -1502,7 +1510,8 @@ public final class StockPlayInventoryOwner {
             menu = new InventoryMenu<>(this, 0, id);
             menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
                     StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt,
-                    mapScaling == null ? ignored -> null : mapScaling), recipes, PlayerCrafting.Layout.TABLE);
+                    mapScaling == null ? ignored -> null : mapScaling,
+                    key->craftUsability.test(key)), recipes, PlayerCrafting.Layout.TABLE);
             binding = new PlayInventoryBinding<>(menu, new PlayContainerPackets.Bounds(items.itemCount(), items.componentCount()));
         }
         @FunctionalInterface interface Operation { void run() throws ProtocolException; }

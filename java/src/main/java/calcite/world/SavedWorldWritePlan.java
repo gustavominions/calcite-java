@@ -142,7 +142,7 @@ public final class SavedWorldWritePlan {
     }
 
     private static NibbleLayer savedLayer(WorldLighting engine, boolean sky, Section s) {
-        return engine.dataForPacket(sky,s).filter(layer -> !layer.isEmpty()).orElse(null);
+        return engine.dataForSave(sky,s).filter(layer -> !layer.isEmpty()).orElse(null);
     }
 
     static String digest(byte[] bytes) {

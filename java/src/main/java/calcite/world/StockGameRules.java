@@ -20,7 +20,9 @@ public final class StockGameRules {
                         && (text.charAt(0) == '"' || text.charAt(0) == '\'')
                         && text.charAt(text.length() - 1) == text.charAt(0))
                     text = text.substring(1, text.length() - 1);
-                return "true".equals(text) ? 1 : "false".equals(text) ? 0 : null;
+                if ("true".equals(text)) return 1;
+                if ("false".equals(text)) return 0;
+                return null;
             }
             if (text == null || !text.matches("-?[0-9]+")) return null;
             try { int n = Integer.parseInt(text); return n >= low && n <= high ? n : null; }

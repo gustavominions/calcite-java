@@ -64,6 +64,7 @@ public final class PreparedSavedRecipeBook {
     }
 
     boolean ticketed(){return ticketed;}
+    boolean usableForLimitedCrafting(String key){return book.usableForLimitedCrafting(key);}
 
     static boolean supports(int id) { return id == SETTINGS || id == SEEN; }
     boolean matches(Result result) { return admitted == result; }

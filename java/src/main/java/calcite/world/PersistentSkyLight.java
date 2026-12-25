@@ -38,6 +38,9 @@ public final class PersistentSkyLight {
     }
 
     public void updateSectionStatus(Section section, boolean empty) { store.updateSectionStatus(section, empty); }
+    void updateSectionStatus(Section section,boolean empty,boolean leaving){store.updateSectionStatus(section,empty,leaving);}
+    void setHere(ChunkPos chunk,boolean present){store.setHere(chunk,present);}
+    Optional<NibbleLayer> dataForSave(Section section){return store.dataForSave(section);}
     public void queueSectionData(Section section, NibbleLayer data) { store.queueSectionData(section, data); }
     public void retainData(ChunkPos chunk, boolean retain) { store.retainData(chunk, retain); }
     public boolean lightEnabled(ChunkPos chunk) { return store.lightEnabled(chunk); }
@@ -100,10 +103,13 @@ public final class PersistentSkyLight {
     }
 
     public Run runLightUpdates() {
-        checks.drain(this::checkNode);
+        Set<ChunkPos> checked=store.hasSaveOnly()&&!checks.isEmpty()?new java.util.HashSet<>():null;
+        if(checked==null)checks.drain(this::checkNode);
+        else checks.drain(key->{checked.add(BlockPos.unpack(key).chunk());checkNode(key);});
         int count = 0;
         while (!decreases.isEmpty()) { decrease(decreases.removeFirst()); count++; }
         while (!increases.isEmpty()) { increase(increases.removeFirst()); count++; }
+        if(checked!=null)store.dropChangedSaveOnly(checked);
         return new Run(count, store.publish());
     }
 

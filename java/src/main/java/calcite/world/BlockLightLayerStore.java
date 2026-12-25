@@ -38,6 +38,11 @@ public final class BlockLightLayerStore {
     private volatile Map<Section, NibbleLayer> visible = Map.of();
     private final Map<Section, NibbleLayer> queued = new HashMap<>();
     private final Set<Section> retainedColumns = new HashSet<>();
+    // CAL-3084: these layers are never used by propagation or by packets.
+    private final Set<ChunkPos> here = new HashSet<>();
+    private final Set<Section> departed = new HashSet<>();
+    private final Map<ChunkPos,Map<Integer,NibbleLayer>> saveOnly = new HashMap<>();
+    private final Set<Section> saveChanges = new HashSet<>();
     private final Set<Section> initialized = new HashSet<>();
     private final Set<Section> payloadChanged = new HashSet<>();
     private final Set<Section> touched = new HashSet<>();
@@ -48,7 +53,11 @@ public final class BlockLightLayerStore {
     BlockLightLayerStore(LayerRules rules) { this.rules = rules; }
 
     public void updateSectionStatus(Section section, boolean empty) {
-        topology.update(section, empty);
+        updateSectionStatus(section,empty,false);
+    }
+
+    void updateSectionStatus(Section section, boolean empty, boolean leaving) {
+        topology.update(section, empty, leaving?departed:null);
         // Vanilla visits the changed section, then its neighbors in XYZ order. Skylight must
         // preserve it: a lower new neighbor may inherit a layer allocated earlier in this call.
         initialize(section);
@@ -58,7 +67,17 @@ public final class BlockLightLayerStore {
     }
 
     private void initialize(Section section) {
+        // A removal cancelled by new occupancy is not a departure.
+        if(!departed.isEmpty()&&topology.stateBits(section)!=0)departed.remove(section);
         if (!topology.stores(section) || updating.containsKey(section)) return;
+        if(!saveOnly.isEmpty()){
+            var column=new ChunkPos(section.x(),section.z());
+            var savedOnlyColumn=saveOnly.get(column);
+            if(savedOnlyColumn!=null){
+                savedOnlyColumn.remove(section.y());
+                if(savedOnlyColumn.isEmpty())saveOnly.remove(column);
+            }
+        }
         NibbleLayer saved = queued.get(section);
         updating.put(section, saved != null ? saved : rules == null ? new NibbleLayer(0) : rules.create(section));
         initialized.add(section);
@@ -87,6 +106,45 @@ public final class BlockLightLayerStore {
     public Optional<NibbleLayer> dataForPacket(Section section) {
         var pending = queued.get(section);
         return copy(pending != null ? pending : visible.get(section));
+    }
+
+    Optional<NibbleLayer> dataForSave(Section section) {
+        var pending=queued.get(section);
+        var live=pending!=null?pending:visible.get(section);
+        if(live!=null||saveOnly.isEmpty())return copy(live);
+        var savedOnlyColumn=saveOnly.get(new ChunkPos(section.x(),section.z()));
+        return savedOnlyColumn==null?Optional.empty():copy(savedOnlyColumn.get(section.y()));
+    }
+
+    void setHere(ChunkPos column,boolean present) {
+        if(present)here.add(column);
+        else {
+            here.remove(column);
+            // Its own departing document has already been saved by the owner.
+            saveOnly.remove(column);
+        }
+    }
+
+    boolean hasSaveOnly(){return !saveOnly.isEmpty();}
+
+    /** Sky can change in an absent layer because of an edit far above.
+     * Invalidate only columns whose active light changed this run, and whose
+     * checked blocks were in that column or an adjacent one (D2657). */
+    void dropChangedSaveOnly(Set<ChunkPos> checked) {
+        if(saveOnly.isEmpty()||checked.isEmpty())return;
+        var changedColumns=new HashSet<ChunkPos>();
+        for(var s:topology.pendingChanges())changedColumns.add(new ChunkPos(s.x(),s.z()));
+        for(var s:payloadChanged)changedColumns.add(new ChunkPos(s.x(),s.z()));
+        changedColumns.removeIf(c->{
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)
+                if(checked.contains(new ChunkPos(c.x()+dx,c.z()+dz)))return false;
+            return true;
+        });
+        for(var c:changedColumns){
+            var invalid=saveOnly.remove(c);
+            if(invalid!=null)
+                for(int y:invalid.keySet())saveChanges.add(new Section(c.x(),y,c.z()));
+        }
     }
 
     public Optional<NibbleLayer> visibleLayer(Section section) { return copy(visible.get(section)); }
@@ -160,9 +218,13 @@ public final class BlockLightLayerStore {
             for (Section section : before.pendingRemoval()) {
                 NibbleLayer saved = queued.remove(section);
                 NibbleLayer removed = updating.remove(section);
+                var retain=saved==null?removed:saved;
                 if (retainedColumns.contains(new Section(section.x(), 0, section.z()))) {
-                    var retain = saved == null ? removed : saved;
                     if (retain != null) queued.put(section, retain);
+                }else if(departed.contains(section)&&here.contains(new ChunkPos(section.x(),section.z()))
+                        &&retain!=null&&!retain.isEmpty()){
+                    saveOnly.computeIfAbsent(new ChunkPos(section.x(),section.z()),ignored->new HashMap<>())
+                            .put(section.y(),retain);
                 }
             }
             if (rules != null) {
@@ -181,6 +243,7 @@ public final class BlockLightLayerStore {
                 pending.remove();
             }
         }
+        departed.clear();
         var membership = topology.publish();
         var changed = new HashSet<>(membership.changed());
         changed.addAll(payloadChanged);
@@ -190,6 +253,10 @@ public final class BlockLightLayerStore {
         }
         var notifications = new HashSet<>(membership.notificationTargets());
         notifications.addAll(touched);
+        // For live Java persistence a save-only invalidation is a real document
+        // change, but it is not a packet update or a change to active storage.
+        changed.addAll(saveChanges);
+        saveChanges.clear();
         var published = new Publication(membership.removed(), changed, notifications, visible.keySet());
         initialized.clear();
         payloadChanged.clear();

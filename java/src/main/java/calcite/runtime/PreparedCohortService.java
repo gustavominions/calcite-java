@@ -136,6 +136,7 @@ public final class PreparedCohortService {
         default boolean modifyWaypointIcon(UUID player,String style,boolean recolor,Integer color)throws IOException {return false;}
         default void notifyAdmins(UUID source,byte[] packet)throws IOException {throw new IllegalStateException("no packet owner");}
         default void publishClockChanges()throws IOException {throw new IllegalStateException("no clock owner");}
+        default void publishGameRuleChanges()throws IOException {throw new IllegalStateException("no game rule packet owner");}
         default void publishBorderChanges()throws IOException {throw new IllegalStateException("no border owner");}
         default void tickingStep(int steps){throw new IllegalStateException("no tick owner");}
         default void tickingState(TickRate.Snapshot state){throw new IllegalStateException("no tick owner");}
@@ -368,6 +369,7 @@ public final class PreparedCohortService {
         }
         default int gameRule(String name) throws IOException { return stockGameRules().value(name); }
         default boolean setGameRule(String name,int value) throws IOException { return stockGameRules().set(name,value); }
+        default List<StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){return List.of();}
         TicketedStockLevel level();
         /** Ticket-owner placement captured after the server's player turns. */
         default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
@@ -1021,6 +1023,11 @@ public final class PreparedCohortService {
                                             sendClockChanges(worldOwner.drainClockUpdates(registries),owners.values(),afterTick);
                                             sendWeatherChanges(worldOwner.drainPluginClocks(registries),gates,afterTick);
                                         }
+                                        @Override public void publishGameRuleChanges()throws IOException {
+                                            check();
+                                            var worldOwner=Objects.requireNonNull(ticketed.getNow(null),"world not opened");
+                                            sendGameRuleChanges(worldOwner.drainClientRuleUpdates(),gates,afterTick);
+                                        }
                                         @Override public void publishBorderChanges()throws IOException {
                                             check();
                                             var worldOwner=Objects.requireNonNull(ticketed.getNow(null),"world not opened");
@@ -1322,6 +1329,7 @@ public final class PreparedCohortService {
                     if(worldFactory!=null) {
                         sendClockChanges(ticketed.getNow(null).drainClockUpdates(registries),live,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainPluginClocks(registries),gates,afterTick);
+                        sendGameRuleChanges(ticketed.getNow(null).drainClientRuleUpdates(),gates,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainBorderUpdates(),gates,afterTick);
                         sendWeatherChanges(ticketed.getNow(null).drainDimensionDifficulties(),gates,afterTick);
                         var difficulty=ticketed.getNow(null).drainDifficultyUpdate();
@@ -1518,6 +1526,17 @@ public final class PreparedCohortService {
             if(state==null)continue;
             var packet=updates.get(state.dimension());
             if(packet!=null)peer.sendPeer(List.of(packet));
+        }
+    }
+
+    private static void sendGameRuleChanges(List<StockGameRuleCommands.ClientChange> updates,Gates gates,AfterTick actions) {
+        if(updates.isEmpty())return;
+        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished&&actions.allowPlayer(slot.owner.peerId())){
+            var player=slot.owner.peerState().orElse(null);
+            if(player==null)continue;
+            var packets=new ArrayList<byte[]>(updates.size());
+            for(var change:updates)packets.add(change.packetFor(player.entity()));
+            slot.owner.sendPeer(packets);
         }
     }
 

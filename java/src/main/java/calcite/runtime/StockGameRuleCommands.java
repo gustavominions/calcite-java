@@ -14,6 +14,43 @@ import java.util.Optional;
 public final class StockGameRuleCommands {
     private StockGameRuleCommands() {}
 
+    /** The three client-facing rule changes in native rule_changed. The debug event
+     * addresses the receiving player's own entity; the other two are global game events. */
+    public enum ClientRule {
+        REDUCED_DEBUG_INFO, IMMEDIATE_RESPAWN, LIMITED_CRAFTING;
+        static ClientRule of(String name) {
+            return switch(name) {
+                case "reduced_debug_info" -> REDUCED_DEBUG_INFO;
+                case "immediate_respawn" -> IMMEDIATE_RESPAWN;
+                case "limited_crafting" -> LIMITED_CRAFTING;
+                default -> null;
+            };
+        }
+    }
+
+    public record ClientChange(ClientRule rule,boolean enabled) {
+        public ClientChange { java.util.Objects.requireNonNull(rule); }
+        public byte[] packetFor(int entity) {
+            if(rule==ClientRule.REDUCED_DEBUG_INFO)
+                return calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                        new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)(enabled?22:23)));
+            int event=rule==ClientRule.IMMEDIATE_RESPAWN?11:12;
+            return calcite.wire.PlayLevelInfoPackets.writeGameEvent(
+                    new calcite.wire.PlayLevelInfoPackets.GameEvent(event,enabled?1.0f:0.0f));
+        }
+    }
+
+    /** Login's three flags come from the same live snapshot as later change notices,
+     * rather than the SavedWorldStart flags captured when the world was opened. */
+    static calcite.wire.PlayJoinPackets.Login currentLogin(calcite.wire.PlayJoinPackets.Login old,
+            StockGameRules rules) {
+        var values=rules.snapshot().values();
+        return new calcite.wire.PlayJoinPackets.Login(old.entityId(),old.hardcore(),old.dimensions(),
+                old.maxPlayers(),old.chunkRadius(),old.simulationDistance(),
+                values.get("reduced_debug_info")!=0,values.get("immediate_respawn")==0,
+                values.get("limited_crafting")!=0,old.spawn(),old.onlineMode(),old.enforcesSecureChat());
+    }
+
     public interface RulesAccess {
         int gameRule(String name) throws IOException;
         boolean setGameRule(String name, int value) throws IOException;
@@ -42,7 +79,10 @@ public final class StockGameRuleCommands {
             return Optional.of(List.of(new PlayChatPresentation.SystemMessage(message, false).encode()));
         if (given != null) {
             boolean changed=rules.setGameRule(name,given);
-            if(changed&&name.equals("advance_time"))access.publishClockChanges();
+            if(changed) {
+                if(name.equals("advance_time"))access.publishClockChanges();
+                else if(ClientRule.of(name)!=null)access.publishGameRuleChanges();
+            }
         }
         if (!feedback) return Optional.of(List.of());
         if (given != null) {
