@@ -123,6 +123,8 @@ public final class LiveChunkLighting {
         check();
         if (lightSections.containsKey(at) || blockSections.containsKey(at))
             throw new IllegalStateException("collect pending column changes before withdrawal");
+        if (readyLightDependsOn(at))
+            throw new IllegalStateException("finish ready light before withdrawing its initialized halo");
         if (columns.remove(at) == null) return;
         initialized.remove(at);
         awaitingLight.remove(at);
@@ -192,6 +194,20 @@ public final class LiveChunkLighting {
     public boolean hasReadyLight() {
         check();
         for (var at : awaitingLight) if (haloInitialized(at)) return true;
+        return false;
+    }
+
+    /** An eligible unlit FULL body would lose its complete 3x3 if this
+     * initialized column were removed. Finish and persist it before taking
+     * away that halo (CAL-2659). An incomplete halo is never made ready here. */
+    public boolean readyLightDependsOn(ChunkPos departing) {
+        check();
+        if (!initialized.contains(departing)) return false;
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++) {
+                var at = new ChunkPos(departing.x() + dx, departing.z() + dz);
+                if (awaitingLight.contains(at) && haloInitialized(at)) return true;
+            }
         return false;
     }
 

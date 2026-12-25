@@ -2,6 +2,7 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.Tag;
 import calcite.wire.ProtocolException;
 import java.util.*;
 
@@ -61,6 +62,16 @@ public final class StockBlockEntityView {
         if(!keys.keySet().equals(new HashSet<>(keys.values()))||keys.keySet().stream().anyMatch(k->k<0||k>=BASE))
             throw new IllegalArgumentException("expected stock block entity permutation");
         return new StockBlockEntityView(custom,shown,keys);
+    }
+
+    /** Native CAL-2676 custom_update_tag: the explicit client view replaces
+     * saved fields entirely, or fall back to saved data without owner metadata. */
+    static Tag customUpdateTag(CompoundTag saved) {
+        Tag client=saved.children().get("calcite:client");
+        if(client!=null)return client;
+        var update=new java.util.LinkedHashMap<>(saved.children());
+        for(String key:List.of("id","x","y","z","keepPacked","calcite:placed"))update.remove(key);
+        return new CompoundTag(update);
     }
 
     int serverId(String name) { return custom.getOrDefault(name,-1); }

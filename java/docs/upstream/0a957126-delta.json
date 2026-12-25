@@ -1405,7 +1405,8 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported."
+      "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
+      "java_evidence": "Detached custom state codec/template facts, client block entity projection, custom feature callback/site and selected pack binding, detached datafix.given. Live mod/ABI remains unsupported."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -3027,7 +3028,8 @@
         "src/test/datafix_damaged.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_existing_behavior",
+      "java_evidence": "SlotlessContainerMigrationTest preserves native fixture order and defaults absent Slot to zero."
     },
     {
       "commit": "09ffdb9baf6cef2e98421fd8c49890f8399c974e",
@@ -3443,7 +3445,8 @@
         "src/test/cal_2604.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "ReadyLightWithdrawalSaveTest: drain eligible ready full lighting before losing halo; byte-exact explicit-completion control, refusal retry. Native split worker protocol not fully implemented."
     },
     {
       "commit": "a90771dcb4c06c2009f50e22eb907a368e34a673",
@@ -3527,7 +3530,8 @@
         "src/test/cal_3129.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "DecoratedBorderTest: old parked full continuation, border-only level 34 rehold, absent and persisted spawn stage; no promotion before actual FULL request."
     },
     {
       "commit": "ef098a552f4a36dadfd2f350146f74694c0ab468",

@@ -1,0 +1,20 @@
+module rig.port_given_item_witness
+import datafix.given.{Unfixed, fix_given}
+import nbt.snbt.{parse}
+import protocol.ids.{DATA_VERSION}
+
+pub fn main() {
+    let before = parse(String("\{id:'minecraft:grass',Count:3b\}"))!
+    let want = parse(String("\{id:'minecraft:short_grass',count:3\}"))!
+    var warned = List<String>()
+    let fixed = fix_given(String("item_stack"),before,3465,mut warned) !
+    assert(fixed == want,"{fixed.to_snbt()}")
+    let opaque = parse(String("\{custom:3b\}"))!
+    let latest = fix_given(String("item_stack"),opaque.copy(),DATA_VERSION+100,mut warned) !
+    assert(latest == opaque,"future changed")
+    match fix_given(String("item_stack"),parse(String("'minecraft:stone'"))!,3955,mut warned) {
+        err(Unfixed.Value) => {},
+        _ => panic("noncompound item accepted"),
+    }
+    println("ok item")
+}

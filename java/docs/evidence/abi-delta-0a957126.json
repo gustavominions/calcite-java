@@ -1,0 +1,4442 @@
+{
+  "scope": "Public logical schema comparison only; never a runtime implementation or advertised capability claim.",
+  "native_base": {
+    "revision": "6dcf75e82372b44e2650dee6a5202024a3050121",
+    "minor": 21,
+    "sha256": "2fd5c8bfe14044c091dbfc13f98bd19044bf095ec247972bd65e8806db215828",
+    "verified_git_blob": "376920b23233d458fa7ed93d02707430d1eebfdc"
+  },
+  "native_current": {
+    "revision": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+    "minor": 26,
+    "sha256": "8cc22d1bd34397162858d1ee06cd6a1fc20f21cf308dea4e64d3bf0ffda0f741"
+  },
+  "java": {
+    "revision": "05356a51",
+    "catalog_minor": 1,
+    "java_catalog_sha256": "0bdf3bc194575d34e2dc60738e4d67044bbb18503a67e8d65161816176dd181c"
+  },
+  "summary": {
+    "function": {
+      "native_base": 301,
+      "native_current": 427,
+      "added": 126,
+      "java_catalogued": 199,
+      "absent_from_java_catalog": 228,
+      "preexisting_native_rows_absent_at_base": 102,
+      "added_by_minor": {
+        "1.22": 121,
+        "1.23": 2,
+        "1.24": 1,
+        "1.25": 1,
+        "1.26": 1
+      },
+      "domains": {
+        "core": {
+          "current": 12,
+          "added": 0,
+          "java_catalogued": 11
+        },
+        "server": {
+          "current": 12,
+          "added": 0,
+          "java_catalogued": 8
+        },
+        "id": {
+          "current": 5,
+          "added": 0,
+          "java_catalogued": 5
+        },
+        "text": {
+          "current": 2,
+          "added": 0,
+          "java_catalogued": 2
+        },
+        "player": {
+          "current": 65,
+          "added": 1,
+          "java_catalogued": 40
+        },
+        "entity": {
+          "current": 19,
+          "added": 0,
+          "java_catalogued": 17
+        },
+        "world": {
+          "current": 36,
+          "added": 2,
+          "java_catalogued": 16
+        },
+        "block": {
+          "current": 17,
+          "added": 0,
+          "java_catalogued": 11
+        },
+        "inventory": {
+          "current": 14,
+          "added": 1,
+          "java_catalogued": 6
+        },
+        "event": {
+          "current": 8,
+          "added": 0,
+          "java_catalogued": 7
+        },
+        "command": {
+          "current": 3,
+          "added": 0,
+          "java_catalogued": 3
+        },
+        "permission": {
+          "current": 4,
+          "added": 0,
+          "java_catalogued": 3
+        },
+        "data": {
+          "current": 5,
+          "added": 0,
+          "java_catalogued": 5
+        },
+        "config": {
+          "current": 2,
+          "added": 0,
+          "java_catalogued": 2
+        },
+        "task": {
+          "current": 2,
+          "added": 0,
+          "java_catalogued": 2
+        },
+        "message": {
+          "current": 2,
+          "added": 0,
+          "java_catalogued": 2
+        },
+        "service": {
+          "current": 3,
+          "added": 0,
+          "java_catalogued": 3
+        },
+        "registry": {
+          "current": 3,
+          "added": 0,
+          "java_catalogued": 2
+        },
+        "provider": {
+          "current": 22,
+          "added": 0,
+          "java_catalogued": 16
+        },
+        "worldgen": {
+          "current": 16,
+          "added": 4,
+          "java_catalogued": 11
+        },
+        "virtual": {
+          "current": 5,
+          "added": 0,
+          "java_catalogued": 5
+        },
+        "async": {
+          "current": 8,
+          "added": 0,
+          "java_catalogued": 7
+        },
+        "net": {
+          "current": 33,
+          "added": 2,
+          "java_catalogued": 14
+        },
+        "rpc": {
+          "current": 1,
+          "added": 0,
+          "java_catalogued": 1
+        },
+        "resource_pack": {
+          "current": 4,
+          "added": 0,
+          "java_catalogued": 0
+        },
+        "data_folder": {
+          "current": 8,
+          "added": 0,
+          "java_catalogued": 0
+        },
+        "live": {
+          "current": 116,
+          "added": 116,
+          "java_catalogued": 0
+        }
+      }
+    },
+    "event": {
+      "native_base": 80,
+      "native_current": 82,
+      "added": 2,
+      "java_catalogued": 58,
+      "absent_from_java_catalog": 24,
+      "preexisting_native_rows_absent_at_base": 22,
+      "added_by_minor": {
+        "1.23": 2
+      },
+      "domains": {
+        "event": {
+          "current": 82,
+          "added": 2,
+          "java_catalogued": 58
+        }
+      }
+    },
+    "provider": {
+      "native_base": 15,
+      "native_current": 16,
+      "added": 1,
+      "java_catalogued": 15,
+      "absent_from_java_catalog": 1,
+      "preexisting_native_rows_absent_at_base": 0,
+      "added_by_minor": {
+        "1.22": 1
+      },
+      "domains": {
+        "provider": {
+          "current": 16,
+          "added": 1,
+          "java_catalogued": 15
+        }
+      }
+    }
+  },
+  "rows": {
+    "function": [
+      {
+        "id": 0,
+        "name": "abi_version",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 1,
+        "name": "has_feature",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 2,
+        "name": "has_capability",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 3,
+        "name": "last_error",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 4,
+        "name": "log",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 5,
+        "name": "plugin_id",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 6,
+        "name": "invocation_input",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 7,
+        "name": "invocation_output",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 8,
+        "name": "scratch_read",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 9,
+        "name": "scratch_free",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 10,
+        "name": "server_tick",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 11,
+        "name": "server_now_millis",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 12,
+        "name": "server_players",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 13,
+        "name": "server_broadcast",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 14,
+        "name": "server_protocol",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 15,
+        "name": "server_game_version",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 16,
+        "name": "random_u64",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 17,
+        "name": "random_bytes",
+        "domain": "server",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 18,
+        "name": "id_resolve",
+        "domain": "id",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 19,
+        "name": "id_name",
+        "domain": "id",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 20,
+        "name": "id_in_tag",
+        "domain": "id",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 21,
+        "name": "block_state_resolve",
+        "domain": "id",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 22,
+        "name": "block_state_name",
+        "domain": "id",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 23,
+        "name": "text_parse",
+        "domain": "text",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 24,
+        "name": "text_plain",
+        "domain": "text",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 25,
+        "name": "player_by_uuid",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 26,
+        "name": "player_by_name",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 27,
+        "name": "player_name",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 28,
+        "name": "player_uuid",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 29,
+        "name": "player_online",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 30,
+        "name": "player_send",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 31,
+        "name": "player_location",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 32,
+        "name": "player_teleport",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 33,
+        "name": "player_game_mode",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 34,
+        "name": "player_set_game_mode",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 35,
+        "name": "player_kick",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 36,
+        "name": "player_locale",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 37,
+        "name": "player_inventory",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 38,
+        "name": "player_connection",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 39,
+        "name": "player_transfer",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 40,
+        "name": "entity_snapshot",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 41,
+        "name": "entity_spawn",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 42,
+        "name": "entity_remove",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 43,
+        "name": "entity_teleport",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 44,
+        "name": "entity_set_velocity",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 45,
+        "name": "entity_damage",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 46,
+        "name": "entity_heal",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 47,
+        "name": "entity_add_effect",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 48,
+        "name": "entity_nbt_read",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 49,
+        "name": "entity_nbt_merge",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 50,
+        "name": "entities_in_box",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 51,
+        "name": "world_by_name",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 52,
+        "name": "world_name",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 53,
+        "name": "world_create",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 54,
+        "name": "world_unload",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 55,
+        "name": "world_top_y",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 56,
+        "name": "world_play_sound",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 57,
+        "name": "world_particles",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 58,
+        "name": "block_get",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 59,
+        "name": "block_set",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 60,
+        "name": "blocks_read",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 61,
+        "name": "blocks_write",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 62,
+        "name": "block_entity_nbt_read",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 63,
+        "name": "block_entity_nbt_merge",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 64,
+        "name": "chunk_section_read",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 65,
+        "name": "chunk_section_write",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 66,
+        "name": "chunk_at",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 67,
+        "name": "chunk_nbt_read",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 68,
+        "name": "inventory_size",
+        "domain": "inventory",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 69,
+        "name": "inventory_get",
+        "domain": "inventory",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 70,
+        "name": "inventory_set",
+        "domain": "inventory",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 71,
+        "name": "inventory_open_virtual",
+        "domain": "inventory",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 72,
+        "name": "item_make",
+        "domain": "inventory",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 73,
+        "name": "item_component",
+        "domain": "inventory",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 74,
+        "name": "event_subscribe",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 75,
+        "name": "event_cancel",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 76,
+        "name": "event_cancelled",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 77,
+        "name": "event_set_field",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 78,
+        "name": "event_define",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 79,
+        "name": "event_fire",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 80,
+        "name": "command_register",
+        "domain": "command",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 81,
+        "name": "command_reply",
+        "domain": "command",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 82,
+        "name": "command_run_console",
+        "domain": "command",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 83,
+        "name": "permission_register",
+        "domain": "permission",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 84,
+        "name": "permission_check",
+        "domain": "permission",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 85,
+        "name": "data_read",
+        "domain": "data",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 86,
+        "name": "data_write",
+        "domain": "data",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 87,
+        "name": "data_remove",
+        "domain": "data",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 88,
+        "name": "config_read",
+        "domain": "config",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 89,
+        "name": "config_write_default",
+        "domain": "config",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 90,
+        "name": "task_schedule",
+        "domain": "task",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 91,
+        "name": "task_cancel",
+        "domain": "task",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 92,
+        "name": "message_send",
+        "domain": "message",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 93,
+        "name": "message_send_plugin",
+        "domain": "message",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 94,
+        "name": "service_export",
+        "domain": "service",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 95,
+        "name": "service_lookup",
+        "domain": "service",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 96,
+        "name": "service_call",
+        "domain": "service",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 97,
+        "name": "registry_register",
+        "domain": "registry",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 98,
+        "name": "block_states_register",
+        "domain": "registry",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 99,
+        "name": "provider_claim",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 100,
+        "name": "provider_call_next",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 101,
+        "name": "provider_call_vanilla",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 102,
+        "name": "worldgen_stage",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 103,
+        "name": "worldgen_seed",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 104,
+        "name": "worldgen_section_read",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 105,
+        "name": "worldgen_section_write",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 106,
+        "name": "worldgen_heightmap_write",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 107,
+        "name": "worldgen_add_entity",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 108,
+        "name": "worldgen_add_block_entity",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 109,
+        "name": "worldgen_density",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 110,
+        "name": "virtual_create",
+        "domain": "virtual",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 111,
+        "name": "virtual_update",
+        "domain": "virtual",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 112,
+        "name": "virtual_show",
+        "domain": "virtual",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 113,
+        "name": "virtual_hide",
+        "domain": "virtual",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 114,
+        "name": "virtual_destroy",
+        "domain": "virtual",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 115,
+        "name": "async_http",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 116,
+        "name": "async_file",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 117,
+        "name": "async_sql",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 118,
+        "name": "async_socket",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 119,
+        "name": "async_send",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 120,
+        "name": "async_result",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 121,
+        "name": "async_cancel",
+        "domain": "async",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 122,
+        "name": "packet_intercept",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 123,
+        "name": "packet_read",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 124,
+        "name": "packet_replace",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 125,
+        "name": "packet_cancel",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 126,
+        "name": "packet_send",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 127,
+        "name": "handshake_read",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 128,
+        "name": "handshake_replace",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 129,
+        "name": "channel_register",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 130,
+        "name": "custom_payload_send",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 131,
+        "name": "config_task_register",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 132,
+        "name": "config_task_finish",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 133,
+        "name": "registry_remap",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 134,
+        "name": "auth_complete",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 135,
+        "name": "take_result",
+        "domain": "core",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 136,
+        "name": "permission_invalidate",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 137,
+        "name": "team_create",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 138,
+        "name": "team_remove",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 139,
+        "name": "team_format",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 140,
+        "name": "player_set_team",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 141,
+        "name": "player_set_prefix",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 142,
+        "name": "player_set_op_level",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 143,
+        "name": "player_clear_op_level",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 144,
+        "name": "player_entity",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 145,
+        "name": "player_abilities",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 146,
+        "name": "player_set_abilities",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 147,
+        "name": "mob_navigate",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 148,
+        "name": "mob_stop",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 149,
+        "name": "mob_look_at",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 150,
+        "name": "mob_set_target",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 151,
+        "name": "mob_attack",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 152,
+        "name": "entity_remove_effect",
+        "domain": "entity",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 153,
+        "name": "goal_remove",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 154,
+        "name": "goal_move",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 155,
+        "name": "goal_add",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 156,
+        "name": "event_lookup",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 157,
+        "name": "rpc_register",
+        "domain": "rpc",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 158,
+        "name": "path_malus_set",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 159,
+        "name": "path_block_type_set",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 160,
+        "name": "packet_intercept_for",
+        "domain": "net",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 161,
+        "name": "provider_claim_ops",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 162,
+        "name": "worldgen_sections_read",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 163,
+        "name": "worldgen_sections_write",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 164,
+        "name": "player_heal",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 165,
+        "name": "container_set_loot_table",
+        "domain": "block",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 166,
+        "name": "player_play_sound",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 167,
+        "name": "player_particles",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 168,
+        "name": "worldgen_claim",
+        "domain": "worldgen",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 169,
+        "name": "storage_claim",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 170,
+        "name": "world_open_state",
+        "domain": "world",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 171,
+        "name": "permission_register_namespace",
+        "domain": "permission",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 172,
+        "name": "player_prefix",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 173,
+        "name": "player_set_prefix_layer",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 174,
+        "name": "connection_player",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 175,
+        "name": "player_merchant",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 176,
+        "name": "player_merchant_reset",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 177,
+        "name": "player_give_experience",
+        "domain": "player",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 178,
+        "name": "player_data_read",
+        "domain": "data",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 179,
+        "name": "player_data_write",
+        "domain": "data",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 180,
+        "name": "storage_file_read",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 181,
+        "name": "storage_file_replace",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 182,
+        "name": "storage_file_rename",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 183,
+        "name": "storage_file_remove",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 184,
+        "name": "storage_file_sync",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 185,
+        "name": "player_send_title",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 186,
+        "name": "player_clear_title",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 187,
+        "name": "player_food",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 188,
+        "name": "player_set_food",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 189,
+        "name": "player_open_book",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 190,
+        "name": "world_border",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 191,
+        "name": "world_set_border_size",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 192,
+        "name": "world_set_border_center",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 193,
+        "name": "world_set_pvp",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 194,
+        "name": "world_set_spawning",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 195,
+        "name": "world_set_difficulty",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 196,
+        "name": "world_set_time",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 197,
+        "name": "world_set_weather",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 198,
+        "name": "player_selected_slot",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 199,
+        "name": "world_snapshot",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 200,
+        "name": "world_rollback",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 201,
+        "name": "world_delete",
+        "domain": "world",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 202,
+        "name": "player_ban_create",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 203,
+        "name": "player_ban_read",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 204,
+        "name": "player_ban_pardon",
+        "domain": "player",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 205,
+        "name": "try_break_as_player",
+        "domain": "block",
+        "since": "1.2",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 206,
+        "name": "connection_translate",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 207,
+        "name": "frame_replace",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 208,
+        "name": "frame_emit",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 209,
+        "name": "connection_state_read",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 210,
+        "name": "connection_state_write",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 211,
+        "name": "connection_protocol_set",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 212,
+        "name": "connection_info",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 213,
+        "name": "connection_disconnect",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 214,
+        "name": "connection_set_encryption",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 215,
+        "name": "connection_set_compression",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 216,
+        "name": "connection_login_complete",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 217,
+        "name": "registry_remap_fallback",
+        "domain": "net",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 218,
+        "name": "storage_file_read_at",
+        "domain": "provider",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 219,
+        "name": "storage_file_write_at",
+        "domain": "provider",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 220,
+        "name": "storage_file_size",
+        "domain": "provider",
+        "since": "1.3",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 221,
+        "name": "inventory_track_virtual",
+        "domain": "inventory",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 222,
+        "name": "inventory_edit_virtual",
+        "domain": "inventory",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 223,
+        "name": "inventory_close_virtual",
+        "domain": "inventory",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 224,
+        "name": "terrain_block_get",
+        "domain": "block",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 225,
+        "name": "terrain_top_y",
+        "domain": "world",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 226,
+        "name": "terrain_request",
+        "domain": "world",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 227,
+        "name": "worldgen_raw_seed",
+        "domain": "worldgen",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 228,
+        "name": "brain_sensor_edit",
+        "domain": "provider",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 229,
+        "name": "brain_behavior_edit",
+        "domain": "provider",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 230,
+        "name": "world_restore",
+        "domain": "world",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 231,
+        "name": "inventory_set_virtual_title",
+        "domain": "inventory",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 232,
+        "name": "async_udp_listen",
+        "domain": "async",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 233,
+        "name": "recipe_register",
+        "domain": "registry",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 234,
+        "name": "player_skin",
+        "domain": "player",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 235,
+        "name": "player_set_skin",
+        "domain": "player",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 236,
+        "name": "player_reset_skin",
+        "domain": "player",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 237,
+        "name": "player_grant_sequence",
+        "domain": "inventory",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 238,
+        "name": "player_grant_items",
+        "domain": "inventory",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 239,
+        "name": "blocks_transform",
+        "domain": "block",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 240,
+        "name": "custom_payload_channel",
+        "domain": "net",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 241,
+        "name": "player_experience",
+        "domain": "player",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 242,
+        "name": "player_advancement_done",
+        "domain": "player",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 243,
+        "name": "player_teleport_cost",
+        "domain": "player",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 244,
+        "name": "break_blocks_as_player",
+        "domain": "block",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 245,
+        "name": "break_batch_result",
+        "domain": "block",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 246,
+        "name": "player_item_lore",
+        "domain": "inventory",
+        "since": "1.7",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 247,
+        "name": "player_equipment_effects",
+        "domain": "player",
+        "since": "1.7",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 248,
+        "name": "storage_current_handle",
+        "domain": "provider",
+        "since": "1.7",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 249,
+        "name": "resource_pack_publish",
+        "domain": "resource_pack",
+        "since": "1.8",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 250,
+        "name": "resource_pack_withdraw",
+        "domain": "resource_pack",
+        "since": "1.8",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 251,
+        "name": "resource_pack_list",
+        "domain": "resource_pack",
+        "since": "1.8",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 252,
+        "name": "resource_pack_url",
+        "domain": "resource_pack",
+        "since": "1.8",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 253,
+        "name": "player_mining_views",
+        "domain": "player",
+        "since": "1.9",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 254,
+        "name": "mining_visibility_settings",
+        "domain": "player",
+        "since": "1.9",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 255,
+        "name": "mining_visibility_stats",
+        "domain": "player",
+        "since": "1.9",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 256,
+        "name": "player_visibility_profile",
+        "domain": "player",
+        "since": "1.9",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 257,
+        "name": "player_set_visibility_profile",
+        "domain": "player",
+        "since": "1.9",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 258,
+        "name": "world_changes_watch",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 259,
+        "name": "world_changes_read",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 260,
+        "name": "world_guards_set",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 261,
+        "name": "world_edit",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 262,
+        "name": "world_edit_read",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 263,
+        "name": "world_edit_end",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 264,
+        "name": "world_copy",
+        "domain": "world",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 265,
+        "name": "player_set_time",
+        "domain": "player",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 266,
+        "name": "player_set_weather",
+        "domain": "player",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 267,
+        "name": "connection_server_steers",
+        "domain": "net",
+        "since": "1.12",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 268,
+        "name": "connection_clicks_by_item",
+        "domain": "net",
+        "since": "1.13",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 269,
+        "name": "connection_use_once",
+        "domain": "net",
+        "since": "1.14",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 270,
+        "name": "player_teleport_cost_points",
+        "domain": "player",
+        "since": "1.15",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 271,
+        "name": "player_give_levels",
+        "domain": "player",
+        "since": "1.15",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 272,
+        "name": "player_set_experience",
+        "domain": "player",
+        "since": "1.15",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 273,
+        "name": "player_show_experience",
+        "domain": "player",
+        "since": "1.15",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 274,
+        "name": "connection_resend",
+        "domain": "net",
+        "since": "1.16",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 275,
+        "name": "event_flags",
+        "domain": "event",
+        "since": "1.17",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 276,
+        "name": "particle_show",
+        "domain": "world",
+        "since": "1.18",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 277,
+        "name": "block_decay_leaves",
+        "domain": "block",
+        "since": "1.19",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 278,
+        "name": "server_worlds",
+        "domain": "server",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 279,
+        "name": "chunk_loaded",
+        "domain": "world",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 280,
+        "name": "entity_world",
+        "domain": "entity",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 281,
+        "name": "entity_by_uuid",
+        "domain": "entity",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 282,
+        "name": "player_has_played",
+        "domain": "player",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 283,
+        "name": "data_folder_read",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 284,
+        "name": "data_folder_write",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 285,
+        "name": "data_folder_append",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 286,
+        "name": "data_folder_stat",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 287,
+        "name": "data_folder_list",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 288,
+        "name": "data_folder_make",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 289,
+        "name": "data_folder_remove",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 290,
+        "name": "data_folder_rename",
+        "domain": "data_folder",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 291,
+        "name": "chunk_load",
+        "domain": "world",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 292,
+        "name": "server_online_mode",
+        "domain": "server",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 293,
+        "name": "server_max_players",
+        "domain": "server",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 294,
+        "name": "server_level_name",
+        "domain": "server",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 295,
+        "name": "world_uuid",
+        "domain": "world",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 296,
+        "name": "player_op_level",
+        "domain": "player",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 297,
+        "name": "player_sound",
+        "domain": "player",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 298,
+        "name": "world_sound",
+        "domain": "world",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 299,
+        "name": "permission_check_default",
+        "domain": "permission",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 300,
+        "name": "plugin_limits",
+        "domain": "core",
+        "since": "1.20",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 301,
+        "name": "live_event",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 302,
+        "name": "live_block_get",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 303,
+        "name": "live_blocks_read",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 304,
+        "name": "live_block_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 305,
+        "name": "live_block_break",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 306,
+        "name": "live_block_update",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 307,
+        "name": "live_signal",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 308,
+        "name": "live_signal_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 309,
+        "name": "live_tick_schedule",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 310,
+        "name": "live_block_entity_read",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 311,
+        "name": "live_block_entity_write",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 312,
+        "name": "live_chunk_state",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 313,
+        "name": "live_worlds",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 314,
+        "name": "live_world",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 315,
+        "name": "live_clip",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 316,
+        "name": "live_collide",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 317,
+        "name": "live_level_event",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 318,
+        "name": "live_destroy_progress",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 319,
+        "name": "live_sound",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 320,
+        "name": "live_particles",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 321,
+        "name": "live_game_event",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 322,
+        "name": "live_explode",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 323,
+        "name": "live_drops",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 324,
+        "name": "live_loot",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 325,
+        "name": "live_light",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 326,
+        "name": "live_biome",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 327,
+        "name": "live_survives",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 328,
+        "name": "live_entities",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 329,
+        "name": "live_entity",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 330,
+        "name": "live_entity_by_uuid",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 331,
+        "name": "live_entity_spawn",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 332,
+        "name": "live_item_spawn",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 333,
+        "name": "live_entity_remove",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 334,
+        "name": "live_entity_place",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 335,
+        "name": "live_entity_move",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 336,
+        "name": "live_entity_motion",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 337,
+        "name": "live_entity_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 338,
+        "name": "live_entity_read",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 339,
+        "name": "live_entity_write",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 340,
+        "name": "live_entity_kept",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 341,
+        "name": "live_entity_keep",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 342,
+        "name": "live_entity_client",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 343,
+        "name": "live_entity_slot",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 344,
+        "name": "live_entity_hurt",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 345,
+        "name": "live_entity_ride",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 346,
+        "name": "live_entity_riders",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 347,
+        "name": "live_entity_stack",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 348,
+        "name": "live_entity_stack_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 349,
+        "name": "live_watchers",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 350,
+        "name": "live_chunk_watchers",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 351,
+        "name": "live_player",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 352,
+        "name": "live_player_stack",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 353,
+        "name": "live_player_stack_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 354,
+        "name": "live_player_give",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 355,
+        "name": "live_player_cooldown",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 356,
+        "name": "live_player_grant",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 357,
+        "name": "live_player_stat_add",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 358,
+        "name": "live_player_using",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 359,
+        "name": "live_menu_open",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 360,
+        "name": "live_menu_slots",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 361,
+        "name": "live_menu_slot",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 362,
+        "name": "live_menu_number",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 363,
+        "name": "live_menu_close",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 364,
+        "name": "live_container",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 365,
+        "name": "live_container_read",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 366,
+        "name": "live_container_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 367,
+        "name": "live_container_side",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 368,
+        "name": "live_container_may",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 369,
+        "name": "live_tag",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 370,
+        "name": "live_resources",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 371,
+        "name": "live_resource",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 372,
+        "name": "live_item",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 373,
+        "name": "live_burn_time",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 374,
+        "name": "live_act",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 375,
+        "name": "live_stack_encode",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 376,
+        "name": "live_stack_decode",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 377,
+        "name": "live_stack_json",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 378,
+        "name": "live_may_build",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 379,
+        "name": "live_craft",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 380,
+        "name": "live_player_stacks",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 381,
+        "name": "live_block_shape",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 382,
+        "name": "live_block_entity_client",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 383,
+        "name": "live_portal_exit",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 384,
+        "name": "live_entity_effect",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 385,
+        "name": "live_fluid_tick",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 386,
+        "name": "live_scores",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 387,
+        "name": "live_objective_add",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 388,
+        "name": "live_score_set",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 389,
+        "name": "live_player_stat_value",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 390,
+        "name": "live_text_resolve",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 391,
+        "name": "live_entity_level",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 392,
+        "name": "live_entity_box",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 393,
+        "name": "live_entity_seat",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 394,
+        "name": "live_entity_held",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 395,
+        "name": "live_entity_spawn_data",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 396,
+        "name": "live_entity_numbered",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 397,
+        "name": "live_entity_extra",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 398,
+        "name": "live_entity_watch",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 399,
+        "name": "live_block_projectile",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 400,
+        "name": "live_entity_attacked",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 401,
+        "name": "live_entity_event",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 402,
+        "name": "live_tree",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 403,
+        "name": "live_entity_through",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 404,
+        "name": "live_dispense",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 405,
+        "name": "live_entity_block_effects",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 406,
+        "name": "live_may_build_as",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 407,
+        "name": "live_block_boxes",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 408,
+        "name": "live_may_use",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 409,
+        "name": "live_entity_swing",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 410,
+        "name": "live_map",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 411,
+        "name": "live_map_mark",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 412,
+        "name": "live_map_unmark",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 413,
+        "name": "live_map_mark_data",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 414,
+        "name": "worldgen_random_next",
+        "domain": "worldgen",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 415,
+        "name": "worldgen_height",
+        "domain": "worldgen",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 416,
+        "name": "worldgen_blocks_read",
+        "domain": "worldgen",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 417,
+        "name": "worldgen_blocks_write",
+        "domain": "worldgen",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 418,
+        "name": "live_data_fix",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 419,
+        "name": "live_block_placed",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 420,
+        "name": "pack_registry_send",
+        "domain": "net",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 421,
+        "name": "live_guarded",
+        "domain": "live",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 422,
+        "name": "world_state",
+        "domain": "world",
+        "since": "1.23",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 423,
+        "name": "world_game_rule",
+        "domain": "world",
+        "since": "1.23",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 424,
+        "name": "player_move_by",
+        "domain": "player",
+        "since": "1.24",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 425,
+        "name": "inventory_set_virtual_interactive",
+        "domain": "inventory",
+        "since": "1.25",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 426,
+        "name": "connection_resend_chunk",
+        "domain": "net",
+        "since": "1.26",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      }
+    ],
+    "event": [
+      {
+        "id": 0,
+        "name": "status_ping",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 1,
+        "name": "pre_auth",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 2,
+        "name": "configuration_start",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 3,
+        "name": "player_join",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 4,
+        "name": "player_quit",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 5,
+        "name": "player_kick",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 6,
+        "name": "player_move_block",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 7,
+        "name": "player_teleport",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 8,
+        "name": "player_change_world",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 9,
+        "name": "player_respawn",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 10,
+        "name": "player_chat",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 11,
+        "name": "command_preprocess",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 12,
+        "name": "player_interact_block",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 13,
+        "name": "player_interact_entity",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 14,
+        "name": "block_break",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 15,
+        "name": "block_place",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 16,
+        "name": "item_drop",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 17,
+        "name": "item_pickup",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 18,
+        "name": "item_consumed",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 19,
+        "name": "inventory_click",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 20,
+        "name": "container_open",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 21,
+        "name": "container_close",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 22,
+        "name": "craft_item",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 23,
+        "name": "entity_spawn",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 24,
+        "name": "entity_remove",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 25,
+        "name": "entity_damage",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 26,
+        "name": "entity_death",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 27,
+        "name": "entity_heal",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 28,
+        "name": "effect_apply",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 29,
+        "name": "projectile_hit",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 30,
+        "name": "explosion",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 31,
+        "name": "entity_target",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 32,
+        "name": "portal_use",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 33,
+        "name": "chunk_load",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 34,
+        "name": "chunk_unload",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 35,
+        "name": "block_physics",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 36,
+        "name": "redstone_change",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 37,
+        "name": "piston_move",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 38,
+        "name": "weather_change",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 39,
+        "name": "tick_start",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 40,
+        "name": "tick_end",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 41,
+        "name": "datapack_reload",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 42,
+        "name": "server_started",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 43,
+        "name": "server_stopping",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 44,
+        "name": "autosave",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 45,
+        "name": "plugin_enabled",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 46,
+        "name": "plugin_disabled",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 47,
+        "name": "player_login",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 48,
+        "name": "player_transfer",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 49,
+        "name": "hot_restart_adopt",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 50,
+        "name": "player_move",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 51,
+        "name": "tab_complete",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 52,
+        "name": "virtual_interact",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 53,
+        "name": "player_death",
+        "domain": "event",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 54,
+        "name": "player_swing",
+        "domain": "event",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 55,
+        "name": "player_slot_change",
+        "domain": "event",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 56,
+        "name": "falling_block_land",
+        "domain": "event",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 57,
+        "name": "resource_pack_status",
+        "domain": "event",
+        "since": "1.1",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 58,
+        "name": "player_break_check",
+        "domain": "event",
+        "since": "1.2",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 59,
+        "name": "player_mined",
+        "domain": "event",
+        "since": "1.2",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 60,
+        "name": "player_break_result",
+        "domain": "event",
+        "since": "1.2",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 61,
+        "name": "virtual_menu",
+        "domain": "event",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 62,
+        "name": "block_break_check",
+        "domain": "event",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 63,
+        "name": "block_break_committed",
+        "domain": "event",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 64,
+        "name": "item_pickup_committed",
+        "domain": "event",
+        "since": "1.4",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 65,
+        "name": "world_restore_result",
+        "domain": "event",
+        "since": "1.5",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 66,
+        "name": "brew",
+        "domain": "event",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 67,
+        "name": "brew_start",
+        "domain": "event",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 68,
+        "name": "player_use_item",
+        "domain": "event",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 69,
+        "name": "player_crafted",
+        "domain": "event",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 70,
+        "name": "player_effect_removed",
+        "domain": "event",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 71,
+        "name": "player_item_wear",
+        "domain": "event",
+        "since": "1.6",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 72,
+        "name": "player_equipment_changed",
+        "domain": "event",
+        "since": "1.7",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 73,
+        "name": "player_action",
+        "domain": "event",
+        "since": "1.10",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 74,
+        "name": "block_placed",
+        "domain": "event",
+        "since": "1.10",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 75,
+        "name": "piston_committed",
+        "domain": "event",
+        "since": "1.10",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 76,
+        "name": "player_attack_entity",
+        "domain": "event",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 77,
+        "name": "player_boxes_changed",
+        "domain": "event",
+        "since": "1.11",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 78,
+        "name": "player_experience_gain",
+        "domain": "event",
+        "since": "1.15",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 79,
+        "name": "player_level_change",
+        "domain": "event",
+        "since": "1.15",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 80,
+        "name": "world_state_change",
+        "domain": "event",
+        "since": "1.23",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      },
+      {
+        "id": 81,
+        "name": "game_rule_change",
+        "domain": "event",
+        "since": "1.23",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      }
+    ],
+    "provider": [
+      {
+        "id": 0,
+        "name": "worldgen",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 1,
+        "name": "chunk_storage",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 2,
+        "name": "mob_ai",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 3,
+        "name": "pathfinding",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 4,
+        "name": "spawning",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 5,
+        "name": "combat",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 6,
+        "name": "physics",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 7,
+        "name": "block_rules",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 8,
+        "name": "loot",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 9,
+        "name": "recipes",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 10,
+        "name": "trades",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 11,
+        "name": "auth",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 12,
+        "name": "permissions",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 13,
+        "name": "view",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 14,
+        "name": "fluid_rules",
+        "domain": "provider",
+        "since": "1.0",
+        "added_since_native_base": false,
+        "logical_row_in_java_catalog": true
+      },
+      {
+        "id": 15,
+        "name": "feature",
+        "domain": "provider",
+        "since": "1.22",
+        "added_since_native_base": true,
+        "logical_row_in_java_catalog": false
+      }
+    ]
+  },
+  "existing_native_function_metadata_changed": [
+    {
+      "id": 81,
+      "name": "command_reply",
+      "note": "live scope added (not a Java scope authorization change)"
+    }
+  ],
+  "other_native_row_counts": {
+    "status": {
+      "base": 21,
+      "current": 21
+    },
+    "capability": {
+      "base": 31,
+      "current": 32
+    },
+    "feature": {
+      "base": 14,
+      "current": 16
+    },
+    "enum": {
+      "base": 49,
+      "current": 71
+    }
+  }
+}

@@ -46,3 +46,22 @@ an achieved result or a server TPS measurement.
 - D2619: configuration parsing and explicit CPU fallback only; GPU backend still missing.
 
 Both commits remain partially attributed in the inventory; no new native source commit is marked fully ported merely because one supported slice passed.
+
+## Second validated slices
+
+- CAL-2676: explicit custom client block-entity projection, owner-local
+  feature site and ordinary selected-pack binding, and detached given-data
+  migration. These do not implement plugin admission or live dispatch.
+- CAL-3228 (#1830): existing slotless container migration independently
+  verified against the native fixture.
+- #1848: drain eligible READY light before required halo/self retirement.
+  Byte-exact explicit-completion control and write-refusal retry; the full
+  native split-worker scheduling implementation is not claimed.
+- CAL-3129 (#1851): late-save level-34 rehold tested for absent and persisted
+  spawn-stage content. The original Java behavior is retained.
+- [ABI and QA audit](JAVA-UPSTREAM-0A957126-QA.md) inventories all 112
+  commits and logical ABI rows without equating declarations to support.
+
+Six focused tests passed together on the integrated candidate, including
+physical Anvil reopen and actual FULL wire projection. That is not an
+exhaustive integration suite or a full source-port percentage.

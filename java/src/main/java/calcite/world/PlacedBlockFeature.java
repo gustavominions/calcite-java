@@ -22,6 +22,7 @@ final class PlacedBlockFeature {
     private final FeatureFacts facts;
     private final CarverProviders.Bounds bounds;
     private final Supplier<StockStructureTemplates> templates;
+    private final CustomFeatureHook customFeatures;
 
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,()->null,0); }
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates) {
@@ -33,19 +34,40 @@ final class PlacedBlockFeature {
         return new PlacedBlockFeature(raw,facts,bounds,templates,0);
     }
 
+    /** Explicit detached capability; ordinary world generation does not supply it. */
+    static PlacedBlockFeature withCustomFeatureHook(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
+                                                   Supplier<StockStructureTemplates> templates,CustomFeatureHook customFeatures) {
+        return new PlacedBlockFeature(raw,facts,bounds,templates,0,java.util.Objects.requireNonNull(customFeatures));
+    }
+
     private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
                                Supplier<StockStructureTemplates> templates,int nesting) {
+        this(raw,facts,bounds,templates,nesting,null);
+    }
+
+    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
+                               Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures) {
         if(nesting>48) throw new IllegalArgumentException("placed feature nesting exceeded");
-        this.bounds=bounds; this.facts=facts; this.templates=templates;
+        this.bounds=bounds; this.facts=facts; this.templates=templates;this.customFeatures=customFeatures;
         predicates=new FeaturePredicates(facts,bounds); providers=new FeatureProviders(facts,predicates);
-        var m=SurfaceAssets.map(raw instanceof String name?facts.definition("placed_feature",name):raw);
+        var selected=raw instanceof String name&&customFeatures!=null
+                ?customFeatures.definition("placed_feature",name):java.util.Optional.<Map<?,?>>empty();
+        var m=selected.isPresent()?selected.orElseThrow():SurfaceAssets.map(raw instanceof String name?facts.definition("placed_feature",name):raw);
         var modifiers=new ArrayList<Modifier>();
-        for(var d:ClimateRouter.list(m.get("placement"))) {
+        for(var d:ClimateRouter.list(selected.isPresent()?CustomFeatureHook.placement(m.get("placement")):m.get("placement"))) {
             if(modifiers.size()==64) throw new IllegalArgumentException("too many feature placement modifiers");
             modifiers.add(readModifier(d));
         }
         steps=List.copyOf(modifiers);
-        builder=readFeature(m.get("feature"),nesting);
+        if(selected.isPresent()){
+            // This explicit selected-pack extension admits only selected custom
+            // configured types. Do not silently use stock facts for an overriding pack.
+            Object feature=m.get("feature");
+            var config=feature instanceof String name?customFeatures.definition("feature",name)
+                    .orElseThrow(()->new IllegalArgumentException("missing selected custom feature "+name)):SurfaceAssets.map(feature);
+            if(!customFeatures.selectedType(config))throw new IllegalArgumentException("unselected custom feature definition");
+            builder=customFeatures.prepare(ClimateRouter.qualified(SurfaceAssets.text(config.get("type"))),config)::place;
+        }else builder=readFeature(m.get("feature"),nesting);
     }
 
     boolean place(FeatureRegion world,WorldgenRandom r,Pos at) { return world.whilePlacing(null,null,()->visit(world,r,at,0)); }
@@ -61,7 +83,7 @@ final class PlacedBlockFeature {
     }
 
     private PlacedBlockFeature nested(Object raw,int nesting) {
-        return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1);
+        return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1,customFeatures);
     }
 
     private List<PlacedBlockFeature> nestedSet(Object raw,int nesting) {
@@ -73,6 +95,14 @@ final class PlacedBlockFeature {
     }
 
     private Builder readFeature(Object raw,int nesting) {
+        if(raw instanceof String name&&customFeatures!=null){
+            var bound=customFeatures.definition("feature",name);
+            if(bound.isPresent()){
+                var configured=bound.orElseThrow();
+                if(!customFeatures.selectedType(configured))throw new IllegalArgumentException("unselected custom feature definition "+name);
+                return customFeatures.prepare(ClimateRouter.qualified(SurfaceAssets.text(configured.get("type"))),configured)::place;
+            }
+        }
         if(raw instanceof String name&&ClimateRouter.qualified(name).equals("minecraft:bonus_chest"))
             return PlacedBlockFeature::bonusChest;
         var m=SurfaceAssets.map(raw instanceof String name?facts.definition("feature",name):raw);
@@ -296,7 +326,12 @@ final class PlacedBlockFeature {
                     throw new IllegalStateException("weighted placed feature escaped its range");
                 };
             }
-            default -> throw new IllegalArgumentException("unknown configured feature type: "+m.get("type"));
+            default -> {
+                String kind=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
+                if(customFeatures==null||!customFeatures.has(kind))
+                    throw new IllegalArgumentException("unknown configured feature type: "+m.get("type"));
+                yield customFeatures.prepare(kind,m)::place;
+            }
         };
     }
 

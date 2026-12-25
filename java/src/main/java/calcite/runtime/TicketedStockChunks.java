@@ -784,15 +784,23 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     private void retire(ChunkPos position,Work current){
-        beforeEviction(position,current);
         if(current.editable!=null){
             try {
                 flushLighting();
+                // A ready FULL body must be lit/saved before taking away its
+                // initialized halo, even if a preceding bounded 64-column
+                // step left it pending. Preserve light owner's existing order.
+                // Incomplete 3x3 halos don't become runnable (CAL-2659).
+                while(lighting.readyLightDependsOn(position)){
+                    collectLighting();
+                    flushLighting();
+                }
+                beforeEviction(position,current);
                 lighting.withdraw(position);
                 collectLighting();
                 flushLighting();
             }catch(IOException failure){throw new UncheckedIOException(failure);}
-        }
+        } else beforeEviction(position,current);
         current.permitted.set(false);
         // The old result is no longer admissible, but its worker may still be finishing the slot.
         if(work.remove(position,current)&&!current.job.isDone())withdrawing.put(position,current.job);

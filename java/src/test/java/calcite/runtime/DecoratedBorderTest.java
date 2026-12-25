@@ -129,8 +129,10 @@ public final class DecoratedBorderTest {
                 }
                 existingGeneratedEntities(root,world,storage);
                 scatteredHeldBorders(root,storage,generator,generated);
-                reheldWhileFinishing(root,storage,generator,generated);
+                reheldWhileFinishing(root,storage,generator,generated,false);
+                reheldWhileFinishing(root,storage,generator,generated,true);
                 savedSpawnAtBorder(root,storage);
+                reheldSavedSpawnWhileFinishing(root,storage);
                 overlappingPasses(root,storage,false);
                 var overworld=world.openStockChunkStorage("minecraft:overworld",(CompoundTag)nbt.children().get("data"),
                         TICKS,FreshStockLighting::project);
@@ -282,8 +284,8 @@ public final class DecoratedBorderTest {
     }
 
     private static void reheldWhileFinishing(Path root,TicketedStockChunks.Storage disk,
-            TicketedStockChunks.Generate generator,AtomicInteger starts)throws Exception{
-        var at=new ChunkPos(-100,100);
+            TicketedStockChunks.Generate generator,AtomicInteger starts,boolean borderOnly)throws Exception{
+        var at=borderOnly?new ChunkPos(-108,108):new ChunkPos(-100,100);
         var entered=new CountDownLatch(1);
         var resume=new CountDownLatch(1);
         var pubs=new AtomicInteger();
@@ -311,17 +313,34 @@ public final class DecoratedBorderTest {
         var jobs=new Jobs();
         try(var chunks=new TicketedStockChunks(graph,gate,generator,jobs,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
             add(graph,at,34);assert chunks.advance(at,true);jobs.next();
+            var epoch=graph.borderDemand(at.pack()).orElseThrow();
             int original=starts.get();
             add(graph,at,33);assert chunks.advance(at,true);
             var old=Thread.ofPlatform().start(jobs.pending.removeFirst());
             try{
                 assert entered.await(10,TimeUnit.SECONDS);
-                remove(graph,at,33);chunks.reap();
+                remove(graph,at,33);
+                if(borderOnly)remove(graph,at,34); // original decoration epoch also ended
+                chunks.reap();
                 assert chunks.ready(at).isEmpty()&&capture(root).equals(before);
-                add(graph,at,33);
+                // CAL-3129: re-hold the position as a border only while the old
+                // FULL save is still parked; no stale FULL request may survive.
+                add(graph,at,borderOnly?34:33);
+                if(borderOnly){
+                    assert graph.fullDemand(at.pack()).isEmpty();
+                    assert !graph.borderDemand(at.pack()).orElseThrow().equals(epoch);
+                }
                 assert !chunks.advance(at,true)&&jobs.pending.isEmpty();
             }finally{resume.countDown();old.join();}
             assert capture(root).equals(before)&&disk.load(at).isEmpty();
+            if(borderOnly){
+                assert chunks.advance(at,true);jobs.next();
+                assert !chunks.advance(at,true)&&chunks.ready(at).isEmpty()&&chunks.full(at).isEmpty();
+                assert pubs.get()==1&&starts.get()==original+1&&capture(root).equals(before)&&disk.load(at).isEmpty()
+                        : "late FULL save promoted a new decorate-only demand";
+                add(graph,at,33); // only an explicit new FULL ticket can commit
+                original=starts.get();
+            }
             assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
             assert starts.get()==original : "withdrawn finish lost its held decorated terrain";
             assert pubs.get()==2&&chunks.ready(at).isPresent()&&disk.load(at).isPresent();
@@ -441,6 +460,70 @@ public final class DecoratedBorderTest {
                 assert result.tag().children().get("fixture_marker").equals(new IntTag(run==1?99:run));
                 assert seen.get()==Math.min(run+1,2);
             }
+        }
+    }
+
+    /** A parked FULL continuation of an existing saved proto must not
+     * advance it when the replacement ticket requests only decoration. The
+     * saved stage and marker survive the old worker's return (CAL-3129). */
+    private static void reheldSavedSpawnWhileFinishing(Path root,TicketedStockChunks.Storage disk)throws Exception{
+        var at=new ChunkPos(-100,100);
+        var folder=root.resolve("dimensions/fixture/deep/region");
+        var published=disk.load(at).orElseThrow().document();
+        var fields=new LinkedHashMap<>(published.tag().children());
+        fields.put("status",new StringTag("minecraft:spawn"));
+        fields.put("fixture_marker",new IntTag(3129));
+        try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
+            published.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,1);
+        }
+        var before=capture(root);
+        var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        var attempts=new AtomicInteger();
+        var originalPermit=new java.util.concurrent.atomic.AtomicReference<AtomicBoolean>();
+        var gate=new TicketedStockChunks.Storage(){
+            public Optional<TicketedStockChunks.BorderProbe> borderProbe(){return disk.borderProbe();}
+            public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{return disk.load(p);}
+            public Optional<FreshStockLighting.Full> load(ChunkPos p,AtomicBoolean permit,TicketedStockChunks.Generate gen,
+                    TicketedStockChunks.SavedSpawn held)throws IOException{
+                assert held.document().status().orElseThrow().equals("minecraft:spawn");
+                if(attempts.incrementAndGet()==1){
+                    originalPermit.set(permit);entered.countDown();
+                    try{if(!release.await(10,TimeUnit.SECONDS))throw new IOException("parked spawn promotion was never released");}
+                    catch(InterruptedException failure){Thread.currentThread().interrupt();throw new IOException(failure);}
+                }
+                return disk.load(p,permit,gen,held);
+            }
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated body,
+                    AtomicBoolean permit){throw new AssertionError("saved spawn was regenerated");}
+        };
+        var jobs=new Jobs();var graph=new ChunkDistanceManager();
+        try(var chunks=new TicketedStockChunks(graph,gate,p->{throw new AssertionError("saved spawn generation");},
+                jobs,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+            add(graph,at,34);assert chunks.advance(at,true);jobs.next();
+            var epoch=graph.borderDemand(at.pack()).orElseThrow();
+            add(graph,at,33);assert chunks.advance(at,true);
+            var old=Thread.ofPlatform().start(jobs.pending.removeFirst());
+            try{
+                assert entered.await(10,TimeUnit.SECONDS);
+                remove(graph,at,33);remove(graph,at,34);chunks.reap();add(graph,at,34);
+                assert !originalPermit.get().get()&&graph.fullDemand(at.pack()).isEmpty();
+                assert !graph.borderDemand(at.pack()).orElseThrow().equals(epoch);
+                assert !chunks.advance(at,true)&&jobs.pending.isEmpty();
+            }finally{release.countDown();old.join();}
+            assert capture(root).equals(before);
+            try(var file=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){
+                var stage=ChunkNbtDocument.readFrom(file,at).orElseThrow();
+                assert stage.status().orElseThrow().equals("minecraft:spawn")
+                        &&stage.tag().children().get("fixture_marker").equals(new IntTag(3129));
+            }
+            assert chunks.advance(at,true);jobs.next();
+            assert !chunks.advance(at,true)&&chunks.ready(at).isEmpty()&&chunks.full(at).isEmpty();
+            assert attempts.get()==1&&capture(root).equals(before):"border-only rehold changed a saved proto";
+            add(graph,at,33);assert chunks.advance(at,true);jobs.next();chunks.advance(at,false);
+            var persisted=disk.load(at).orElseThrow().document();
+            assert attempts.get()==2&&chunks.ready(at).isPresent();
+            assert persisted.status().orElseThrow().equals("minecraft:full")
+                    &&persisted.tag().children().get("fixture_marker").equals(new IntTag(3129));
         }
     }
 

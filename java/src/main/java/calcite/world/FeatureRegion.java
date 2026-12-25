@@ -128,7 +128,9 @@ final class FeatureRegion {
             }
             for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
         }
+        private boolean savedInput;
         void restoreSaved(ChunkNbtDocument document,boolean readOnly){
+            savedInput=true;
             imposter=readOnly;
             if(!readOnly){
                 if(SavedPostProcessing.hasMarks(document)){
@@ -393,6 +395,13 @@ final class FeatureRegion {
         if(outside(p.y)) return AIR;
         var c=resolve(p.x,p.z);
         return c==null?AIR:c.blocks[((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15)];
+    }
+
+    // Custom plugin feature site is currently only a fresh, stock-registry detached loan.
+    boolean supportsDetachedCustomFeature() {
+        if(belowZeroWrites)return false;
+        for(var body:chunks)if(body.savedInput||body.imposter||body.properties!=ChunkProperties.vanilla26_4_1())return false;
+        return true;
     }
 
     boolean canWrite(Pos p) { return writableY(p.y)&&!outside(p.y)&&chunk(p.x,p.z)!=null; }

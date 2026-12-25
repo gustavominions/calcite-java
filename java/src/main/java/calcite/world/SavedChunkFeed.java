@@ -88,10 +88,9 @@ public final class SavedChunkFeed {
                         return FreshStockLighting.project(chunk,entity);
                     int id=view.serverEntity(key.value());
                     if(id<0)throw new IOException("custom block entity requires a client block entity view");
-                    var update=new java.util.LinkedHashMap<>(fields);
-                    for(String field:List.of("id","x","y","z","keepPacked"))update.remove(field);
                     return Optional.of(ChunkPacket.BlockEntity.at(((IntTag)fields.get("x")).value()&15,
-                            ((IntTag)fields.get("y")).value(),((IntTag)fields.get("z")).value()&15,id,new CompoundTag(update)));
+                            ((IntTag)fields.get("y")).value(),((IntTag)fields.get("z")).value()&15,id,
+                            StockBlockEntityView.customUpdateTag(entity)));
                 });
         return position-> {
             var loaded=feed.readLoaded(position,false);

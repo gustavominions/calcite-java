@@ -1,0 +1,2053 @@
+{
+  "scope": "All 112 original source commits between synchronized base and current main; mapping buckets are review assignments, not completed-port claims.",
+  "native_base": "6dcf75e82372b44e2650dee6a5202024a3050121",
+  "native_current": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+  "java_basis": "05356a51",
+  "commits": [
+    {
+      "commit": "07ce222ac00061cca2a6257cbae5627448318431",
+      "title": "Give a creaking in another region the TNT and player that broke its heart (CAL-3116) (#1741)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2624.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "9f978a46c1a0265a9d8107aa779117cdb417acb3",
+      "title": "Draw and check a world generator without a server (CAL-2493) (#1742)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/pack/vanilla.calx",
+        "src/plugin/loader.calx",
+        "src/render/cells.calx",
+        "src/render/colors.calx",
+        "src/render/command.calx",
+        "src/render/compare.calx",
+        "src/render/density.calx",
+        "src/render/generate.calx",
+        "src/render/generator.calx",
+        "src/render/map.calx",
+        "src/render/world.calx",
+        "src/server/boot.calx",
+        "src/server/eula.calx",
+        "src/server/i18n.calx",
+        "src/server/options.calx",
+        "src/worldgen/generator.calx"
+      ],
+      "native_test_paths": [
+        "src/test/render_generator.calx",
+        "src/test/render_maps.calx",
+        "src/test/render_panic.calx"
+      ],
+      "changed_paths_count": 21
+    },
+    {
+      "commit": "6addbeff2b90dceba73998da65446c65e329cf85",
+      "title": "Have a restart wait for players a plugin reload sent to load again (#1743)",
+      "review_bucket": "plugin-restart",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_live_services.calx",
+        "src/test/support/hostile.calx",
+        "src/test/support/restart_waits.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "ba23570f60578b440cd6be3cd22a3ddcbfc3e187",
+      "title": "Go on saving everything after the disk refuses one write of the rescue journal (#1745)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/diag_lines.calx",
+        "src/server/entity_io.calx",
+        "src/server/i18n.calx",
+        "src/server/level.calx",
+        "src/server/link.calx",
+        "src/server/network.calx",
+        "src/server/saving.calx",
+        "src/server/unstored.calx",
+        "src/storage/held.calx",
+        "src/storage/players.calx",
+        "src/storage/progress.calx",
+        "src/storage/region.calx",
+        "src/storage/rescue.calx",
+        "src/storage/saved.calx",
+        "src/storage/store.calx",
+        "src/storage/world.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1761_gates.calx",
+        "src/test/cal_1771.calx",
+        "src/test/cal_1876.calx",
+        "src/test/cal_1945.calx",
+        "src/test/cal_2891.calx",
+        "src/test/cal_2917.calx",
+        "src/test/cal_2931.calx",
+        "src/test/cal_3004.calx",
+        "src/test/cal_3017.calx",
+        "src/test/held_writes.calx",
+        "src/test/journal_shares.calx",
+        "src/test/play.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/storage_refused.calx",
+        "src/test/support/plugin_terrain_replay.calx"
+      ],
+      "changed_paths_count": 41
+    },
+    {
+      "commit": "aa6bfadf165584efabb4c01f1cea9ef131914d57",
+      "title": "Draw slices through a world or a generator's terrain (CAL-2497) (#1744)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/render/command.calx",
+        "src/render/density.calx",
+        "src/render/generate.calx",
+        "src/render/generator.calx",
+        "src/render/map.calx",
+        "src/render/slice.calx",
+        "src/render/world.calx",
+        "src/server/i18n.calx",
+        "src/server/options.calx"
+      ],
+      "native_test_paths": [
+        "src/test/render_generator.calx",
+        "src/test/render_maps.calx"
+      ],
+      "changed_paths_count": 12
+    },
+    {
+      "commit": "99be0fd5d0e65fadec18208a8cbab46b7aa5e8ef",
+      "title": "Let plugins publish resource packs of up to 250 MiB (CAL-3159) (#1747)",
+      "review_bucket": "resource-pack",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/async_io.calx",
+        "src/plugin/packs.calx",
+        "src/plugin/resource_assets.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_packs.calx"
+      ],
+      "changed_paths_count": 30
+    },
+    {
+      "commit": "1fb0d499116f639d165c382e6269ec51ddcdab31",
+      "title": "Replay a recording past a /locate that looks at chunks nobody saved (CAL-3075) (#1749)",
+      "review_bucket": "command-locate-replay",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/server/link.calx",
+        "src/server/network.calx",
+        "src/worldgen/locate.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3075.calx",
+        "src/test/support/input_log.calx",
+        "src/test/support/plugin_terrain_replay.calx"
+      ],
+      "changed_paths_count": 8
+    },
+    {
+      "commit": "ac5b32c37c1967189c8e9b8adb200a8fbc70b87b",
+      "title": "Describe drawing and checking terrain in the guide (CAL-2499) (#1750)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 45
+    },
+    {
+      "commit": "29b941054bac01d686bb1c79eeca790fe60b9d8b",
+      "title": "Write an autosave's files beside the rescue journal (CAL-3049) (#1748)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx",
+        "src/server/saving.calx",
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2891.calx",
+        "src/test/cal_3004.calx",
+        "src/test/cal_3049.calx"
+      ],
+      "changed_paths_count": 14
+    },
+    {
+      "commit": "d23e8c68e6a266a1025a376284cddb9fe471165e",
+      "title": "Keep the plugins' resource pack and custom blocks over a hot restart (#1752)",
+      "review_bucket": "plugin-hot-restart",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/handoff.calx",
+        "src/server/link.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/adoption_record_guard.calx",
+        "src/test/cal_2821.calx",
+        "src/test/cal_3091.calx",
+        "src/test/cal_964.calx",
+        "src/test/handoff.calx",
+        "src/test/restart_translated.calx"
+      ],
+      "changed_paths_count": 24
+    },
+    {
+      "commit": "4ac54fd7d7a0d6940bae69f78d232d334ee2f3f2",
+      "title": "Keep a broken cushion quiet, let a shrieker find who shot an arrow that's gone, and don't empty a remade mount's menu (CAL-3052, CAL-3110, CAL-3111) (#1753)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx",
+        "src/world/entities.calx",
+        "src/world/menu.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1473.calx",
+        "src/test/cal_3110.calx",
+        "src/test/shared_mount.calx"
+      ],
+      "changed_paths_count": 6
+    },
+    {
+      "commit": "b9a5dd9416b8813280bfd9293e8626e6e60f9518",
+      "title": "Find vanilla's files without inflating them on a cold start (CAL-1818) (#1740)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/calcite.calx",
+        "src/pack/data.calx",
+        "src/pack/stretch.calx",
+        "src/pack/vanilla.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2118.calx",
+        "src/test/pack.calx"
+      ],
+      "changed_paths_count": 7
+    },
+    {
+      "commit": "cbe79dcc549d581540cfef85988189018f5e69e8",
+      "title": "Keep a storage plugin's rescue journal small and readable (CAL-2829) (#1755)",
+      "review_bucket": "provider-journal-format",
+      "native_source_paths": [
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/storage/rescue.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1876.calx",
+        "src/test/cal_2931.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/provider_journal.calx",
+        "src/test/storage_refused.calx",
+        "src/test/support/whole_journal.calx"
+      ],
+      "changed_paths_count": 12
+    },
+    {
+      "commit": "436cac39cb6929bb1e9aaf62887d58ea2290b2f8",
+      "title": "Stop a rescue journal test failing on busy machines (CAL-3176) (#1757)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/journal_shares.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "0eab04c6e6b90891d26bc0de7091c9dc359715b5",
+      "title": "Recover a world whose level.dat was being replaced or couldn't be read (CAL-3121) (#1751)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2931.calx",
+        "src/test/cal_3004.calx",
+        "src/test/cal_3004_beside.calx",
+        "src/test/cal_3004_random.calx",
+        "src/test/cal_3121.calx"
+      ],
+      "changed_paths_count": 17
+    },
+    {
+      "commit": "b727b1a1c94d6534490511c0e0de05d441256c07",
+      "title": "Check a third of cal_3004's crashes on Windows, picked by a seed (CAL-3186) (#1758)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/cal_3004.calx",
+        "src/test/cal_3004_beside.calx",
+        "src/test/cal_3004_random.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "d7ba0e8eba8734e4bfbbc4ef85454889565bdcf1",
+      "title": "Back up plugins' databases whole while the plugins write to them (CAL-3019) (#1735)",
+      "review_bucket": "plugin-db-backup",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/plugin/async_io.calx",
+        "src/plugin/db_copy.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/local_sql.calx",
+        "src/server/i18n.calx",
+        "src/server/network.calx",
+        "src/server/plugin_set.calx",
+        "src/server/updater.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3019.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/plugin_set.calx"
+      ],
+      "changed_paths_count": 21
+    },
+    {
+      "commit": "4f7568e30ac8eba02ee6574a13f97d6ffed5689b",
+      "title": "Say why a WebAssembly plugin's call failed or was stopped (#1759)",
+      "review_bucket": "plugin-call-diagnostics",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/host.calx",
+        "src/plugin/isolation.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/wasm.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_block_callbacks.calx",
+        "src/test/plugin_clock_replay.calx",
+        "src/test/plugin_data_folder.calx",
+        "src/test/plugin_error_words.calx",
+        "src/test/plugin_hold_tick.calx",
+        "src/test/plugin_mob_ai_layers.calx",
+        "src/test/support/plugin_fixture.calx",
+        "src/test/support/plugin_terrain_jobs.calx"
+      ],
+      "changed_paths_count": 15
+    },
+    {
+      "commit": "c383734e207894f2a62801df1f9e6e868e11c199",
+      "title": "Save the light beside a chunk that unloaded first (CAL-3084) (#1760)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/server/light_service.calx",
+        "src/world/light.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3084.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "cae113d4d2970d61612ba2996b1842848ae192ba",
+      "title": "Accept both wordings of a stopped call in plugin_hold_tick (#1762)",
+      "review_bucket": "plugin-test-wording",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/plugin_hold_tick.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "d16c995f67bd89f0b29a7671a2e04d5924b8fcee",
+      "title": "Coalesce external storage provider batches and avoid per-record checkpoint syncs (#1686)",
+      "review_bucket": "provider-journal-batching",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/saving.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1876.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "581c548aa9c07ef8fb15a59577bca616dbe373f9",
+      "title": "In a crash, wait for a reloaded world's saves and quarantine the right function (CAL-2928, CAL-2973, CAL-2974, CAL-2975) (#1763)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/crash_keeper.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2975.calx",
+        "src/test/support/plugin_terrain_replay.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "017587d14e94b348265e849e229256f47db1774c",
+      "title": "Keep the rescue journal for the next start where a file can't be read or written (CAL-3141) (#1761)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/plugin/storage_instance.calx",
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/storage/check.calx",
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1876.calx",
+        "src/test/cal_2891.calx",
+        "src/test/cal_2931.calx",
+        "src/test/cal_2980.calx",
+        "src/test/cal_3004.calx",
+        "src/test/cal_3121.calx",
+        "src/test/cal_3141.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/plugin_ops_gate.calx",
+        "src/test/plugin_storage.calx",
+        "src/test/rescue.calx",
+        "src/test/support/kept_file.calx"
+      ],
+      "changed_paths_count": 27
+    },
+    {
+      "commit": "eaf07ad45144ce06966f3aca57189da735ee8677",
+      "title": "Start sooner from a boot cache read in parallel parts (CAL-1819) (#1766)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/calcite.calx",
+        "src/chat/language.calx",
+        "src/pack/data.calx",
+        "src/pack/vanilla.calx",
+        "src/server/boot.calx"
+      ],
+      "native_test_paths": [
+        "src/test/boot.calx",
+        "src/test/cal_2118.calx",
+        "src/test/thread_names.calx"
+      ],
+      "changed_paths_count": 16
+    },
+    {
+      "commit": "de776c8c7b9801d847473a6ffb8d4de0da23b142",
+      "title": "Let the hot restart check run through again after a restart that failed (CAL-3189) (#1770)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/rig/hot_restart.calx"
+      ],
+      "native_test_paths": [],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "f1d87082ffd0b58d79f211140ca115226d289bf3",
+      "title": "Draw worlds and generators in 3D (CAL-2498) (#1767)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/render/camera.calx",
+        "src/render/cells.calx",
+        "src/render/colors.calx",
+        "src/render/command.calx",
+        "src/render/filter.calx",
+        "src/render/game.calx",
+        "src/render/generate.calx",
+        "src/render/generator.calx",
+        "src/render/map.calx",
+        "src/render/scene.calx",
+        "src/render/shapes.calx",
+        "src/render/slice.calx",
+        "src/render/world.calx",
+        "src/server/i18n.calx",
+        "src/server/options.calx"
+      ],
+      "native_test_paths": [
+        "src/test/render_generator.calx",
+        "src/test/render_scene.calx"
+      ],
+      "changed_paths_count": 27
+    },
+    {
+      "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
+      "title": "Find the blocks random ticks hit without looking at the rest (CAL-3062) (#1768)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/level.calx",
+        "src/server/network.calx",
+        "src/world/chunk.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3062.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "96295cf039b39d3ba3f7f5887b8bb604e9363f6a",
+      "title": "Save half-made chunks in a plugin's world, so places load fast again (CAL-2890) (#1769)",
+      "review_bucket": "plugin-world-generation-storage",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/entity_io.calx",
+        "src/server/i18n.calx",
+        "src/server/level.calx",
+        "src/server/network.calx",
+        "src/server/saving.calx",
+        "src/server/unstored.calx",
+        "src/storage/held.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2890.calx",
+        "src/test/cal_2985.calx",
+        "src/test/cal_3017.calx",
+        "src/test/storage_refused.calx"
+      ],
+      "changed_paths_count": 15
+    },
+    {
+      "commit": "5e31929d0fad651158ca993a9cdd2dafe396c388",
+      "title": "Keep a player's file and level.dat where the disk moves them but can't sync the folder (CAL-3142) (#1764)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/storage/world.calx"
+      ],
+      "native_test_paths": [
+        "src/test/world_folder.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "fb3ffea7ff521e2671430e2fb8a177b9141d4248",
+      "title": "Let a plugin run a whole mod on the server (CAL-2676) (#1746)",
+      "review_bucket": "plugin-live-abi-and-detached-datafix",
+      "native_source_paths": [
+        "src/datafix/given.calx",
+        "src/pack/repository.calx",
+        "src/plugin/abi_v1.calx",
+        "src/plugin/async_io.calx",
+        "src/plugin/callbacks.calx",
+        "src/plugin/capabilities.calx",
+        "src/plugin/commands.calx",
+        "src/plugin/host.calx",
+        "src/plugin/isolation.calx",
+        "src/plugin/live_stack.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/native.calx",
+        "src/plugin/native_v1.calx",
+        "src/plugin/net_hooks.calx",
+        "src/plugin/registries.calx",
+        "src/plugin/value_codec.calx",
+        "src/plugin/wasm_v1.calx",
+        "src/registry/codec.calx",
+        "src/registry/codecs.calx",
+        "src/registry/components.calx",
+        "src/registry/craft_answers.calx",
+        "src/registry/load.calx",
+        "src/registry/loot_tables.calx",
+        "src/registry/predicates.calx",
+        "src/registry/recipes.calx",
+        "src/registry/registries.calx",
+        "src/registry/registry.calx",
+        "src/registry/streams.calx",
+        "src/registry/tags.calx",
+        "src/server/chunk_jobs.calx",
+        "src/server/client_ids.calx",
+        "src/server/contain.calx",
+        "src/server/handoff.calx",
+        "src/server/i18n.calx",
+        "src/server/level.calx",
+        "src/server/link.calx",
+        "src/server/network.calx",
+        "src/server/pack_registries.calx",
+        "src/server/play.calx",
+        "src/server/restart.calx",
+        "src/world/analog_output.calx",
+        "src/world/arrow.calx",
+        "src/world/attributes.calx",
+        "src/world/block_entity_updates.calx",
+        "src/world/block_level.calx",
+        "src/world/block_updates.calx",
+        "src/world/block_use.calx",
+        "src/world/boat.calx",
+        "src/world/body.calx",
+        "src/world/brewing.calx",
+        "src/world/bucket.calx",
+        "src/world/by_place.calx",
+        "src/world/callbacks.calx",
+        "src/world/chunk.calx",
+        "src/world/clip.calx",
+        "src/world/collision.calx",
+        "src/world/cooldowns.calx",
+        "src/world/copper.calx",
+        "src/world/crafting.calx",
+        "src/world/crystal.calx",
+        "src/world/currents.calx",
+        "src/world/custom_entity.calx",
+        "src/world/digging.calx",
+        "src/world/dismount.calx",
+        "src/world/dispenser.calx",
+        "src/world/drops.calx",
+        "src/world/effects.calx",
+        "src/world/enchanting_table.calx",
+        "src/world/entities.calx",
+        "src/world/experience_orb.calx",
+        "src/world/explosion.calx",
+        "src/world/falling_block.calx",
+        "src/world/flowing.calx",
+        "src/world/furnace.calx",
+        "src/world/goals.calx",
+        "src/world/guards.calx",
+        "src/world/hopper.calx",
+        "src/world/inside.calx",
+        "src/world/item_entity.calx",
+        "src/world/item_tracker.calx",
+        "src/world/level_queue.calx",
+        "src/world/living.calx",
+        "src/world/loot.calx",
+        "src/world/maps.calx",
+        "src/world/menu.calx",
+        "src/world/minecart.calx",
+        "src/world/mob.calx",
+        "src/world/movement.calx",
+        "src/world/paths.calx",
+        "src/world/placing.calx",
+        "src/world/rails.calx",
+        "src/world/recipes.calx",
+        "src/world/scoreboard.calx",
+        "src/world/spawn.calx",
+        "src/world/state_shapes.calx",
+        "src/world/states.calx",
+        "src/world/synced_slots.calx",
+        "src/world/thrown.calx",
+        "src/world/tnt.calx",
+        "src/world/trees.calx",
+        "src/worldgen/access.calx",
+        "src/worldgen/block_entities.calx",
+        "src/worldgen/custom_features.calx",
+        "src/worldgen/facts.calx",
+        "src/worldgen/features.calx",
+        "src/worldgen/generator.calx",
+        "src/worldgen/predicates.calx",
+        "src/worldgen/region.calx",
+        "src/worldgen/shapes.calx",
+        "src/worldgen/signals.calx",
+        "src/worldgen/state_providers.calx"
+      ],
+      "native_test_paths": [
+        "src/test/adoption_record_guard.calx",
+        "src/test/block_rules_level.calx",
+        "src/test/cal_1882.calx",
+        "src/test/cal_1886.calx",
+        "src/test/cal_964.calx",
+        "src/test/client_ids.calx",
+        "src/test/custom_features.calx",
+        "src/test/datafix_given.calx",
+        "src/test/handoff.calx",
+        "src/test/level_queue.calx",
+        "src/test/map_data.calx",
+        "src/test/menu.calx",
+        "src/test/nested_items.calx",
+        "src/test/pack_repository.calx",
+        "src/test/plugin_abi.calx",
+        "src/test/plugin_block_acts.calx",
+        "src/test/plugin_block_callbacks.calx",
+        "src/test/plugin_block_manners.calx",
+        "src/test/plugin_codecs.calx",
+        "src/test/plugin_custom_crafting.calx",
+        "src/test/plugin_data_pack.calx",
+        "src/test/plugin_definitions.calx",
+        "src/test/plugin_events.calx",
+        "src/test/plugin_fluids.calx",
+        "src/test/plugin_hold_tick.calx",
+        "src/test/plugin_io.calx",
+        "src/test/plugin_item_callbacks.calx",
+        "src/test/plugin_live.calx",
+        "src/test/plugin_live_acts.calx",
+        "src/test/plugin_live_apart.calx",
+        "src/test/plugin_live_blows.calx",
+        "src/test/plugin_live_calls.calx",
+        "src/test/plugin_live_crowd.calx",
+        "src/test/plugin_live_damage.calx",
+        "src/test/plugin_live_effects.calx",
+        "src/test/plugin_live_entities.calx",
+        "src/test/plugin_live_features.calx",
+        "src/test/plugin_live_fields.calx",
+        "src/test/plugin_live_fluids.calx",
+        "src/test/plugin_live_gone.calx",
+        "src/test/plugin_live_handover.calx",
+        "src/test/plugin_live_hangs.calx",
+        "src/test/plugin_live_holders.calx",
+        "src/test/plugin_live_limits.calx",
+        "src/test/plugin_live_lost.calx",
+        "src/test/plugin_live_maps.calx",
+        "src/test/plugin_live_more.calx",
+        "src/test/plugin_live_moves.calx",
+        "src/test/plugin_live_nested.calx",
+        "src/test/plugin_live_old_data.calx",
+        "src/test/plugin_live_places.calx",
+        "src/test/plugin_live_profile.calx",
+        "src/test/plugin_live_refused.calx",
+        "src/test/plugin_live_regions.calx",
+        "src/test/plugin_live_riders.calx",
+        "src/test/plugin_live_rules.calx",
+        "src/test/plugin_live_showcase.calx",
+        "src/test/plugin_live_swings.calx",
+        "src/test/plugin_live_watches.calx",
+        "src/test/plugin_live_whole.calx",
+        "src/test/plugin_live_world.calx",
+        "src/test/plugin_loader.calx",
+        "src/test/plugin_net_hooks.calx",
+        "src/test/plugin_pack_registries.calx",
+        "src/test/plugin_pickable.calx",
+        "src/test/plugin_registries.calx",
+        "src/test/plugin_rider_moves.calx",
+        "src/test/plugin_sdk_content.calx",
+        "src/test/plugin_wasm_bundle.calx",
+        "src/test/quick_ticks.calx",
+        "src/test/restart_translated.calx",
+        "src/test/support/hostile.calx",
+        "src/test/support/live_probe.calx",
+        "src/test/support/plugin_fixture.calx",
+        "src/test/synced_slots.calx",
+        "src/test/water_blocks.calx"
+      ],
+      "changed_paths_count": 562
+    },
+    {
+      "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
+      "title": "Send all of it before the proxy test stops polling the server (CAL-3205) (#1774)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/proxy.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "d119b2108123aab70f7c21f9f831ebfa16ba636e",
+      "title": "Leave functions that have ended out of the stack depth check (CAL-3158) (#1765)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 4
+    },
+    {
+      "commit": "7c2b42fe1f6f11299bd6786be28c098529855704",
+      "title": "Start the server again after every restart, on Windows too (CAL-3089) (#1771)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/config.calx",
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/server/network.calx",
+        "src/server/restart.calx",
+        "src/server/supervisor.calx",
+        "src/server/updater.calx",
+        "src/server/windows_holder.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3089.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/support/kept_world.calx",
+        "src/test/support/server_console.calx",
+        "src/test/thread_names.calx",
+        "src/test/updater.calx"
+      ],
+      "changed_paths_count": 29
+    },
+    {
+      "commit": "6736137a6e2f167a15d862e0b30bcbb90bec1424",
+      "title": "Don't wait for the server's side in each round of the proxy test (CAL-3213) (#1778)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/proxy.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "ba772679ef03175873088ee756f933257e81a666",
+      "title": "Let a player rejoin without the server waiting for their last save (CAL-2894) (#1773)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/server/network.calx",
+        "src/server/saving.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1766.calx",
+        "src/test/cal_1771.calx",
+        "src/test/cal_1959.calx",
+        "src/test/cal_2891.calx",
+        "src/test/cal_3049.calx",
+        "src/test/journal_shares.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/storage_refused.calx"
+      ],
+      "changed_paths_count": 12
+    },
+    {
+      "commit": "68c7139d5529347288dde38791e3277468d7ade9",
+      "title": "Ship the test programs' PDBs with the Windows CI artifacts (CAL-2671) (#1657)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/cal_2587.calx",
+        "src/test/stuck_server.calx"
+      ],
+      "changed_paths_count": 4
+    },
+    {
+      "commit": "5c9c25593969349be4ad2f7b725eac71aed119b2",
+      "title": "Open the world with less repeated work as the server starts (CAL-1820) (#1777)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/registry/components.calx",
+        "src/server/level.calx",
+        "src/server/network.calx",
+        "src/server/play.calx",
+        "src/storage/world.calx",
+        "src/world/flat.calx",
+        "src/worldgen/region.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1820.calx",
+        "src/test/issue_32.calx"
+      ],
+      "changed_paths_count": 10
+    },
+    {
+      "commit": "ce969ee4876204fe75fbf7d7217bb310f2d784c6",
+      "title": "Test that packet interceptions for one connection survive a hot restart (CAL-2759) (#1783)",
+      "review_bucket": "plugin-hot-restart-test",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/plugin_live_handover.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "3c4f6618c2785d19e4bf9693be34ea2ad2b1f6d2",
+      "title": "Suggest coordinates to a client that asks the server for them (#1780)",
+      "review_bucket": "command-coordinate-completion",
+      "native_source_paths": [
+        "src/README.md",
+        "src/command/dispatcher.calx"
+      ],
+      "native_test_paths": [
+        "src/test/commands.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "0ff104d70107a79d7009747598dc5f6367e918cc",
+      "title": "Keep a mob that was teleported during a pause when a world unloads or packs reload (CAL-3074) (#1775)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1902_late.calx",
+        "src/test/cal_2917.calx"
+      ],
+      "changed_paths_count": 4
+    },
+    {
+      "commit": "f606a6500648990c59ec95a05da13b57c4f5c736",
+      "title": "Support deleting, rolling back and snapshotting plugin worlds with the rescue journal on (#1625)",
+      "review_bucket": "plugin-world-lifecycle-storage",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/server/i18n.calx",
+        "src/server/network.calx",
+        "src/server/saving.calx",
+        "src/storage/rescue.calx",
+        "src/storage/world_templates.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3049.calx",
+        "src/test/journal_shares.calx",
+        "src/test/plugin_world_journal.calx",
+        "src/test/rescue.calx",
+        "src/test/support/plugin_terrain_replay.calx"
+      ],
+      "changed_paths_count": 38
+    },
+    {
+      "commit": "c63ce9e533c20f49cd713d9b4400e909cd691116",
+      "title": "Find what random ticks hit faster with multithreading on (CAL-3197) (#1784)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/server/network.calx",
+        "src/world/chunk.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3062.calx"
+      ],
+      "changed_paths_count": 4
+    },
+    {
+      "commit": "3554159633e7c136d7fc6476a1ae01d329a075dd",
+      "title": "Match vanilla in which chunks stay loaded, how pushed things land and who zombies chase (CAL-3051, CAL-3171) (#1785)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/server/network.calx",
+        "src/world/arrow.calx",
+        "src/world/boat.calx",
+        "src/world/body.calx",
+        "src/world/collision.calx",
+        "src/world/crystal.calx",
+        "src/world/entities.calx",
+        "src/world/experience_orb.calx",
+        "src/world/eye_of_ender.calx",
+        "src/world/falling_block.calx",
+        "src/world/fangs.calx",
+        "src/world/fireball.calx",
+        "src/world/inside.calx",
+        "src/world/item_entity.calx",
+        "src/world/lightning.calx",
+        "src/world/living.calx",
+        "src/world/minecart.calx",
+        "src/world/mob.calx",
+        "src/world/navigation.calx",
+        "src/world/thrown.calx",
+        "src/world/tnt.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2865.calx",
+        "src/test/cal_3046.calx",
+        "src/test/cal_3051.calx",
+        "src/test/cal_3053.calx",
+        "src/test/cal_3059.calx",
+        "src/test/cal_3165.calx",
+        "src/test/cal_3171.calx",
+        "src/test/fireball.calx",
+        "src/test/minecart.calx",
+        "src/test/plugin_block_acts.calx",
+        "src/test/quick_ticks.calx",
+        "src/test/tnt_physics_parity.calx",
+        "src/test/vehicle_events.calx"
+      ],
+      "changed_paths_count": 35
+    },
+    {
+      "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
+      "title": "Keep the rescue journal until region files are on the disk with sync-chunk-writes off (CAL-2864) (#1779)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/entity_io.calx",
+        "src/server/i18n.calx",
+        "src/storage/region.calx",
+        "src/storage/regions.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2864.calx",
+        "src/test/cal_2966.calx",
+        "src/test/world_store.calx"
+      ],
+      "changed_paths_count": 17
+    },
+    {
+      "commit": "4ca2141d776c92c7dfd1d10efcda788a175299e4",
+      "title": "Hand a storage plugin what there was no room for once it takes saves again (CAL-3076) (#1786)",
+      "review_bucket": "provider-save-backpressure",
+      "native_source_paths": [
+        "src/server/saving.calx",
+        "src/storage/held.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2917.calx",
+        "src/test/cal_3017.calx",
+        "src/test/storage_refused.calx"
+      ],
+      "changed_paths_count": 8
+    },
+    {
+      "commit": "8db3e2c123bf42726d0949d10fc978409a481485",
+      "title": "Let a plugin put a cooldown on an item use it leaves to the server (#1782)",
+      "review_bucket": "plugin-item-cooldown",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_item_use.calx"
+      ],
+      "changed_paths_count": 23
+    },
+    {
+      "commit": "9d91dceaa798a4244d4f6820998d8fbddcf0db5f",
+      "title": "Speed up scoreboards and teams with thousands of entries (#1787)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/server/network.calx",
+        "src/world/entities.calx",
+        "src/world/lent_world.calx",
+        "src/world/loot.calx",
+        "src/world/scoreboard.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_29_loot_contexts.calx",
+        "src/test/drops.calx",
+        "src/test/item_entity.calx",
+        "src/test/loot_conditions.calx",
+        "src/test/scoreboard.calx"
+      ],
+      "changed_paths_count": 10
+    },
+    {
+      "commit": "6ef0c3732f1eec3e38e0ed2cdea62e939de44eb2",
+      "title": "Speed up chunk tracking, scheduled ticks and mob turns (#1739)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/server/region_ticks.calx",
+        "src/world/chunk.calx",
+        "src/world/entities.calx",
+        "src/world/levels.calx",
+        "src/world/ticks.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2118.calx",
+        "src/test/levels.calx",
+        "src/test/mob_tick_costs.calx",
+        "src/test/random_ticks.calx",
+        "src/test/ticks.calx"
+      ],
+      "changed_paths_count": 11
+    },
+    {
+      "commit": "a8986f0579d577add500db58fc9671e95df15d08",
+      "title": "Add optional chunk generation on a graphics card (#1644)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/calcite.calx",
+        "src/gpu/helper.calx",
+        "src/gpu/opencl.calx",
+        "src/gpu/plan.calx",
+        "src/gpu/proof.calx",
+        "src/gpu/service.calx",
+        "src/gpu/system.calx",
+        "src/server/chunk_jobs.calx",
+        "src/server/config.calx",
+        "src/server/i18n.calx",
+        "src/server/log.calx",
+        "src/server/network.calx",
+        "src/server/play.calx",
+        "src/server/profile_facts.calx",
+        "src/worldgen/generator.calx",
+        "src/worldgen/gpu_program.calx",
+        "src/worldgen/noise.calx",
+        "src/worldgen/sampler.calx",
+        "src/worldgen/scheduler.calx",
+        "src/worldgen/terrain.calx"
+      ],
+      "native_test_paths": [
+        "src/test/gpu_checks.calx",
+        "src/test/gpu_program.calx",
+        "src/test/gpu_service.calx",
+        "src/test/gpu_vanilla.calx",
+        "src/test/profile_facts.calx",
+        "src/test/run.calx",
+        "src/test/thread_names.calx",
+        "src/test/velocity.calx"
+      ],
+      "changed_paths_count": 40
+    },
+    {
+      "commit": "9621e8c275ac830a2fa94b013f98dc020f46406d",
+      "title": "Speed up entity selectors in worlds with many entities (#1789)",
+      "review_bucket": "selector-order-and-performance",
+      "native_source_paths": [
+        "src/server/network.calx",
+        "src/world/entities.calx"
+      ],
+      "native_test_paths": [
+        "src/test/selectors_in_place.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "41ceaa0e2fb8a7e11d91eb9d553bd5121e420943",
+      "title": "Recover what a failed sync only seemed to save, and the rest of a journal with one huge chunk (CAL-2953) (#1795)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/storage/region.calx",
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1876.calx",
+        "src/test/cal_2931.calx",
+        "src/test/cal_2953.calx"
+      ],
+      "changed_paths_count": 16
+    },
+    {
+      "commit": "b5778093ee09d079829d4fcfbd51837b30e50298",
+      "title": "Speed up data packs that keep a lot in command storage (#1788)",
+      "review_bucket": "command-storage-behavior-and-performance",
+      "native_source_paths": [
+        "src/README.md",
+        "src/nbt/path.calx",
+        "src/server/network.calx",
+        "src/world/command_storage.calx"
+      ],
+      "native_test_paths": [
+        "src/test/storage_commands.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "8818381289a29a2038d00a493ce6ee9e3e91e600",
+      "title": "Don't interrupt a plugin's short SQL when the machine is busy (CAL-3170) (#1792)",
+      "review_bucket": "plugin-sql-deadline",
+      "native_source_paths": [
+        "src/plugin/local_sql.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_io.calx"
+      ],
+      "changed_paths_count": 11
+    },
+    {
+      "commit": "5714abd937fd7d4308cc8562521e29074df2c55f",
+      "title": "Keep three tests from failing on a slow machine (CAL-3101, CAL-3069, CAL-3220) (#1803)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/cal_1778.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/plugin_data_folder.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "d744fdf917cd3b9f3321e4657e6ef7f58debab9c",
+      "title": "Let plugins read a world's time, weather and game rules, and hear when they change (#1689)",
+      "review_bucket": "plugin-world-state",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/host.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/native.calx",
+        "src/plugin/native_v1.calx",
+        "src/plugin/wasm_v1.calx",
+        "src/server/network.calx",
+        "src/world/environment.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_live_state.calx",
+        "src/test/plugin_world_state.calx"
+      ],
+      "changed_paths_count": 75
+    },
+    {
+      "commit": "b751251e319a3e336c0861c046103bd4d8a76a94",
+      "title": "Speed up tab completion where there are hundreds of suggestions (#1790)",
+      "review_bucket": "command-completion-performance",
+      "native_source_paths": [
+        "src/command/dispatcher.calx"
+      ],
+      "native_test_paths": [
+        "src/test/suggestion_ties.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "2c0d98be2fbf68b80dcf75f56a85b5d1e4b907da",
+      "title": "Speed up framed maps with many players online (#1791)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/server/network.calx",
+        "src/world/maps.calx"
+      ],
+      "native_test_paths": [
+        "src/test/lent_shares.calx",
+        "src/test/map_data.calx"
+      ],
+      "changed_paths_count": 4
+    },
+    {
+      "commit": "ce444328b8e85de3e410f1525b72fa3137758473",
+      "title": "Speed up worlds with thousands of item frames (#1793)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/world/entities.calx"
+      ],
+      "native_test_paths": [
+        "src/test/hanging_near.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "840ed1ac1582827c157a9dac815695f54b538d29",
+      "title": "Limit what the plugin directory takes at once, and decide about a request from its headers (CAL-2028) (#1794)",
+      "review_bucket": "plugin-directory-request-limits",
+      "native_source_paths": [
+        "src/directory/blob_cache.calx",
+        "src/directory/blobs.calx",
+        "src/directory/ci_token.calx",
+        "src/directory/limits.calx",
+        "src/directory/public_blobs.calx",
+        "src/directory/routes.calx",
+        "src/directory/service.calx",
+        "src/plugin/directory_client.calx",
+        "src/plugin/directory_store.calx",
+        "src/server/i18n.calx"
+      ],
+      "native_test_paths": [
+        "src/test/directory_api.calx",
+        "src/test/directory_blobs.calx",
+        "src/test/directory_bodies.calx",
+        "src/test/directory_ci_token.calx",
+        "src/test/directory_client.calx",
+        "src/test/directory_mcp.calx",
+        "src/test/support/directory_web.calx"
+      ],
+      "changed_paths_count": 25
+    },
+    {
+      "commit": "95a0b8341800c0c3f66c9e7e1d245a2de4155c08",
+      "title": "Share a world's work between processor cores by default (#1800)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/rig/long_run.calx",
+        "src/rig/region_rates.calx",
+        "src/server/config.calx",
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/server/options.calx"
+      ],
+      "native_test_paths": [
+        "src/test/options_split.calx",
+        "src/test/profile_facts.calx",
+        "src/test/settings.calx",
+        "src/test/velocity.calx"
+      ],
+      "changed_paths_count": 44
+    },
+    {
+      "commit": "d088dd20291efd9f2ebb2d8d19b4fc814d20580e",
+      "title": "Leave the time a plugin was held back out of its limits on Windows too (CAL-3090, CAL-3223) (#1801)",
+      "review_bucket": "plugin-held-clock",
+      "native_source_paths": [
+        "src/plugin/isolation.calx",
+        "src/plugin/native_deadline.c",
+        "src/plugin/thread_clock.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_held_back.calx"
+      ],
+      "changed_paths_count": 12
+    },
+    {
+      "commit": "3554400de214d109ad60ed613dff36bdf498f84e",
+      "title": "Add a way for plugins to move a player without stopping them (#1802)",
+      "review_bucket": "plugin-relative-movement",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/host.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/native_v1.calx",
+        "src/plugin/wasm_v1.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/play.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/plugin_loader.calx"
+      ],
+      "changed_paths_count": 49
+    },
+    {
+      "commit": "208953400d07803da59b357a5072002683410241",
+      "title": "Speed up natural mob spawning on one core (CAL-3203) (#1806)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/world/chunk.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2993.calx",
+        "src/test/chunk.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "89ba09234298348691e65f050aefb3bc9375b794",
+      "title": "Disconnect a client that says its brand twice, and take in brands and mods in the tick (CAL-3047) (#1797)",
+      "review_bucket": "brand-and-mod-owner-admission",
+      "native_source_paths": [
+        "src/server/client_debug_info.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1424.calx",
+        "src/test/cal_3047.calx",
+        "src/test/plugin_reload.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "b0b0308ef14fcdeed7b58a838fd0bb0849c01271",
+      "title": "Have the saver write a start's level.dat, so the start needn't wait for the disk (CAL-3152) (#1807)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/access.calx",
+        "src/server/entity_io.calx",
+        "src/server/network.calx",
+        "src/server/saved_guards.calx",
+        "src/server/saving.calx",
+        "src/storage/filefix.calx",
+        "src/storage/regions.calx",
+        "src/storage/store.calx",
+        "src/storage/world.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3152.calx",
+        "src/test/cal_3152_start.calx"
+      ],
+      "changed_paths_count": 13
+    },
+    {
+      "commit": "82f423248831bf60facb0fb72b674a00a4b1d670",
+      "title": "Leave many small plugin messages for the next tick before they add up to a fault (#1798)",
+      "review_bucket": "plugin-message-budget",
+      "native_source_paths": [
+        "src/plugin/isolation.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/services.calx"
+      ],
+      "native_test_paths": [],
+      "changed_paths_count": 10
+    },
+    {
+      "commit": "c3c0c37cab9b0f191f53bbd2db4c77afeaaac88e",
+      "title": "Don't fault a storage plugin for a slow disk (CAL-3188) (#1805)",
+      "review_bucket": "provider-slow-disk-policy",
+      "native_source_paths": [
+        "src/plugin/isolation.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/storage_files.calx",
+        "src/plugin/storage_instance.calx",
+        "src/plugin/wasm.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2890.calx",
+        "src/test/plugin_boot.calx",
+        "src/test/support/kept_world.calx"
+      ],
+      "changed_paths_count": 17
+    },
+    {
+      "commit": "9d3cd3e388b659b4f1f58d5b075208b5384498f3",
+      "title": "Write a large rescue journal again a piece at a time (CAL-3206) (#1809)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3004.calx",
+        "src/test/cal_3206.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "a6e28cc0928b728630fb7a4db060aacc38a4fd1d",
+      "title": "Add deep sleep: an empty server shuts down and starts again when somebody joins (#1756)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/README.md",
+        "src/calcite.calx",
+        "src/rig/hot_restart.calx",
+        "src/server/config.calx",
+        "src/server/doze.c",
+        "src/server/doze.calx",
+        "src/server/i18n.calx",
+        "src/server/network.calx",
+        "src/server/proxy.calx",
+        "src/server/restart.calx",
+        "src/server/sleep.calx",
+        "src/server/supervisor.calx",
+        "src/server/updater.calx"
+      ],
+      "native_test_paths": [
+        "src/test/deep_sleep.calx",
+        "src/test/doze.calx",
+        "src/test/proxy.calx",
+        "src/test/run.calx",
+        "src/test/sleep.calx",
+        "src/test/sleep_stop.calx",
+        "src/test/updater.calx",
+        "src/test/velocity.calx"
+      ],
+      "changed_paths_count": 38
+    },
+    {
+      "commit": "59c1e138db0d9bc625bfc2e06ddc823f1f797720",
+      "title": "Bring the settings file shown on the website up to date (#1810)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "39813c040aa755f653a8f0235a1b4009c2a9cc09",
+      "title": "Wait for the first save's answers in the test of a disk that loses writes (CAL-3236) (#1813)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/cal_2864.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "a547e5015614ee54436a311b517b999ed0a3087d",
+      "title": "Keep four tests from failing on a busy machine (CAL-3216, CAL-3217, CAL-3226, CAL-3093) (#1812)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/plugin/isolation.calx",
+        "src/server/alloc_trim.calx"
+      ],
+      "native_test_paths": [
+        "src/test/forced_generation.calx",
+        "src/test/plugin_held_back.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "ce8dc1871f7badda4a3433c6167e6df41f29f5a7",
+      "title": "Keep a newer saved chunk in a crash recovery, and have removed plugin files stay removed (CAL-3208) (#1814)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/diag_lines.calx",
+        "src/server/i18n.calx",
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2931.calx",
+        "src/test/cal_2953.calx",
+        "src/test/cal_3208.calx"
+      ],
+      "changed_paths_count": 14
+    },
+    {
+      "commit": "9a62ff66742cf642085687c65a2fed7848f6cfe9",
+      "title": "Stop the server first on a restart once the disk has lost a save (CAL-3207) (#1815)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx",
+        "src/server/updater.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2864.calx"
+      ],
+      "changed_paths_count": 11
+    },
+    {
+      "commit": "2251097f4b1d41c6bbc855679f6a975d41cf81fb",
+      "title": "Offer completions for every kind of command argument a client asks about (#1808)",
+      "review_bucket": "command-general-completion",
+      "native_source_paths": [
+        "src/command/dispatcher.calx",
+        "src/command/item_test.calx",
+        "src/registry/components.calx",
+        "src/rig/session.calx",
+        "src/server/network.calx",
+        "src/server/play.calx",
+        "src/world/scoreboard.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2686.calx",
+        "src/test/commands.calx"
+      ],
+      "changed_paths_count": 11
+    },
+    {
+      "commit": "9495f84bcc55e6a0f546dd34ed26ed221a910326",
+      "title": "Speed up slimes near the edges of chunks on flat worlds (CAL-3225) (#1816)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/world/collision.calx",
+        "src/world/entities.calx",
+        "src/world/living.calx",
+        "src/world/mob.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2849.calx",
+        "src/test/living.calx",
+        "src/test/quick_ticks.calx"
+      ],
+      "changed_paths_count": 8
+    },
+    {
+      "commit": "eb901da2425236581278d57be1e9d66af3e77625",
+      "title": "Stop loading the chunk at a player's old coordinates when they change dimensions (#1817)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3249.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "d8db81687ae48987ab692c23a9b1f9157464432b",
+      "title": "Get vanilla's data once on a start that can't keep it (CAL-3146) (#1818)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/pack/data.calx",
+        "src/pack/vanilla.calx",
+        "src/server/boot.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2118.calx",
+        "src/test/cal_3146.calx"
+      ],
+      "changed_paths_count": 6
+    },
+    {
+      "commit": "248485819e4c5f44f038801fd223a1e9c3bb2158",
+      "title": "Compare two servers' chunks in a set order in the random tick test (CAL-3254) (#1820)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/cal_3062.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "2f7f99bddbbd0618fd6fdc8001e60fa34c10bb6a",
+      "title": "Count a WebAssembly plugin call's time from one start (CAL-3233) (#1819)",
+      "review_bucket": "plugin-wasm-clock",
+      "native_source_paths": [
+        "src/plugin/loader.calx",
+        "src/plugin/wasm.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_wasm.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "a9fa6c83a620dfbc9273a104ab398b7c30af2039",
+      "title": "Wait for each step in the test of the directory's request limits (CAL-3252) (#1822)",
+      "review_bucket": "plugin-directory-test-stability",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/directory_bodies.calx",
+        "src/test/support/directory_web.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "7d1e42c9a7fbf5de64a50201c4549f305fb9a175",
+      "title": "Keep old chunks as they were when their upgrade is interrupted (CAL-2637, CAL-3243) (#1821)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/storage/chunk.calx",
+        "src/worldgen/generator.calx",
+        "src/worldgen/region.calx",
+        "src/worldgen/scheduler.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3243.calx",
+        "src/test/carry_on.calx"
+      ],
+      "changed_paths_count": 6
+    },
+    {
+      "commit": "645fc0c746fb484beed45a418fe4fd68597c1f11",
+      "title": "Keep a rig batch and a benchmark going past one bad recording or late tick (CAL-3036, CAL-2983) (#1823)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 6
+    },
+    {
+      "commit": "b63d153e4b1fc587f26f1665429fd01f56651688",
+      "title": "Let players move items in a plugin's virtual menu, slot by slot (#1781)",
+      "review_bucket": "plugin-virtual-menu",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/host.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/native_v1.calx",
+        "src/plugin/wasm_v1.calx",
+        "src/server/network.calx",
+        "src/world/menu.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_vanilla_items.calx",
+        "src/test/support/hostile.calx"
+      ],
+      "changed_paths_count": 63
+    },
+    {
+      "commit": "bc199e2e1b9411911b1df364dc2b533044826648",
+      "title": "Expect no cause for a fake ore that two digs took back (CAL-3241) (#1825)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/plugin_mining_views.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "9286c6b4bd0f34d5b15af8f1b13e891b38702081",
+      "title": "Keep the server from freezing while many regions are saved on a slow disk (#1811)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx"
+      ],
+      "native_test_paths": [
+        "src/test/held_writes.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "50c512aef040e9a8a91981c42bde1a8920062e36",
+      "title": "Use a megabyte less stack for mobs' effects in Windows debug builds (CAL-3183) (#1827)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/shown_groups.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "0b927dc33f0ee7ba4001b5dc5a679fe33df3c7d8",
+      "title": "Replay a recording where a plugin's world closes right after something came into it (CAL-3194) (#1824)",
+      "review_bucket": "plugin-world-close-replay",
+      "native_source_paths": [
+        "src/server/link.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/support/plugin_terrain_replay.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "bdaf2b5b0da181edd88a616b3b213dd91b6a0d06",
+      "title": "Use a plugin world's own seed for animals, slime chunks, trial spawners and /seed (CAL-3259) (#1828)",
+      "review_bucket": "plugin-world-owned-seed",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_live_seeds.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "9accfb3d9607a34f44f0a68f8f82040083638d1c",
+      "title": "Upgrade an old container's item without a slot instead of stopping (CAL-3228) (#1830)",
+      "review_bucket": "datafix-slotless-container",
+      "native_source_paths": [
+        "src/datafix/fixes.calx"
+      ],
+      "native_test_paths": [
+        "src/test/datafix_damaged.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "09ffdb9baf6cef2e98421fd8c49890f8399c974e",
+      "title": "Don't let a pull request pass CI without the tests its label asks for (CAL-3266) (#1831)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "df40030eb200d9efb2e4fc777d764d93d3b3a9b8",
+      "title": "Ask for chunks in vanilla's order where something moves over their edges on flat worlds (CAL-3242) (#1829)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/world/collision.calx",
+        "src/world/entities.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2849.calx",
+        "src/test/quick_ticks.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "f2ce3fc59e32a2294672710dffb0290f64434d77",
+      "title": "Say what isn't promised about death messages and about changes in player_quit (#1832)",
+      "review_bucket": "plugin-contract-docs",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 7
+    },
+    {
+      "commit": "5e893eacb0cd538098920845bd431e44a37b1f94",
+      "title": "Let a plugin send a client one chunk again (#1796)",
+      "review_bucket": "plugin-chunk-resend",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/host.calx",
+        "src/plugin/native_v1.calx",
+        "src/plugin/net_hooks.calx",
+        "src/plugin/wasm_v1.calx",
+        "src/server/chunks.calx",
+        "src/server/level.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/chunks.calx",
+        "src/test/plugin_net_hooks.calx",
+        "src/test/plugin_protocol_translate.calx",
+        "src/test/resend.calx"
+      ],
+      "changed_paths_count": 53
+    },
+    {
+      "commit": "90eb25af50267c99330519112114bbf2210ec83d",
+      "title": "Keep the hang guard off a server that's saving on a slow disk (CAL-3232) (#1826)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/rig/hot_restart.calx",
+        "src/server/link.calx",
+        "src/server/network.calx",
+        "src/server/restart.calx",
+        "src/server/supervisor.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2891.calx",
+        "src/test/cal_3232.calx"
+      ],
+      "changed_paths_count": 16
+    },
+    {
+      "commit": "072e68d3bd9abef62a4b05af9dde6e480e3e51e6",
+      "title": "Say at the start where the Nether and End of an older Paper server are, as they aren't opened (CAL-3246) (#1835)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/i18n.calx",
+        "src/storage/older_dimensions.calx"
+      ],
+      "native_test_paths": [
+        "src/test/older_dimensions.calx"
+      ],
+      "changed_paths_count": 4
+    },
+    {
+      "commit": "ae6286e2e18f87fe9b38a356cc259587617c67aa",
+      "title": "Take plugins with up to 8,192 files and their own pack settings in the store (#1833)",
+      "review_bucket": "plugin-directory-bundle-store",
+      "native_source_paths": [
+        "src/plugin/bundle.calx",
+        "src/plugin/datapacks.calx",
+        "src/plugin/directory_inspect.calx",
+        "src/plugin/pack.calx",
+        "src/server/i18n.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_bundle_packs.calx",
+        "src/test/plugin_directory_inspect.calx",
+        "src/test/plugin_pack.calx"
+      ],
+      "changed_paths_count": 25
+    },
+    {
+      "commit": "590e3f0b55ef0964d993ed3e252477e5c719d6b3",
+      "title": "Say what a test's server still waits for when its stop takes too long (CAL-2257) (#1837)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/support/hostile.calx",
+        "src/test/support/plugin_terrain_jobs.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "57514072890d0a79e3c6088b0eaa32650d78f7c7",
+      "title": "Keep a new world's seed and generator settings when its first start fails (CAL-3119) (#1839)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/saving.calx",
+        "src/storage/world_gen.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3119.calx"
+      ],
+      "changed_paths_count": 5
+    },
+    {
+      "commit": "633b51c46105119e994ad1600cc16f0618c633dc",
+      "title": "Count a permissions provider's yes to Minecraft's commands only with session_op under require-trusted-plugins (#1841)",
+      "review_bucket": "permission-contract-review-only",
+      "native_source_paths": [
+        "src/plugin/abi_v1.calx",
+        "src/plugin/loader.calx",
+        "src/plugin/notices.calx",
+        "src/plugin/permissions.calx",
+        "src/plugin/service_host.calx",
+        "src/server/i18n.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_command_permissions.calx",
+        "src/test/plugin_provider_commands.calx",
+        "src/test/support/plugin_fixture.calx"
+      ],
+      "changed_paths_count": 40
+    },
+    {
+      "commit": "51b92b4ddb324e4d7ac360b6e753dc1d966f07c3",
+      "title": "Keep the record of a chunk too large to read when a crash recovery is cut off (CAL-3267, CAL-3247) (#1838)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/storage/rescue.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3208.calx"
+      ],
+      "changed_paths_count": 2
+    },
+    {
+      "commit": "013dcd4801fea28f7d7498a62675e40f7fe3cc04",
+      "title": "Keep the rescue journal till a hot restart has closed the region files (CAL-3250) (#1845)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/entity_io.calx",
+        "src/server/network.calx",
+        "src/server/restart.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1945_drops.calx",
+        "src/test/cal_2864.calx"
+      ],
+      "changed_paths_count": 8
+    },
+    {
+      "commit": "08ba7ac96027fd05a697c6326ff5b4c84a2db87b",
+      "title": "Give the deep sleep test time on a slow runner (CAL-3272) (#1847)",
+      "review_bucket": "test-and-tooling-review",
+      "native_source_paths": [],
+      "native_test_paths": [
+        "src/test/deep_sleep.calx"
+      ],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "845b7f8ab46af8fa9eb43c2ce4a69656ca12abff",
+      "title": "Keep ticks smoother under a container's CPU limit (CAL-3106) (#1842)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/server/chunk_jobs.calx",
+        "src/server/config.calx",
+        "src/server/cpu_probe.calx",
+        "src/server/cpu_room.calx",
+        "src/server/level.calx",
+        "src/server/network.calx",
+        "src/server/play.calx",
+        "src/server/profile_facts.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3106.calx",
+        "src/test/profile_facts.calx",
+        "src/test/velocity.calx"
+      ],
+      "changed_paths_count": 21
+    },
+    {
+      "commit": "2b185500a325549f042be055dc1f120dda457978",
+      "title": "Keep a pregen from stopping for good when chunks are let go of early (#1848)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/server/light_service.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_2604.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "a90771dcb4c06c2009f50e22eb907a368e34a673",
+      "title": "Show the new CPU limit setting in the website's settings file (CAL-3308) (#1850)",
+      "review_bucket": "post-port-performance-review",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 1
+    },
+    {
+      "commit": "07f44f15fd9035fc33cad65eef1bf87ca5a8e119",
+      "title": "Go on saving players when a world's storage provider has ended (CAL-2892) (#1844)",
+      "review_bucket": "provider-world-stop-player-save",
+      "native_source_paths": [
+        "src/server/chunk_jobs.calx",
+        "src/server/entity_io.calx",
+        "src/server/i18n.calx",
+        "src/server/saving.calx",
+        "src/server/unstored.calx",
+        "src/storage/held.calx",
+        "src/storage/rescue.calx",
+        "src/storage/store.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_1876.calx",
+        "src/test/cal_3017.calx",
+        "src/test/storage_refused.calx"
+      ],
+      "changed_paths_count": 13
+    },
+    {
+      "commit": "2e04345ed5d02034a1af7b3d550996766a734800",
+      "title": "Publish releases from release branches (CAL-3272) (#1836)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 11
+    },
+    {
+      "commit": "35a219797ec7cf1a206ccea95cc340deca5cdd3d",
+      "title": "Keep a chunk at the edge from being finished when its save lands late (CAL-3129) (#1851)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/server/level.calx",
+        "src/server/network.calx"
+      ],
+      "native_test_paths": [
+        "src/test/cal_3129.calx"
+      ],
+      "changed_paths_count": 3
+    },
+    {
+      "commit": "ef098a552f4a36dadfd2f350146f74694c0ab468",
+      "title": "Add a release channel beside the nightlies (CAL-3272) (#1846)",
+      "review_bucket": "other-source-owner-review",
+      "native_source_paths": [
+        "src/calcite.calx",
+        "src/plugin/directory_client.calx",
+        "src/server/build_info.calx",
+        "src/server/build_record.calx",
+        "src/server/commands.calx",
+        "src/server/config.calx",
+        "src/server/i18n.calx",
+        "src/server/network.calx",
+        "src/server/profiler_ui.calx",
+        "src/server/restart.calx",
+        "src/server/stuck.calx",
+        "src/server/updater.calx"
+      ],
+      "native_test_paths": [
+        "src/test/commands.calx",
+        "src/test/update_channel.calx",
+        "src/test/updater.calx",
+        "src/test/velocity.calx"
+      ],
+      "changed_paths_count": 22
+    },
+    {
+      "commit": "b07e8252fb2d6023b35130e4c14810be79a3e205",
+      "title": "Show when docs pages last changed on the deployed site, and let www redirect to it (CAL-3298, CAL-3297) (#1853)",
+      "review_bucket": "docs-ci-deployment",
+      "native_source_paths": [],
+      "native_test_paths": [],
+      "changed_paths_count": 14
+    },
+    {
+      "commit": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+      "title": "Keep the plugin loader's tests from failing on a busy machine (CAL-2986, CAL-3035) (#1854)",
+      "review_bucket": "plugin-loader-test-stability",
+      "native_source_paths": [
+        "src/plugin/loader.calx"
+      ],
+      "native_test_paths": [
+        "src/test/plugin_loader.calx"
+      ],
+      "changed_paths_count": 2
+    }
+  ],
+  "counts": {
+    "commits": 112,
+    "by_bucket": {
+      "other-source-owner-review": 44,
+      "plugin-restart": 1,
+      "resource-pack": 1,
+      "command-locate-replay": 1,
+      "docs-ci-deployment": 7,
+      "plugin-hot-restart": 1,
+      "provider-journal-format": 1,
+      "test-and-tooling-review": 9,
+      "plugin-db-backup": 1,
+      "plugin-call-diagnostics": 1,
+      "plugin-test-wording": 1,
+      "provider-journal-batching": 1,
+      "post-port-performance-review": 12,
+      "plugin-world-generation-storage": 1,
+      "plugin-live-abi-and-detached-datafix": 1,
+      "plugin-hot-restart-test": 1,
+      "command-coordinate-completion": 1,
+      "plugin-world-lifecycle-storage": 1,
+      "provider-save-backpressure": 1,
+      "plugin-item-cooldown": 1,
+      "selector-order-and-performance": 1,
+      "command-storage-behavior-and-performance": 1,
+      "plugin-sql-deadline": 1,
+      "plugin-world-state": 1,
+      "command-completion-performance": 1,
+      "plugin-directory-request-limits": 1,
+      "plugin-held-clock": 1,
+      "plugin-relative-movement": 1,
+      "brand-and-mod-owner-admission": 1,
+      "plugin-message-budget": 1,
+      "provider-slow-disk-policy": 1,
+      "command-general-completion": 1,
+      "plugin-wasm-clock": 1,
+      "plugin-directory-test-stability": 1,
+      "plugin-virtual-menu": 1,
+      "plugin-world-close-replay": 1,
+      "plugin-world-owned-seed": 1,
+      "datafix-slotless-container": 1,
+      "plugin-contract-docs": 1,
+      "plugin-chunk-resend": 1,
+      "plugin-directory-bundle-store": 1,
+      "permission-contract-review-only": 1,
+      "provider-world-stop-player-save": 1,
+      "plugin-loader-test-stability": 1
+    },
+    "distinct_native_source_changed": 238,
+    "distinct_native_tests_changed": 242
+  }
+}
