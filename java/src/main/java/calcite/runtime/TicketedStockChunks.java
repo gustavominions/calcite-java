@@ -56,6 +56,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default Optional<FreshReadSet> captureFreshReadSet(ChunkPos position,AtomicBoolean permitted)throws IOException {
             return Optional.empty();
         }
+        /** An independently admitted lane with its original monotonic withdrawal permit. */
+        record FreshLane(ChunkPos position,AtomicBoolean permitted) {
+            public FreshLane { Objects.requireNonNull(position); Objects.requireNonNull(permitted); }
+        }
+        /**
+         * Optional atomic same-snapshot capture: all lanes or no witnesses, in input order.
+         * The caller must prove simultaneous scheduler admission; capture grants no ticket.
+         */
+        default Optional<java.util.List<FreshReadSet>> captureFreshReadSets(java.util.List<FreshLane> lanes)throws IOException {
+            return Optional.empty();
+        }
         /** Strictly reject changed read sets, including earlier adjacent speculative publications. */
         default FreshPublication publishFresh(FreshReadSet read,FreshStockLighting.Generated generated)throws IOException {
             return new FreshPublication(FreshStatus.STALE,Optional.empty());

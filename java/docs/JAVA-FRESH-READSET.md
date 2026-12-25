@@ -56,3 +56,28 @@ change the index. Existing uncertain-save fencing remains in force.
 creation, unchanged membership, existing-slot no-op, stale publication
 refusal and the exact ordinary fallback document on an exclusive save.
 This is a correctness fix, not an extension of live batching.
+
+## Atomic capture of a bounded lane group
+
+The storage adapter now also offers all-or-none capture of an ordered
+list of up to 25 distinct positions fitting a 5×5 chunk box, each with
+its own original permit. All actual absent/legacy/sidecar observations
+and version stamps occur under the existing save-owner monitor. The
+scanner reads the exact union of the lane footprints once (at most a
+37×37 bounding box and nine Anvil regions, excluding unused corner
+slots). Each returned immutable witness still records only its own
+up-to-four-region footprint and original permit. Invalid, canceled or
+ineligible lanes refuse the whole capture.
+
+`StockAtomicFreshReadSetTest` verifies all 25 lanes at the maximum
+nine-region footprint, individual version/permit identity, order and
+read-only behavior, strict adjacent sibling invalidation, disjoint
+witnesses, withdrawal, legacy/sidecar and shape refusal, exact union
+gaps, and concurrent ordinary writes against the real storage monitor.
+The normal single-lane path uses the same scanner.
+
+This is atomic capture only: callers still establish stock generator
+identity and already-admitted same-tick physical worker slots. A permit
+may withdraw immediately after capture, and is always checked again
+at publication. No sibling-write exemption, live runtime wiring,
+or performance claim is introduced.

@@ -757,52 +757,110 @@ public final class SavedWorldStart implements AutoCloseable {
                     return java.util.List.copyOf(found.values());
                 }
             }
-            /** The fresh capability does not borrow the old-area index: a cached classification
-             * can only accelerate normal reads, not establish this proof of absence. */
+            /** The single-lane capability uses the same proof of absence as atomic capture. */
             public Optional<FreshReadSet> captureFreshReadSet(ChunkPos center,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
+                return captureFreshReadSets(List.of(new FreshLane(center,permitted))).map(List::getFirst);
+            }
+            /**
+             * Capture the whole bounded lane list while holding the storage owner's monitor.
+             * Read the union of actual wanted slots once, without trusting oldAreas or
+             * overcounting the bounding box's gaps. Each witness keeps its own read footprint.
+             */
+            public Optional<List<FreshReadSet>> captureFreshReadSets(List<FreshLane> requested)throws IOException {
                 synchronized(SavedWorldStart.this) {
                     check();
-                    Objects.requireNonNull(permitted);
-                    if(!freshReadOwner()||!permitted.get())return Optional.empty();
+                    Objects.requireNonNull(requested);
+                    if(!freshReadOwner()||requested.isEmpty()||requested.size()>25)return Optional.empty();
+                    var lanes=List.copyOf(requested);
+                    if(lanes.isEmpty()||lanes.size()>25)return Optional.empty();
                     int radius=16,limit=30_000_000>>4;
-                    if(center.x() < -limit || center.x() >= limit || center.z() < -limit || center.z() >= limit)
-                        return Optional.empty();
-                    var terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
-                    for(var p:terrain) if(p.x() < -limit+1 || p.x() >= limit-1 || p.z() < -limit+1 || p.z() >= limit-1)
-                        return Optional.empty();
-                    int x0=Math.max(-limit,center.x()-radius),x1=Math.min(limit-1,center.x()+radius);
-                    int z0=Math.max(-limit,center.z()-radius),z1=Math.min(limit-1,center.z()+radius);
-                    var regions=new ArrayList<ChunkPos>(4);
-                    for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++) {
-                        if(!permitted.get())return Optional.empty();
-                        regions.add(new ChunkPos(rx,rz));
+                    var positions=new HashSet<ChunkPos>();
+                    var permits=Collections.newSetFromMap(new IdentityHashMap<java.util.concurrent.atomic.AtomicBoolean,Boolean>());
+                    int minX=Integer.MAX_VALUE,minZ=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,maxZ=Integer.MIN_VALUE;
+                    for(var lane:lanes) {
+                        var center=lane.position();
+                        if(!lane.permitted().get()||!permits.add(lane.permitted())||!positions.add(center)
+                                ||center.x() < -limit || center.x() >= limit || center.z() < -limit || center.z() >= limit)
+                            return Optional.empty();
+                        minX=Math.min(minX,center.x()); maxX=Math.max(maxX,center.x());
+                        minZ=Math.min(minZ,center.z()); maxZ=Math.max(maxZ,center.z());
+                    }
+                    if((long)maxX-minX>4||(long)maxZ-minZ>4)return Optional.empty();
+
+                    var terrain=new HashSet<ChunkPos>();
+                    var wanted=new LinkedHashMap<ChunkPos,BitSet>();
+                    var footprints=new ArrayList<List<ChunkPos>>(lanes.size());
+                    for(var lane:lanes) {
+                        if(!lane.permitted().get())return Optional.empty();
+                        var center=lane.position();
+                        for(var p:FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1))) {
+                            if(p.x() < -limit+1 || p.x() >= limit-1 || p.z() < -limit+1 || p.z() >= limit-1)
+                                return Optional.empty();
+                            terrain.add(p);
+                        }
+                        int x0=Math.max(-limit,center.x()-radius),x1=Math.min(limit-1,center.x()+radius);
+                        int z0=Math.max(-limit,center.z()-radius),z1=Math.min(limit-1,center.z()+radius);
+                        var regions=new ArrayList<ChunkPos>(4);
+                        for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++) {
+                            var key=new ChunkPos(rx,rz);
+                            regions.add(key);
+                            var mask=wanted.computeIfAbsent(key,ignored->new BitSet(1024));
+                            // Local x-major order matches the neighborhood scan. Each region's
+                            // union mask includes only the individual clipped lane rectangles.
+                            int loZ=Math.max(z0,rz<<5)&31,hiZ=Math.min(z1,(rz<<5)+31)&31;
+                            for(int x=Math.max(x0,rx<<5);x<=Math.min(x1,(rx<<5)+31);x++) {
+                                int base=(x&31)<<5;
+                                mask.set(base+loZ,base+hiZ+1);
+                            }
+                        }
+                        footprints.add(List.copyOf(regions));
+                    }
+
+                    for(var entry:wanted.entrySet()) {
+                        for(var lane:lanes)if(!lane.permitted().get())return Optional.empty();
+                        var key=entry.getKey();
                         AnvilRegionFile opened;
-                        try { opened=AnvilRegionFile.openReadOnly(region,rx,rz); }
+                        try { opened=AnvilRegionFile.openReadOnly(region,key.x(),key.z()); }
                         catch(java.nio.file.NoSuchFileException absent) {
-                            // Absence is witnessed too: later creation advances this region's version.
+                            // Absent files are witnessed too; later writes advance their version.
                             continue;
                         }
                         try(var file=opened) {
                             if(!file.diagnostics().isEmpty())throw new IOException("unsafe generation neighborhood region");
-                            for(int x=Math.max(x0,rx<<5);x<=Math.min(x1,(rx<<5)+31);x++)
-                                for(int z=Math.max(z0,rz<<5);z<=Math.min(z1,(rz<<5)+31);z++) {
-                                    var at=new ChunkPos(x,z);
-                                    if(!file.hasChunk(at))continue;
-                                    if(terrain.contains(at))return Optional.empty();
-                                    // Even outside the terrain plan, old areas matter to blending.
-                                    var raw=file.read(at).orElseThrow(()->new IOException("generation input disappeared"));
-                                    var fields=ChunkNbtDocument.read(raw).tag().children();
-                                    if(fields.containsKey("blending_data")
-                                            ||integer(fields.get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1)
-                                        return Optional.empty();
-                                }
+                            var mask=entry.getValue();
+                            for(int slot=mask.nextSetBit(0);slot>=0;slot=mask.nextSetBit(slot+1)) {
+                                var at=new ChunkPos((key.x()<<5)+(slot>>5),(key.z()<<5)+(slot&31));
+                                if(!file.hasChunk(at))continue;
+                                if(terrain.contains(at))return Optional.empty();
+                                // Legacy/blend inputs matter even outside all terrain plans.
+                                var raw=file.read(at).orElseThrow(()->new IOException("generation input disappeared"));
+                                var fields=ChunkNbtDocument.read(raw).tag().children();
+                                if(fields.containsKey("blending_data")
+                                        ||integer(fields.get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1)
+                                    return Optional.empty();
+                            }
                         }
                     }
-                    // Reuse center-slot diagnostics too (including an orphan external record).
-                    if(VoidChunkFrontier.read(region,center).isPresent()||VoidChunkFrontier.read(entities,center).isPresent()
-                            ||VoidChunkFrontier.read(poi,center).isPresent())return Optional.empty();
-                    return freshVersions.capture(center,regions,permitted);
+                    // Reuse original center diagnostics (including orphan external records).
+                    for(var lane:lanes) {
+                        if(!lane.permitted().get())return Optional.empty();
+                        var center=lane.position();
+                        if(VoidChunkFrontier.read(region,center).isPresent()||VoidChunkFrontier.read(entities,center).isPresent()
+                                ||VoidChunkFrontier.read(poi,center).isPresent())return Optional.empty();
+                    }
+
+                    var result=new ArrayList<FreshReadSet>(lanes.size());
+                    for(int i=0;i<lanes.size();i++) {
+                        var lane=lanes.get(i);
+                        var captured=freshVersions.capture(lane.position(),footprints.get(i),lane.permitted());
+                        if(captured.isEmpty())return Optional.empty();
+                        result.add(captured.orElseThrow());
+                    }
+                    for(var lane:lanes)if(!lane.permitted().get())return Optional.empty();
+                    // No successful writer can interleave between these observations. The
+                    // original independent permits still govern each strict publication.
+                    return Optional.of(List.copyOf(result));
                 }
             }
             public FreshPublication publishFresh(FreshReadSet read,FreshStockLighting.Generated generated)throws IOException {
