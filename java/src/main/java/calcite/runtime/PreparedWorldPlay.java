@@ -1362,6 +1362,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
         lease.writeCheckpoint(snapshot);
     }
 
+    java.util.concurrent.Future<Void> enqueueCheckpoint(SavedWorldStart.PlayerCheckpoint snapshot,
+            java.util.concurrent.ExecutorService storage)throws IOException {
+        return lease.queueCheckpoint(snapshot,storage);
+    }
+
     record PeerState(int entity,String dimension,calcite.wire.PlayPlayerListPacket.Entry tab,
                      AuthoritativeMovement.Snapshot motion,java.util.Map<calcite.game.PlayerInventory.Equipment,Stack> equipment,
                      LiveConsumableEffects.Presentation presentation,int level,int food,float saturation,int selectedSlot,float health,

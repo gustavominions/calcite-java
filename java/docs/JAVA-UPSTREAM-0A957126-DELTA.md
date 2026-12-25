@@ -629,3 +629,18 @@ supervisor support is claimed beyond the tested owner slices.
   results exact, physical comparator/relist/withdrawal and unchanged
   frame storage. Nonfixed simulation, map updates and entity tracking
   remain absent.
+
+## Thirty-second implementation slice
+
+- #1800 real phase order: weather then block events and resident motion,
+  then block entities and lids/storage. Physical note/campfire recipe and
+  Anvil save prove the new cooked item starts Age=0, PickupDelay=10.
+  Failure fencing and legacy direct exact trace remain; player admission
+  interleaving, spawn and regional worker stages still absent.
+- #1773 actual autosave and departure now share a private UUID-indexed
+  pending family with one-use ordered publication, rejection and exact
+  retirement, retaining the existing admission fences. No early rejoin.
+- #1753 actual snowball removals retain owned source attribution for 100
+  game ticks, validated in 67 real block collisions and physical reopen.
+  This is not a complete vibration listener, arrow attribution or warden
+  warning owner.

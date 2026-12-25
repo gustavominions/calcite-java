@@ -168,8 +168,14 @@ public final class TicketedStockReadinessTest {
                 assert level.available(CENTER)&&level.blocksTicking(CENTER)==fresh;
                 assert trace.equals(fresh?List.of("unpack"):List.of("unpack","b:100","f:100")):trace;
                 try{sim.advanceChunkPhase(turn,0);throw new AssertionError("duplicate ticket phase");}catch(IllegalStateException expected){}
-                sim.runBlockEntities(turn);sim.runWeather(turn);sim.finishTurn(turn);
-                var next=sim.prepareBeforeTickets(true,101);sim.drainScheduled(next);sim.advanceChunkPhase(next,0);sim.runBlockEntities(next);sim.runWeather(next);sim.finishTurn(next);
+                try{sim.runBlockEntities(turn);throw new AssertionError("early block entities");}catch(IllegalStateException expected){}
+                try{sim.runOwnerBodies(turn,()->{});throw new AssertionError("early owner bodies");}catch(IllegalStateException expected){}
+                sim.runWeather(turn);
+                try{sim.runBlockEntities(turn);throw new AssertionError("block entities before residents");}catch(IllegalStateException expected){}
+                sim.runOwnerBodies(turn,()->{});
+                try{sim.runOwnerBodies(turn,()->{});throw new AssertionError("duplicate owner bodies");}catch(IllegalStateException expected){}
+                sim.runBlockEntities(turn);sim.finishTurn(turn);
+                var next=sim.prepareBeforeTickets(true,101);sim.drainScheduled(next);sim.advanceChunkPhase(next,0);sim.runWeather(next);sim.runOwnerBodies(next,()->{});sim.runBlockEntities(next);sim.finishTurn(next);
                 assert trace.equals(List.of("unpack","b:100","f:100")):trace;
             }
         }

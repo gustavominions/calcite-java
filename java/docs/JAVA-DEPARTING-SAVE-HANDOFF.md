@@ -28,8 +28,37 @@ publication; unrelated reservation stays available). PreparedCohortTcpTest
 exercises the real normal and shutdown cohort entry points with saved players.
 These are before/after Java owner checks, not a native latency measurement.
 
-**Not implemented:** the UUID/path-indexed registry for simultaneous
-pending save generations, a separate read/admission lane, legacy progress
-alias waiting and any reconnect served before its previous write completes.
-The present admission remains deliberately fenced. Do not label this full
-CAL-2894 parity or a rejoin speedup.
+## indexed pending generations
+
+The same locked world owner now indexes actual queued stock save families by
+verified UUID and three fixed document keys (data, statistics, advancements).
+This is a bounded form of native FileSave: one resident checkpoint is allowed
+in flight, followed by a departing generation. Each queued capture owns the
+payload the writer will publish and a monotonically increasing local player-save
+sequence. That sequence is not the native global saver counter. A latest-key
+query stays reservation-local and reports only metadata; it does not grant access
+to another player's data or to new login preparation.
+
+Production resident autosaves now register before submitting their existing
+serial storage requests. A rejected submission restores the handoff and only
+retires its own exact record, while an earlier completed checkpoint cannot
+erase the later departure. A sparse successor leaves the earlier still-pending
+stats/advancement key present until its publication completes. The bounded queue
+must retain the same storage executor for an overlapping predecessor and
+successor. Duplicate, stale and non-FIFO attempts fail closed; the existing
+UUID failure fence survives refusal, without retaining an untrusted or
+partially published snapshot as a new login source.
+
+CompletePlayerCheckpointTest now includes a held predecessor, held successor,
+sparse file-key ownership, rejected checkpoint and departing submissions,
+one-use capture, cross-lane refusal, and a deliberately reordered test lane
+(which must leave all primary files and the rescue journal untouched). The
+existing direct-vs-queued physical and cold-recovery receipts remain exact.
+The real ticketed LiveRecipeBookCheckpointTest and LiveDeadPlayerCheckpointTest
+exercise autosaves through the production queue, including verified admission,
+stock, recipe and death persistence.
+
+**Not implemented:** simultaneous reconnecting UUID generations, a separate
+read/admission lane, legacy progress alias waiting and any reconnect served
+before its previous write completes. The present admission remains deliberately
+fenced. Do not label this full CAL-2894 parity or a rejoin speedup.

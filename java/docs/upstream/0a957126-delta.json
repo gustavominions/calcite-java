@@ -393,7 +393,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Actual stock scheduled sensor active/cooldown/inactive and ordinary shrieker shutoff, 5760 directional checks, six edits and physical queue reopen. Removed-arrow attribution, warden warning and cushion/passenger/mount menu flows remain unsupported."
+      "java_evidence": "Actual stock scheduled sensor active/cooldown/inactive and ordinary shrieker shutoff, 5760 directional checks, six edits and physical queue reopen. Real snowball removal attribution retained for 100 game ticks with 67 collision witness and owner filtering. Removed-arrow attribution/live listeners, warden warning and cushion/passenger/mount menu flows remain unsupported."
     },
     {
       "commit": "b9a5dd9416b8813280bfd9293e8626e6e60f9518",
@@ -1559,7 +1559,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Actual normal disconnect/shutdown freezes ordinary UUID save family before serial writer enqueue; six exact ordered journal payloads, cold restore and existing UUID reservation/fences. Separate admission lane and pending registry lookup still absent; no nonblocking rejoin claim."
+      "java_evidence": "Actual normal disconnect/shutdown freezes ordinary UUID family before enqueue; resident autosave and departing writes now use UUID-indexed pending family, one-use ordered publication with rejection/retirement and same-lane fencing. Separate admission lane and rejoin from pending registry still absent; no nonblocking rejoin claim."
     },
     {
       "commit": "68c7139d5529347288dde38791e3277468d7ade9",
@@ -2349,7 +2349,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Native regional split owner remains absent. Actual scheduled block/fluid work now precedes ticket aging and fresh chunk admission in live Java world; expiry and fresh worker tests, including physical Anvil reopen. Exact native candidate and RNG prerequisites; entity readiness, later source phase order, live spawn and ordered worker publication remain unimplemented."
+      "java_evidence": "Native regional split owner remains absent. Actual scheduled block/fluid work precedes ticket aging and fresh chunk admission; live weather, block events and resident movement precede block entities, then lids/storage. Physical note/campfire receipt and entity age/reopen. Player interleaving, full entity readiness, live spawn and regional worker publication remain unimplemented."
     },
     {
       "commit": "d088dd20291efd9f2ebb2d8d19b4fc814d20580e",

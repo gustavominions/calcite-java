@@ -22,6 +22,12 @@ final class LiveSnowballs {
         }
     }
     record Burst(long serial,int entity,Vec3 position,boolean impact,float pitch) {}
+    /** The snowball subset of EventSource, with its owner admitted from the current player roster. */
+    record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
+    private record GoneSource(ResponsibleSource source,long at) {}
+    private static final long GONE_SOURCE_TICKS=100;
+    private final List<GoneSource> goneSources=new ArrayList<>();
+
     private static final class Ball {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
         final boolean noGravity;
@@ -143,7 +149,7 @@ final class LiveSnowballs {
         int step=(int)index&65535;
         return switch(step){case 0,32768->0F;case 16384->1F;case 49152->-1F;default->(float)StrictMath.sin(step/SINE_SCALE);};
     }
-    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime)throws IOException{
         var ticking=Set.copyOf(active);
         for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
@@ -169,11 +175,11 @@ final class LiveSnowballs {
                     cachedViews=null;
                     ball.pos=hit==null?block.point():hit.point();
                     if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
-                    impact(ball,from);continue;
+                    impact(ball,from,gameTime);continue;
                 }
             }
             var to=ChunkPos.containing(end.x(),end.z());
-            if(!world.available(to)){impact(ball,from);continue;}
+            if(!world.available(to)){impact(ball,from,gameTime);continue;}
             if(!from.equals(to))activate.at(to);
             cachedViews=null;
             var old=ball.pos;
@@ -190,11 +196,35 @@ final class LiveSnowballs {
                 ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,ball.velocity).intersects(bounds));
             }
             dirty.add(from);dirty.add(to);
-            if(ball.pos.y()<world.minY()-64)impact(ball,from);
+            if(ball.pos.y()<world.minY()-64)impact(ball,from,gameTime);
         }
     }
-    private void impact(Ball ball,ChunkPos from){
+    private void impact(Ball ball,ChunkPos from,long gameTime){
+        // Entities.remove remembers the source before removal, including when
+        // the owner is not online now; a normal chunk unload does not.
+        if(ball.owner!=null){
+            if(!goneSources.isEmpty()&&goneSources.getLast().at()!=gameTime)
+                goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
+            goneSources.add(new GoneSource(source(ball),gameTime));
+        }
         dirty.add(from);balls.remove(ball.uuid);cachedViews=null;event(ball.id,ball.pos,true,1);
+    }
+    private static ResponsibleSource source(Ball ball){
+        return new ResponsibleSource(ball.id,ball.uuid,ball.owner,ball.owner);
+    }
+    /** Current snowballs first, then recently removed ones in removal order.
+     * Roster is from the caller's current all-dimension player observation,
+     * not from the saved entity or the projectile collision target list.
+     */
+    List<ResponsibleSource> responsibleSources(long gameTime,Set<UUID> online){
+        Objects.requireNonNull(online);
+        if(balls.isEmpty()&&(goneSources.isEmpty()||gameTime-goneSources.getLast().at()>=GONE_SOURCE_TICKS))
+            return List.of();
+        var out=new ArrayList<ResponsibleSource>();
+        for(var ball:balls.values())if(ball.owner!=null&&online.contains(ball.owner))out.add(source(ball));
+        for(var gone:goneSources)if(gameTime-gone.at()<GONE_SOURCE_TICKS&&online.contains(gone.source().owner()))
+            out.add(gone.source());
+        return List.copyOf(out);
     }
     private void event(int id,Vec3 pos,boolean impact,float pitch){
         cachedBursts=null;

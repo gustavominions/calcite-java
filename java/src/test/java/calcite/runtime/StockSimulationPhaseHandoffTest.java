@@ -175,12 +175,31 @@ public final class StockSimulationPhaseHandoffTest {
         yes(fixture.trace.stream().anyMatch(s->s.startsWith("save:")&&s.contains("kind=2")),
                 "failed block callback lost undrained fluid queue before close");
     }
+    private static void failedOwnerBodies()throws Exception{
+        var fixture=new Fixture();
+        try(fixture){
+            fixture.now.set(1);
+            var turn=fixture.sim.prepareBeforeTickets(true,1);
+            fixture.sim.drainScheduled(turn);
+            fixture.sim.advanceChunkPhase(turn,0);
+            fixture.sim.runWeather(turn);
+            try{
+                fixture.sim.runOwnerBodies(turn,()->{throw new IOException("owner body failure");});
+                throw new AssertionError("expected owner failure");
+            }catch(IOException expected){eq(expected.getMessage(),"owner body failure");}
+            eq(fixture.entities,0);
+            rejected(()->fixture.sim.runOwnerBodies(turn,()->{}));
+            rejected(()->fixture.sim.runBlockEntities(turn));
+            rejected(()->fixture.sim.prepareBeforeTickets(true,2));
+        }
+    }
     public static void main(String[] args)throws Exception{
         String direct=scenario(false);
         if(args.length==1&&args[0].equals("--direct")){System.out.println(direct);return;}
         String phased=scenario(true);eq(phased,direct);
         eq(direct,EXPECTED);
         failed();
+        failedOwnerBodies();
         System.out.println("Actual scheduled/frozen/rechecked/block-entity/weather phases and saved queue receipt exact: "+direct);
     }
 }

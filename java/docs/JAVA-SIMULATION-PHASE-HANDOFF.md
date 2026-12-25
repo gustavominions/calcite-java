@@ -77,7 +77,16 @@ expiry, and reopens Anvil with the one future block delay preserved.
 
 Native ticking readiness also checks resident entity admission and has
 plugin/postprocessing-driven arrivals; these are not yet equivalent.
-The later spawn → weather → broadcasts/storage → block events → ordinary
-entities → block entities sequence still needs the native owner order.
-Shared RNG and candidate binding, regional workers and ordered worker
-publication are not activated or claimed.
+The actual supported level path now runs weather, block events,
+resident motion, block entities and lids/storage in native relative
+order. With actual stock recipes and a physical Anvil fixture, the note
+event observes only the pre-existing drop before motion; the cooked
+campfire item is born after resident motion (Age=0, PickupDelay=10),
+then advances on the following turn, with exact cold-reopen state.
+The legacy direct simulation keeps its original exact hash. Failed
+owner callbacks fence the receipt and cannot be rerun.
+
+Native player/body interleaving by entry order, broadcasts/other
+storage and spawn stages remain distinct gaps. Shared RNG and candidate
+binding, regional workers and ordered worker publication are not
+activated or claimed.

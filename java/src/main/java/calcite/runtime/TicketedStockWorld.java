@@ -366,21 +366,27 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var turn=simulation.prepareBeforeTickets(normal,timeline.gameTime);
         simulation.drainScheduled(turn);
         simulation.advanceChunkPhase(turn,spec.workPerTick());
-        simulation.runBlockEntities(turn);
         simulation.runWeather(turn);
+        simulation.runOwnerBodies(turn,this::runResidentTurn);
+        simulation.runBlockEntities(turn,()->finishResidentTurn(normal));
         simulation.finishTurn(turn);
-        var lids=normal&&hooks instanceof LiveSimulationHooks h&&h.world().lids.present()?h.world().lids:null;
-        if(lids!=null)lids.runEvents(simulation.tickingNow());
-        if(normal&&hooks instanceof LiveSimulationHooks h&&h.world().containers.present())
-            h.world().containers.runEvents(simulation.tickingNow());
-        if(normal&&hooks instanceof LiveSimulationHooks h)h.blocks().notes.runEvents(simulation.tickingNow());
-        if(items==null){if(lids!=null)lids.animate(simulation.tickingNow());return;}
-        var full=level.fullDemand();
-        var ticking=level.entityTickingColumns();
-        if(normal)items.tick(ticking,level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
-        if(lids!=null)lids.animate(simulation.tickingNow());
+    }
+
+    private void runResidentTurn()throws IOException{
+        if(hooks instanceof LiveSimulationHooks h){
+            if(h.world().lids.present())h.world().lids.runEvents(simulation.tickingNow());
+            if(h.world().containers.present())h.world().containers.runEvents(simulation.tickingNow());
+            h.blocks().notes.runEvents(simulation.tickingNow());
+        }
+        if(items!=null)items.tick(level.entityTickingColumns(),level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
+    }
+
+    private void finishResidentTurn(boolean normal)throws IOException{
+        if(normal&&hooks instanceof LiveSimulationHooks h&&h.world().lids.present())
+            h.world().lids.animate(simulation.tickingNow());
+        if(items==null)return;
         // Release only after persisting moved, merged or collected items.
-        var held=new java.util.HashSet<>(full);
+        var held=new java.util.HashSet<>(level.fullDemand());
         if(items.hasColumnsOutside(held) || ++itemTicks>=600){
             flushItems();
             itemTicks=0;

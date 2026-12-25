@@ -975,6 +975,10 @@ public final class LiveItemEntities {
         check();mobs.breedingSpawn(gate);
     }
     List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
+    /** Vibration-source ownership only; these facts confer no interaction authority. */
+    List<LiveSnowballs.ResponsibleSource> responsibleSnowballSources(long gameTime,Set<UUID> online){
+        check();return snowballs.responsibleSources(gameTime,online);
+    }
     boolean launchSnowball(UUID owner,Stack stack,calcite.game.AuthoritativeMovement.Snapshot player,
                            java.util.random.RandomGenerator random)throws IOException{
         check();var pos=columnOf(player.position());
@@ -1186,7 +1190,7 @@ public final class LiveItemEntities {
         fireworks.tick(ticking,relisted,this::activate);
         if(spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
-        snowballs.tick(ticking,relisted,this::activate,this);
+        snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         projectilePlayers.clear();
     }
     private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded){

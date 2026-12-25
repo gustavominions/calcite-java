@@ -1414,7 +1414,7 @@ public final class PreparedCohortService {
                                 var snapshot=slot.owner.checkpointSnapshot();
                                 if(snapshot.isEmpty())continue;
                                 var owner=slot.owner;var data=snapshot.orElseThrow();
-                                slot.checkpoint=storage.submit(()->{owner.writeCheckpoint(data);return null;});
+                                slot.checkpoint=owner.enqueueCheckpoint(data,storage);
                             }
                         }
                         tickSamples.finish(gates.snapshot().stream().filter(slot->eligibleTickDebug(slot,afterTick)).toList());

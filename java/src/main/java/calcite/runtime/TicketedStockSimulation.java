@@ -89,11 +89,11 @@ public final class TicketedStockSimulation implements AutoCloseable {
      * drain and its intervening readiness check remain one ordered part.
      */
     static final class PreparedTurn {
-        private final boolean normal;
+        private final boolean normal,sourceOrder;
         private final long gameTime;
         private PreparedTickChecks.Work work;
-        private boolean ready,busy,scheduled,chunkPhase,blockEntities,weather;
-        private PreparedTurn(boolean normal,long gameTime){this.normal=normal;this.gameTime=gameTime;}
+        private boolean ready,busy,scheduled,chunkPhase,blockEntities,weather,ownerBodies;
+        private PreparedTurn(boolean normal,long gameTime,boolean sourceOrder){this.normal=normal;this.gameTime=gameTime;this.sourceOrder=sourceOrder;}
     }
     private PreparedTurn pendingTurn;
     private boolean failedTurn;
@@ -114,7 +114,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         if(pendingTurn!=null)pendingTurn.work=null;
         pendingTurn=null;
     }
-    @FunctionalInterface private interface TurnAction{void run()throws IOException;}
+    @FunctionalInterface interface TurnAction{void run()throws IOException;}
     private void runPart(PreparedTurn turn,TurnAction part)throws IOException{
         turn.busy=true;
         try{part.run();}
@@ -151,7 +151,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
 
     private PreparedTurn openTurn(boolean runsNormally,long gameTime,int newWorkBudget,boolean beforeTickets)throws IOException{
         requireIdleTurn();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
-        var turn=new PreparedTurn(runsNormally,gameTime);
+        var turn=new PreparedTurn(runsNormally,gameTime,beforeTickets);
         pendingTurn=turn;
         turn.busy=true;
         try{
@@ -225,10 +225,25 @@ public final class TicketedStockSimulation implements AutoCloseable {
         turn.chunkPhase=true;
     }
 
-    void runBlockEntities(PreparedTurn turn)throws IOException{
+    void runOwnerBodies(PreparedTurn turn,TurnAction bodies)throws IOException{
         requireTurn(turn);
-        if(!turn.scheduled||!turn.chunkPhase||turn.blockEntities)throw new IllegalStateException("block entity part out of order or consumed");
-        runPart(turn,()->{if(turn.normal)hooks.blockEntities(tickingNow());});
+        if(!turn.sourceOrder||!turn.weather||turn.ownerBodies||turn.blockEntities)
+            throw new IllegalStateException("owner bodies out of order or consumed");
+        Objects.requireNonNull(bodies);
+        runPart(turn,()->{if(turn.normal)bodies.run();});
+        turn.ownerBodies=true;
+    }
+
+    void runBlockEntities(PreparedTurn turn)throws IOException{runBlockEntities(turn,()->{});}
+    void runBlockEntities(PreparedTurn turn,TurnAction after)throws IOException{
+        requireTurn(turn);
+        if(!turn.scheduled||!turn.chunkPhase||turn.blockEntities||(turn.sourceOrder&&!turn.ownerBodies))
+            throw new IllegalStateException("block entity part out of order or consumed");
+        Objects.requireNonNull(after);
+        runPart(turn,()->{
+            if(turn.normal)hooks.blockEntities(tickingNow());
+            after.run();
+        });
         turn.blockEntities=true;
     }
     void runWeather(PreparedTurn turn)throws IOException{
@@ -239,7 +254,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     void finishTurn(PreparedTurn turn){
         requireTurn(turn);
-        if(!turn.scheduled||!turn.chunkPhase||!turn.blockEntities||!turn.weather)
+        if(!turn.scheduled||!turn.chunkPhase||!turn.blockEntities||!turn.weather||(turn.sourceOrder&&!turn.ownerBodies))
             throw new IllegalStateException("simulation turn parts still outstanding");
         pendingTurn=null;
     }

@@ -31,6 +31,8 @@ public final class CompletePlayerCheckpointTest {
             completed(success);
             refusal(Files.createDirectory(scratch.resolve("refusal")));
             failedDeparture(Files.createDirectory(scratch.resolve("failed-departure")));
+            indexedSparseFamily(Files.createDirectory(scratch.resolve("indexed-sparse")));
+            outOfOrderFamily(Files.createDirectory(scratch.resolve("out-of-order")));
             var direct=departing(Files.createDirectory(scratch.resolve("direct")),false);
             var queued=departing(Files.createDirectory(scratch.resolve("queued")),true);
             assert direct.keySet().equals(queued.keySet());
@@ -78,9 +80,25 @@ public final class CompletePlayerCheckpointTest {
             var first=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
                     vitals,book,null,stats(8).saveJson(),adv("2026-12-23 11:00:01 +0000"));
             var release=new java.util.concurrent.CountDownLatch(1);
+            var between=new java.util.concurrent.CountDownLatch(1);
             storage.execute(()->{try{release.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
             try{
-                var earlier=storage.submit(()->{lease.writeCheckpoint(first);return null;});
+                java.util.concurrent.Future<Void> earlier;
+                if(queue){
+                    try(var dead=Executors.newSingleThreadExecutor()){
+                        dead.shutdown();
+                        try{lease.queueCheckpoint(first,dead);throw new AssertionError("checkpoint on closed lane");}
+                        catch(java.util.concurrent.RejectedExecutionException expected){}
+                    }
+                    assertEmptyVersions(lease);
+                    earlier=lease.queueCheckpoint(first,storage);
+                    assert !(earlier instanceof Runnable)&&!earlier.cancel(true);
+                    var initial=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
+                    assert initial.tick()==50&&!initial.departing()&&!initial.writing();
+                    for(var key:SavedWorldStart.PendingPlayerFile.values())assert version(lease,key).equals(initial);
+                    denied(()->lease.queueCheckpoint(first,storage));
+                    storage.execute(()->{try{between.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+                }else earlier=storage.submit(()->{lease.writeCheckpoint(first);return null;});
                 owner.rescueTick(72);
                 lease.drainedLiveStockWithBook(VERIFIED,close(joined,anchor,8.875),new PlayerInventory<>(),null,1,vitals,book,null);
                 var progress=adv("2026-12-23 11:00:02 +0000");
@@ -89,13 +107,16 @@ public final class CompletePlayerCheckpointTest {
                 Arrays.fill(progress,(byte)0); // caller bytes are never the writer's bytes
                 java.util.concurrent.Future<Boolean> terminal;
                 if(queue){
-                    try(var dead=Executors.newSingleThreadExecutor()){
-                        dead.shutdown();
-                        try{lease.queueOrdinaryDeparture(dead);throw new AssertionError("accepted on closed lane");}
-                        catch(java.util.concurrent.RejectedExecutionException expected){}
+                    var initial=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
+                    try(var other=Executors.newSingleThreadExecutor()){
+                        denied(()->lease.queueOrdinaryDeparture(other)); // Cannot bypass predecessor.
                     }
                     assert lease.hasDetachedWrite();
+                    for(var key:SavedWorldStart.PendingPlayerFile.values())assert version(lease,key).equals(initial);
                     terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                    var successor=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
+                    assert successor.sequence()>initial.sequence()&&successor.tick()==72&&successor.departing()&&!successor.writing();
+                    for(var key:SavedWorldStart.PendingPlayerFile.values())assert version(lease,key).equals(successor);
                     assert !(terminal instanceof Runnable);
                     assert !terminal.isDone()&&!terminal.cancel(true);
                     denied(()->lease.queueOrdinaryDeparture(storage));
@@ -110,8 +131,19 @@ public final class CompletePlayerCheckpointTest {
                 }else terminal=storage.submit(()->{lease.flush();return true;});
                 owner.rescueTick(100);
                 release.countDown();earlier.get();
+                if(queue){
+                    for(var key:SavedWorldStart.PendingPlayerFile.values()){
+                        var successor=version(lease,key);
+                        assert successor.tick()==72&&successor.departing()&&!successor.writing();
+                    }
+                    // Predecessor acknowledgement retired only its own sequence.
+                    assert read(f).batches().size()==1;
+                    denied(()->owner.reservePlayer(VERIFIED));
+                    between.countDown();
+                }
                 assert terminal.get();
-            }finally{release.countDown();}
+                assertEmptyVersions(lease);
+            }finally{release.countDown();between.countDown();}
             var batches=read(f).batches();
             assert batches.size()==2;
             assert batches.get(0).tick()==50&&batches.get(1).tick()==72;
@@ -155,7 +187,7 @@ public final class CompletePlayerCheckpointTest {
             var gate=new java.util.concurrent.CountDownLatch(1);
             storage.execute(()->{try{gate.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
             try{
-                var earlier=storage.submit(()->{lease.writeCheckpoint(snapshot);return null;});
+                var earlier=lease.queueCheckpoint(snapshot,storage);
                 lease.drained(VERIFIED,close(joined,anchor,8.875));
                 var terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
                 Path statsPath=fixture.world.resolve(STATS);
@@ -165,6 +197,7 @@ public final class CompletePlayerCheckpointTest {
                     try{future.get();throw new AssertionError("published after an invalid progress target");}
                     catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
                 }
+                assertEmptyVersions(lease);
                 denied(()->owner.reservePlayer(VERIFIED));
                 var peer=new LoginConfigurationSession.Result(
                         new LoginPackets.Profile(new UUID(506,203),"Unrelated",List.of()),ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);
@@ -173,6 +206,107 @@ public final class CompletePlayerCheckpointTest {
                 assert Arrays.equals(fixture.oldAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
                 assert read(fixture).batches().isEmpty();
             }finally{gate.countDown();}
+        }
+    }
+
+    private static SavedWorldStart.PendingPlayerVersion version(SavedWorldStart.PlayerSession lease,SavedWorldStart.PendingPlayerFile file){
+        return lease.pendingPlayerVersion(file).orElseThrow();
+    }
+    private static void assertEmptyVersions(SavedWorldStart.PlayerSession lease){
+        for(var file:SavedWorldStart.PendingPlayerFile.values())assert lease.pendingPlayerVersion(file).isEmpty();
+    }
+
+    /** A sparse departing family must not hide an earlier progress document.
+     * A rejected enqueue leaves its old index and UUID custody intact. */
+    private static void indexedSparseFamily(Path folder)throws Exception{
+        var fixture=setup(folder);
+        try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+            // Force the previous family to remain in flight before accepting another.
+            owner.rescueTick(5);
+            var first=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    new StockPlayVitals(joined.savedData()),null,null,stats(8).saveJson(),null);
+            var gate=new java.util.concurrent.CountDownLatch(1);
+            var between=new java.util.concurrent.CountDownLatch(1);
+            storage.execute(()->{try{gate.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+            try{
+                var earlier=lease.queueCheckpoint(first,storage);
+                var prior=version(lease,SavedWorldStart.PendingPlayerFile.STATISTICS);
+                assert lease.pendingPlayerVersion(SavedWorldStart.PendingPlayerFile.ADVANCEMENTS).isEmpty();
+                storage.execute(()->{try{between.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+                owner.rescueTick(8);
+                lease.drained(VERIFIED,close(joined,anchor,8.875));
+                var terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                var next=version(lease,SavedWorldStart.PendingPlayerFile.DATA);
+                assert next.departing()&&next.tick()==8&&next.sequence()>prior.sequence();
+                assert version(lease,SavedWorldStart.PendingPlayerFile.STATISTICS).equals(prior);
+                gate.countDown();earlier.get();
+                assert lease.pendingPlayerVersion(SavedWorldStart.PendingPlayerFile.STATISTICS).isEmpty();
+                assert version(lease,SavedWorldStart.PendingPlayerFile.DATA).equals(next);
+                between.countDown();assert terminal.get();assertEmptyVersions(lease);
+            }finally{gate.countDown();between.countDown();}
+        }
+        try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var prior=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,9.0),new PlayerInventory<>(),0,
+                    new StockPlayVitals(joined.savedData()),null,null,null,null);
+            lease.queueCheckpoint(prior,storage).get();
+            assertEmptyVersions(lease);
+            denied(()->lease.queueCheckpoint(prior,storage));
+            try{storage.submit(()->{lease.writeCheckpoint(prior);return null;}).get();throw new AssertionError("replayed handed capture");}
+            catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+            lease.drained(VERIFIED,close(joined,anchor,9.125));
+            try(var dead=Executors.newSingleThreadExecutor()){
+                dead.shutdown();
+                try{lease.queueOrdinaryDeparture(dead);throw new AssertionError("accepted on closed lane");}
+                catch(java.util.concurrent.RejectedExecutionException expected){}
+            }
+            assertEmptyVersions(lease);assert lease.hasDetachedWrite();
+            denied(()->owner.reservePlayer(VERIFIED));
+            assert lease.queueOrdinaryDeparture(storage).orElseThrow().get();assertEmptyVersions(lease);
+        }
+    }
+
+    /** A deliberately non-FIFO test lane must fail closed rather than apply
+     * an old capture after its terminal snapshot. No production scheduler is changed. */
+    private static void outOfOrderFamily(Path folder)throws Exception{
+        var fixture=setup(folder);
+        try(var owner=SavedWorldStart.openWithRescueJournal(fixture.world,fixture.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var first=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    new StockPlayVitals(joined.savedData()),null,null,stats(8).saveJson(),null);
+            var tasks=new ArrayList<Runnable>();
+            var reordered=new java.util.concurrent.AbstractExecutorService(){
+                public void execute(Runnable task){tasks.add(task);}
+                public void shutdown(){}
+                public List<Runnable> shutdownNow(){return List.of();}
+                public boolean isShutdown(){return false;}
+                public boolean isTerminated(){return false;}
+                public boolean awaitTermination(long duration,java.util.concurrent.TimeUnit u){return false;}
+            };
+            var checkpoint=lease.queueCheckpoint(first,reordered);
+            lease.drained(VERIFIED,close(joined,anchor,8.875));
+            var departure=lease.queueOrdinaryDeparture(reordered).orElseThrow();
+            assert tasks.size()==2;
+            storage.submit(tasks.getLast()).get();
+            try{departure.get();throw new AssertionError("out-of-order departure");}
+            catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+            // Only the exact rejected successor is retired, not its predecessor.
+            assert !version(lease,SavedWorldStart.PendingPlayerFile.DATA).departing();
+            storage.submit(tasks.getFirst()).get();
+            try{checkpoint.get();throw new AssertionError("stale predecessor");}
+            catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
+            assertEmptyVersions(lease);denied(()->owner.reservePlayer(VERIFIED));
+            assert read(fixture).batches().isEmpty();
+            assert Arrays.equals(fixture.oldNbt,Files.readAllBytes(fixture.world.resolve(NBT)));
+            assert Arrays.equals(fixture.oldStats,Files.readAllBytes(fixture.world.resolve(STATS)));
+            assert Arrays.equals(fixture.oldAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
         }
     }
 
