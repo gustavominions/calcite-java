@@ -2228,7 +2228,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Stock fixed frame signals in actual comparator, 384 native signals exact. Actual map raster/decorations owner, 49152 pixels and 16 native reads exact. Actual PreparedWorldPlay tick now delivers locked stock maps only to their current holder, native 4 raw bodies and 4 silent results exact, no socket E2E. Actual locked map tracking Overworld/End with verified stock equipment visibility, 54 native observations, 5 full/7 marker-only/42 silence exact. Mutable raster drawing, Nether game-time marker rotation, frame tracker and unrestricted updates still absent."
+      "java_evidence": "Stock fixed frame signals in actual comparator, 384 native signals exact. Actual map raster/decorations owner, 49152 pixels and 16 native reads exact. Actual PreparedWorldPlay tick now delivers locked stock maps only to their current holder, native 4 raw bodies and 4 silent results exact, no socket E2E. Actual locked stock map tracking Overworld/End and Nether with verified stock equipment visibility and authoritative carrier game time: 54 normal and 59 Nether native observations exact, including paused/negative/wrapped time. Mutable raster drawing, frame tracker and unrestricted updates still absent."
     },
     {
       "commit": "ce444328b8e85de3e410f1525b72fa3137758473",

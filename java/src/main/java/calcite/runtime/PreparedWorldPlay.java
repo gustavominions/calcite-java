@@ -1047,7 +1047,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(stack!=null&&mapHiddenEquipment.contains(stack.item())){hidden=true;break;}
         }
         var motion=entry.motion().snapshot();var pos=motion.position();
-        return new StockLockedMapDelivery.Pose(admitted.profile().name(),currentDimension(entry.join().dimension()),pos.x(),pos.z(),motion.facing().yaw(),hidden);
+        return new StockLockedMapDelivery.Pose(admitted.profile().name(),currentDimension(entry.join().dimension()),pos.x(),pos.z(),
+                motion.facing().yaw(),hidden,ticketWorld.authoritativeGameTime());
     }
 
     public void tick(long now) {

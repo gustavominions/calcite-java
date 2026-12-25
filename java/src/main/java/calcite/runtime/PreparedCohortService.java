@@ -405,6 +405,8 @@ public final class PreparedCohortService {
         default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
         /** Current saved-world game time, or -1 when the owner has no clock publication. */
         default long gameTime() { return -1; }
+        /** An actual level's game_time; an absent owner is distinct from any signed saved time. */
+        default java.util.OptionalLong authoritativeGameTime(){return java.util.OptionalLong.empty();}
         /** Current monotonic caller handoff, shared with the recording/replay tick timestamp. */
         default void handedMillis(long now)throws IOException {}
         default calcite.world.PreparedWorldBorder border(String dimension)throws IOException {

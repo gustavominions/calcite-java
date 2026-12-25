@@ -822,6 +822,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(targetPower(s)!=0)set(pos,with(s,"power","0"));
             return;
         }
+        if(is(s,"lectern")) {
+            // LecternBlock.changePowered and updateBelow. The stock simulation
+            // has the native non-experimental neighbor order (no RNG draw).
+            if(flag(s,"powered"))set(pos,with(s,"powered","false"));
+            neighbors.around(Direction.DOWN.move(pos),kind,pos,null,null);
+            return;
+        }
+        if(is(s,"sculk_catalyst")) {
+            // SculkCatalystBlock.tick clears the bloom, not its saved cursors.
+            if(flag(s,"bloom"))set(pos,with(s,"bloom","false"));
+            return;
+        }
         if(lightningRod(s)) {
             tickLightningRod(pos,s,kind);
             return;
@@ -1106,14 +1118,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
-                || is(s,"target") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s);
+                || is(s,"target") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern");
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
         if (button(s)) return flag(s,"powered") ? 15 : 0;
         if (is(s,"redstone_block")) return 15;
         if (is(s,"trapped_chest"))return Math.clamp(world.containers.count(pos),0,15);
-        if (is(s,"lever") || lightningRod(s)) return flag(s,"powered") ? 15 : 0;
+        if (is(s,"lever") || lightningRod(s) || is(s,"lectern")) return flag(s,"powered") ? 15 : 0;
         if (is(s,"target")||is(s,"sculk_sensor")) return targetPower(s);
         if (is(s,"calibrated_sculk_sensor")) return facing(s)==d?0:targetPower(s);
         if (is(s,"redstone_wire")) {
@@ -1130,6 +1142,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public int strong(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return d==Direction.UP?platePower(s):0;
         if (sculkSensor(s)) return d==Direction.UP?targetPower(s):0;
+        if (is(s,"lectern")) return d==Direction.UP&&flag(s,"powered")?15:0;
         if (is(s,"trapped_chest"))return d==Direction.UP?weak(s,pos,d,wires):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if (is(s,"repeater") || is(s,"comparator") || is(s,"observer")) return weak(s,pos,d,wires);

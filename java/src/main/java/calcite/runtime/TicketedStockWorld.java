@@ -286,6 +286,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     @Override public long gameTime() { return simulation == null ? 0 : simulation.gameTime(); }
+    @Override public java.util.OptionalLong authoritativeGameTime(){
+        check();return simulation==null?java.util.OptionalLong.empty():java.util.OptionalLong.of(simulation.gameTime());
+    }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
     @Override public java.util.OptionalLong generationSeed(String dimension){
@@ -687,6 +690,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
         @Override public long gameTime(){check();return timeline.gameTime;}
+        @Override public java.util.OptionalLong authoritativeGameTime(){check();return java.util.OptionalLong.of(timeline.gameTime);}
         @Override public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global) {
             world(dimension);
             var bank=global?timeline.clocks.global():timeline.clocks.effective(dimension);

@@ -41,8 +41,11 @@ final class StockLockedMapDelivery {
         }
         return null;
     }
-    record Pose(String name,String dimension,double x,double z,float yaw,boolean hidden){
-        Pose {Objects.requireNonNull(name);Objects.requireNonNull(dimension);}
+    record Pose(String name,String dimension,double x,double z,float yaw,boolean hidden,OptionalLong gameTime){
+        Pose {Objects.requireNonNull(name);Objects.requireNonNull(dimension);Objects.requireNonNull(gameTime);}
+        Pose(String name,String dimension,double x,double z,float yaw,boolean hidden){
+            this(name,dimension,x,z,yaw,hidden,OptionalLong.empty());
+        }
     }
     Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay){
         return open(inventory,inPlay,()->null);
@@ -76,7 +79,7 @@ final class StockLockedMapDelivery {
         return tag==null||tag instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty();
     }
     private static boolean supported(StockMapScaling.MapData d){
-        return d!=null&&d.locked()&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension()))
+        return d!=null&&d.locked()&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension())||"minecraft:the_nether".equals(d.dimension()))
                 &&none(d.contents().banners())&&none(d.contents().frames())&&d.contents().marks()==null;
     }
     private StockMapScaling.MapData read(int id){
@@ -114,7 +117,8 @@ final class StockLockedMapDelivery {
         Holding find(Carrier carrier){for(var h:holders)if(h.player==carrier)return h;return null;}
         private void decorationsDirty(){for(var h:holders)h.dirtyDecorations=true;}
         private void remove(String key){decorations.remove(key);decorationsDirty();}
-        private void mark(String name,Pose pose){
+        private boolean nether(){return "minecraft:the_nether".equals(data.dimension());}
+        private void mark(String name,Pose pose,OptionalLong time){
             float scale=(float)(1<<data.scale());
             float dx=(float)(pose.x()-data.centerX())/scale,dz=(float)(pose.z()-data.centerZ())/scale;
             int kind=0;
@@ -123,7 +127,16 @@ final class StockLockedMapDelivery {
                 else if(data.unlimited())kind=7;
                 else{remove(name);return;}
             }
-            double yaw=pose.yaw();int rotation=(int)((yaw+(yaw<0?-8D:8D))*16D/360D)&15;
+            int rotation;
+            if(nether()){
+                // Native Level.time_now is the *ticking* carrier's level game_time,
+                // even when the other holder whose icon is updated is in the Nether.
+                // Java signed int overflow supplies the native wrapping operations.
+                int step=(int)(time.orElseThrow()/10L);
+                rotation=((step*step*34187121+step*121)>>15)&15;
+            }else{
+                double yaw=pose.yaw();rotation=(int)((yaw+(yaw<0?-8D:8D))*16D/360D)&15;
+            }
             var marker=new PlayMapPackets.Decoration(kind,coordinate(dx),coordinate(dz),(byte)rotation,Optional.empty());
             if(!marker.equals(decorations.put(name,marker)))decorationsDirty();
         }
@@ -134,7 +147,7 @@ final class StockLockedMapDelivery {
         }
         boolean tick(Carrier carrier){
             var current=carrier.pose();
-            if(data.tracking()&&current==null)return false;
+            if(data.tracking()&&(current==null||nether()&&current.gameTime().isEmpty()))return false;
             if(find(carrier)==null)holders.add(new Holding(carrier,current==null?"":current.name()));
             // The native ordered removal deliberately advances past the next slot
             // after removal, including when its decoration was already absent.
@@ -145,7 +158,7 @@ final class StockLockedMapDelivery {
                 var at=h.player==carrier?current:h.player.pose();
                 if(data.tracking()){
                     if(at==null)return false;
-                    if(data.dimension().equals(at.dimension()))mark(h.name,at);
+                    if(data.dimension().equals(at.dimension()))mark(h.name,at,current.gameTime());
                 }
                 // Native removes another hidden holder's decoration even on
                 // non-tracking maps (and the remove dirties the list even if absent).

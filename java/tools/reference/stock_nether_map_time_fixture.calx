@@ -1,0 +1,64 @@
+module rig.port_nether_map_time
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(entity:i32,serial:i64,id:i32,nether:bool,x:f64,z:f64,yaw:f32,hidden:bool)->Carrier{
+    return Carrier{entity:entity,serial:serial,name:"p{entity}",dimension:if nether {String("minecraft:the_nether")} else {String("minecraft:overworld")},x:x,z:z,y_rot:yaw,maps:[(String("minecraft:filled_map"),id)],hidden:hidden}
+}
+fn held(id:i32)->Tag{
+    return parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id}\}\}")!
+}
+fn step(data:mut MapData,me:Carrier,all:List<Carrier>,id:i32,time:i64){
+    _=data.tick_carried_by(me.copy(),held(id),id,Carriers.of(all.copy()),time,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        var pixels=MapPixels()
+        if let patch=sent.patch{pixels=MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}}
+        var marks=MapDecorationsShown()
+        if let dec=sent.decorations{
+            var out=List<MapDecorationShown>()
+            for d in dec {out.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:none})}
+            marks=MapDecorationsShown{shown:some(out)}
+        }
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:marks,patch:pixels},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{println("-")}
+}
+fn made()->MapData{
+    var data=MapData.fresh(0.0,0.0,0,true,true,String("minecraft:the_nether"))
+    data.locked=true
+    for i in 0usize..16384{data.colors[i]=u8.wrap(i32.wrap(i)*73+11)}
+    return data
+}
+pub fn main(){
+    var m=made()
+    let a=player(1,10,7,true,5.0,6.0,123.0f32,false)
+    // The physical test source starts with level.dat Time=12345 and pauses twice.
+    for time in [12345i64,12346i64,12347i64,12347i64,12347i64,12348i64,12349i64,12350i64,12351i64,12352i64,12353i64,12354i64,12355i64,12356i64,12357i64,12358i64,12359i64,12360i64] {
+        step(mut m,a,[a.copy()],7,time)
+    }
+    var two=made()
+    for i in 0..24 {
+        let second=player(2,20,8,true,f64(i)*20.0,-11.75,-95.0f32,i>=14 and i<18)
+        let first=player(1,10,8,i<5,5.0,6.0,135.0f32,false)
+        let me=if i%2==0 {first.copy()} else {second.copy()}
+        let time=i64(i)*199-900i64
+        step(mut two,me,[first.copy(),second.copy()],8,time)
+    }
+    var id=100
+    for n in [0i64,1i64,9i64,10i64,19i64,20i64,-1i64,-9i64,-10i64,-19i64,-20i64,21474836470i64,21474836480i64,-21474836480i64,-21474836490i64,9223372036854775807i64,-9223372036854775807i64-1i64]{
+        var map=made()
+        let p=player(1,10,id,true,5.0,6.0,123.0f32,false)
+        step(mut map,p,[p.copy()],id,n)
+        id+=1
+    }
+}

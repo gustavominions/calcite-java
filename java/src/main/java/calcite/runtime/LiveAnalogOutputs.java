@@ -88,6 +88,30 @@ final class LiveAnalogOutputs {
         var above=Direction.UP.move(pos); var s=world.state(above);
         return s.isPresent() && conductor.test(s.getAsInt(),above);
     }
+    /** Native book_pages: an absent removed component differs from an empty book. */
+    private static OptionalInt lecternPages(Map<String,Tag> entity){
+        if(!(entity.get("Book") instanceof CompoundTag book))return OptionalInt.empty();
+        var fields=book.children();
+        Map<String,Tag> patch=fields.get("components") instanceof CompoundTag c?c.children():Map.of();
+        String key=patch.containsKey("minecraft:written_book_content")?"minecraft:written_book_content":
+                patch.containsKey("minecraft:writable_book_content")?"minecraft:writable_book_content":null;
+        if(key!=null){
+            int pages=patch.get(key) instanceof CompoundTag c&&c.children().get("pages") instanceof ListTag list
+                    ?list.elements().size():0;
+            return OptionalInt.of(pages);
+        }
+        if(new StringTag("minecraft:writable_book").equals(fields.get("id"))
+                &&!patch.containsKey("!minecraft:writable_book_content"))return OptionalInt.of(0);
+        return OptionalInt.empty();
+    }
+    static int lecternSignal(boolean hasBook,Map<String,Tag> tags){
+        if(!hasBook)return 0;
+        var content=lecternPages(tags);
+        int pages=content.orElse(0),saved=tags.get("Page") instanceof IntTag page?page.value():0;
+        int page=Math.min(Math.max(0,saved),pages-1);
+        float progress=pages>1?(float)page/((float)pages-1f):1f;
+        return (int)Math.floor(progress*14f)+(content.isPresent()?1:0);
+    }
     OptionalInt output(BlockPos pos,int state,Direction towardComparator) {
         String block=name.apply(state), path=block.startsWith("minecraft:")?block.substring(10):block;
         if(path.equals("cake"))return OptionalInt.of((7-prop(state,"bites",0))*2);
@@ -126,6 +150,7 @@ final class LiveAnalogOutputs {
             String id=path.endsWith("shulker_box")?"minecraft:shulker_box":block;
             return OptionalInt.of(signal(fullness(entity(pos,id),size),size));
         }
+        if(path.equals("lectern"))return OptionalInt.of(flag(state,"has_book")?lecternSignal(true,entity(pos,block)):0);
         if(path.equals("chiseled_bookshelf"))return OptionalInt.of(number(entity(pos,block).get("last_interacted_slot"),-1)+1);
         if(path.equals("command_block")||path.equals("chain_command_block")||path.equals("repeating_command_block"))
             return OptionalInt.of(number(entity(pos,"minecraft:command_block").get("SuccessCount"),0));

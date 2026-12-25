@@ -741,3 +741,16 @@ supervisor support is claimed beyond the tested owner slices.
   nested, unknown and preprocessing-canceled commands refused, deferred
   zero-read receipt and next command healthy. Live generated starts,
   recording/replay and other locate routes remain unsupported.
+
+## Fortieth implementation slice
+
+- #1791 actual stock locked Nether map marker rotation uses authoritative
+  saved game time from the ticking carrier's world, paused ticks and
+  wrapped long arithmetic. 59 native observations, 20 full and 5 delta
+  bodies plus 34 silences exact; physical world and maps unchanged.
+- Additional stock lectern/catalyst block owners: native book_pages
+  default/patch and f32 comparator calculation, 11,110 derived outcomes,
+  192 directional signals, actual comparator 4→15, below-neighbor lamp
+  shutoff and catalyst bloom release. Physical saved queues and block
+  entities exact after reopen. No expanded book menu or catalyst cursor
+  behavior claimed.
