@@ -32,6 +32,12 @@ final class StockWorldRescue implements AutoCloseable {
     /** Replay before the world reads any metadata or opens its stores. */
     static StockWorldRescue open(Path world, Path directory, String level, long maxBytes, FileLock lease)
             throws IOException {
+        return recover(world,directory,level,maxBytes,lease).start();
+    }
+
+    /** Reconcile earlier logs before loading world metadata, but do not name a
+     * new writer's level identity until the initial current-version write. */
+    static Recovered recover(Path world,Path directory,String level,long maxBytes,FileLock lease)throws IOException {
         directory = directory.toAbsolutePath().normalize();
         if (maxBytes <= 0 || level.isEmpty() || directory.startsWith(world) || world.startsWith(directory))
             throw new IOException("choose a separate rescue directory, level name and positive size");
@@ -54,20 +60,48 @@ final class StockWorldRescue implements AutoCloseable {
             StockRescueReplay.applyOwned(world, lease, level, journals, (int) java.time.Instant.now().getEpochSecond());
             RescueRetirement.retire(directory,level,lease,journals);
         }
-        String id = UUID.randomUUID().toString().replace("-", "");
-        Path target = directory;
-        var rotation = RescueJournalRotation.open(target, "journal", maxBytes, () -> {
-            Path path = world.resolve("level.dat");
-            if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile())
-                throw new IOException("expected a regular level.dat");
-            byte[] bytes;
-            try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
-                bytes = AnvilCompression.readBounded(input, AnvilCompression.MAX_COMPRESSED_BYTES);
-            }
-            return new RescueJournalFrames.Header(level, MinecraftProtocol.DATA_VERSION, id,
-                    SavedWorldWritePlan.digest(bytes), System.currentTimeMillis());
-        });
-        return new StockWorldRescue(world,level,rotation);
+        return new Recovered(world,directory,level,maxBytes,lease);
+    }
+
+    static final class Recovered {
+        private final Path world,directory;
+        private final String level;
+        private final long maxBytes;
+        private final FileLock lease;
+        private boolean used;
+        private Recovered(Path world,Path directory,String level,long maxBytes,FileLock lease){
+            this.world=world;this.directory=directory;this.level=level;this.maxBytes=maxBytes;this.lease=lease;
+        }
+
+        synchronized StockWorldRescue start()throws IOException{return start(null);}
+
+        synchronized StockWorldRescue start(String firstLevelHash)throws IOException{
+            if(used||!lease.isValid()||lease.isShared())throw new IOException("recovered journal start no longer owned");
+            used=true;
+            for(Path p=directory;p!=null;p=p.getParent())
+                if(!Files.readAttributes(p,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
+                    throw new IOException("rescue path changed before first level writer");
+            if(!OfflineWorldRecovery.journals(directory,768<<20).isEmpty())
+                throw new IOException("rescue journal appeared after completed recovery");
+            String id = UUID.randomUUID().toString().replace("-", "");
+            boolean[] first={true};
+            var rotation = RescueJournalRotation.open(directory, "journal", maxBytes, () -> {
+                Path path = world.resolve("level.dat");
+                if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile())
+                    throw new IOException("expected a regular level.dat");
+                byte[] bytes;
+                try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+                    bytes = AnvilCompression.readBounded(input, AnvilCompression.MAX_COMPRESSED_BYTES);
+                }
+                String hash=SavedWorldWritePlan.digest(bytes);
+                if(first[0]&&firstLevelHash!=null&&!firstLevelHash.equals(hash))
+                    throw new IOException("level.dat changed before the first rescue journal header");
+                first[0]=false;
+                return new RescueJournalFrames.Header(level, MinecraftProtocol.DATA_VERSION, id,
+                        hash, System.currentTimeMillis());
+            });
+            return new StockWorldRescue(world,level,rotation);
+        }
     }
 
     synchronized void tick(long tick) { this.tick = tick; }

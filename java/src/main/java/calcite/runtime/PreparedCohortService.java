@@ -495,6 +495,9 @@ public final class PreparedCohortService {
 
     @FunctionalInterface public interface TicketedWorldFactory {
         TicketedWorld open(SavedWorldStart world) throws IOException;
+        /** Ordinary cold reopen only; private staging, replay and newly
+         * created or special restart worlds retain their separate routes. */
+        default boolean refreshReopenedLevel(){return false;}
     }
 
     private static final class Slot {
@@ -617,15 +620,16 @@ public final class PreparedCohortService {
         return run(listener,path,baseRegistries,verifier,policy,presentation,afterTick,worldFactory,publications,chat,null);
     }
 
-    private static SavedWorldStart openWorld(Path path,RescueOptions rescue,boolean stock)throws IOException {
-        if(stock){
+    private static SavedWorldStart openWorld(Path path,RescueOptions rescue,TicketedWorldFactory stock)throws IOException {
+        if(stock!=null){
             final SavedWorldStart world;
-            if(rescue==null)world=SavedWorldStart.openForStockStartup(path,null,null,0);
-            else {
-                Path name=path.toAbsolutePath().normalize().getFileName();
-                if(name==null)throw new IOException("rescue requires a named world directory");
-                world=SavedWorldStart.openForStockStartup(path,rescue.directory(),name.toString(),rescue.maxBytes());
-            }
+            Path name=path.toAbsolutePath().normalize().getFileName();
+            if(rescue!=null&&name==null)throw new IOException("rescue requires a named world directory");
+            if(stock.refreshReopenedLevel())
+                world=SavedWorldStart.openForReopenedStockStartup(path,rescue==null?null:rescue.directory(),
+                        rescue==null?null:name.toString(),rescue==null?0:rescue.maxBytes(),System.currentTimeMillis());
+            else if(rescue==null)world=SavedWorldStart.openForStockStartup(path,null,null,0);
+            else world=SavedWorldStart.openForStockStartup(path,rescue.directory(),name.toString(),rescue.maxBytes());
             // Stock cold startup, after metadata migration/recovery and
             // before any generation, not passive reads or private staging.
             for(var warning:calcite.world.OlderDimensions.warnings(path))
@@ -669,12 +673,15 @@ public final class PreparedCohortService {
         var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
         var shutdown=policy.shutdownStatus();
         shutdown.enter("saved world startup");
-        try(listener;var world=openWorld(path,rescue,worldFactory!=null);
+        try(listener;var world=openWorld(path,rescue,worldFactory);
             var stalls=policy.stallSnapshotFolder()==null?null:new TickStallSnapshots(
                     policy.stallSnapshotFolder(),java.time.Clock.systemDefaultZone(),System.err::println);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
             var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
-            if(worldFactory!=null)world.enableTicketedBootstrap();
+            if(worldFactory!=null){
+                world.enableTicketedBootstrap();
+                world.enqueueStockFirstLevel(storage);
+            }
             var registries=world.registry(baseRegistries);
             var config=Objects.requireNonNull(afterTick.networkConfiguration(world.configuration(registries,policy.brand())));
             var chatAudience=chat==null?null:PlaySignedChatAudience.authenticatedCohort(registries,policy.capacity(),

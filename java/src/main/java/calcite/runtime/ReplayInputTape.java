@@ -31,6 +31,7 @@ public final class ReplayInputTape implements AutoCloseable {
     public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242, JAVA_PLAY_ADMISSION=243,
             JAVA_PLAY_FINAL_OPTIONS=244;
     private static final int JAVA_SERVER_LIST=245;
+    static final int JAVA_LEVEL_SEED=247;
 
     public enum Mode { LIVE, RECORD, REPLAY }
     public record Input(int tag, long connection, long time, String command) {}
@@ -69,7 +70,9 @@ public final class ReplayInputTape implements AutoCloseable {
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
-    private boolean closed,startupListWritten;
+    private boolean closed,startupListWritten,playAdmissionWritten;
+    private final java.util.Map<String,Long> levelSeeds=new java.util.LinkedHashMap<>();
+    private int consumedLevelSeeds;
     private String replayMotd="Calcite Java";
     private Optional<StatusIcon> replayIcon=Optional.empty();
 
@@ -83,6 +86,7 @@ public final class ReplayInputTape implements AutoCloseable {
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
             if(record.tag()==LOCATED)hasLocates=true;
+            if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
             else if(record.tag()==LOGGED)lines.add(record);
             else inputs.add(record);
@@ -100,7 +104,10 @@ public final class ReplayInputTape implements AutoCloseable {
         }
     }
     public static ReplayInputTape replay(Path path)throws IOException{
-        var tape=new ReplayInputTape(Mode.REPLAY,null,CalciteInputLog.decode(Files.readAllBytes(path)));
+        var read=CalciteInputLog.decode(Files.readAllBytes(path));
+        var seeds=readLevelSeeds(read);
+        var tape=new ReplayInputTape(Mode.REPLAY,null,read);
+        tape.levelSeeds.putAll(seeds);
         if(!tape.inputs.isEmpty()&&tape.inputs.peek().tag()==JAVA_SERVER_LIST){
             var fields=new PacketReader(tape.inputs.remove().body());
             tape.replayMotd=fields.string(4000);
@@ -177,6 +184,46 @@ public final class ReplayInputTape implements AutoCloseable {
         return Optional.of(new Input(tag,connection,time,command));
     }
 
+    /**
+     * One startup runtime RNG seed for an actual level, distinct from the saved worldgen seed
+     * and any authentication. The replay world opens before its first tick, so this is Java
+     * startup metadata rather than a timed native RANDOM input.
+     */
+    public long levelSeed(String dimension,LongSupplier entropy)throws IOException{
+        owner();Objects.requireNonNull(entropy);
+        if(!validLevelSeedName(dimension))throw new IllegalArgumentException("invalid level seed dimension");
+        if(mode==Mode.REPLAY){
+            if(levelSeeds.isEmpty())return entropy.getAsLong(); // previous Java recordings
+            Long seed=levelSeeds.get(dimension);
+            if(seed==null||consumedLevelSeeds>=levelSeeds.size())
+                throw new ProtocolException("missing or already consumed recorded level seed for "+dimension);
+            // Match the actual factory's startup level ordering, not only its set of names.
+            var expected=levelSeeds.keySet().stream().skip(consumedLevelSeeds).findFirst().orElseThrow();
+            if(!expected.equals(dimension))throw new ProtocolException("recorded level seed order differs");
+            consumedLevelSeeds++;return seed;
+        }
+        if(mode==Mode.LIVE)return entropy.getAsLong();
+        if(playAdmissionWritten||levelSeeds.containsKey(dimension))throw new IllegalStateException("level seed already admitted or too late");
+        long seed=entropy.getAsLong();levelSeeds.put(dimension,seed);
+        add(JAVA_LEVEL_SEED,new PacketWriter().string(dimension,256).i64(seed).toByteArray());
+        return seed;
+    }
+    private static boolean validLevelSeedName(String dimension){
+        return dimension!=null&&dimension.length()<=256&&dimension.matches("[a-z0-9_.-]+:[a-z0-9/._-]+");
+    }
+    private static java.util.Map<String,Long> readLevelSeeds(CalciteInputLog.Read read)throws IOException{
+        var seeds=new java.util.LinkedHashMap<String,Long>();boolean play=false;
+        for(var rec:read.records()){
+            if(rec.tag()==JAVA_PLAY_ADMISSION||rec.tag()==JAVA_PLAY_JOIN||rec.tag()==JAVA_PLAY_PACKET
+                    ||rec.tag()==JAVA_PLAY_FINAL_OPTIONS||rec.tag()==JAVA_PLAY_LEAVE)play=true;
+            if(rec.tag()!=JAVA_LEVEL_SEED)continue;
+            var r=new PacketReader(rec.body());String dim=r.string(256);long seed=r.i64();r.finish();
+            if(play||!validLevelSeedName(dim)||seeds.putIfAbsent(dim,seed)!=null)
+                throw new ProtocolException("invalid recorded level seed");
+        }
+        return seeds;
+    }
+
     public boolean recordedLocateAnswers(){return recordedLocateAnswers;}
 
     /** Optional native worker result at this exact position. A different stage, earlier answer
@@ -222,21 +269,24 @@ public final class ReplayInputTape implements AutoCloseable {
         if(mode==Mode.REPLAY){
             byte[] body=new PacketWriter().varLong(connection).raw(packet).toByteArray();
             if(!Arrays.equals(answer(JAVA_PLAY_PACKET),body))throw new IllegalStateException("Play packet differs at tick "+ticks);
-        }else add(JAVA_PLAY_PACKET,new PacketWriter().varLong(connection).raw(packet).toByteArray());
+        }else {playAdmissionWritten=true;add(JAVA_PLAY_PACKET,new PacketWriter().varLong(connection).raw(packet).toByteArray());}
     }
     /** Records the verified Play owner, without authentication tokens or encryption keys. */
     public void playJoined(long connection,java.util.UUID player){
         owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        playAdmissionWritten=true;
         add(JAVA_PLAY_JOIN,new PacketWriter().varLong(connection).uuid(player).toByteArray());
     }
     /** Record final Play options without recording a verifier receipt or any credentials. */
     public void playJoined(long connection,calcite.wire.LoginConfigurationSession.Result admission){
         owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        playAdmissionWritten=true;
         add(JAVA_PLAY_ADMISSION,new PacketWriter().varLong(connection)
                 .byteArray(ReplayAdmission.encode(admission),1_048_576).toByteArray());
     }
     public void playFinalOptions(long connection,calcite.wire.LoginConfigurationSession.Result admission){
         owner();if(mode!=Mode.RECORD)throw new IllegalStateException("not recording");
+        playAdmissionWritten=true;
         add(JAVA_PLAY_FINAL_OPTIONS,new PacketWriter().varLong(connection)
                 .byteArray(ReplayAdmission.encode(admission),1_048_576).toByteArray());
     }
@@ -386,6 +436,7 @@ public final class ReplayInputTape implements AutoCloseable {
     /** Count unproduced output and reject unconsumed input rather than claiming a match. */
     public void finishReplay(){
         owner();if(mode!=Mode.REPLAY)return;
+        if(consumedLevelSeeds!=levelSeeds.size())difference("unconsumed recorded level seed");
         while(!packets.isEmpty()){packets.remove();compared++;difference("missing packet");}
         while(!lines.isEmpty()){lines.remove();compared++;difference("missing log line");}
         if(!inputs.isEmpty())difference("unconsumed input record "+inputs.peek().tag());

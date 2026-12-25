@@ -793,3 +793,19 @@ supervisor support is claimed beyond the tested owner slices.
   112 authentic bundle samples and nine physical state publications,
   lamp queue/cold reopen. Unsupported custom biome/player controls
   not activated.
+
+## Forty-third implementation slice
+
+- #1807 actual ordinary existing stock cold startup now enqueues the
+  immutable first level.dat refresh on its real storage executor under
+  the same lease, allowing read-only initialization before the first
+  publication fence. Exact prior backup/current primary and new journal
+  identity, real recovery, clean refusal fallback and ambiguous drift
+  fencing, actual cohort first save. New/migrated, recorded, plugin
+  and supervised paths remain separate; full startup timing not claimed.
+- #1749 replay prerequisite: actual three-realm game runtime seeds
+  captured in ordered Java metadata and consumed before private
+  reopen; no replay entropy, native first weather timers and mixed
+  draws/terminal snapshots exact. Full encrypted TCP replay remains
+  divergent at asynchronous chunk publication order/batching, so
+  locate recording/replay stays refused.

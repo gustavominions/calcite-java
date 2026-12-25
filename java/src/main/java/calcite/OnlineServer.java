@@ -306,7 +306,7 @@ final class OnlineServer {
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {
-            if(tape!=null)tape.startupServerList(listing.initial());
+            if(tape!=null){tape.startupServerList(listing.initial());factory.withReplaySeeds(tape);}
             if(tape!=null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty())
                 tape.startupPlugins(List.of());
             plugins.bindPermissions(id->opts.operators.getOrDefault(id,0),null);
@@ -607,14 +607,23 @@ final class OnlineServer {
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
                         List.of());
                 System.out.println("Online server listening on " + listener.boundAddress());
+                var startupFactory=new PreparedCohortService.TicketedWorldFactory(){
+                    @Override public boolean refreshReopenedLevel(){
+                        // CAL-3152 ordinary existing stock cold start. Keep new,
+                        // recorded, plugin and supervised restart routes unchanged.
+                        return opts.createSeed==null&&opts.createFlatSeed==null&&opts.recordReplay==null
+                                &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&holder==null;
+                    }
+                    @Override public PreparedCohortService.TicketedWorld open(calcite.world.SavedWorldStart save)throws IOException{
+                        scoreboard.set(StockScoreboardCommands.open(save));
+                        dataCommands.bind(save);
+                        commandFeedback.set(save.commandFeedback());
+                        commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
+                        return factory.open(save);
+                    }
+                };
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
-                        presentation, callbacks, save->{
-                            scoreboard.set(StockScoreboardCommands.open(save));
-                            dataCommands.bind(save);
-                            commandFeedback.set(save.commandFeedback());
-                            commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
-                            return factory.open(save);
-                        }, publications, chat, opts.rescueJournal==null?null:
+                        presentation, callbacks, startupFactory, publications, chat, opts.rescueJournal==null?null:
                                 new PreparedCohortService.RescueOptions(opts.rescueJournal,opts.rescueBytes));
                 System.out.println("Stopped after " + result.ticks() + " ticks.");
             }

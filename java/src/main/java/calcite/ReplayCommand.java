@@ -104,6 +104,7 @@ final class ReplayCommand {
                 var advertised=tape.replayServerList(opts.players());
                 var factory=new OnlineWorldFactory(opts.assets(),registry,publications,
                         (dimension,edit)->publications.sink(dimension).accept(edit),rate::runs,true);
+                factory.withReplaySeeds(tape);
                 return new ReplayDriver.Environment(){
                     private StockScoreboardCommands scoreboard;
                     @Override public PreparedCohortService.TicketedWorld openWorld(SavedWorldStart save)throws IOException{

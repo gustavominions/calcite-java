@@ -55,6 +55,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final java.util.function.BooleanSupplier runsNormally;
     private final boolean broadcastConsoleToOps;
     private final java.util.function.ToLongFunction<String> levelSeeds;
+    private calcite.runtime.ReplayInputTape replaySeeds;
+    private boolean runtimeSeedsIssued;
 
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
@@ -97,6 +99,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         ticks = SavedChunkTicks.stockOwner();
     }
 
+    /** Bind the existing owner recording before any world opens. Replay takes runtime seeds
+     * from this tape, not from the saved generation seed or new system entropy. */
+    void withReplaySeeds(calcite.runtime.ReplayInputTape tape){
+        if(replaySeeds!=null||runtimeSeedsIssued||tape==null)throw new IllegalStateException("invalid level seed tape binding");
+        replaySeeds=tape;
+    }
     private static java.util.function.ToLongFunction<String> entropySeeds(){
         var entropy=new java.security.SecureRandom();
         return dimension->{
@@ -128,9 +136,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var levelRandoms=new java.util.LinkedHashMap<String,RandomGenerator>();
         boolean reportToOps=broadcastConsoleToOps&&save.commandFeedback();
         var specs = new ArrayList<TicketedStockWorld.Spec>();
+        runtimeSeedsIssued=true;
         for (var realm : save.realms()) {
             String dimension = realm.name();
-            RandomGenerator levelRandom=new StockLevelRandom(levelSeeds.applyAsLong(dimension));
+            long runtimeSeed=replaySeeds==null?levelSeeds.applyAsLong(dimension)
+                    :replaySeeds.levelSeed(dimension,()->levelSeeds.applyAsLong(dimension));
+            RandomGenerator levelRandom=new StockLevelRandom(runtimeSeed);
             levelRandoms.put(dimension,levelRandom);
             var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
             specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {

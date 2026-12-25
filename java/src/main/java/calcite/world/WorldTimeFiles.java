@@ -438,6 +438,53 @@ final class WorldTimeFiles {
         }
     }
 
+    /** The native reopened current-version first level's immutable source and
+     * replacement. No temp files or target writes are made by its capture. */
+    static FirstLevelPlan prepareFirstLevel(Path world,LevelData expected,long lastPlayed)throws IOException{
+        var level=Image.capture(world.resolve("level.dat"));
+        var backup=Image.capture(world.resolve("level.dat_old"));
+        var doc=document(level);var root=(CompoundTag)doc.tag();var data=child(root,"Data");
+        LevelData.requireCurrent(data);
+        if(!expected.initialized()||!LevelData.parse(data).equals(expected))
+            throw new IOException("reopened first level source changed or not initialized");
+        var next=expected.writePreserving(data,lastPlayed);
+        var raw=encode(doc.name(),replace(root,"Data",next));
+        return new FirstLevelPlan(level,backup,raw,LevelData.parse(next));
+    }
+
+    static final class FirstLevelPlan {
+        private final Image level,backup;
+        private final byte[] raw;
+        private final LevelData next;
+        private boolean used;
+        private FirstLevelPlan(Image level,Image backup,byte[] raw,LevelData next){this.level=level;this.backup=backup;this.raw=raw;this.next=next;}
+        LevelData nextMetadata(){return next;}
+        String originalDigest(){return level.digest();}
+        void verifyOriginal()throws IOException{level.verify();backup.verify();}
+        String publish(Runnable begins)throws IOException{
+            if(used)throw new IOException("first level plan already used");
+            used=true;verifyOriginal();
+            try(var prior=Stage.copy(backup.path(),level.bytes());
+                var next=Stage.gzip(level.path(),raw)){
+                // The old primary and its own exact previous backup are the
+                // before-images; neither is replaced if either drifted.
+                if(!java.util.Arrays.equals(prior.image().bytes(),level.bytes()))
+                    throw new IOException("staged first level backup differs");
+                var replacement=next.image();
+                if(!java.util.Arrays.equals(AnvilCompression.GZIP.decompress(replacement.bytes()),raw))
+                    throw new IOException("staged first level replacement differs");
+                verifyOriginal();
+                begins.run();
+                prior.publishMetadata(ignored->{});
+                next.publishMetadata(ignored->{});
+                if(!Objects.equals(level.digest(),Image.capture(backup.path()).digest())
+                        ||!Objects.equals(replacement.digest(),Image.capture(level.path()).digest()))
+                    throw new IOException("published first level or exact backup differs");
+                return replacement.digest();
+            }
+        }
+    }
+
     /** Initialize only the spawn and initialized fields, retaining all other level data. */
     static void initializeSpawn(Path world, LevelData expected, LevelData.Spawn spawn,
                                 Runnable begins, StagedWitness observer)throws IOException {

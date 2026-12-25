@@ -103,7 +103,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private calcite.runtime.StockMapScaling stockMapScaling;
     private StockCommandStorage stockCommandStorage;
     private StockScoreboardSave stockScoreboardSave;
-    private StockWorldRescue rescue;
+    private volatile StockWorldRescue rescue;
+    private FirstLevelOwner firstLevel; // established before this world lease escapes open()
     private record RescueSetup(Path directory,String level,long maxBytes) {}
 
     /** A save reached publication, so the disk may contain only some of its changes. */
@@ -153,6 +154,90 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Exclusive stock startup may initialize an unfinished world before admitting players. */
     public static SavedWorldStart openForStockStartup(Path path,Path journal,String journalLevel,long maxBytes)throws IOException {
         return open(path,true,false,false,journal==null?null:new RescueSetup(journal,journalLevel,maxBytes),true);
+    }
+
+    /** Current initialized ordinary cold service startup. The first writer
+     * is queued explicitly after admission-independent startup validation;
+     * private creation, migrations and other open routes keep their behavior. */
+    public static SavedWorldStart openForReopenedStockStartup(Path path,Path journal,String journalLevel,long maxBytes,
+            long lastPlayed)throws IOException {
+        return open(path,true,false,false,journal==null?null:new RescueSetup(journal,journalLevel,maxBytes),true,true,lastPlayed);
+    }
+
+    private final class FirstLevelOwner {
+        private final WorldTimeFiles.FirstLevelPlan plan;
+        private final StockWorldRescue.Recovered recovered;
+        private volatile java.util.concurrent.FutureTask<Void> task;
+        private volatile boolean ready;
+        private FirstLevelOwner(WorldTimeFiles.FirstLevelPlan plan,StockWorldRescue.Recovered recovered){
+            this.plan=plan;this.recovered=recovered;
+        }
+        private void write()throws IOException{
+            active(); // The enclosing close waits for this task before ending the lease.
+            boolean[] begun={false};String namedLevel;
+            try{namedLevel=plan.publish(()->begun[0]=true);level=plan.nextMetadata();}
+            catch(IOException failed){
+                if(begun[0]){
+                    var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failed);
+                    uncertainSave=uncertain;throw uncertain;
+                }
+                // Native failure fallback can continue on the exact prior
+                // level. An ambiguous or partly published source is not a fallback.
+                try{plan.verifyOriginal();namedLevel=plan.originalDigest();}
+                catch(IOException changed){failed.addSuppressed(changed);throw failed;}
+                System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,
+                        "Initial level.dat write refused; keeping the verified previous level",failed);
+            }catch(RuntimeException failed){
+                if(begun[0]){
+                    var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failed);
+                    uncertainSave=uncertain;throw uncertain;
+                }
+                throw failed;
+            }
+            // Journal identity comes from the physical image after the
+            // successful first write (or exact old-image refusal).
+            if(recovered!=null)rescue=recovered.start(namedLevel);
+            ready=true;
+        }
+    }
+
+    /** Actual first task of the ordinary service's serial storage lane. */
+    public synchronized boolean enqueueStockFirstLevel(java.util.concurrent.ExecutorService lane)throws IOException{
+        Objects.requireNonNull(lane);active();
+        var first=firstLevel;
+        if(first==null)return false;
+        if(first.task!=null)throw new IOException("stock first level already handed off");
+        var task=new java.util.concurrent.FutureTask<Void>(()->{first.write();return null;});
+        first.task=task;
+        try{lane.execute(task);}
+        catch(java.util.concurrent.RejectedExecutionException refused){
+            first.task=null;throw new IOException("stock first level storage lane refused",refused);
+        }
+        return true;
+    }
+
+    private void awaitStockFirstLevel()throws IOException{
+        var first=firstLevel;
+        if(first==null||first.ready)return;
+        var task=first.task;
+        if(task==null)throw new IOException("stock first level has not been handed to storage");
+        try{task.get();}
+        catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();throw new IOException("initial level save wait interrupted",interrupted);
+        }catch(java.util.concurrent.ExecutionException failed){throw new IOException("initial level save failed",failed.getCause());}
+    }
+
+    /** A stop or failed later startup cannot close the file lease under the
+     * first writer, even when the caller's wait is interrupted. */
+    private IOException drainFirstLevel(){
+        var first=firstLevel;
+        if(first==null||first.task==null)return null;
+        boolean interrupted=false;
+        try{
+            for(;;)try{first.task.get();return null;}
+            catch(InterruptedException wait){interrupted=true;}
+            catch(java.util.concurrent.ExecutionException failed){return new IOException("initial level save failed",failed.getCause());}
+        }finally{if(interrupted)Thread.currentThread().interrupt();}
     }
 
     /** Permit validated entity and block-entity data when the ticketed world owns their activation. */
@@ -220,10 +305,12 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     synchronized void rescueFile(String key,byte[] bytes)throws IOException {
+        awaitStockFirstLevel();
         if(rescue!=null)rescue.file(key,bytes);
     }
 
     private void rescueStages(List<WorldTimeFiles.Staged> stages)throws IOException {
+        awaitStockFirstLevel();
         if(rescue!=null)rescue.files(stages);
     }
 
@@ -238,6 +325,11 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity,boolean preflight,
                                         RescueSetup setup,boolean stockStartup)throws IOException {
+        return open(path,poseContinuity,editableContinuity,preflight,setup,stockStartup,false,0);
+    }
+
+    private static SavedWorldStart open(Path path,boolean poseContinuity,boolean editableContinuity,boolean preflight,
+                                        RescueSetup setup,boolean stockStartup,boolean reopenedFirstLevel,long lastPlayed)throws IOException {
         Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
         for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
         OfflineWorldRecovery.requireFinishedCopy(root);
@@ -282,9 +374,22 @@ public final class SavedWorldStart implements AutoCloseable {
             // A rescue journal owns publication of its world files. Convert legacy metadata
             // in a separate exclusive open before attaching that journal.
             if(setup!=null)RescueLevelIdentity.preflight(root);
-            if(setup!=null)rescue=StockWorldRescue.open(root,setup.directory(),setup.level(),setup.maxBytes(),held);
+            StockWorldRescue.Recovered deferred=null;
+            if(setup!=null){
+                if(reopenedFirstLevel)deferred=StockWorldRescue.recover(root,setup.directory(),setup.level(),setup.maxBytes(),held);
+                else rescue=StockWorldRescue.open(root,setup.directory(),setup.level(),setup.maxBytes(),held);
+            }
+            boolean currentBefore=false;
+            if(reopenedFirstLevel){
+                var raw=WorldTimeFiles.document(WorldTimeFiles.Image.capture(root.resolve("level.dat"))).tag();
+                if(raw instanceof CompoundTag doc&&doc.children().get("Data") instanceof CompoundTag data)
+                    currentBefore=LevelData.dataVersion(data)==MinecraftProtocol.DATA_VERSION;
+            }
             WorldMetadataMigration.open(root,preflight);
             var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,stockStartup);
+            if(reopenedFirstLevel&&currentBefore&&world.level.initialized()){
+                world.firstLevel=world.new FirstLevelOwner(WorldTimeFiles.prepareFirstLevel(root,world.level,lastPlayed),deferred);
+            }else if(deferred!=null)rescue=deferred.start();
             world.rescue=rescue;
             return world;
         } catch(IOException|RuntimeException failed) {
@@ -3762,6 +3867,7 @@ public final class SavedWorldStart implements AutoCloseable {
         return journal==null?null:journal.failure();
     }
     private void requireUnfencedSave()throws IOException{
+        awaitStockFirstLevel();
         var failed=uncertainSave;
         if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
         var journalFailed=rescueFailure();
@@ -3818,8 +3924,10 @@ public final class SavedWorldStart implements AutoCloseable {
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
         if(!closed){
+            var firstFailure=drainFirstLevel();
             closed=true;
             try(var channel=lockFile;var lease=lock;var journal=rescue){
+                if(firstFailure!=null)throw firstFailure;
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)
                     throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);

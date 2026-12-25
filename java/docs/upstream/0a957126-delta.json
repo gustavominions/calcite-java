@@ -242,7 +242,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Actual stock-level known-starts two-pass proof: physical Nether six ordered scans and 9 native placement cells exact; no new writes/tickets. Actual level one-use known-only pending receipt and global stage queue READS then ANSWERED, 9 exact stage indices/4 ticks, replay into fresh level and stale/stop/mismatch refusal. Actual direct stock op-only known cached Nether fortress/bastion command, same-source response and deferred no-read receipt, native network NBT exact and real two encrypted synthetic clients with authenticated command parsing. Unknown starts worker/recording/replay and all other locate routes remain absent."
+      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Actual stock-level known-starts two-pass proof: physical Nether six ordered scans and 9 native placement cells exact; no new writes/tickets. Actual level one-use known-only pending receipt and global stage queue READS then ANSWERED, 9 exact stage indices/4 ticks, replay into fresh level and stale/stop/mismatch refusal. Actual direct stock op-only known cached Nether fortress/bastion command, same-source response and deferred no-read receipt, native network NBT exact and real two encrypted synthetic clients with authenticated command parsing. Actual ordered per-realm game runtime seed recording/replay provenance, three signed seeds, real factory weather and mixed RNG terminal snapshots exact; attempted full TCP replay still differs on chunk publication batch order, recording guard retained. Unknown starts worker/locate recording and other routes remain absent."
     },
     {
       "commit": "ac5b32c37c1967189c8e9b8adb200a8fbc70b87b",
@@ -2509,8 +2509,8 @@
         "src/test/cal_3152_start.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native asynchronous initial level.dat saver absent in Java staged setup; synchronous owner durability tracked by #1839, not same scheduling."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual ordinary existing cold OnlineServer startup now hands exact current version level.dat write to service storage lane while read-only setup proceeds, keeps same lease and later writes/admission barrier; exact old backup/new primary and physical new rescue header, fallback/drift/close and real service tests pass. New/migration/recorded/plugin/supervised modes separate; full native timing not claimed."
     },
     {
       "commit": "82f423248831bf60facb0fb72b674a00a4b1d670",
