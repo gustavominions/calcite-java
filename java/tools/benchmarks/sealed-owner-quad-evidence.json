@@ -1,0 +1,340 @@
+{
+  "baseline_commit": "d646bf9",
+  "baseline_tree": "8d1d3b98c1c17ead0d97867430907e4353dcbbe2",
+  "same_production_classes_as": "3c6893d",
+  "source_sha256": "07636751c421f56faf5cc5d3bb331ec46ca6221f7e239ed912be39550e53f0ad",
+  "profile": {
+    "java": "Microsoft 21.0.13.1+2-LTS",
+    "cpu": "AMD EPYC 9V74",
+    "affinity": "2,3,4,5",
+    "jvm": [
+      "-ea",
+      "-Dcalcite.bench.width=4",
+      "-Xms1g",
+      "-Xmx1g",
+      "-XX:ActiveProcessorCount=4"
+    ],
+    "gc": "default",
+    "workers": 4,
+    "tick_budget": 4,
+    "target_tick_ms": 50,
+    "seed": 42,
+    "structures": false,
+    "bounds": [
+      -64,
+      384
+    ],
+    "fresh_centers": [
+      "-33,31",
+      "-32,31",
+      "-33,32",
+      "-32,32"
+    ],
+    "independent_saved_center": "160,160",
+    "storage": "tmpfs Anvil real exclusive lease"
+  },
+  "assets_sha256": {
+    "surface.gz": "3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b",
+    "carver.gz": "8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e",
+    "features.gz": "7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4",
+    "structures.gz": "216f0bb8545af54ca8d950d7f5c25e674068b326492007ae2030ec2955e73fb1",
+    "server-26.4.1.jar": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+  },
+  "first_only_ABBA_medians": {
+    "A": {
+      "wall_ms": 2901.547,
+      "cpu_ms": 11070.0,
+      "allocated_B": 1255913008.0,
+      "first_fresh_ms": 2386.395,
+      "fresh_last_ms": 2901.5455,
+      "p50_ms": 2653.2245000000003,
+      "p95_ms": 2901.5455,
+      "gate_sum_ms": 18.7965,
+      "gc_ms": 211.0,
+      "fresh_per_s": 1.393,
+      "D_load_start_ms": 2357.475
+    },
+    "B": {
+      "wall_ms": 3579.12,
+      "cpu_ms": 7445.0,
+      "allocated_B": 545630528.0,
+      "first_fresh_ms": 2386.46,
+      "fresh_last_ms": 3579.1189999999997,
+      "p50_ms": 3555.379,
+      "p95_ms": 3579.1189999999997,
+      "gate_sum_ms": 0.0,
+      "gc_ms": 23.5,
+      "fresh_per_s": 1.1179999999999999,
+      "D_load_start_ms": 2386.548
+    }
+  },
+  "canonical_terrain_sha256": {
+    "-33,31": "ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b",
+    "-32,31": "35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3",
+    "-33,32": "6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42",
+    "-32,32": "48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26",
+    "160,160": "1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7"
+  },
+  "packet_sha256": {
+    "-33,31": "4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab",
+    "-32,31": "f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0",
+    "-33,32": "b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e",
+    "-32,32": "97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf",
+    "160,160": "c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca"
+  },
+  "runs": [
+    {
+      "name": "fork-1-A",
+      "metrics": [
+        {
+          "mode": "A",
+          "width": 4,
+          "wall_ms": 3201.456,
+          "cpu_ms": 12150.0,
+          "allocated_B": 1249795696,
+          "gc_count": 8,
+          "gc_ms": 257,
+          "first_fresh_ms": 2558.772,
+          "fresh_last_ms": 3201.454,
+          "p50_ms": 2903.398,
+          "p95_ms": 3201.454,
+          "gate_sum_ms": 12.438,
+          "loads": 5,
+          "neighbors": 4,
+          "ordinary": 4,
+          "capture_attempt": 0,
+          "capture": 0,
+          "sealed_ready": 0,
+          "stale": 0,
+          "withdrawn": 0,
+          "fresh_per_s": 1.249,
+          "arrival_per_s": 1.562
+        }
+      ],
+      "log": [
+        "METRIC mode=A width=4 wall_ms=3201.456 cpu_ms=12150.000 allocated_B=1249795696 gc_count=8 gc_ms=257 first_fresh_ms=2558.772 fresh_last_ms=3201.454 p50_ms=2903.398 p95_ms=3201.454 gate_sum_ms=12.438 loads=5 neighbors=4 ordinary=4 capture_attempt=0 capture=0 sealed_ready=0 stale=0 withdrawn=0 fresh_per_s=1.249 arrival_per_s=1.562",
+        "ADMISSION mode=A fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-32, z=31]=[], ChunkPos[x=-33, z=31]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-32, z=32]=[]}",
+        "READY mode=A chunk=ChunkPos[x=-33, z=31] load_ms=23.720 durable_ms=2538.363 owner_ms=2558.772",
+        "READY mode=A chunk=ChunkPos[x=-32, z=31] load_ms=30.117 durable_ms=3063.387 owner_ms=3101.595",
+        "READY mode=A chunk=ChunkPos[x=-33, z=32] load_ms=32.241 durable_ms=2878.127 owner_ms=2903.398",
+        "READY mode=A chunk=ChunkPos[x=-32, z=32] load_ms=32.302 durable_ms=3167.106 owner_ms=3201.454",
+        "READY mode=A chunk=ChunkPos[x=160, z=160] load_ms=2538.573 durable_ms=-1.000 owner_ms=2558.782",
+        "RECEIPT mode=A chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=a943ef2f1e9c1bbd656b26969713719e60c6b5f2b110f2657f7491b53065a17e canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=f8ebbc01de3a615fa30864f8eb33b2327760e8672e89e857d0581dea84e9694b canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=b6fa591626c49fb20b0998d1f15beed4844f08c36c9181fa247f81ce1900f8a9 canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=fcd325e48eca68e6c43da24e1da8c61144a87e6fd8530f5507bc1b219f8a4715 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=b58a1fbb129d3bebea4fdb6d968001c029bbe05b23522a06dd087e4c2f57e1f6 canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42"
+      ]
+    },
+    {
+      "name": "fork-2-B",
+      "metrics": [
+        {
+          "mode": "B",
+          "width": 4,
+          "wall_ms": 3651.409,
+          "cpu_ms": 8160.0,
+          "allocated_B": 543271880,
+          "gc_count": 1,
+          "gc_ms": 27,
+          "first_fresh_ms": 2461.083,
+          "fresh_last_ms": 3651.408,
+          "p50_ms": 3603.929,
+          "p95_ms": 3651.408,
+          "gate_sum_ms": 0.0,
+          "loads": 1,
+          "neighbors": 0,
+          "ordinary": 0,
+          "capture_attempt": 1,
+          "capture": 1,
+          "sealed_ready": 4,
+          "stale": 0,
+          "withdrawn": 0,
+          "fresh_per_s": 1.095,
+          "arrival_per_s": 1.369
+        }
+      ],
+      "log": [
+        "METRIC mode=B width=4 wall_ms=3651.409 cpu_ms=8160.000 allocated_B=543271880 gc_count=1 gc_ms=27 first_fresh_ms=2461.083 fresh_last_ms=3651.408 p50_ms=3603.929 p95_ms=3651.408 gate_sum_ms=0.000 loads=1 neighbors=0 ordinary=0 capture_attempt=1 capture=1 sealed_ready=4 stale=0 withdrawn=0 fresh_per_s=1.095 arrival_per_s=1.369",
+        "ADMISSION mode=B fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-32, z=32]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-33, z=31]=[], ChunkPos[x=-32, z=31]=[]}",
+        "READY mode=B chunk=ChunkPos[x=-33, z=31] load_ms=-1.000 durable_ms=2426.771 owner_ms=2461.083",
+        "READY mode=B chunk=ChunkPos[x=-32, z=31] load_ms=-1.000 durable_ms=3597.626 owner_ms=3603.929",
+        "READY mode=B chunk=ChunkPos[x=-33, z=32] load_ms=-1.000 durable_ms=3583.548 owner_ms=3603.930",
+        "READY mode=B chunk=ChunkPos[x=-32, z=32] load_ms=-1.000 durable_ms=3613.062 owner_ms=3651.408",
+        "READY mode=B chunk=ChunkPos[x=160, z=160] load_ms=2461.140 durable_ms=-1.000 owner_ms=2503.916",
+        "RECEIPT mode=B chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=fd6625fff7766592b67913a6c01871daa64e9228708125282c997cf0125dae5d canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=6df2638814f6b87ad8bbbfbde504ef6967e13d6cc8617f63e9ace0b104a75874 canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=fa383522a402bc1b9397ddd2d8d1d69701d5af9753908cc2fc5b1abd817b54bb canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=aeb5c37bb2b53550c2fc00b2b1db7479fe173e3331999e6f6bf123d0e5d03a47 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=ba422e8d566ef3ed0b78394ed4858617987b035945d918f1d8930bab0e285b4c canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42"
+      ]
+    },
+    {
+      "name": "fork-3-B",
+      "metrics": [
+        {
+          "mode": "B",
+          "width": 4,
+          "wall_ms": 3506.831,
+          "cpu_ms": 6730.0,
+          "allocated_B": 547989176,
+          "gc_count": 1,
+          "gc_ms": 20,
+          "first_fresh_ms": 2311.837,
+          "fresh_last_ms": 3506.83,
+          "p50_ms": 3506.829,
+          "p95_ms": 3506.83,
+          "gate_sum_ms": 0.0,
+          "loads": 1,
+          "neighbors": 0,
+          "ordinary": 0,
+          "capture_attempt": 1,
+          "capture": 1,
+          "sealed_ready": 4,
+          "stale": 0,
+          "withdrawn": 0,
+          "fresh_per_s": 1.141,
+          "arrival_per_s": 1.426
+        }
+      ],
+      "log": [
+        "METRIC mode=B width=4 wall_ms=3506.831 cpu_ms=6730.000 allocated_B=547989176 gc_count=1 gc_ms=20 first_fresh_ms=2311.837 fresh_last_ms=3506.830 p50_ms=3506.829 p95_ms=3506.830 gate_sum_ms=0.000 loads=1 neighbors=0 ordinary=0 capture_attempt=1 capture=1 sealed_ready=4 stale=0 withdrawn=0 fresh_per_s=1.141 arrival_per_s=1.426",
+        "ADMISSION mode=B fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-32, z=32]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-33, z=31]=[], ChunkPos[x=-32, z=31]=[]}",
+        "READY mode=B chunk=ChunkPos[x=-33, z=31] load_ms=-1.000 durable_ms=2268.841 owner_ms=2311.837",
+        "READY mode=B chunk=ChunkPos[x=-32, z=31] load_ms=-1.000 durable_ms=3471.837 owner_ms=3506.829",
+        "READY mode=B chunk=ChunkPos[x=-33, z=32] load_ms=-1.000 durable_ms=3452.855 owner_ms=3506.829",
+        "READY mode=B chunk=ChunkPos[x=-32, z=32] load_ms=-1.000 durable_ms=3490.306 owner_ms=3506.830",
+        "READY mode=B chunk=ChunkPos[x=160, z=160] load_ms=2311.956 durable_ms=-1.000 owner_ms=2352.465",
+        "RECEIPT mode=B chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=fd6625fff7766592b67913a6c01871daa64e9228708125282c997cf0125dae5d canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=6df2638814f6b87ad8bbbfbde504ef6967e13d6cc8617f63e9ace0b104a75874 canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=fa383522a402bc1b9397ddd2d8d1d69701d5af9753908cc2fc5b1abd817b54bb canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=aeb5c37bb2b53550c2fc00b2b1db7479fe173e3331999e6f6bf123d0e5d03a47 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=ba422e8d566ef3ed0b78394ed4858617987b035945d918f1d8930bab0e285b4c canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42"
+      ]
+    },
+    {
+      "name": "fork-4-A",
+      "metrics": [
+        {
+          "mode": "A",
+          "width": 4,
+          "wall_ms": 2601.638,
+          "cpu_ms": 9990.0,
+          "allocated_B": 1262030320,
+          "gc_count": 8,
+          "gc_ms": 165,
+          "first_fresh_ms": 2214.018,
+          "fresh_last_ms": 2601.637,
+          "p50_ms": 2403.051,
+          "p95_ms": 2601.637,
+          "gate_sum_ms": 25.155,
+          "loads": 5,
+          "neighbors": 4,
+          "ordinary": 4,
+          "capture_attempt": 0,
+          "capture": 0,
+          "sealed_ready": 0,
+          "stale": 0,
+          "withdrawn": 0,
+          "fresh_per_s": 1.537,
+          "arrival_per_s": 1.922
+        }
+      ],
+      "log": [
+        "METRIC mode=A width=4 wall_ms=2601.638 cpu_ms=9990.000 allocated_B=1262030320 gc_count=8 gc_ms=165 first_fresh_ms=2214.018 fresh_last_ms=2601.637 p50_ms=2403.051 p95_ms=2601.637 gate_sum_ms=25.155 loads=5 neighbors=4 ordinary=4 capture_attempt=0 capture=0 sealed_ready=0 stale=0 withdrawn=0 fresh_per_s=1.537 arrival_per_s=1.922",
+        "ADMISSION mode=A fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-32, z=31]=[], ChunkPos[x=-33, z=31]=[], ChunkPos[x=-33, z=32]=[], ChunkPos[x=-32, z=32]=[]}",
+        "READY mode=A chunk=ChunkPos[x=-33, z=31] load_ms=19.007 durable_ms=2176.198 owner_ms=2214.018",
+        "READY mode=A chunk=ChunkPos[x=-32, z=31] load_ms=19.904 durable_ms=2373.840 owner_ms=2403.051",
+        "READY mode=A chunk=ChunkPos[x=-33, z=32] load_ms=20.053 durable_ms=2439.335 owner_ms=2452.552",
+        "READY mode=A chunk=ChunkPos[x=-32, z=32] load_ms=20.134 durable_ms=2594.242 owner_ms=2601.637",
+        "READY mode=A chunk=ChunkPos[x=160, z=160] load_ms=2176.377 durable_ms=-1.000 owner_ms=2214.028",
+        "RECEIPT mode=A chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=fd6625fff7766592b67913a6c01871daa64e9228708125282c997cf0125dae5d canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=6df2638814f6b87ad8bbbfbde504ef6967e13d6cc8617f63e9ace0b104a75874 canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=fa383522a402bc1b9397ddd2d8d1d69701d5af9753908cc2fc5b1abd817b54bb canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=aeb5c37bb2b53550c2fc00b2b1db7479fe173e3331999e6f6bf123d0e5d03a47 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=ba422e8d566ef3ed0b78394ed4858617987b035945d918f1d8930bab0e285b4c canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42"
+      ]
+    },
+    {
+      "name": "fork-5-AB",
+      "metrics": [
+        {
+          "mode": "A",
+          "width": 4,
+          "wall_ms": 2901.755,
+          "cpu_ms": 11200.0,
+          "allocated_B": 1245672536,
+          "gc_count": 8,
+          "gc_ms": 200,
+          "first_fresh_ms": 2507.372,
+          "fresh_last_ms": 2901.754,
+          "p50_ms": 2651.881,
+          "p95_ms": 2901.754,
+          "gate_sum_ms": 17.317,
+          "loads": 5,
+          "neighbors": 4,
+          "ordinary": 4,
+          "capture_attempt": 0,
+          "capture": 0,
+          "sealed_ready": 0,
+          "stale": 0,
+          "withdrawn": 0,
+          "fresh_per_s": 1.378,
+          "arrival_per_s": 1.723
+        },
+        {
+          "mode": "B",
+          "width": 4,
+          "wall_ms": 3002.613,
+          "cpu_ms": 4930.0,
+          "allocated_B": 532771368,
+          "gc_count": 2,
+          "gc_ms": 15,
+          "first_fresh_ms": 1801.793,
+          "fresh_last_ms": 3002.612,
+          "p50_ms": 3002.611,
+          "p95_ms": 3002.612,
+          "gate_sum_ms": 0.0,
+          "loads": 1,
+          "neighbors": 0,
+          "ordinary": 0,
+          "capture_attempt": 1,
+          "capture": 1,
+          "sealed_ready": 4,
+          "stale": 0,
+          "withdrawn": 0,
+          "fresh_per_s": 1.332,
+          "arrival_per_s": 1.665
+        }
+      ],
+      "log": [
+        "METRIC mode=A width=4 wall_ms=2901.755 cpu_ms=11200.000 allocated_B=1245672536 gc_count=8 gc_ms=200 first_fresh_ms=2507.372 fresh_last_ms=2901.754 p50_ms=2651.881 p95_ms=2901.754 gate_sum_ms=17.317 loads=5 neighbors=4 ordinary=4 capture_attempt=0 capture=0 sealed_ready=0 stale=0 withdrawn=0 fresh_per_s=1.378 arrival_per_s=1.723",
+        "ADMISSION mode=A fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-33, z=31]=[], ChunkPos[x=-32, z=31]=[], ChunkPos[x=-32, z=32]=[], ChunkPos[x=-33, z=32]=[]}",
+        "READY mode=A chunk=ChunkPos[x=-33, z=31] load_ms=20.536 durable_ms=2489.978 owner_ms=2507.372",
+        "READY mode=A chunk=ChunkPos[x=-32, z=31] load_ms=25.171 durable_ms=2639.550 owner_ms=2651.881",
+        "READY mode=A chunk=ChunkPos[x=-33, z=32] load_ms=26.348 durable_ms=2694.116 owner_ms=2702.881",
+        "READY mode=A chunk=ChunkPos[x=-32, z=32] load_ms=27.330 durable_ms=2865.744 owner_ms=2901.754",
+        "READY mode=A chunk=ChunkPos[x=160, z=160] load_ms=2490.191 durable_ms=-1.000 owner_ms=2552.208",
+        "RECEIPT mode=A chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=fd6625fff7766592b67913a6c01871daa64e9228708125282c997cf0125dae5d canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=6df2638814f6b87ad8bbbfbde504ef6967e13d6cc8617f63e9ace0b104a75874 canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=fa383522a402bc1b9397ddd2d8d1d69701d5af9753908cc2fc5b1abd817b54bb canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=aeb5c37bb2b53550c2fc00b2b1db7479fe173e3331999e6f6bf123d0e5d03a47 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+        "RECEIPT mode=A chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=ba422e8d566ef3ed0b78394ed4858617987b035945d918f1d8930bab0e285b4c canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42",
+        "METRIC mode=B width=4 wall_ms=3002.613 cpu_ms=4930.000 allocated_B=532771368 gc_count=2 gc_ms=15 first_fresh_ms=1801.793 fresh_last_ms=3002.612 p50_ms=3002.611 p95_ms=3002.612 gate_sum_ms=0.000 loads=1 neighbors=0 ordinary=0 capture_attempt=1 capture=1 sealed_ready=4 stale=0 withdrawn=0 fresh_per_s=1.332 arrival_per_s=1.665",
+        "ADMISSION mode=B fresh=[ChunkPos[x=-33, z=31], ChunkPos[x=-32, z=31], ChunkPos[x=-33, z=32], ChunkPos[x=-32, z=32]] inputs={ChunkPos[x=-33, z=31]=[], ChunkPos[x=-32, z=31]=[], ChunkPos[x=-32, z=32]=[], ChunkPos[x=-33, z=32]=[]}",
+        "READY mode=B chunk=ChunkPos[x=-33, z=31] load_ms=-1.000 durable_ms=1780.574 owner_ms=1801.793",
+        "READY mode=B chunk=ChunkPos[x=-32, z=31] load_ms=-1.000 durable_ms=2981.337 owner_ms=3002.611",
+        "READY mode=B chunk=ChunkPos[x=-33, z=32] load_ms=-1.000 durable_ms=2963.367 owner_ms=3002.611",
+        "READY mode=B chunk=ChunkPos[x=-32, z=32] load_ms=-1.000 durable_ms=3000.930 owner_ms=3002.612",
+        "READY mode=B chunk=ChunkPos[x=160, z=160] load_ms=1802.012 durable_ms=-1.000 owner_ms=1852.140",
+        "RECEIPT mode=B chunk=ChunkPos[x=-33, z=31] terrain_B=25837 entities_B=0 poi_B=0 packet_B=21705 raw_terrain=fd6625fff7766592b67913a6c01871daa64e9228708125282c997cf0125dae5d canonical_terrain=ac858ae35b5fb9ae10bb446f5fbe91090acd8d27e2342e493bf0351643555d3b packet=4e1ce518762247d53c1c106f946a590ae3ef6d6d0ca8ab83267e03dc6e7a39ab LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-32, z=31] terrain_B=26008 entities_B=0 poi_B=0 packet_B=21711 raw_terrain=6df2638814f6b87ad8bbbfbde504ef6967e13d6cc8617f63e9ace0b104a75874 canonical_terrain=35704f7fe9d9ca8b1798eaaf07220e48ce4ea55cccfa95ecd7ab6bdc8d69bde3 packet=f252a7fb3e282f03f9e6f800ca77ec52c5c6e83ccdbff840169e12af1ed5f2d0 LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-33, z=32] terrain_B=27991 entities_B=0 poi_B=0 packet_B=23763 raw_terrain=fa383522a402bc1b9397ddd2d8d1d69701d5af9753908cc2fc5b1abd817b54bb canonical_terrain=6c4a297989e27ee53db6e31689f3f2c56e0b36a859a9f7012b51fb94ce7a9f42 packet=b450d93d79bfd89ac6d1c08ac475a4c963b7849f924524e74091cdd4bd68888e LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=-32, z=32] terrain_B=27998 entities_B=0 poi_B=0 packet_B=23760 raw_terrain=aeb5c37bb2b53550c2fc00b2b1db7479fe173e3331999e6f6bf123d0e5d03a47 canonical_terrain=48faac663845e34338966398d85cc67b14e54ca87d0a9322247890bf4b6d7d26 packet=97770fc6145edcbb2c8dc77846f903c530874c448b15b8570a0c1fe9afb34fbf LastUpdate=100",
+        "RECEIPT mode=B chunk=ChunkPos[x=160, z=160] terrain_B=40498 entities_B=0 poi_B=0 packet_B=35065 raw_terrain=ba422e8d566ef3ed0b78394ed4858617987b035945d918f1d8930bab0e285b4c canonical_terrain=1f84fabb284e7f82e92953a286816550c95b4e5b209404334c08c680874f91e7 packet=c1011867e8089d9d1122211929003c3be1ca54664e77a3f5a48178f20a6fa1ca LastUpdate=42",
+        "COMPARE AB equal_inputs=true raw_slots=true exact_slots=15/15 canonical_slots=true exact_packets=true"
+      ]
+    }
+  ],
+  "notes": "Within paired JVM full raw decompressed terrain NBT bytes, absence of sidecars, and all owner/reopen packets equal. Across forks map-order canonical NBT and packet SHA equal. Width4 serial group reduces total work but worsens elapsed on 4 CPUs. Not TPS or universal observation-order parity."
+}

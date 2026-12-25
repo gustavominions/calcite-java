@@ -47,7 +47,10 @@ public final class StockStructureTemplates {
     }
     private final Map<String,byte[]> raw;
     private final Map<String,Object> processors;
-    private final Map<String,Template> decoded=new HashMap<>();
+    // The verified resource owner is shared by independent generator workers.
+    // Decoded templates contain immutable palette/anchor lists and NBT values;
+    // placementPalette sorts its own copy. Publish each complete decode atomically.
+    private final Map<String,Template> decoded=new java.util.concurrent.ConcurrentHashMap<>();
 
     private StockStructureTemplates(Map<String,byte[]> raw,Map<String,Object> processors) {
         this.raw=Map.copyOf(raw); this.processors=Map.copyOf(processors);

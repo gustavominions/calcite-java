@@ -23,11 +23,13 @@ public final class SealedOwnerTickBench {
     private static final String DIM="minecraft:overworld";
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
     private static final SavedChunkTicks TICKS=ticks();
+    // Exact supported fixture shapes; two is the original invocation default.
+    private static final int WIDTH=Integer.getInteger("calcite.bench.width",2), BUDGET=WIDTH;
     private static final ChunkPos A=new ChunkPos(-33,31),B=new ChunkPos(-32,31),
-        D=new ChunkPos(160,160);
-    private static final List<ChunkPos> FRESH=List.of(A,B), DEMANDS=List.of(A,B,D);
+        C=new ChunkPos(-33,32),E=new ChunkPos(-32,32),D=new ChunkPos(160,160);
+    private static final List<ChunkPos> FRESH=WIDTH==4?List.of(A,B,C,E):List.of(A,B);
+    private static final List<ChunkPos> DEMANDS=java.util.stream.Stream.concat(FRESH.stream(),java.util.stream.Stream.of(D)).toList();
     private static final long TICK=50_000_000L;
-    private static final int WIDTH=2, BUDGET=2;
     private static final com.sun.management.OperatingSystemMXBean OS=
         (com.sun.management.OperatingSystemMXBean)ManagementFactory.getOperatingSystemMXBean();
     private static final com.sun.management.ThreadMXBean THREADS=
@@ -52,7 +54,7 @@ public final class SealedOwnerTickBench {
     private static final class Observations implements TicketedStockChunks.Storage {
         final TicketedStockChunks.Storage real;
         final boolean gate;
-        final CountDownLatch bothRead=new CountDownLatch(FRESH.size());
+        final CountDownLatch allRead=new CountDownLatch(FRESH.size());
         final Map<ChunkPos,List<ChunkPos>> inputs=new ConcurrentHashMap<>();
         final LongAdder loads=new LongAdder(), neighbors=new LongAdder(), ordinaryPublishes=new LongAdder(),
             captureAttempts=new LongAdder(), captures=new LongAdder(), ready=new LongAdder(), stale=new LongAdder(),
@@ -69,8 +71,8 @@ public final class SealedOwnerTickBench {
             var docs=real.neighbors(p);
             inputs.put(p,docs.stream().map(ChunkNbtDocument::position).toList());
             if(gate&&FRESH.contains(p)){
-                long t=System.nanoTime();bothRead.countDown();
-                try{if(!bothRead.await(60,TimeUnit.SECONDS))throw new IOException("both ordinary snapshots not captured");}
+                long t=System.nanoTime();allRead.countDown();
+                try{if(!allRead.await(60,TimeUnit.SECONDS))throw new IOException("ordinary snapshots not all captured");}
                 catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException(interrupted);}
                 gateNanos.add(System.nanoTime()-t);
             }
@@ -109,6 +111,7 @@ public final class SealedOwnerTickBench {
 
     public static void main(String[] args)throws Exception {
         Locale.setDefault(Locale.ROOT);
+        check(WIDTH==2||WIDTH==4,"fixture width must be 2 or 4");
         check(args.length==2&&Set.of("controlled","natural").contains(args[0]),"usage: controlled|natural AB|BA|A|B");
         var assets=Assets.open();
         var root=Files.createTempDirectory("calcite-owner-tick-bench");
@@ -172,8 +175,8 @@ public final class SealedOwnerTickBench {
                 var errors=new LinkedHashMap<ChunkPos,IOException>();
                 level.restoreTickets(FRESH.stream().map(SealedOwnerTickBench::ticket).toList());
                 var admission=level.fullDemand();
-                check(admission.size()==2&&new HashSet<>(admission).equals(Set.copyOf(FRESH)),"unexpected initial demand");
-                // Both fresh jobs receive game time 100. D arrives next owner tick,
+                check(admission.size()==FRESH.size()&&new HashSet<>(admission).equals(Set.copyOf(FRESH)),"unexpected initial demand");
+                // All fresh jobs receive game time 100. D arrives next owner tick,
                 // priority identical in A/B; group may not borrow the fresh lanes' slots.
                 for(long tick=0;;tick++) {
                     time.set(100+tick);
@@ -193,11 +196,14 @@ public final class SealedOwnerTickBench {
                 var latency=new ArrayList<Long>();
                 for(var pos:DEMANDS)latency.add(ready.get(pos)-(FRESH.contains(pos)?0:TICK));
                 latency.sort(null);
-                long first=Math.min(ready.get(A),ready.get(B));
-                System.out.printf("METRIC mode=%s wall_ms=%.3f cpu_ms=%.3f allocated_B=%d gc_count=%d gc_ms=%d first_fresh_ms=%.3f p50_ms=%.3f p95_ms=%.3f gate_sum_ms=%.3f loads=%d neighbors=%d ordinary=%d capture_attempt=%d capture=%d sealed_ready=%d stale=%d withdrawn=%d fresh_per_s=%.3f arrival_per_s=%.3f%n",
-                        mode,ms(end-start),ms(cpu),alloc,gc1[0]-gc0[0],gc1[1]-gc0[1],ms(first),ms(latency.get(1)),ms(latency.getLast()),
+                long first=FRESH.stream().mapToLong(ready::get).min().orElseThrow();
+                long freshLast=FRESH.stream().mapToLong(ready::get).max().orElseThrow();
+                System.out.printf("METRIC mode=%s width=%d wall_ms=%.3f cpu_ms=%.3f allocated_B=%d gc_count=%d gc_ms=%d first_fresh_ms=%.3f fresh_last_ms=%.3f p50_ms=%.3f p95_ms=%.3f gate_sum_ms=%.3f loads=%d neighbors=%d ordinary=%d capture_attempt=%d capture=%d sealed_ready=%d stale=%d withdrawn=%d fresh_per_s=%.3f arrival_per_s=%.3f%n",
+                        mode,WIDTH,ms(end-start),ms(cpu),alloc,gc1[0]-gc0[0],gc1[1]-gc0[1],ms(first),ms(freshLast),
+                        ms(latency.get((int)Math.ceil(.50*latency.size())-1)),ms(latency.get((int)Math.ceil(.95*latency.size())-1)),
                         ms(storage.gateNanos.sum()),storage.loads.sum(),storage.neighbors.sum(),storage.ordinaryPublishes.sum(),storage.captureAttempts.sum(),
-                        storage.captures.sum(),storage.ready.sum(),storage.stale.sum(),storage.withdrawn.sum(),2e9/(end-start),3e9/(end-start));
+                        storage.captures.sum(),storage.ready.sum(),storage.stale.sum(),storage.withdrawn.sum(),
+                        FRESH.size()*1e9/freshLast,DEMANDS.size()*1e9/(end-start));
                 System.out.println("ADMISSION mode="+mode+" fresh="+admission+" inputs="+inputs);
                 for(var pos:DEMANDS){
                     var body=level.full(pos).orElseThrow();
@@ -206,9 +212,9 @@ public final class SealedOwnerTickBench {
                             ms(storage.loadedAt.getOrDefault(pos,-1L)),ms(storage.publishedAt.getOrDefault(pos,-1L)),ms(ready.get(pos)));
                 }
                 check(storage.loads.sum()>=1,"independent work never loaded");
-                if(sealed)check(storage.captures.sum()==1&&storage.ready.sum()==2&&storage.ordinaryPublishes.sum()==0&&storage.stale.sum()==0,
+                if(sealed)check(storage.captures.sum()==1&&storage.ready.sum()==FRESH.size()&&storage.ordinaryPublishes.sum()==0&&storage.stale.sum()==0,
                              "experiment fell back; no shared-snapshot performance claim");
-                else check(storage.ordinaryPublishes.sum()==2&&storage.captures.sum()==0,"ordinary path not independent");
+                else check(storage.ordinaryPublishes.sum()==FRESH.size()&&storage.captures.sum()==0,"ordinary path not independent");
                 if(controlled)for(var pos:FRESH)check(inputs.getOrDefault(pos,List.of(D)).isEmpty(),"not the same empty snapshot");
             }finally {
                 executor.shutdown();check(executor.awaitTermination(120,TimeUnit.SECONDS),"worker did not finish");
@@ -257,8 +263,8 @@ public final class SealedOwnerTickBench {
             boolean match=Arrays.equals(x.packet(),y.packet());packet&=match;
             check(x.time()==y.time(),"admission time differed "+pos);
         }
-        System.out.printf("COMPARE %s%s equal_inputs=%b raw_slots=%b exact_slots=%d/9 canonical_slots=%b exact_packets=%b%n",
-                a.mode(),b.mode(),equalInputs,raw,exact,canonical,packet);
+        System.out.printf("COMPARE %s%s equal_inputs=%b raw_slots=%b exact_slots=%d/%d canonical_slots=%b exact_packets=%b%n",
+                a.mode(),b.mode(),equalInputs,raw,exact,3*DEMANDS.size(),canonical,packet);
         if(controlled)check(equalInputs&&canonical&&packet,"controlled same-snapshot persisted output mismatch");
         if(equalInputs)check(canonical&&packet,"same snapshot represented differing result");
     }
