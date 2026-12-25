@@ -1,0 +1,43 @@
+package calcite.runtime;
+
+import calcite.world.WorldgenRandom.Legacy;
+import java.util.Objects;
+import java.util.random.RandomGenerator;
+
+/** The stock level's authoritative legacy source (D311). Position draws begin independently
+ * at the low 32 bits of its initializer; reserve no level random bits for that initial value.
+ * The owner keeps this object. Future region work can borrow a detached State, never the stream. */
+public final class StockLevelRandom implements RandomGenerator {
+    private final Thread owner=Thread.currentThread();
+    private final Legacy random;
+    private final int blockRandom;
+
+    public StockLevelRandom(long seed){
+        random=new Legacy(seed);
+        blockRandom=(int)seed;
+    }
+    /** Native level_random_seed: an explicit base, not ordinarily the world-generation seed. */
+    public static long dimensionSeed(long base,String dimension){
+        return RegionCounters.mix(base^(long)Objects.requireNonNull(dimension).hashCode());
+    }
+
+    public int initialBlockRandom(){check();return blockRandom;}
+    public Legacy.State snapshot(){check();return random.snapshot();}
+    @Override public int nextInt(){check();return random.nextInt();}
+    @Override public int nextInt(int bound){check();return random.nextInt(bound);}
+    @Override public long nextLong(){check();return random.nextLong();}
+    @Override public boolean nextBoolean(){check();return random.nextBoolean();}
+    @Override public float nextFloat(){check();return random.nextFloat();}
+    @Override public double nextDouble(){check();return random.nextDouble();}
+    @Override public double nextGaussian(){check();return random.nextGaussian();}
+
+    /** Preserve java.util.Random's byte grouping for existing RandomGenerator consumers. */
+    @Override public void nextBytes(byte[] bytes){
+        check();Objects.requireNonNull(bytes);
+        for(int i=0;i<bytes.length;){
+            int bits=random.nextInt(),n=Math.min(bytes.length-i,Integer.BYTES);
+            while(n-->0){bytes[i++]=(byte)bits;bits>>=8;}
+        }
+    }
+    private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("stock level random requires its owner");}
+}

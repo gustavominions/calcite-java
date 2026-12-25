@@ -50,6 +50,17 @@ final class LiveNaturalSpawning {
 
     void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
               ToLongFunction<String> untouched)throws IOException{
+        // Keep the legacy production RNG until the level's earlier chunk phase
+        // and native candidate/shuffle ownership are ported together.
+        tick(ticking,time,difficulty,activate,untouched,ThreadLocalRandom.current());
+    }
+
+    private record Eligible(String category,int cap,int[] local) {}
+
+    /** Source-ordered attempts with a caller-owned stream (not a claim of the full level phase). */
+    void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
+              ToLongFunction<String> untouched,RandomGenerator random)throws IOException{
+        Objects.requireNonNull(random);
         var players=mobs.playerPositions();
         if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
         int darkening=levelDarkening(time);
@@ -71,8 +82,11 @@ final class LiveNaturalSpawning {
             var cost=world.biome(pos).map(biome->settings.cost(biome,resident.type())).orElse(null);
             if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
         }
-        var random=ThreadLocalRandom.current();
-        Collections.shuffle(chunks,random);
+        // ServerLevel.tickChunks filters globally once, before the shuffle.
+        // NaturalSpawner.spawnForChunk then visits eligible categories for each
+        // shuffled chunk, rechecking each relevant player's *local* cap after
+        // earlier admissions. The global threshold is not a per-chunk stop.
+        var eligible=new ArrayList<Eligible>();
         for(var category:List.of("monster","creature")){
             if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
                     ||category.equals("creature")&&time%400!=0)continue;
@@ -80,14 +94,17 @@ final class LiveNaturalSpawning {
             var population=mobs.population(category,settings);
             long count=population.size()+untouched.applyAsLong(category);
             int limit=cap*tracked.size()/289;
+            if(count>=limit)continue;
             int[] local=new int[players.size()];
             for(var mob:population)
                 playerIndex.charge(local,ChunkPos.containing(mob.x(),mob.z()));
-            for(var chunk:chunks){
-                if(count>=limit)break;
-                if(playerIndex.allowed(chunk,local,cap))
-                    count+=attempt(chunk,category,playerIndex,ticking,darkening,difficulty,random,activate,local);
-            }
+            eligible.add(new Eligible(category,cap,local));
+        }
+        // Native random.source.shuffle: one descending bounded draw per swap.
+        for(int i=chunks.size();i>1;i--)Collections.swap(chunks,i-1,random.nextInt(i));
+        for(var chunk:chunks)for(var category:eligible){
+            if(playerIndex.allowed(chunk,category.local(),category.cap()))
+                attempt(chunk,category.category(),playerIndex,ticking,darkening,difficulty,random,activate,category.local());
         }
     }
 

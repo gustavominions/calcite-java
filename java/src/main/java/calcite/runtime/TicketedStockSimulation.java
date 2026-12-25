@@ -74,7 +74,9 @@ public final class TicketedStockSimulation implements AutoCloseable {
     boolean mobFarmlandFall(double distance){check();return (double)levelRandom.nextFloat()<distance-0.5;}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
-        blockRandom=levelRandom.nextInt();
+        // Production seeds both independent streams as native does. Retain the
+        // legacy injection contract for arbitrary RandomGenerator test owners.
+        blockRandom=levelRandom instanceof StockLevelRandom stock?stock.initialBlockRandom():levelRandom.nextInt();
     }
     public boolean scheduleBlock(Tick tick){check();return blocks.schedule(tick);}
     public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}

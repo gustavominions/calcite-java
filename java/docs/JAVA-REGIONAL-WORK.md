@@ -70,3 +70,114 @@ search, real `TicketedStockLevel` tickets/player moves and transfers, and the JF
    replay driver refuses enabled recordings before copying their world, until the actual
    regional executor can honor the recorded mode. Verify same-build Linux and
    Windows and profile real tick CPU rather than detached orchestration alone.
+
+## Updated source audit (D2607 / CAL-2804, 0a95712650)
+
+Do not replace the ordinary `WholeRegions` host with the split-entity test
+scheduler: native `Network.use_parallel_regions` leaves entities on the level
+owner. The work that becomes regional is natural spawning and weather/random
+ticks, using the topology published at the *preceding* barrier. Here is the
+ordered cut that must be implemented and tested, not a second tick loop.
+
+1. **Authoritative inputs and phase order.** The live factory now binds one
+   owner-confined legacy level RNG per realm, with the initial position LCG
+   equal to the low 32 bits of the seed rather than consuming its first draw;
+   see [JAVA-LEVEL-RANDOM-OWNER.md](JAVA-LEVEL-RANDOM-OWNER.md). Ordinary
+   `LiveNaturalSpawning.tick` previously used `ThreadLocalRandom` and
+   category-major iteration; native `tick_chunks_with` creates its global
+   spawn state/category mask, obtains ordered spawn-candidate chunks, shuffles
+   on the level RNG, then uses chunk-major eligible categories. Inhabit
+   updates and chunk selection order are observable. Java currently runs
+   `TicketedStockSimulation.randomTicks` before `LiveItemEntities.tick`,
+   whose natural spawning follows items/orbs/fireworks; native runs natural
+   spawning before weather and both before entities. Port the real whole-level
+   order, candidate list (including sendable/non-entity-ticking distinction),
+   caps, seed/ID/recorded time and unhandled rules first. Do not attach the
+   existing spawn loop to the authoritative RNG merely by changing a supplier
+   before those ordering differences are resolved.
+2. **Coordinator's spawning cut.** `lay_out_spawning` uses ordered region
+   IDs plus slot zero for GLOBAL, including ticket-only and empty slots in
+   stride width. `spawn_by_region` snapshots spawn state, local caps,
+   player block/safe-sphere information, global blocking/hard boxes, free
+   chickens, terrain and structure context on the owner. Worker input is a
+   detached view; `SpawnOriginLoan` only proves a sampled height/conductor
+   origin today (and currently rejects GLOBAL); it is not a general spawn
+   view. Extend the real read owner with bounded immutable block, biome,
+   fluid, light, structure start/reference and context lookups, body/listing
+   generation receipts and explicit typed missing requests. No worker may
+   call `TicketedStockLevel.editable`, `LiveResidentMobs`, storage or
+   packet callbacks. Capture all active lanes or fall back before any loans
+   are consumed. A global slot must be treated distinctly from a named actor.
+3. **Worker spawn turn + owner publication.** Port the native `SpawnTurn`
+   resumable chunk/category continuation with a worker-local copy of
+   SpawnState/charges/occupancy and `RegionalSpawnRandoms` lease, plus
+   `RegionalSpawnDraws` stride/seed/UUID lease. Bound the number of physical
+   workers separately from chunk generation. Workers stage candidates,
+   actual constructors (including rejected ID draws), read cuts and requests;
+   no mutations of resident state. The coordinator joins each wave, collects
+   staged reads in slot order, executes unresolved reads on the current
+   owner in that order, resumes the affected slots, and returns exact final
+   legacy seed+Gaussian, seed/ID receipts and candidate list. Publish in
+   native slot/candidate order only after the required read cuts. Restore the
+   base level RNG; never replace it with a worker's. Failure before admission
+   consumes nothing; a fault after externally committed work is fail-closed,
+   not a replay of the wave. Plugin spawning/cap hooks and thunder require
+   the native one-pass path; no generic plugin guard bypass. Require actual
+   spawn-candidate/constructor/NBT/packet/order parity, including rejected
+   constructors and empty/GLOBAL lanes, one versus four workers, before
+   enabling this production stage.
+4. **Weather admission and ownership.** `tick_regional_weather` runs only
+   with speed >0, at least eight admitted centers, multiple work owners in a
+   player-split dimension, untaped level RNG, no blocking plugin callbacks or
+   experimental/weather-incompatible owner state. The native plan routes
+   each named work owner (including cuts, not just entity regions), admits a
+   center only when its whole 3x3 FULL halo is non-loading, and includes
+   foreign halo reads as at the wave start for border chunks. GLOBAL/no-owner
+   centers are undispatched. A cold implementation can recheck each halo;
+   do not port incremental performance shortcuts before correctness. Capture
+   coherent immutable body/light/height/biome/facts+environment/guard revision
+   and pin or validate all nine holders, including changes that keep FULL
+   while replacing terrain/light or demoting readiness. Current
+   `WorldChunk.SpawnTerrain` is insufficient. Do not fetch on workers,
+   preserve the original ordered ticking list and apply the exact minimum
+   dispatch check before changing any RNG stream.
+5. **Weather worker replay and returned writes.** Wave seed = world seed XOR
+   (game time × 0x9E3779B97F4A7C15) XOR (dimension index × 0x27D4EB2D),
+   all wrapping. A dispatched center uses
+   `mixStafford13(waveSeed ^ chunk.pack())`, a fresh legacy RNG at that
+   seed, and position LCG initially high signed 32 bits; this differs from
+   startup's low 32 bits. Its trial executes precipitation before section
+   rolls, keeps exact selection/LCG cursors and local read overlay, and may
+   only stage changes whose synchronous effects are proved local. Native
+   `weather_hit_runs` classifies runnable, stopped, idle-with-light and
+   idle-without-light; unsupported hits stop with exact state, local
+   level RNG, position draw and next section/roll. A failed trial rolls back
+   reads/writes/queue/drops/events and reruns from its initial chunk seed.
+   A foreign write is mail with expected read state, not immediate visibility
+   in the sender's view. Owner publication applies native local and across
+   cut mail order, validates foreign expected state, queues navigation/light,
+   flushes events and resolves redo per owner/center order (failed chunk
+   restarts, deferred hit resumes with the returned full RNG+cursor).
+   Undispatched centers then run on the original level and position RNG,
+   not per-center forks. Keep the original stream even when all worker
+   centers completed. A worker that only reports a no-op or unconditionally
+   retries every center is not a regional weather implementation.
+6. **Host/recording/acceptance.** Add the native property, auto CPU quota
+   threshold >=3, legacy option precedence and actual dispatch counters only
+   after the real cut exists. Preserve the actual mode and entropy seeds /
+   draws in the input log rather than reading host settings during replay;
+   the Java replay driver must continue refusing unsupported recorded split
+   worlds now. Retain frozen or withdrawn work and owner/barrier state across
+   layout changes; drain workers before closing save/pools. Native
+   `test/cal_2804.calx`, `cal_3062.calx` and `cal_3030.calx` are the
+   integration witnesses: one/two players, separated/merged/retired regions,
+   ticket-only and multi-dimension cases, non-loading/readiness flips,
+   global and border chunks, random gardening/weather, plugin guards and
+   stop/restart, one/four physical workers. Require identical deterministic
+   per-scenario native output (terrain+entities and ordered publication
+   including RNG receipts), not equality of on/off RNG modes that
+   intentionally fork differently. Count actual dispatched work separately
+   from eligibility; a throughput/timing claim needs its own benchmark.
+
+Until those prerequisites land, we have proved real startup RNG ownership and
+bounded stock position scanning, not production split-world execution.

@@ -1,0 +1,37 @@
+// D311: actual stock dimension seed and independent position RNG startup.
+module rig.level_random_init_witness
+
+import server.play.{level_random_seed}
+import resources.identifier.{Identifier}
+import random.taped.{TapedRandom}
+import random.legacy.{LegacyRandom}
+import world.weather.{Weather, WeatherLevels, advance}
+
+pub fn main() {
+    for base in [1103i64,0i64,-1i64,-9223372036854775807i64] {
+        for name in ["minecraft:overworld","minecraft:the_nether","minecraft:the_end","custom:realm"] {
+            let id = Identifier.parse(String(name))!
+            let seed = level_random_seed(base,id)
+            var r = TapedRandom.new(seed)
+            println("{base}:{name}:{seed}:{i32.wrap(seed)}")
+            for i in 0..32 {
+                let a = r.next_int_below(168001)
+                let b = r.next_int_below(1073741825)
+                let c = r.next_int_below(64)
+                let d = r.next_int()
+                let e = r.next_long()
+                let f = if r.next_boolean() { 1 } else { 0 }
+                let g = r.next_float().to_bits()
+                let h = r.next_double().to_bits()
+                let j = r.next_gaussian().to_bits()
+                println("{i}:{a},{b},{c},{d},{e},{f},{g},{h},{j}:{r.raw_seed_if_untaped()!}")
+            }
+        }
+    }
+    let seed = level_random_seed(1103,Identifier.parse(String("minecraft:overworld"))!)
+    var w = Weather()
+    var levels = WeatherLevels()
+    var r = LegacyRandom.new(seed)
+    _ = advance(mut w, mut levels, mut r, true)
+    println("weather:{w.thunder_time},{w.rain_time}:{r.raw_seed()}")
+}

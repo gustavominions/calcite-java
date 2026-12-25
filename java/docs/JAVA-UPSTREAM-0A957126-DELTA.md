@@ -458,3 +458,22 @@ absent runtime owners, native-only QA/build or deferred performance
 work. Classification is not implementation, and the broad source-port
 goal is not finished. In particular no live plugin registry or external
 supervisor support is claimed beyond the tested owner slices.
+
+## Twenty-second implementation prerequisite
+
+- Regional execution (#1800): existing Java factory now initializes a
+  native Legacy level RNG per dimension and a separate low-32-bit
+  position LCG from the same initializer without consuming a level
+  draw. Native 529 rows of exact mixed scalar/first-weather values
+  and three actual saved-world realm owners passed. Existing injected
+  RNG test contract preserved. No spawn phase binding, regional worker
+  mode activation, or speed claim. See the expanded staged owner
+  prerequisites in [regional work](JAVA-REGIONAL-WORK.md). #1800
+  remains a gap until actual ordered spawn/weather worker publication
+  and source-owned state equivalent are implemented.
+- #1806 complementary real stock natural spawn owner now visits
+  chunk then category and retains native initial global-category gate
+  across later eligible local chunks. 64 closed traces, 96 mixed
+  sequences with 1,359 admissions and 16 exact cap witnesses.
+  Still uses its existing production stream until native candidate list,
+  shuffle and phase ordering can be bound safely.

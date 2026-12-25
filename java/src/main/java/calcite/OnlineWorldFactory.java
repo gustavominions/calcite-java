@@ -9,6 +9,7 @@ import calcite.runtime.TicketedStockLevel;
 import calcite.runtime.TicketedStockWorld;
 import calcite.runtime.StockCraftingRecipes;
 import calcite.runtime.StockWeatherCycle;
+import calcite.runtime.StockLevelRandom;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayLevelInfoPackets;
@@ -53,6 +54,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final calcite.runtime.LiveBlockPublications publications;
     private final java.util.function.BooleanSupplier runsNormally;
     private final boolean broadcastConsoleToOps;
+    private final java.util.function.ToLongFunction<String> levelSeeds;
 
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
@@ -65,6 +67,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
                        java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage)throws IOException {
+        this(assets,wireRegistry,publications,publish,runsNormally,broadcastConsoleToOps,loadLanguage,entropySeeds());
+    }
+
+    // Explicit injection is used by the source witness. Normal startup uses fresh
+    // independent eight-byte entropy for each realm, not the generation seed.
+    OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
+                       BiConsumer<String,LiveChunkEditor.Edit> publish,
+                       java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage,
+                       java.util.function.ToLongFunction<String> levelSeeds)throws IOException {
+        this.levelSeeds=java.util.Objects.requireNonNull(levelSeeds);
         this.publish=publish;
         this.publications=java.util.Objects.requireNonNull(publications);
         this.runsNormally=java.util.Objects.requireNonNull(runsNormally);
@@ -83,6 +95,15 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
         ticks = SavedChunkTicks.stockOwner();
+    }
+
+    private static java.util.function.ToLongFunction<String> entropySeeds(){
+        var entropy=new java.security.SecureRandom();
+        return dimension->{
+            byte[] bytes=new byte[Long.BYTES];
+            entropy.nextBytes(bytes);
+            return java.nio.ByteBuffer.wrap(bytes).getLong();
+        };
     }
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
@@ -109,7 +130,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var specs = new ArrayList<TicketedStockWorld.Spec>();
         for (var realm : save.realms()) {
             String dimension = realm.name();
-            RandomGenerator levelRandom=new java.util.Random();
+            RandomGenerator levelRandom=new StockLevelRandom(levelSeeds.applyAsLong(dimension));
             levelRandoms.put(dimension,levelRandom);
             var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
             specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {
