@@ -82,6 +82,12 @@ public final class CarverTerrain {
         return chunk(cx,cz,level,level,false);
     }
 
+    NoiseTerrain.Chunk chunkWithFreshBase(int cx,int cz,NoiseTerrain.Level level,StockBasePrefetch.Body base) {
+        if(!cacheClimate||fixed!=null)throw new IllegalArgumentException("base prefetch requires ordinary stock carvers");
+        return surface.chunkWithFreshBase(cx,cz,level,()->new SurfaceTerrain.CarvePlan(
+                mask(cx,cz,level,false),assets.uncarvable()),base);
+    }
+
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment) {
         return chunk(cx,cz,level,level,false,adjustment);
     }

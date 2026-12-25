@@ -73,7 +73,9 @@ final class OverworldBatchHistories {
     // from another history. Keep only one writable chunk per union position.
     FeatureRegion.Chunk terrain(ChunkPos pos) { return terrain(pos,null); }
 
-    FeatureRegion.Chunk terrain(ChunkPos pos,AnchorTerrainWitness anchor) {
+    FeatureRegion.Chunk terrain(ChunkPos pos,AnchorTerrainWitness anchor) { return terrain(pos,anchor,null); }
+
+    FeatureRegion.Chunk terrain(ChunkPos pos,AnchorTerrainWitness anchor,StockBasePrefetch.Body prefetched) {
         var variants=new HashMap<StockTerrainMemo.Leaves,TerrainTransition>();
         FeatureRegion.Chunk first=null;
         int generated=0;
@@ -92,7 +94,12 @@ final class OverworldBatchHistories {
                     if(i==workers.size())workers.add(makeTerrain.get());
                     var w=workers.get(i);
                     w.restoreHistory(lane.leaves);
-                    var base=primedMemo==null?w.chunk(pos.x(),pos.z(),level):primedMemo.terrain(w,pos,level);
+                    NoiseTerrain.Chunk base;
+                    if(prefetched!=null) {
+                        if(primedMemo!=null||anchor!=null)throw new IllegalStateException("unexpected base prefetch");
+                        base=w.chunkWithFreshBase(pos.x(),pos.z(),level,prefetched);
+                        prefetched=null; // Later distinct histories retain their exact ordinary fallback.
+                    }else base=primedMemo==null?w.chunk(pos.x(),pos.z(),level):primedMemo.terrain(w,pos,level);
                     boolean same;
                     if(anchor!=null) {
                         // Different history must be generated and matched against

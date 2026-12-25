@@ -56,6 +56,10 @@ final class FreshUnstructuredBatch {
     private final Map<ChunkPos,AnchorTerrainWitness> anchorBases=new HashMap<>();
     private final Map<ChunkPos,List<Observation>> anchorPassQuarts=new HashMap<>();
     private int anchorTerrain,anchorPasses,reusedPasses,otherPasses;
+    private StockBasePrefetch unionPrefetch;
+    private StockBasePrefetch.Stats anchorPrefetchStats,unionPrefetchStats;
+    record PrefetchStats(StockBasePrefetch.Stats anchor,StockBasePrefetch.Stats union) {}
+    PrefetchStats prefetchStats(){return new PrefetchStats(anchorPrefetchStats,unionPrefetchStats);}
 
     // The detached runtime adapter must use the actual generation owner's source,
     // not recreate the preset and silently widen its accepted configuration.
@@ -223,7 +227,8 @@ final class FreshUnstructuredBatch {
             if (terrainNext<terrainPlan.size()) {
                 var at=terrainPlan.get(terrainNext++);
                 var anchor=anchorBases.remove(at);
-                var base=histories==null?new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)):histories.terrain(at,anchor);
+                var ahead=unionPrefetch!=null&&anchor==null?unionPrefetch.take(at):null;
+                var base=histories==null?new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)):histories.terrain(at,anchor,ahead);
                 if(base!=null) {
                     chunks.put(at,base);
                     peakBodies=Math.max(peakBodies,chunks.size());
@@ -302,18 +307,23 @@ final class FreshUnstructuredBatch {
      * the overlapping anchor writer (lower ranks would be in its closure,
      * equal-rank windows are disjoint). Earlier disjoint passes commute.
      */
-    private void prepareAnchorReuse(ChunkPos center) {
+    private void prepareAnchorReuse(ChunkPos center,java.util.concurrent.ExecutorService helpers,int slots) {
         var own=FeatureDependencyPlan.cohort(center);
         var gen=new CarverTerrain(surfaces,carvers,settings.name(),seed,source,null,null);
         var resolver=source.resolver(new ClimateRouter(settings.name(),seed));
         var anchorRetained=new HashMap<ChunkPos,List<RuntimePalette>>();
-        for(var at:own.terrain()) {
-            var before=gen.history();
-            var body=FeatureRegion.Chunk.owned(gen.chunk(at.x(),at.z(),level));
-            anchorBases.put(at,new AnchorTerrainWitness(body,before,gen.history()));
-            chunks.put(at,body);
-            anchorTerrain++;
-        }
+        var ahead=helpers==null?null:new StockBasePrefetch(seed,level,own.terrain(),helpers,slots);
+        try (ahead) {
+            for(var at:own.terrain()) {
+                var before=gen.history();
+                var prefetched=ahead==null?null:ahead.take(at);
+                var body=FeatureRegion.Chunk.owned(prefetched==null?gen.chunk(at.x(),at.z(),level)
+                        :gen.chunkWithFreshBase(at.x(),at.z(),level,prefetched));
+                anchorBases.put(at,new AnchorTerrainWitness(body,before,gen.history()));
+                chunks.put(at,body);
+                anchorTerrain++;
+            }
+        } finally {if(ahead!=null)anchorPrefetchStats=ahead.stats();}
         peakBodies=Math.max(peakBodies,chunks.size());
         for(var at:own.passes()) {
             var observations=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
@@ -403,8 +413,25 @@ final class FreshUnstructuredBatch {
         generate(sky,codec,gameTimes,ready,2);
     }
 
+    /** Experimental pure variant, requiring 1..3 independently reserved helper slots.
+     * Reservation remains the caller's responsibility until synchronous return. */
+    void generateAnchorReusePrefetched(boolean sky,SavedChunkTicks codec,Map<ChunkPos,Long> gameTimes,
+                                      BiConsumer<ChunkPos,FreshStockLighting.Generated> ready,
+                                      java.util.concurrent.ExecutorService helpers,int slots) {
+        if(histories==null||!settings.name().equals("minecraft:overworld"))
+            throw new IllegalArgumentException("base prefetch requires unstructured multi-noise Overworld");
+        if(slots<1||slots>3)throw new IllegalArgumentException("base prefetch needs 1..3 reserved helpers");
+        generate(sky,codec,gameTimes,ready,2,Objects.requireNonNull(helpers),slots);
+    }
+
     private void generate(boolean sky,SavedChunkTicks codec,Map<ChunkPos,Long> gameTimes,
                           BiConsumer<ChunkPos,FreshStockLighting.Generated> ready,int anchor) {
+        generate(sky,codec,gameTimes,ready,anchor,null,0);
+    }
+
+    private void generate(boolean sky,SavedChunkTicks codec,Map<ChunkPos,Long> gameTimes,
+                          BiConsumer<ChunkPos,FreshStockLighting.Generated> ready,int anchor,
+                          java.util.concurrent.ExecutorService helpers,int slots) {
         if(closed||terrainNext!=0||decorationNext!=0)throw new IllegalStateException("batch already started");
         if(!gameTimes.keySet().equals(outputs.keySet()))throw new IllegalArgumentException("missing batch center times");
         var times=Map.copyOf(gameTimes);
@@ -414,12 +441,14 @@ final class FreshUnstructuredBatch {
         try {
             if(anchor==2) {
                 var first=pending.removeFirst();
-                prepareAnchorReuse(first);
+                prepareAnchorReuse(first,helpers,slots);
                 // The intentionally omitted lane is flagged in histories, so
                 // directly finish its already materialized prefix snapshots.
                 var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
                 for(var key:outputs.get(first))halo.put(key.column(),Objects.requireNonNull(snapshots.get(key)));
                 ready.accept(first,FreshStockLighting.finish(first,halo,sky,codec,times.get(first)));
+                if(helpers!=null&&!pending.isEmpty())unionPrefetch=new StockBasePrefetch(seed,level,
+                        terrainPlan.stream().filter(p->!anchorBases.containsKey(p)).toList(),helpers,slots);
             } else if(anchor==1) {
                 var first=pending.removeFirst();
                 var one=FreshStockDecoration.withoutStructures(first,settings.name(),seed,level,source,
@@ -461,6 +490,9 @@ final class FreshUnstructuredBatch {
 
     private void clear() {
         closed=true;
+        if(unionPrefetch!=null){
+            unionPrefetch.close();unionPrefetchStats=unionPrefetch.stats();unionPrefetch=null;
+        }
         if(histories!=null)histories.release();
         chunks.clear();
         quarts.clear();

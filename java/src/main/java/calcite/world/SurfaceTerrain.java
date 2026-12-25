@@ -110,8 +110,22 @@ public final class SurfaceTerrain {
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
                              LegacyTerrainBlender blender) {
+        return chunk(cx,cz,level,biomeLevel,carve,adjustment,quartLookup,blender,null);
+    }
+
+    NoiseTerrain.Chunk chunkWithFreshBase(int cx,int cz,NoiseTerrain.Level level,Supplier<CarvePlan> carve,
+                                         StockBasePrefetch.Body base) {
+        if(oreCorners==null||!settings.name().equals("minecraft:overworld")||noiseMemo!=null)
+            throw new IllegalArgumentException("base prefetch requires ordinary stock Overworld surface");
+        return chunk(cx,cz,level,level,carve,null,ownQuarts,null,java.util.Objects.requireNonNull(base));
+    }
+
+    private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+                             Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
+                             LegacyTerrainBlender blender,StockBasePrefetch.Body base) {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
-        var from=noiseMemo==null?terrain.chunk(cx,cz,level,adjustment,blender)
+        var from=base!=null?base.take(settings.name(),seed,cx,cz,level)
+                :noiseMemo==null?terrain.chunk(cx,cz,level,adjustment,blender)
                 :noiseMemo.chunk(terrain,cx,cz,level,adjustment,blender);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());

@@ -9,6 +9,8 @@ import java.util.Map;
 /** Non-stock tie fixture: force incompatible incoming histories during replay and compare actual fallback outputs. */
 public final class AnchorOwnedReuseCheck {
     public static void main(String[] args)throws Exception {
+        boolean prefetched=args.length==1&&args[0].equals("prefetched");
+        if(!prefetched&&args.length!=0)throw new IllegalArgumentException("expected optional prefetched mode");
         var surfaces=SurfaceAssets.open(Path.of(System.getenv("CALCITE_TEST_SURFACE_ASSETS")));
         var carvers=CarverAssets.open(Path.of(System.getenv("CALCITE_TEST_CARVER_ASSETS")));
         var facts=FeatureFacts.open(Path.of(System.getenv("CALCITE_TEST_FEATURE_FACTS")));
@@ -36,11 +38,14 @@ public final class AnchorOwnedReuseCheck {
             checkClosure(order);
             var batch=FreshUnstructuredBatch.historyFixture(order,seed,source,surfaces,carvers,facts,templates);
             var actual=new LinkedHashMap<ChunkPos,FreshStockLighting.Generated>();
-            batch.generateAnchorReuse(true,ticks,times,(at,value)->{
+            java.util.function.BiConsumer<ChunkPos,FreshStockLighting.Generated> ready=(at,value)->{
                 if(actual.put(at,value)!=null)throw new AssertionError("duplicate result "+at);
                 try {RankPrefixBatchBench.check(at,level,expected.get(at),value);}
                 catch(Exception error){throw new IllegalStateException("fallback difference "+at,error);}
-            });
+            };
+            if(prefetched)try(var pool=java.util.concurrent.Executors.newFixedThreadPool(3)) {
+                batch.generateAnchorReusePrefetched(true,ticks,times,ready,pool,3);
+            }else batch.generateAnchorReuse(true,ticks,times,ready);
             if(!actual.keySet().equals(times.keySet())||batch.historyStats().fallbacks()==0)
                 throw new AssertionError("fixture did not exercise actual fallback");
             var reuse=batch.anchorReuseStats();
