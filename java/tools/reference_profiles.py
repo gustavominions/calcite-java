@@ -14,6 +14,7 @@ PROFILES = {
     DEFAULT_REFERENCE: None,
     "faf2c24c": HERE / "reference" / "26.4.1-strict-faf2c24c-profile.json",
     "3184491e": HERE / "reference" / "26.4.1-strict-3184491e-profile.json",
+    "0a957126": HERE / "reference" / "26.4.1-strict-0a957126-profile.json",
 }
 
 

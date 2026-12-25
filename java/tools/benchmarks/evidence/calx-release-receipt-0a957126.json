@@ -1,0 +1,15 @@
+{
+  "source_commit": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+  "calx_commit": "ff3db0faa92327a95489169732761d34c24ce9a7",
+  "calx_version": "calx 0.1.0-nightly.202612241209 (ff3db0faa923, 2026-12-24)",
+  "target": "src/rig/adapter.calx",
+  "release": true,
+  "binary_sha256": "0edddc567409746f16ac906a1e70221e5534662fbc7480fbfe6487c1675b9daf",
+  "compiler_release_archive_sha256": "0a8fa6e34b6e32cadb859d37a37a6e8c84da721717549af7ef2d41731a9b98e3",
+  "toolchain_archive_sha256": "c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9",
+  "toolchain_version": "LLVM 23.1.5",
+  "compiler_release": "v0.1.0-nightly.202612241209",
+  "toolchain_lto": "release default",
+  "source_clean": true,
+  "build_command": "calx build --release src/rig/adapter.calx -o adapter-latest"
+}
