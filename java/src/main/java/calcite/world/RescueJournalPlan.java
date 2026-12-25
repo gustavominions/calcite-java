@@ -80,6 +80,11 @@ final class RescueJournalPlan {
     }
 
     static Plan plan(String level,byte[] currentLevel,Map<String,byte[]> journals,boolean fingerprint)throws IOException {
+        return plan(level,currentLevel,journals,fingerprint,Map.of());
+    }
+
+    static Plan plan(String level,byte[] currentLevel,Map<String,byte[]> journals,boolean fingerprint,
+                     Map<String,String> nativePastMarks)throws IOException {
         var logs = new ArrayList<Log>();
         for (var entry : journals.entrySet()) {
             var name = entry.getKey();
@@ -112,6 +117,10 @@ final class RescueJournalPlan {
             if (header == null) continue;
             if (!header.level().equals(level) || header.dataVersion() != VERSION)
                 throw new IOException(log.name + ": different level or data version");
+            String mark=nativePastMarks.get(header.id());
+            if(mark!=null&&!read.batches().isEmpty())
+                throw new IOException(log.name+": native written-past mark "+mark+
+                        " requires supported recovery; journal and save retained");
             if (!header.levelHash().isEmpty()) {
                 if (log.saver()) {
                     // CAL-3004: a newer saver knows its starting level and the preceding pending write.

@@ -41,6 +41,7 @@ final class StockWorldRescue implements AutoCloseable {
         }
         Files.createDirectories(directory);
         RescueLevelIdentity.beforeRetirement(world,directory);
+        RescuePastMarks.beforeRetirement(world,directory);
         RescueRetirement.resume(directory,level,lease);
         NativeRecoveryAttempt.resume(world,directory,level,lease);
         // A rotation may briefly leave the previous and replacement files together.

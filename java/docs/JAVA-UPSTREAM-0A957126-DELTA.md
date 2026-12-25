@@ -287,3 +287,19 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   885 test source files plus the ordinary isolation test compiled in
   the integrated JDK21 checkout; new entity order classes compiled and
   focused feature/sculk/pack regressions passed.
+
+## Fourteenth validated slices
+
+- #1816: ordinary held-center stock body/item collision ignores fake
+  missing-neighbor blocks as in the native shape contract; an actual
+  held wall still clips, unloaded-center admission remains fenced.
+- CAL-2904 (#1759): actual existing dispatcher now reports native error
+  words, preserving context and earlier error on success. Active module
+  callback/load reason reporting uses same status/authority. Optional
+  interpreter and native CPU/fuel timing remain separate.
+- CAL-3247 follow-through safely refuses matching native written-past
+  recovery marks, preserving original data and the journal rather than
+  overwriting newer terrain with stale records. This is not full written
+  past marker replay support. Existing split archive recovery remains green.
+- #1743/#1752 hot process adoption and #1805 provider time budgets
+  explicitly audited as absent Java production owners.

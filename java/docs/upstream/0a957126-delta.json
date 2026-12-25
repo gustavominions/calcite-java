@@ -85,7 +85,8 @@
         "src/test/support/restart_waits.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native process-hot restart waits for plugin-reloaded players; Java lacks hot-process adoption/queue lifecycle."
     },
     {
       "commit": "ba23570f60578b440cd6be3cd22a3ddcbfc3e187",
@@ -369,7 +370,8 @@
         "src/test/restart_translated.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native process/socket handoff and custom resource pack hot adoption absent from Java current in-process registry config; no equivalent persistent live pack handoff."
     },
     {
       "commit": "4ac54fd7d7a0d6940bae69f78d232d334ee2f3f2",
@@ -569,7 +571,8 @@
         "tools/gen_plugin_abi.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Existing ABI dispatcher records exact native function/status diagnostics, success/stale context preserved and new invocation reset; current module load/callback diagnostics. No gate, permission, fault accounting changes; optional interpreter/CPU/fuel timing not validated."
     },
     {
       "commit": "c383734e207894f2a62801df1f9e6e868e11c199",
@@ -2531,7 +2534,8 @@
         "src/test/support/kept_world.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native provider runtime wall/CPU budget during slow writes absent from current detached Java storage worker. No blanket permission/time changes."
     },
     {
       "commit": "9d3cd3e388b659b4f1f58d5b075208b5384498f3",
@@ -2758,7 +2762,8 @@
         "src/world/mob.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Native absent FULL neighbor contributes no fake block colliders for ordinary resident body/item while requested center remains held; actual seam wall/persistence regression. Native fast slime cache/other owner transfer optimization not implemented."
     },
     {
       "commit": "eb901da2425236581278d57be1e9d66af3e77625",
@@ -3400,7 +3405,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "CAL-3267 split oversized journal retention verified across five killed JVMs, exact original journals/region before-images archived and no repeated mutation. CAL-3247 native written-past marks remain absent."
+      "java_evidence": "Five killed-process split journal archive tests exact. Matching native written-past markers now fail closed to prevent stale overwrite; no full timestamp/skip-mark semantics yet."
     },
     {
       "commit": "013dcd4801fea28f7d7498a62675e40f7fe3cc04",

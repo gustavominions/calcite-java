@@ -439,6 +439,18 @@ public final class CalciteV1Core implements AutoCloseable {
         error = utf8(message);
     }
 
+    /** The owner can report a returned guest failure before revoking its invocation. */
+    String lastErrorMessage(){
+        requireActive();
+        return new String(error,StandardCharsets.UTF_8);
+    }
+
+    static String statusName(int status){
+        for(var entry:CalciteV1SyncedCatalog.STATUS.entrySet())
+            if(entry.getValue()==status)return entry.getKey();
+        return "unknown";
+    }
+
     public byte[] output() {
         requireActive();
         return output.clone();
@@ -456,6 +468,18 @@ public final class CalciteV1Core implements AutoCloseable {
     public int dispatch(int id, CalciteV1.ContextToken token, byte[] memory, long... args) {
         if (Thread.currentThread() != owner || !active || !invocation.token().equals(token))
             return CalciteV1.STALE_CONTEXT;
+        // CAL-2904: native and Wasm imports record the last refusal, not the
+        // last successful operation. An already-explained host failure wins.
+        byte[] before=error;
+        int status=dispatchChecked(id,token,memory,args);
+        if(status<0&&status!=CalciteV1.STALE_CONTEXT&&error==before){
+            var function=CalciteV1SyncedCatalog.function(id);
+            error=utf8((function==null?"unknown":function.name())+": "+statusName(status));
+        }
+        return status;
+    }
+
+    private int dispatchChecked(int id,CalciteV1.ContextToken token,byte[] memory,long[] args){
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
         if(readOnlySuggestion&&!suggestionRead(id))return CalciteV1.UNSUPPORTED;

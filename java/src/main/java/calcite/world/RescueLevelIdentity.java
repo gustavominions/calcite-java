@@ -78,7 +78,7 @@ final class RescueLevelIdentity {
     static RescueJournalPlan.Plan plan(Path world,String level,Map<String,byte[]> journals,
                                        boolean fingerprint)throws IOException {
         var original=source(world);
-        var plan=RescueJournalPlan.plan(level,original.bytes(),journals,fingerprint);
+        var plan=RescueJournalPlan.plan(level,original.bytes(),journals,fingerprint,RescuePastMarks.names(world));
         if(original.previous()){
             // Do not implicitly restore a backup or retire a journal that cannot restore the primary.
             // The known bytes must identify the world and a current pending level write must be present.

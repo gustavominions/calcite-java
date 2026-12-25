@@ -32,18 +32,26 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
             var backend = module;
             var faults = new ArrayDeque<Long>();
             var hooks = new CalciteV1EndpointSession.Hooks(
-                    (call, core) -> invoke(id, core, () -> backend.onLoad(call.token(), core)),
+                    (call, core) -> {
+                        int status=invoke(id,core,()->backend.onLoad(call.token(),core));
+                        if(status<0)reportReturn(id,"load",status,core);
+                        return status;
+                    },
                     (call, core) -> {
                         int status = invoke(id, core, () -> backend.onCall(call.token(), call.kind(), call.target(), call.inputLength(), core));
                         if (status < 0 && call.kind() != 10) {
                             long now = System.nanoTime();
                             while (!faults.isEmpty() && now - faults.peekFirst() > 60_000_000_000L) faults.removeFirst();
                             faults.addLast(now);
-                            System.err.println("plugin " + id + " callback returned " + status);
+                            reportReturn(id,"callback",status,core);
                         }
                         return status;
                     },
-                    Optional.of((call, core) -> invoke(id, core, () -> backend.onUnload(call.token(), core))));
+                    Optional.of((call, core) -> {
+                        int status=invoke(id,core,()->backend.onUnload(call.token(),core));
+                        if(status<0&&status!=CalciteV1.UNSUPPORTED)reportReturn(id,"unload",status,core);
+                        return status;
+                    }));
             return new CalciteV1ModuleSession(module,
                     new CalciteV1EndpointSession(id, granted, features, registration, hooks, services), faults);
         } catch (Exception | LinkageError failure) {
@@ -56,16 +64,28 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
         }
     }
 
+    private static String oneLine(String message){
+        return message.replaceAll("[\\p{Cntrl}&&[^\\t]]","?");
+    }
+
+    private static void reportReturn(String id,String phase,int status,CalciteV1Core core){
+        String why=core.lastErrorMessage();
+        System.err.println("plugin "+id+" "+phase+" returned "+status+": "
+                +(why.isEmpty()?CalciteV1Core.statusName(status):oneLine(why)));
+    }
+
     @FunctionalInterface private interface Call { int run() throws Exception; }
     private static int invoke(String id, CalciteV1Core core, Call call) {
         try { return call.run(); }
         catch (RuntimeException failure) { throw failure; }
         catch (Exception | LinkageError | AssertionError failure) {
-            throw new IllegalStateException("plugin backend failed", failure);
+            String why=failure.getMessage();
+            throw new IllegalStateException("plugin backend failed: "
+                    +oneLine(why==null||why.isEmpty()?failure.getClass().getSimpleName():why),failure);
         }
         finally {
             for (var entry : core.logs()) {
-                String message = entry.message().replaceAll("[\\p{Cntrl}&&[^\\t]]", "?");
+                String message = oneLine(entry.message());
                 System.err.println("plugin " + id + " [" + entry.level() + "] " + message);
             }
         }
