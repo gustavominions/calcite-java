@@ -9,7 +9,7 @@ import re
 import statistics
 import subprocess
 
-MODES = {"batch", "progressive", "anchor"}
+MODES = {"batch", "progressive", "anchor", "anchor-reuse"}
 RAW_NAMES = ("packet", "frame", "terrain_nbt", "entity_nbt", "poi_nbt", "reload_packet")
 METRICS = ("wall_s", "proc_cpu_s", "worker_cpu_s", "allocated_worker_B_per_center",
     "gc_collection_ms", "gc_count", "peak_rss_kib_including_setup", "centers_per_s",

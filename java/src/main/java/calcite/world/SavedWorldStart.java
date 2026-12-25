@@ -683,6 +683,17 @@ public final class SavedWorldStart implements AutoCloseable {
                     return size()>128;
                 }
             };
+            private void recordTerrainWrite(ChunkPos at,ChunkNbtDocument current) {
+                var key=new ChunkPos(at.regionX(),at.regionZ());
+                var indexed=oldAreas.get(key);
+                // Both stock publication and replacement have already validated the
+                // exact current DataVersion. Only blending_data can make this a
+                // newly relevant old area. Retain the index when membership is
+                // unchanged; a changed region alone must be rediscovered.
+                if(indexed!=null&&indexed.contains(at)!=current.tag().children().containsKey("blending_data"))
+                    oldAreas.remove(key);
+                freshVersions.written(at);
+            }
             private ChunkNbtDocument generationInput(byte[] bytes,ChunkPos at)throws IOException {
                 var doc=ChunkNbtDocument.read(bytes);
                 int version=integer(doc.tag().children().get("DataVersion"),-1);
@@ -969,7 +980,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                         throw failure;
                     }
-                    freshVersions.written(at);
+                    recordTerrainWrite(at,document);
                     return Optional.of(full);
                 }
             }
@@ -1019,7 +1030,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         normalizedForPoi.remove(expected);
                         sourceForPromotion.remove(expected);
                         if(listed!=null&&poiUpdate.isEmpty())readForPoi.put(updated,listed);
-                        freshVersions.written(at);
+                        recordTerrainWrite(at,updated);
                     }catch(IOException|RuntimeException failure){
                         if(writingPoi){
                             var fenced=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);

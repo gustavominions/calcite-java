@@ -34,3 +34,25 @@ input, center sidecar race, lease retirement/reopen and bounded eviction.
 StockFullLoadTest, StockPoiUpdatesTest, TicketedStockWithdrawalTest,
 TicketedStockHaloTest and StockAnvilJournalReuseTest also passed with the
 capability candidate. No server-throughput result is claimed.
+
+## Ordinary fallback and cached old areas
+
+A real save fixture exposed a stale old-area index: an ordinary current
+FULL column outside the terrain closure, but inside the blending read
+radius, acquired blending metadata. The strict read-set guard correctly
+refused it; the ordinary neighbor read incorrectly omitted it because
+the region's previously indexed membership had not changed.
+
+After successful stock creation or replacement, reconcile the written
+slot's old-area classification with its cached region membership.
+All accepted terrain writes have the current DataVersion, so the
+remaining classification is the presence of blending_data. A mismatch
+invalidates only that region; unchanged membership leaves the cached
+set intact. The stock storage adapter does not support terrain deletion.
+An existing-slot publication and withdrawn or failed writes do not
+change the index. Existing uncertain-save fencing remains in force.
+
+`StockBlendFallbackTest` checks new/removed blending metadata,
+creation, unchanged membership, existing-slot no-op, stale publication
+refusal and the exact ordinary fallback document on an exclusive save.
+This is a correctness fix, not an extension of live batching.

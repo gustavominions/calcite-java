@@ -27,8 +27,8 @@ public final class OverworldWorkerScalingBench {
     record Result(List<Row> rows,long cpuNs,long allocatedBytes,int groups,long workNs,long readyFirstNs) {}
 
     public static void main(String[] args)throws Exception {
-        if(args.length<6||args.length>7) throw new IllegalArgumentException("baseline|batch|progressive|anchor OUT_NEW_DIR ASSETS GROUPS SPAN WORKERS [SEED=42]");
-        String mode=args[0];if(!List.of("baseline","batch","progressive","anchor").contains(mode))throw new IllegalArgumentException("mode");
+        if(args.length<6||args.length>7) throw new IllegalArgumentException("baseline|batch|progressive|anchor|anchor-reuse OUT_NEW_DIR ASSETS GROUPS SPAN WORKERS [SEED=42]");
+        String mode=args[0];if(!List.of("baseline","batch","progressive","anchor","anchor-reuse").contains(mode))throw new IllegalArgumentException("mode");
         Path output=Path.of(args[1]), assets=Path.of(args[2]); int count=Integer.parseInt(args[3]), span=Integer.parseInt(args[4]), workers=Integer.parseInt(args[5]);
         long seed=args.length==7?Long.parseLong(args[6]):42;
         if(count<1||count>12||span<1||span>5||workers<1||workers>count||workers>6)throw new IllegalArgumentException("groups 1..12; span 1..5; workers 1..min(groups,6)");
@@ -135,6 +135,7 @@ public final class OverworldWorkerScalingBench {
                 var batch=FreshUnstructuredBatch.overworld(g.centers(),seed,LEVEL,surface,carver,facts,template);
                 if(mode.equals("progressive"))batch.generate(true,ticks,g.times(),emit);
                 else if(mode.equals("anchor"))batch.generateAnchorFirst(true,ticks,g.times(),emit);
+                else if(mode.equals("anchor-reuse"))batch.generateAnchorReuse(true,ticks,g.times(),emit);
                 else{
                     while(batch.advance())if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                     var completed=batch.finish(true,ticks,g.times());
