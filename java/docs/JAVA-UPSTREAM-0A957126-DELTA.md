@@ -592,3 +592,12 @@ supervisor support is claimed beyond the tested owner slices.
   21 physical journal batches and cold replay/rollback. Dynamic components,
   holder auto-update sources, gameplay team policy and complete native
   scoreboard performance remain unsupported.
+
+## Twenty-ninth implementation prerequisite
+
+- Actual ticketed simulation now separates preparation, scheduled work,
+  block entities, weather and finalization with single-use owner receipts.
+  Old and new Java direct/separate paths match the same physical queue,
+  weather and callback trace. This retains existing order, not yet native
+  regional ordering; shared spawn binding and owner worker publication
+  remain outstanding.

@@ -73,7 +73,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     void drawFarmlandFall(){check();levelRandom.nextFloat();}
     boolean mobFarmlandFall(double distance){check();return (double)levelRandom.nextFloat()<distance-0.5;}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
-        check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
+        requireIdleTurn();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
         // Production seeds both independent streams as native does. Retain the
         // legacy injection contract for arbitrary RandomGenerator test owners.
         blockRandom=levelRandom instanceof StockLevelRandom stock?stock.initialBlockRandom():levelRandom.nextInt();
@@ -82,52 +82,132 @@ public final class TicketedStockSimulation implements AutoCloseable {
     public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}
     boolean hasBlockTick(int kind,calcite.game.BlockPos pos){check();return blocks.has(kind,pos);}
 
+    /**
+     * One owner turn's prepared scheduled-work receipt. Never a worker loan:
+     * its Work closure holds the actual level's registered queues/full cut.
+     * Each part can be accepted only once. In particular the block/fluids
+     * drain and its intervening readiness check remain one ordered part.
+     */
+    static final class PreparedTurn {
+        private final boolean normal;
+        private final long gameTime;
+        private PreparedTickChecks.Work work;
+        private boolean ready,busy,scheduled,blockEntities,weather;
+        private PreparedTurn(boolean normal,long gameTime){this.normal=normal;this.gameTime=gameTime;}
+    }
+    private PreparedTurn pendingTurn;
+    private boolean failedTurn;
+
+    private void requireIdleTurn(){
+        check();
+        if(failedTurn||pendingTurn!=null)throw new IllegalStateException("simulation turn is outstanding or failed");
+    }
+    private void requireTurn(PreparedTurn turn){
+        check();
+        if(failedTurn||turn==null||pendingTurn!=turn||!turn.ready||turn.busy)
+            throw new IllegalStateException("stale, foreign or busy simulation turn");
+    }
+    private void failTurn(){
+        // A hook may have changed gameplay or removed due work. Do not
+        // retry this turn. The owner may still close and save its queues.
+        failedTurn=true;
+        if(pendingTurn!=null)pendingTurn.work=null;
+        pendingTurn=null;
+    }
+    @FunctionalInterface private interface TurnAction{void run()throws IOException;}
+    private void runPart(PreparedTurn turn,TurnAction part)throws IOException{
+        turn.busy=true;
+        try{part.run();}
+        catch(IOException|RuntimeException|Error failure){failTurn();throw failure;}
+        finally{turn.busy=false;}
+    }
+
     /** Run dimension work against the shared world's already advanced game time. */
     public void tickAt(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
-        check();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
-        tickWork(runsNormally,gameTime,newWorkBudget);
+        runCurrentOrder(prepareTurn(runsNormally,gameTime,newWorkBudget));
     }
 
     /** Run once after the shared ticket graph settles and before connection ticks. */
     public void tick(boolean runsNormally,boolean advanceTime,int newWorkBudget,java.util.function.LongConsumer functions)throws IOException{
-        check();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
+        requireIdleTurn();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
         clock.advanceClocks(runsNormally,advanceTime);
         clock.tickTime(runsNormally,functions);
-        tickWork(runsNormally,clock.gameTime(),newWorkBudget);
+        runCurrentOrder(prepareTurn(runsNormally,clock.gameTime(),newWorkBudget));
+    }
+    private void runCurrentOrder(PreparedTurn turn)throws IOException{
+        drainScheduled(turn);
+        runBlockEntities(turn);
+        runWeather(turn);
+        finishTurn(turn);
     }
 
-    private void tickWork(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
-        hooks.beginTick();
-        var full=new LinkedHashSet<ChunkPos>();
-        for(var at:chunkWork.advance(newWorkBudget,hooks::unavailable))
-            full.add(new ChunkPos(at.x(),at.z()));
-        level.promoteWaitingBodies();
-        for(var old:List.copyOf(registered))if(!full.contains(old))release(old,gameTime);
-        for(var at:full)if(!registered.contains(at))checks.note(at);
-        var bodies=level.blockBodies();
-        prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
-        bodies.forEach((at,demand)->{
-            var key=new ChunkPos(at.x(),at.z());
-            if(!demand.equals(prepared.put(key,demand)))checks.note(key);
-        });
-        var work=new PreparedTickChecks.Work(){
-            public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
-                return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
-            }
-            public boolean sendable(ChunkPos at){return full.contains(at)&&prepared.containsKey(at);}
-            public void registered(ChunkPos at){
-                level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
-            }
-            public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
-        };
-        checks.check(gameTime,work);
-        if(runsNormally){
-            blocks.collect(gameTime,65_536,tickingNow()).forEach(hooks::block);
+    PreparedTurn prepareTurn(boolean runsNormally,long gameTime,int newWorkBudget)throws IOException{
+        requireIdleTurn();if(newWorkBudget<0)throw new IllegalArgumentException("negative chunk work budget");
+        var turn=new PreparedTurn(runsNormally,gameTime);
+        pendingTurn=turn;
+        turn.busy=true;
+        try{
+            hooks.beginTick();
+            var full=new LinkedHashSet<ChunkPos>();
+            for(var at:chunkWork.advance(newWorkBudget,hooks::unavailable))
+                full.add(new ChunkPos(at.x(),at.z()));
+            level.promoteWaitingBodies();
+            for(var old:List.copyOf(registered))if(!full.contains(old))release(old,gameTime);
+            for(var at:full)if(!registered.contains(at))checks.note(at);
+            var bodies=level.blockBodies();
+            prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
+            bodies.forEach((at,demand)->{
+                var key=new ChunkPos(at.x(),at.z());
+                if(!demand.equals(prepared.put(key,demand)))checks.note(key);
+            });
+            var work=new PreparedTickChecks.Work(){
+                public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
+                    return level.full(new calcite.world.ChunkPos(at.x(),at.z())).map(g->g.ticks());
+                }
+                public boolean sendable(ChunkPos at){return full.contains(at)&&prepared.containsKey(at);}
+                public void registered(ChunkPos at){
+                    level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
+                }
+                public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
+            };
             checks.check(gameTime,work);
-            fluids.collect(gameTime,65_536,tickingNow()).forEach(hooks::fluid);
-            hooks.blockEntities(tickingNow());
-            randomTicks(tickingNow());
-        }
+            turn.work=work;
+            turn.ready=true;
+            return turn;
+        }catch(IOException|RuntimeException|Error failure){failTurn();throw failure;}
+        finally{turn.busy=false;}
+    }
+
+    void drainScheduled(PreparedTurn turn)throws IOException{
+        requireTurn(turn);
+        if(turn.scheduled)throw new IllegalStateException("scheduled work already consumed");
+        runPart(turn,()->{
+            if(turn.normal){
+                blocks.collect(turn.gameTime,65_536,tickingNow()).forEach(hooks::block);
+                checks.check(turn.gameTime,turn.work);
+                fluids.collect(turn.gameTime,65_536,tickingNow()).forEach(hooks::fluid);
+            }
+        });
+        turn.work=null;
+        turn.scheduled=true;
+    }
+    void runBlockEntities(PreparedTurn turn)throws IOException{
+        requireTurn(turn);
+        if(!turn.scheduled||turn.blockEntities)throw new IllegalStateException("block entity part out of order or consumed");
+        runPart(turn,()->{if(turn.normal)hooks.blockEntities(tickingNow());});
+        turn.blockEntities=true;
+    }
+    void runWeather(PreparedTurn turn)throws IOException{
+        requireTurn(turn);
+        if(!turn.scheduled||turn.weather)throw new IllegalStateException("weather part out of order or consumed");
+        runPart(turn,()->{if(turn.normal)randomTicks(tickingNow());});
+        turn.weather=true;
+    }
+    void finishTurn(PreparedTurn turn){
+        requireTurn(turn);
+        if(!turn.scheduled||!turn.blockEntities||!turn.weather)
+            throw new IllegalStateException("simulation turn parts still outstanding");
+        pendingTurn=null;
     }
     Set<ChunkPos> tickingNow(){
         var ticking=new LinkedHashSet<ChunkPos>();
@@ -188,7 +268,13 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
     @Override public void close()throws IOException{
-        check();Exception failure=null;
+        check();
+        if(pendingTurn!=null){
+            if(pendingTurn.busy)throw new IllegalStateException("cannot close an executing simulation part");
+            pendingTurn.work=null;
+            pendingTurn=null;
+        }
+        Exception failure=null;
         long time=gameTime();
         for(var at:List.copyOf(registered))try{release(at,time);}catch(IOException|RuntimeException error){
             if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);

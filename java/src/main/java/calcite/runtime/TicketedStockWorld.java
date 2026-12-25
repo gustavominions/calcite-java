@@ -362,7 +362,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private void tickAt(boolean normal)throws IOException {
         if(normal)border.tick();
         level.ageTickets(normal);
-        simulation.tickAt(normal,timeline.gameTime,spec.workPerTick());
+        // Preserve the present direct order while giving this actual owner
+        // explicit phase boundaries for the future source-ordered chunk cut.
+        var turn=simulation.prepareTurn(normal,timeline.gameTime,spec.workPerTick());
+        simulation.drainScheduled(turn);
+        simulation.runBlockEntities(turn);
+        simulation.runWeather(turn);
+        simulation.finishTurn(turn);
         var lids=normal&&hooks instanceof LiveSimulationHooks h&&h.world().lids.present()?h.world().lids:null;
         if(lids!=null)lids.runEvents(simulation.tickingNow());
         if(normal&&hooks instanceof LiveSimulationHooks h&&h.world().containers.present())
