@@ -1,0 +1,48 @@
+# Upstream delta: 6dcf75e to 0a957126
+
+This inventory tracks the **112** original Calcite commits added after the
+previous native main synchronization at `6dcf75e82372b44e2650dee6a5202024a3050121`,
+through `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`. The fork main and Java-port
+native history have been synchronized without replacing Java code. Merge
+`d811c22cdf6cbc5def4f62ce8327b14e08755141` preserved the exact Java subtree of
+`05356a51c730822af26bcc3703653ee54afeb6be` and the original native source
+subtree of `0a957126`. The native history is 112/112 synced, not 112/112
+Java behaviors implemented.
+
+The [machine-readable inventory](upstream/0a957126-delta.json) contains
+all hashes, titles and touched file paths. Path-based triage counts 91
+commits with non-test `src/` changes, 15 primarily test/CI/oracle commits,
+3 documentation-only and 3 other. There are 1,048 distinct touched paths,
+including 480 under `src/`. A source commit can touch multiple behavioral
+areas, and a test can expose a behavior already supported. These categories
+are not a feature denominator or a percent of functional coverage.
+
+## Port sequence
+
+1. Map each native change to existing Java behavior, an uncovered change,
+   or a native-only implementation/detail requiring no equivalent. Record
+   actual tests for already-supported behavior, not just matching names.
+2. Port saved-world/lighting semantics, retrogen and custom state/property
+   behavior, data migration, custom feature binding, commands and plugin
+   interfaces through the appropriate existing owner boundaries. Avoid
+   advertising native ABI versions or features not implemented.
+3. Validate exact sealed output corpus and focused positive/negative
+   functional tests; keep unsupported cases explicit. Do not confuse
+   source merge, compilation or inventory coverage with live parity.
+4. After functional port review, integrate the resulting Java changes into
+   `perf-hot-paths` while preserving verified performance work. Measure
+   the same current Calx inputs/outputs, hardware and warmed independent
+   forks before optimizing further.
+
+The performance target is Java elapsed median at or below the matched
+native result. The previously measured pre-surface two-case sweep was
+Java 19.063 ms vs current native 10.603 ms (all frames exact), so a 10 ms
+reduction targets about 9.063 ms. This number is an explicit goal, not
+an achieved result or a server TPS measurement.
+
+## First validated slices
+
+- CAL-2676: detached typed custom block state codec and template facts/shape boundary (not full mod loading, live ABI or negotiated custom client support).
+- D2619: configuration parsing and explicit CPU fallback only; GPU backend still missing.
+
+Both commits remain partially attributed in the inventory; no new native source commit is marked fully ported merely because one supported slice passed.

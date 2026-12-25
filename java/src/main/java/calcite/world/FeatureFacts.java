@@ -149,14 +149,7 @@ final class FeatureFacts {
     }
 
     static int copyProperties(int target,int source) {
-        var from=REGISTRY.blockAt(source);
-        var values=from.indices(source-from.first());
-        for(int i=0;i<from.props().length;i++) {
-            var field=from.props()[i];
-            int found=property(target,field.name(),field.options()[values[i]]);
-            if(found>=0) target=found;
-        }
-        return target;
+        return GeneratedStateCodec.stock().copyProperties(target,source);
     }
 
     List<?> biomeSteps(String biome) {

@@ -87,6 +87,7 @@ final class OnlineServer {
         Rescue journaling is opt-in. Use a dedicated directory outside the world; the rotation
         threshold defaults to 256 MiB and accepts 16 through 256 MiB.
         calcite.properties sets pending-connections-per-address (default 32; 0 disables the per-address limit).
+        gpu-worldgen accepts off, pregen or always; this Java port currently generates chunks on the CPU.
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
         """;
 
@@ -258,6 +259,7 @@ final class OnlineServer {
         var rate = new TickRate();
         var properties=settings(Path.of("server.properties"));
         var calciteProperties=settings(Path.of("calcite.properties"));
+        calcite.config.GpuWorldgenSettings.load(calciteProperties).cpuFallbackNotice().ifPresent(System.err::println);
         int perAddress=pendingConnections(calciteProperties.get("pending-connections-per-address"));
         String rawLogIps=properties.get("log-ips");
         boolean logIps=rawLogIps==null||Boolean.parseBoolean(rawLogIps);
