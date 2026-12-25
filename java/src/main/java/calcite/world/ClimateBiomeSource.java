@@ -31,6 +31,15 @@ public final class ClimateBiomeSource {
     private final List<Point> points;
     private final Node tree;
     private final DepthIndex depthIndex;
+    // One source/world may create many detached resolvers. Cache the pure
+    // horizontal nearest-leaf profiles, not the selected leaf or its history.
+    // Entries are immutable after publication. Coordinates only choose a slot;
+    // all five quantized horizontal coordinates must match on every hit.
+    private static final int PROFILE_SIDE=128;
+    private volatile java.util.concurrent.atomic.AtomicReferenceArray<DepthColumn> depthProfiles;
+    // The first resolver has no same-source peers. Keep the original small
+    // mutable local profiles until actual cross-resolver reuse is possible.
+    private boolean depthResolverSeen;
 
     record Point(long[] lo,long[] hi,String biome) {}
 
@@ -119,8 +128,26 @@ public final class ClimateBiomeSource {
                     if(columns==null||!bounded(target)) yield findTarget();
                     int key=(qx&7)|((qz&7)<<3);
                     DepthColumn column=columns[key];
-                    if(column==null) columns[key]=column=new DepthColumn(depthIndex.roots.length);
-                    if(!column.matches(target)) column.fill(depthIndex,target,closest);
+                    if(column==null||!column.matches(target)) {
+                        var shared=depthProfiles;
+                        if(shared==null) {
+                            // Unshared profiles remain mutable and owner-confined.
+                            if(column==null) column=new DepthColumn(depthIndex.roots.length);
+                            column.fill(depthIndex,target,closest);
+                        } else {
+                            int slot=(qx&(PROFILE_SIDE-1))|((qz&(PROFILE_SIDE-1))*PROFILE_SIDE);
+                            column=shared.get(slot);
+                            if(column==null||!column.matches(target)) {
+                                column=new DepthColumn(depthIndex.roots.length);
+                                column.fill(depthIndex,target,closest);
+                                // The table is enabled once, never disabled. Published
+                                // profiles can subsequently be read but never filled again.
+                                // Concurrent misses may duplicate only the pure search.
+                                shared.set(slot,column);
+                            }
+                        }
+                        columns[key]=column;
+                    }
                     last=column.choose(target,last);
                     yield last.biome;
                 }
@@ -223,11 +250,20 @@ public final class ClimateBiomeSource {
             throw new IllegalArgumentException("a biome chunk must span complete world sections");
     }
 
-    public Resolver resolver(ClimateRouter climate) { return new Resolver(climate); }
+    public Resolver resolver(ClimateRouter climate) {
+        var resolver=new Resolver(climate);
+        if(depthIndex!=null&&depthProfiles==null&&stockOverworldSource()) synchronized(this) {
+            if(depthProfiles==null) {
+                if(depthResolverSeen)
+                    depthProfiles=new java.util.concurrent.atomic.AtomicReferenceArray<>(PROFILE_SIDE*PROFILE_SIDE);
+                else depthResolverSeen=true;
+            }
+        }
+        return resolver;
+    }
     public List<String> possibleBiomes() { return List.copyOf(new LinkedHashSet<>(names)); }
     boolean fixedBiome() { return kind==Kind.FIXED; }
     boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
-
     /** Exact built-in preset and pinned registry; written multi-noise points are not this capability. */
     boolean stockOverworldSource() {
         return kind==Kind.MULTI_NOISE&&depthIndex==Overworld.INDEX
