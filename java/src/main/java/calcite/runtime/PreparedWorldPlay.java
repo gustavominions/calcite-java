@@ -234,6 +234,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
+    private StockLockedMapDelivery.Carrier mapCarrier;
     private PlayerAdvancementLedger advancementLedger;
     private long advancementTime=System.currentTimeMillis();
     private LiveStockItemUseWorld itemUseWorld;
@@ -1104,6 +1105,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if(deathSettled)play.tickPreparedDeath(vitals.tickDeath(),()->publishDeathEvent((byte)60));
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
+        if(stockInventory!=null&&ticketWorld!=null&&entry!=null&&vitals!=null&&play.hasActivePreparedPlay()&&!deathSettled&&vitals.health()>0){
+            try{
+                if(mapCarrier==null)mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0);
+                mapCarrier.tick(play::emitPreparedPeer);
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
         if(ticketWorld!=null&&stockInventory!=null&&entry!=null){
             String dimension=currentDimension(entry.join().dimension());
             try{
@@ -1702,6 +1709,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(snowballTracker!=null)snowballTracker.reset();
         if(blazeFireballTracker!=null)blazeFireballTracker.reset();
         if(residentMobTracker!=null)residentMobTracker.reset();
+        if(mapCarrier!=null){mapCarrier.close();mapCarrier=null;}
         experiencePickupDelay=0;playerTicks=0;lastLevelUp=0;
         publishedRealmChange(from);
     }
@@ -2659,6 +2667,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) return;
         stopped = true;
+        if(mapCarrier!=null){mapCarrier.close();mapCarrier=null;}
         try { spawn.shutdownOnCoordinator(); }
         finally {
             try { play.shutdownOnCoordinator(serverStop,departures); }

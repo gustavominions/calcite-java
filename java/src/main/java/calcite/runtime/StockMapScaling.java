@@ -165,6 +165,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
     }
 
     private final Store store;
+    private StockLockedMapDelivery delivery;
+    StockLockedMapDelivery.Carrier carrier(StockPlayInventoryOwner inventory,java.util.function.BooleanSupplier active){
+        if(delivery==null)delivery=new StockLockedMapDelivery(this);
+        return delivery.open(inventory,active);
+    }
     public StockMapScaling(Store store) { this.store = Objects.requireNonNull(store); }
 
     /** The same cached map source used by crafting; no detached color or decoration copy. */

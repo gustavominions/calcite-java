@@ -242,7 +242,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Actual stock-level known-starts two-pass proof: physical Nether six ordered scans and 9 native placement cells exact; no new writes/tickets. Live /locate command and unknown starts scheduler remain absent."
+      "java_evidence": "Actual ReplayInputTape tag 80, typed ordered locate replies and read/scan records, 3 native serializer bodies exact, 200 wrong-stage polls, 6 damaged frames, pre-copy refusal. Actual stock-level known-starts two-pass proof: physical Nether six ordered scans and 9 native placement cells exact; no new writes/tickets. Actual level one-use known-only pending receipt and global stage queue READS then ANSWERED, 9 exact stage indices/4 ticks, replay into fresh level and stale/stop/mismatch refusal. Live /locate command and unknown starts scheduler remain absent."
     },
     {
       "commit": "ac5b32c37c1967189c8e9b8adb200a8fbc70b87b",
@@ -2227,8 +2227,8 @@
         "src/world/maps.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Stock fixed frame signals in actual loaded Anvil comparator owner; 384 native signals exact. Actual map owner caches source raster/banner/frame/opaque marks; native locked/scale copy, 49152 pixels and 16 native cases exact, grouped journal/reopen. No mutable per-map tracker, map pairing or live map update owner."
+      "functional_port_audit": "partial",
+      "java_evidence": "Stock fixed frame signals in actual comparator, 384 native signals exact. Actual map raster/decorations owner, 49152 pixels and 16 native reads exact. Actual PreparedWorldPlay tick now delivers locked stock maps only to their current holder, native 4 raw bodies and 4 silent results exact, no socket E2E. Mutable map drawing, frame tracker and updates still absent."
     },
     {
       "commit": "ce444328b8e85de3e410f1525b72fa3137758473",

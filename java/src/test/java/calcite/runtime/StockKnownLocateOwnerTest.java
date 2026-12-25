@@ -96,17 +96,114 @@ public final class StockKnownLocateOwnerTest {
                     if(level.available(CLOSE)||level.editable(CLOSE).isPresent()||level.loadingLevel(CLOSE)<=33)
                         throw new AssertionError("locate promoted a ticket");
                     unchanged(before,images(region));
+                    // Two late requests, out-of-order readiness, an immediate request
+                    // during the next cut, then stop with an unanswered request.
+                    Path phases=root.resolve("phase.input");
+                    try(var tape=ReplayInputTape.record(phases);var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                        tape.tick(600);phaseTurn(level,phase,600,false);
+                        tape.tick(650);phaseTurn(level,phase,650,false);
+                        tape.tick(700);phaseTurn(level,phase,700,false);
+                        tape.tick(750);phaseTurn(level,phase,750,false);
+                        eq(phase.waiting(),new StockLocatePhase.Waiting(1,0));
+                    }
+                    var stages=CalciteInputLog.decode(Files.readAllBytes(phases)).records().stream()
+                            .filter(r->r.tag()==ReplayInputTape.LOCATED).map(r->{
+                                var b=r.body();return (b[0]&255)+":"+(b[1]&255);
+                            }).toList();
+                    eq(stages,List.of("0:1","0:1","1:1","0:1","2:1","1:0","2:0","2:0","0:1"));
+                    unchanged(before,images(region));
+                    // Direct receipt checks, and an inconsistent observed answer must
+                    // not become a cached claim or a successful phase.
+                    var pending=level.prepareLocate(FORT,FROM).orElseThrow();
+                    pending.admit();
+                    reject(pending::admit);reject(pending::acceptedReads);
+                    pending.acceptedAnswer();pending.acceptedReads();reject(pending::acceptedReads);
+                    Path bad=root.resolve("bad-phase.input");
+                    var exact=level.knownLocate(FORT,FROM).orElseThrow().answer();
+                    var wrong=new LocateSearchTape.Found(Optional.of(new BlockPos(999,0,999)),exact.chunk(),exact.structure(),
+                            exact.biome(),exact.invalid(),exact.placed(),exact.stoppedAt(),exact.missing(),exact.problems(),
+                            exact.nanos(),exact.logged(),exact.reads(),exact.scans());
+                    try(var tape=ReplayInputTape.record(bad)){
+                        tape.locateCame(LocateSearchTape.Stage.ASKED,1,Optional.of(wrong));
+                    }
+                    try(var tape=ReplayInputTape.replay(bad);var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                        try{phase.ask(1,FORT,FROM,false);throw new AssertionError("wrong recorded answer");}
+                        catch(calcite.wire.ProtocolException expected){reject(phase::waiting);}
+                    }
+                    // Pending proof becomes stale when the real level publishes a new FULL
+                    // holder. It cannot subsequently record an answer.
+                    try(var tape=ReplayInputTape.live();var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                        eq(phase.ask(1,FORT,FROM,false).orElseThrow().immediate(),Optional.empty());
+                        if(!CompletableFuture.supplyAsync(()->{
+                            try{phase.waiting();return false;}catch(IllegalStateException expected){return true;}
+                        }).get(5,TimeUnit.SECONDS))throw new AssertionError("foreign locate phase access");
                     level.restoreTickets(List.of(new TicketSavedData.Restored(HELD,new Ticket(Type.PREGEN,33))));
                     level.startWork(HELD,true);pool.submit(()->{}).get(10,TimeUnit.SECONDS);level.startWork(HELD,false);
                     if(!level.available(HELD))throw new AssertionError("fixture held not full");
+                        boolean stale=false;
+                        try{phase.advance((stage,id)->true);}catch(IllegalStateException wanted){stale=true;}
+                        if(!stale)throw new AssertionError("stale pending locate accepted");
+                    }
                     var held=level.locateStarts(HELD);eq(held.known(),Optional.of(Set.of(FORT)));eq(held.read(),Optional.empty());
-                    CompletableFuture<Boolean> wrong=CompletableFuture.supplyAsync(()->{
+                    CompletableFuture<Boolean> wrongThread=CompletableFuture.supplyAsync(()->{
                         try{level.locateStarts(CLOSE);return false;}catch(IllegalStateException wanted){return true;}catch(IOException unwanted){throw new UncheckedIOException(unwanted);}
-                    });if(!wrong.get(5,TimeUnit.SECONDS))throw new AssertionError("foreign owner read allowed");
+                    });if(!wrongThread.get(5,TimeUnit.SECONDS))throw new AssertionError("foreign owner read allowed");
                 }
             }
-            System.out.println("real Anvil known locate: 2 ordered answer scans + 4 map scans, no reads/tickets/writes, raw/staged/held/dropped/unknown distinction");
+            // Reopen the original world as a fresh level owner with no prior locate cache.
+            // The recorded queue order, not any live eligibility, drives stage acceptance.
+            try(var replayWorld=SavedWorldStart.open(root)){
+                var gen=replayWorld.stockGeneration(DIM,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carver)),Path.of(facts),assets);
+                var ticks=SavedChunkTicks.stockOwner();
+                var storage=replayWorld.openStockChunkStorage(DIM,settings,ticks,FreshStockLighting::project);
+                try(var pool=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,storage,gen,pool,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false));
+                    var tape=ReplayInputTape.replay(root.resolve("phase.input"));
+                    var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                    tape.replayTicks((ms,input)->phaseTurn(level,phase,ms,true));
+                    eq(phase.waiting(),new StockLocatePhase.Waiting(1,0));
+                    eq(tape.differences(),0L);
+                }
+            }
+            System.out.println("real Anvil known locate: 6 ordered scans; 9 phase records/4 ticks, cache, out-of-order and stopped replay; stale/mismatch/reuse refused; no reads/tickets/writes");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static void phaseTurn(TicketedStockLevel level,StockLocatePhase phase,long ms,boolean replay)throws IOException{
+        StockLocatePhase.Ready eligibility=(stage,id)->{
+            if(replay)throw new AssertionError("replay polled live locate readiness");
+            return switch((int)ms){
+                case 600 -> stage==LocateSearchTape.Stage.ANSWERED&&id==2;
+                case 650 -> stage==LocateSearchTape.Stage.READS&&id==3||stage==LocateSearchTape.Stage.ANSWERED&&id==1;
+                case 700 -> true;
+                default -> false;
+            };
+        };
+        if(ms==600){
+            eq(phase.ask(1,FORT,FROM,replay).orElseThrow().immediate(),Optional.empty());
+            eq(phase.ask(1,FORT,FROM,replay).orElseThrow().immediate(),Optional.empty());
+            eq(phase.waiting(),new StockLocatePhase.Waiting(2,0));
+            var turn=phase.advance(eligibility);
+            eq(turn.reads(),List.of());eq(turn.answered().stream().map(StockLocatePhase.Answer::request).toList(),List.of(2L));
+            eq(phase.waiting(),new StockLocatePhase.Waiting(1,1));
+            eq(level.locateStarts(CLOSE).read(),Optional.empty());
+            if(level.locateStarts(EARLIER.getFirst()).read().isEmpty())throw new AssertionError("reads accepted with answer");
+        }else if(ms==650){
+            var ask=phase.ask(1,FORT,FROM,!replay).orElseThrow();
+            eq(ask.request(),3L);eq(ask.immediate().orElseThrow().scans(),List.of());
+            eq(phase.waiting(),new StockLocatePhase.Waiting(1,2));
+            var turn=phase.advance(eligibility);
+            eq(turn.reads(),List.of(3L));eq(turn.answered().stream().map(StockLocatePhase.Answer::request).toList(),List.of(1L));
+            eq(phase.waiting(),new StockLocatePhase.Waiting(0,2));
+            eq(level.locateStarts(EARLIER.getFirst()).read(),Optional.empty());
+        }else if(ms==700){
+            var turn=phase.advance(eligibility);
+            eq(turn.reads(),List.of(2L,1L));eq(turn.answered(),List.of());
+            eq(phase.waiting(),new StockLocatePhase.Waiting(0,0));
+            var proof=level.knownLocate(FORT,FROM).orElseThrow();
+            eq(proof.answer().scans(),List.of());eq(proof.reads().scans(),List.of());
+        }else if(ms==750){
+            eq(phase.ask(1,FORT,FROM,replay).orElseThrow().immediate(),Optional.empty());
+        }else throw new AssertionError("unexpected locate tick "+ms);
     }
     private static CompoundTag start(ChunkPos p,boolean dropped){
         var piece=new CompoundTag(Map.of("id",new StringTag("minecraft:nebcr"),
@@ -128,5 +225,6 @@ public final class StockKnownLocateOwnerTest {
         var out=new TreeMap<String,byte[]>();try(var files=Files.list(region)){for(var f:files.toList())out.put(f.getFileName().toString(),Files.readAllBytes(f));}return out;
     }
     private static void unchanged(Map<String,byte[]> a,Map<String,byte[]> b){eq(a.keySet(),b.keySet());for(var k:a.keySet())if(!Arrays.equals(a.get(k),b.get(k)))throw new AssertionError("mutated "+k);}
+    private static void reject(Runnable action){try{action.run();throw new AssertionError("expected rejection");}catch(IllegalStateException wanted){}}
     private static void eq(Object actual,Object expected){if(!Objects.equals(actual,expected))throw new AssertionError("expected "+expected+", got "+actual);}
 }

@@ -25,6 +25,45 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final ChunkDistanceManager graph=new ChunkDistanceManager(this::entityDemandChanged);
     private final TicketedStockChunks chunks;
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
+    private final Map<ChunkPos,java.util.Set<String>> locatedStarts=new HashMap<>();
+    private long locateEpoch;
+    /** A proof from this level's actual read owner, never a worker's mutable world reference. */
+    final class PendingLocate {
+        private final calcite.world.StockKnownLocate.Proof proof;
+        private final long epoch;
+        // 0 prepared, 1 awaiting answer, 2 awaiting reads, 3 consumed/abandoned.
+        private int stage;
+        private PendingLocate(calcite.world.StockKnownLocate.Proof proof){
+            this.proof=proof;epoch=locateEpoch;
+        }
+        void current(int wanted){
+            check();
+            if(stage!=wanted||epoch!=locateEpoch)
+                throw new IllegalStateException("stale or consumed locate receipt");
+        }
+        LocateSearchTape.Found answer(){current(1);return proof.answer();}
+        LocateSearchTape.Found reads(){current(2);return proof.reads();}
+        void admit(){current(0);stage=1;}
+        void acceptedAnswer(){current(1);keepLocateScans(proof.answer());stage=2;}
+        void acceptedReads(){current(2);keepLocateScans(proof.reads());stage=3;}
+        void abandon(){if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign locate owner");stage=3;}
+    }
+    Optional<PendingLocate> prepareLocate(String structure,BlockPos from)throws IOException{
+        check();return knownLocate(structure,from).map(PendingLocate::new);
+    }
+    private void keepLocateScans(LocateSearchTape.Found body){
+        if(!body.reads().isEmpty())throw new IllegalStateException("locate receipt requires generated reads");
+        var accepted=new LinkedHashMap<ChunkPos,java.util.Set<String>>();
+        for(var scan:body.scans()){
+            if(!scan.stored()||scan.failed()||scan.unavailable()
+                    ||!(scan.structures().orElse(null) instanceof calcite.wire.NbtCodec.CompoundTag structures))
+                throw new IllegalStateException("locate receipt has unknown starts");
+            var names=calcite.world.SavedStructureIndex.rawStartNames(structures)
+                    .orElseThrow(()->new IllegalStateException("locate receipt has no saved start keys"));
+            accepted.put(scan.column(),names);
+        }
+        locatedStarts.putAll(accepted);
+    }
     private java.util.function.Consumer<calcite.world.LiveChunkEditor.Edit> lightPublished=ignored->{};
     private boolean lightBound;
     private record Player(ChunkPos position,boolean holds,Vec3 location) {}
@@ -97,7 +136,9 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     /** Mutable, ticket-owned column. Call only on the world owner thread. */
     public Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos at)throws IOException{check();return chunks.editable(at);}
-    public void save(ChunkPos at,FreshStockLighting.Full updated)throws IOException{check();chunks.save(at,updated);}
+    public void save(ChunkPos at,FreshStockLighting.Full updated)throws IOException{
+        check();try{chunks.save(at,updated);}finally{locateEpoch++;locatedStarts.remove(at);}
+    }
     public OptionalInt block(BlockPos at){
         check();Objects.requireNonNull(at);
         var pos=new ChunkPos(at.x()>>4,at.z()>>4);
@@ -148,13 +189,13 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     /** Positive locate proof at the real level owner; no public command until the two-phase receipt is bound. */
     public Optional<calcite.world.StockKnownLocate.Proof> knownLocate(String structure,BlockPos at)throws IOException{
-        check();return chunks.knownLocate(structure,at);
+        check();return chunks.knownLocate(structure,at,this::locateStarts);
     }
 
     /** Observe a native search candidate on this owner, without taking a ticket, generating, or saving. */
     public StockLocateStarts locateStarts(ChunkPos at)throws IOException{
         check();
-        return chunks.locateStarts(Objects.requireNonNull(at));
+        return chunks.locateStarts(Objects.requireNonNull(at),locatedStarts.get(at));
     }
 
     /** Resolve a structure through the references in the queried column. */
@@ -408,6 +449,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
 
     private void leftFull(ChunkPos at) {
+        locateEpoch++;locatedStarts.remove(at);
         if (!fullExit.isEmpty()) fullExit.forEach(sink -> sink.accept(at));
     }
 
@@ -423,6 +465,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.advance(at,start);
     }
     private void becameFull(ChunkPos at) {
+        locateEpoch++;locatedStarts.remove(at);
         fetchedStarts.remove(at);
         if (fullAt.put(at.pack(),++bodyClock) != null) leftFull(at);
         blockBodiesDirty=true;
@@ -520,7 +563,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(closing)throw new IllegalStateException("chunk level already closing");
         closing=true;
         try { chunks.close(); } finally { closed=true; }
-        players.clear();blockBodies.clear();
+        players.clear();blockBodies.clear();locatedStarts.clear();
         if (!fullExit.isEmpty()) fullAt.keySet().forEach(key -> leftFull(ChunkPos.unpack(key)));
         fullExit.clear();fullAt.clear();waitingSince.clear();
         awaitingEntityList.clear();entityList.clear();

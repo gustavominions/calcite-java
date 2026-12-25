@@ -685,3 +685,17 @@ supervisor support is claimed beyond the tested owner slices.
   face-distance/strength and existing 8-tick release. 3,468 strength
   checks, 11 actual collision rays, guards and physical queue reopen.
   No arrow, advancement/stat or vibration attribution claim.
+
+## Thirty-sixth implementation slice
+
+- #1749 actual level-owned known-only locate receipts and accepted cache,
+  native READS → ANSWERED queue stage/index order; four requests, nine
+  stage records over four ticks, replay in fresh physical stock level.
+  Stale topology, foreign owner, reuse and mismatch refused, no added
+  writes/tickets. The live packet dispatcher and unknown starts remain
+  unbound.
+- #1791 actual PreparedWorldPlay stock carrier tick delivers only its
+  admitted ordinary locked maps to its own recipient; 4 native packet
+  bodies (16,397 bytes each) and 4 silent outcomes exact, duplicate,
+  rejoin, drop, peer, failed send and original Anvil unchanged. No
+  dynamic drawing, decorations, frame tracking or socket E2E claim.

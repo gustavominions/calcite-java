@@ -1,0 +1,50 @@
+# Ordinary locked map first delivery
+
+The existing ticketed stock PreparedWorldPlay owner now calls the world's map
+carrier from its active, living player inventory turn. No map-request packet,
+arbitrary map-ID input, command, external service or guest API was added. Only
+map IDs in the existing admitted stock player's direct 36 inventory or ordinary
+equipment slots are considered, and these go through the existing saved-map
+owner. The update is sent through that player's ordinary own connection, not
+broadcast to level peers.
+
+Supported here are immutable stock maps with locked=true, trackingPosition=false,
+no persisted banners/frames/guest marks and no named map decorations. They have
+one full initial raster with an explicit empty decoration list, and no dirty
+patch thereafter. An unsupported named decoration disables this subset for that
+map, rather than sending an approximate or clearing packet. Unlocked/tracking,
+missing/unreadable data, extra worn mainhand map rows and opaque marks do not
+enter the subset. Worldgen/map drawing and mutable banner/frame/guest decoration
+publication are not implemented by this change.
+
+The per-map holder list tracks separate connection lives; it follows the
+source's ordered remove-and-advance rule on each carried tick (including repeated
+stack ticks). A player who drops and retrieves a map while nobody else checks it
+doesn't receive an unnecessary full update; where another holder observed them
+gone, the next holding is fresh. The connection life is retired on respawn and
+close, but not by ordinary realm movement. A failed send isn't acknowledged,
+and the holder's immutable encoded raster packet can be shared by ordinary
+transport framing. No packet is emitted merely because the map file exists.
+A map's first legitimate read uses the existing world cache, and a failed read
+doesn't repeatedly access the same malformed saved file. No saved data is
+rewritten.
+
+At native 0a957126, java/tools/reference/stock_locked_map_delivery_fixture.calx
+runs the actual MapData.tick_carried_by, update_for and ClientboundMapItemData
+packet writer for first holding, two simultaneous holders, quiet repeated
+updates, drop/reacquire, drop observed by peer, disconnected life and a new
+life with duplicate stacks. The 8 output rows comprise four original
+16,397-byte protocol 779 map bodies plus four silent outcomes, byte-identical
+to the Java test (131,188-byte TSV with hex, SHA-256
+`62923bea4260b417bddf0b1be5c823f98364844a1b147bdc341e5917a81a6301`).
+Copy the fixture into src/rig/port_locked_map_delivery.calx of the matching Calx
+tree; compare stdout with calcite.runtime.StockLockedMapDeliveryTest
+--native-table.
+
+The Java focused regression uses a physical temporary saved world and actual
+StockPlayInventoryOwner carriers bound to its real cached map source. It asserts
+per-life independent receipts, failed send retry, malformed/absent/unsupported
+data suppression, duplicate stacks, offhand, named-decoration refusal and
+unchanged original map file. The production PreparedWorldPlay call site is
+compiled; no official Minecraft-client or end-to-end transport acceptance,
+full #1791/#1793 parity or whole-world speed claim.

@@ -1,0 +1,48 @@
+module rig.port_locked_map_delivery
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(entity:i32,serial:i64,has:bool)->Carrier{
+    return Carrier{entity:entity,serial:serial,name:"p{entity}",dimension:String("minecraft:overworld"),x:0.0,z:0.0,y_rot:0.0f32,maps:if has {[(String("minecraft:filled_map"),7)]} else {[]},hidden:false}
+}
+fn step(data:mut MapData,me:Carrier,all:List<Carrier>,count:i32,stack:Tag){
+    for _ in 0..count { _=data.tick_carried_by(me.copy(),stack.copy(),7,Carriers.of(all.copy()),0,none) }
+    if let sent=data.update_for(me.entity,me.serial){
+        let patch=sent.patch ?? panic("initial pixel patch")
+        assert((sent.decorations ?? panic("initial decoration list")).is_empty(),"empty decorations")
+        var writer=Writer.new()
+        let pkt=ClientboundMapItemData{map:7,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(List<MapDecorationShown>())},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}}
+        write_packet(pkt,State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{println("-")}
+    if count>1{assert(data.update_for(me.entity,me.serial)==none,"no second update")}
+}
+pub fn main(){
+    var data=MapData.fresh(0.0,0.0,1,false,false,String("minecraft:overworld"))
+    data.locked=true
+    for i in 0usize..16384{data.colors[i]=u8.wrap(i32.wrap(i)*73+11)}
+    let stack=parse(String("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":7\}\}"))!
+    let a=player(1,10,true)
+    let b=player(2,20,true)
+    let c=player(2,21,true)
+    step(mut data,a,[a.copy()],1,stack.copy())
+    step(mut data,b,[a.copy(),b.copy()],1,stack.copy())
+    step(mut data,a,[a.copy(),b.copy()],1,stack.copy())
+    // A put it away, nobody ticked this map while it was away; no new holding.
+    step(mut data,a,[a.copy(),b.copy()],1,stack.copy())
+    // B's tick observes A actually no longer holding it.
+    step(mut data,b,[player(1,10,false),b.copy()],1,stack.copy())
+    step(mut data,a,[a.copy(),b.copy()],1,stack.copy())
+    // B's disconnected life is no longer in the list.
+    step(mut data,a,[a.copy()],1,stack.copy())
+    step(mut data,c,[a.copy(),c.copy()],2,stack.copy())
+}

@@ -655,16 +655,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return lighting.column(position);
     }
 
-    Optional<calcite.world.StockKnownLocate.Proof> knownLocate(String id,calcite.game.BlockPos at)throws IOException{
+    Optional<calcite.world.StockKnownLocate.Proof> knownLocate(String id,calcite.game.BlockPos at,
+            calcite.world.StockKnownLocate.Read read)throws IOException{
         check();
         if(!storage.stockLocateUnkeyed()||!(generate instanceof StockWorldGeneration stock))return Optional.empty();
-        return stock.knownLocate(id,at,this::locateStarts);
+        return stock.knownLocate(id,at,read);
     }
 
-    StockLocateStarts locateStarts(ChunkPos at)throws IOException {
+    StockLocateStarts locateStarts(ChunkPos at,java.util.Set<String> cached)throws IOException {
         check();
         var held=editable(at);
         if(held.isPresent())return StockLocateStarts.held(at,structureIndex(held.get().originalDocument()).startNames());
+        if(cached!=null)return StockLocateStarts.held(at,cached);
         return storage.locateStarts(at);
     }
 
