@@ -13,7 +13,9 @@ public final class EnvironmentOracle {
     private static final int LIMIT = 32 << 20;
     private final EnvironmentAssets assets;
     private final Map<String,EnvironmentAttributes.Sampler> skySamplers=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,EnvironmentAttributes.Sampler> sunSamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,EnvironmentAttributes.Sampler> burnSamplers=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,EnvironmentAttributes.Sampler> moonSamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private EnvironmentOracle(EnvironmentAssets assets) { this.assets=assets; }
 
     public static EnvironmentOracle open(Path verifiedLocalBundle) throws IOException {
@@ -40,6 +42,16 @@ public final class EnvironmentOracle {
         return (int)(15f-sampler.at(ticks,rain,thunder).number());
     }
 
+    /** Stock dimension sun-angle track; callers must exclude custom biome attributes. */
+    public float sunAngle(String type,long ticks,float rain,float thunder) {
+        var sampler=sunSamplers.computeIfAbsent(type,key->{
+            var dimension=assets.dimension(key);
+            return EnvironmentAttributes.compile("minecraft:visual/sun_angle",dimension.attributes(),
+                    dimension.timelines(),true,assets::validClock);
+        });
+        return sampler.at(ticks,rain,thunder).number();
+    }
+
     /** Whether the current dimension's gameplay environment enables undead sun burning. */
     public boolean monstersBurn(String type,long ticks,float rain,float thunder) {
         var sampler=burnSamplers.computeIfAbsent(type,key->{
@@ -48,6 +60,20 @@ public final class EnvironmentOracle {
                     dimension.timelines(),true,assets::validClock);
         });
         return sampler.at(ticks,rain,thunder).flag();
+    }
+
+    /** Stock dimension moon phase from its effective overworld clock. */
+    public float moonBrightness(String type,long overworldTicks){
+        var sampler=moonSamplers.computeIfAbsent(type,key->{
+            var dimension=assets.dimension(key);
+            for(var timeline:dimension.timelines())
+                if(timeline.get("tracks") instanceof Map<?,?> tracks&&
+                        (tracks.containsKey("minecraft:visual/moon_phase")||tracks.containsKey("visual/moon_phase"))&&
+                        !"minecraft:overworld".equals(timeline.get("clock")))
+                    throw new IllegalArgumentException("unsupported stock moon clock");
+            return EnvironmentAttributes.compile("minecraft:visual/moon_phase",dimension.attributes(),dimension.timelines(),true,assets::validClock);
+        });
+        return calcite.game.LocalDifficulty.moonBrightness((int)sampler.at(overworldTicks,0,0).number());
     }
 
     public BundledJsonTree componentJson() { return assets.componentJson(); }
@@ -95,6 +121,7 @@ public final class EnvironmentOracle {
         int stride=0;
         for (Object raw:read) {
             if (!(raw instanceof String name)) throw new IllegalArgumentException("`read` must hold identifiers");
+            if(EnvironmentAssets.qualified(name).equals("minecraft:visual/moon_phase"))throw new IllegalArgumentException("`"+name+"` is neither a float, a boolean nor a colour");
             var sampler=compiled.computeIfAbsent(name, key ->
                     EnvironmentAttributes.compile(key,names,timelines,weather,assets::validClock));
             samplers.add(sampler);
@@ -103,6 +130,7 @@ public final class EnvironmentOracle {
                 case FLOAT -> 4;
                 case RGB -> 12;
                 case ARGB -> 16;
+                case PHASE -> throw new AssertionError("phase not admitted");
             };
         }
         var bytes=ByteBuffer.wrap(blobs.getFirst());
@@ -115,6 +143,7 @@ public final class EnvironmentOracle {
             for (var sampler:samplers) {
                 var value=sampler.at(tick,rain,thunder);
                 switch (sampler.kind()) {
+                    case PHASE -> throw new AssertionError("phase not admitted");
                     case BOOL -> out.put((byte)(value.flag()?1:0));
                     case FLOAT -> write(out,value.number());
                     case RGB,ARGB -> {

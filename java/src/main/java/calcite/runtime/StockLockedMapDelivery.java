@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.PlayerInventory;
 import calcite.game.PlayerInventory.Equipment;
 import calcite.wire.PlayMapPackets;
+import calcite.wire.NbtCodec.Tag;
 import calcite.wire.ScalarItemStacks.*;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.SharedPlayPackets;
@@ -75,12 +76,9 @@ final class StockLockedMapDelivery {
         return list==null?List.of():list;
     }
 
-    private static boolean none(calcite.wire.NbtCodec.Tag tag){
-        return tag==null||tag instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty();
-    }
     private static boolean supported(StockMapScaling.MapData d){
         return d!=null&&d.locked()&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension())||"minecraft:the_nether".equals(d.dimension()))
-                &&none(d.contents().banners())&&none(d.contents().frames())&&d.contents().marks()==null;
+                &&d.contents().marks()==null;
     }
     private StockMapScaling.MapData read(int id){
         if(unreadable.contains(id))return null;
@@ -92,7 +90,15 @@ final class StockLockedMapDelivery {
         var current=read(id);if(!supported(current)){state.remove(id);return null;}
         var old=state.get(id);
         if(old!=null){if(old.data==current)return old;state.remove(id);return null;}
-        var created=new MapState(id,current);state.put(id,created);return created;
+        var saved=StockSavedMapDecorations.read(current.contents());
+        if(saved==null){named.add(id);return null;}
+        try{
+            var created=new MapState(id,current,saved);state.put(id,created);return created;
+        }catch(IOException|IllegalArgumentException invalid){
+            // A malformed or oversized saved marker must not turn a held map into
+            // an owner/connection fault; keep the unsupported map out of this subset.
+            named.add(id);return null;
+        }
     }
     private static final class Holding {
         final Carrier player;
@@ -108,37 +114,46 @@ final class StockLockedMapDelivery {
         final LinkedHashMap<String,PlayMapPackets.Decoration> decorations=new LinkedHashMap<>();
         final PlayMapPackets.ColorPatch raster;
         final List<byte[]> initialPacket;
-        MapState(int id,StockMapScaling.MapData data)throws IOException{
+        final List<PlayMapPackets.Decoration> initialDecorations;
+        MapState(int id,StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> saved)throws IOException{
             this.id=id;this.data=data;
+            // Native reads its saved banners in list order, then saved frames. This
+            // phase has no level even on the Nether, so it uses the stored yaw.
+            for(var m:saved)decorate(m.key(),m.kind(),m.x(),m.z(),m.yaw(),m.name(),false,OptionalLong.empty());
+            initialDecorations=List.copyOf(decorations.values());
             raster=new PlayMapPackets.ColorPatch(0,0,128,128,data.contents().colors().value());
             initialPacket=SharedPlayPackets.forRecipients(List.of(new PlayMapPackets.Update(id,(byte)data.scale(),true,
-                    Optional.of(List.of()),Optional.of(raster)).encode()),2);
+                    Optional.of(initialDecorations),Optional.of(raster)).encode()),2);
         }
         Holding find(Carrier carrier){for(var h:holders)if(h.player==carrier)return h;return null;}
         private void decorationsDirty(){for(var h:holders)h.dirtyDecorations=true;}
         private void remove(String key){decorations.remove(key);decorationsDirty();}
         private boolean nether(){return "minecraft:the_nether".equals(data.dimension());}
         private void mark(String name,Pose pose,OptionalLong time){
+            decorate(name,0,pose.x(),pose.z(),pose.yaw(),Optional.empty(),true,time);
+        }
+        private void decorate(String key,int kind,double x,double z,double yaw,Optional<Tag> label,
+                boolean inLevel,OptionalLong time){
             float scale=(float)(1<<data.scale());
-            float dx=(float)(pose.x()-data.centerX())/scale,dz=(float)(pose.z()-data.centerZ())/scale;
-            int kind=0;
+            float dx=(float)(x-data.centerX())/scale,dz=(float)(z-data.centerZ())/scale;
             if(dx < -63F||dx > 63F||dz < -63F||dz > 63F){
-                if(Math.abs(dx)<320F&&Math.abs(dz)<320F)kind=6;
-                else if(data.unlimited())kind=7;
-                else{remove(name);return;}
+                if(kind==0){
+                    if(Math.abs(dx)<320F&&Math.abs(dz)<320F)kind=6;
+                    else if(data.unlimited())kind=7;
+                    else{remove(key);return;}
+                }else if(!data.unlimited()){remove(key);return;}
             }
             int rotation;
-            if(nether()){
+            if(nether()&&inLevel){
                 // Native Level.time_now is the *ticking* carrier's level game_time,
                 // even when the other holder whose icon is updated is in the Nether.
-                // Java signed int overflow supplies the native wrapping operations.
                 int step=(int)(time.orElseThrow()/10L);
                 rotation=((step*step*34187121+step*121)>>15)&15;
-            }else{
-                double yaw=pose.yaw();rotation=(int)((yaw+(yaw<0?-8D:8D))*16D/360D)&15;
+            }else {
+                rotation=(int)((yaw+(yaw<0?-8D:8D))*16D/360D)&15;
             }
-            var marker=new PlayMapPackets.Decoration(kind,coordinate(dx),coordinate(dz),(byte)rotation,Optional.empty());
-            if(!marker.equals(decorations.put(name,marker)))decorationsDirty();
+            var marker=new PlayMapPackets.Decoration(kind,coordinate(dx),coordinate(dz),(byte)rotation,label);
+            if(!marker.equals(decorations.put(key,marker)))decorationsDirty();
         }
         private static byte coordinate(float value){
             if(value<=-63F)return (byte)-128;
@@ -171,7 +186,7 @@ final class StockLockedMapDelivery {
             boolean show=dirty&&h.decorationTick%5==0;
             if(h.sent&&!show){if(dirty)h.decorationTick++;return true;}
             List<byte[]> group;
-            if(!h.sent&&show&&decorations.isEmpty())group=initialPacket;
+            if(!h.sent&&show&&initialDecorations.equals(List.copyOf(decorations.values())))group=initialPacket;
             else {
                 var dec=show?Optional.of(List.copyOf(decorations.values())):Optional.<List<PlayMapPackets.Decoration>>empty();
                 var pixels=h.sent?Optional.<PlayMapPackets.ColorPatch>empty():Optional.of(raster);

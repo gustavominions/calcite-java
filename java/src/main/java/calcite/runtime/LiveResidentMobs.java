@@ -883,6 +883,14 @@ final class LiveResidentMobs {
                 var v=m.velocity;
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+                // Native NoAI skips travel, not finish_moves/inside_walk.
+                // Witness the dry stationary, nonlanding ordinary body.
+                if(simpleVerticalBody(m,owner,from)&&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
+                    var still=new Vec3(0,0,0);
+                    var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),
+                            still,still,m.fallDistance,false);
+                    m.fallDistance=inside.fall().pendingDistance();m.stuck=inside.stuck();
+                }
                 if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
                 else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
                 tickAnimal(m,owner,activate);
@@ -905,16 +913,29 @@ final class LiveResidentMobs {
                 vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
+            // Native ai_start_as clamps existing motion, and travel_in_air
+            // moves that motion before adding gravity. This vertical, no-input
+            // subset has no unported AI, fluid, climbing or colliding shape.
+            LiveItemEntities.Move nativeMove=null;
+            var plainAsk=new Vec3(0,snapSmall(v.y())+0.0,0);
+            if(!m.noGravity&&fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
+                    &&snapSmall(v.x())==0&&snapSmall(v.z())==0&&simpleVerticalBody(m,owner,from)
+                    &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
+                var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
+                nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
+                if(nativeMove!=null)ask=plainAsk;
+            }
+            boolean nativeVertical=nativeMove!=null;
             // Native unstuck_move consumes the multiplier and sets delta
-            // movement to zero before collision. Only the dry no-gravity
-            // ordinary travel subset is complete here: the legacy Java
-            // gravity/fluid integrator is not native travel_in_air yet.
+            // movement to zero before collision. Use the witnessed native
+            // vertical gravity lane or the existing dry no-gravity lane;
+            // other legacy Java gravity/fluid travel is still incomplete.
             boolean dryNoGravity=m.noGravity&&m.blaze==null&&fluid==LiveItemEntities.Fluid.NONE
                     &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
-            boolean unstuck=dryNoGravity&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
+            boolean unstuck=(nativeVertical||dryNoGravity)&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
             if(unstuck)ask=m.stuck.scale(ask);
             m.stuck=LiveItemEntities.ResidentStuck.NONE;
-            var moved=world.moveBody(m.pos,ask,m.width(),m.height());
+            var moved=nativeVertical?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
             if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
@@ -923,10 +944,16 @@ final class LiveResidentMobs {
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
             var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
             var fall=inside.fall();m.fallDistance=fall.pendingDistance();
-            if(dryNoGravity)m.stuck=inside.stuck();
+            if(nativeVertical||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
-            m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
+            if(nativeVertical){
+                // Native Living.travel_in_air: unclipped carried motion (or
+                // Body.unstuck_move's reset), then default effective gravity,
+                // then modified_friction(0.98f32, 1.0f32), promoted to f64.
+                float drag=1F-(1F-.98F)*1F;
+                m.velocity=new Vec3(0,((unstuck?0:plainAsk.y())-.08)*(double)drag,0);
+            }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();
                 // Native fallOn records its damage using the original landing
@@ -958,6 +985,17 @@ final class LiveResidentMobs {
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();
+    }
+    private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
+        if(m.ground||m.baby()||m.growth==null||m.growth.age()!=0||m.growth.inLove()!=0||m.wards!=null||m.impulse!=null
+                ||!m.equipment.isEmpty()||m.fireTicks!=0||m.protection!=null||m.hurtTime!=0||m.lastLivingAttacker!=null
+                ||m.lastPlayer!=null||m.panicTicks!=0)return false;
+        if(!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")
+                ||m.name.equals("minecraft:pig")||m.name.equals("minecraft:sheep")))return false;
+        var f=m.original.children();
+        if(f.containsKey("attributes")||f.containsKey("active_effects")||!plainLifecycle(f)
+                ||f.containsKey("RootVehicle")||f.containsKey("NoPhysics")||f.containsKey("FallFlying"))return false;
+        return owner.simpleVerticalResidents(from);
     }
     private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate)throws IOException{
         if(!m.ground||m.type.flying()||m.name.equals("minecraft:chicken")||m.noAi()||m.noGravity||m.wards!=null||!m.equipment.isEmpty())return;

@@ -20,6 +20,12 @@ final class LiveNaturalSpawning {
     private Predicate<LiveItemEntities.NaturalSpawn> gate=ignored->true;
     private IntSupplier skyDarkening;
     private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
+    private java.util.function.IntFunction<java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>>> difficultySource=ignored->at->Optional.empty();
+    private java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>> phaseDifficulty;
+    void spawnDifficulty(java.util.function.IntFunction<java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>>> source){
+        difficultySource=Objects.requireNonNull(source);
+    }
+
     private StockSpawnSettings.MonsterLight monsterLight;
     private java.util.function.BooleanSupplier thundering=()->false;
     private Predicate<BlockPos> border=ignored->true;
@@ -99,15 +105,19 @@ final class LiveNaturalSpawning {
             LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator levelRandom,Inhabit inhabit)throws IOException{
         Objects.requireNonNull(ordered);Objects.requireNonNull(listed);Objects.requireNonNull(active);Objects.requireNonNull(levelRandom);Objects.requireNonNull(inhabit);
         if(tracked<0)throw new IllegalArgumentException("negative natural spawn tracker count");
-        // Native thunder interleaves strike and per-chunk spawning draws.
-        if(thundering.getAsBoolean()){for(var at:ordered)inhabit.tick(at);tick(active,time,difficulty,activate,untouched);return;}
-        final boolean enabled=spawnMobs.getAsBoolean();
-        boolean shuffleOnly=!enabled||ordered.stream().noneMatch(listed::contains);
-        if(shuffleOnly){var shuffled=new ArrayList<>(ordered);shuffle(shuffled,levelRandom);for(var at:shuffled)inhabit.tick(at);return;}
-        // Unported category/cap/constructor draws must not consume the authoritative stream.
-        var players=mobs.playerPositions();
-        tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
-                ThreadLocalRandom.current(),players.size(),new SpawnPlayerIndex(players),true,true,inhabit);
+        if(phaseDifficulty!=null)throw new IllegalStateException("nested natural difficulty phase");
+        phaseDifficulty=Objects.requireNonNull(difficultySource.apply(difficulty));
+        try{
+            // Native thunder interleaves strike and per-chunk spawning draws.
+            if(thundering.getAsBoolean()){for(var at:ordered)inhabit.tick(at);tick(active,time,difficulty,activate,untouched);return;}
+            final boolean enabled=spawnMobs.getAsBoolean();
+            boolean shuffleOnly=!enabled||ordered.stream().noneMatch(listed::contains);
+            if(shuffleOnly){var shuffled=new ArrayList<>(ordered);shuffle(shuffled,levelRandom);for(var at:shuffled)inhabit.tick(at);return;}
+            // Unported category/cap/constructor draws must not consume the authoritative stream.
+            var players=mobs.playerPositions();
+            tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
+                    ThreadLocalRandom.current(),players.size(),new SpawnPlayerIndex(players),true,true,inhabit);
+        }finally{phaseDifficulty=null;}
     }
 
     private static void shuffle(List<ChunkPos> chunks,RandomGenerator random){
@@ -284,7 +294,9 @@ final class LiveNaturalSpawning {
                 if(selected.type().equals("minecraft:zombie")&&difficulty==1){
                     // On Easy the local special multiplier is zero for every age, moon and inhabited time.
                     var day=java.time.LocalDate.now();
-                    var zombie=calcite.world.StockZombieSpawn.draw(packBaby,day.getMonthValue()==10&&day.getDayOfMonth()==31,random);
+                    var difficultyAt=phaseDifficulty==null?Optional.<calcite.game.LocalDifficulty>empty():phaseDifficulty.apply(pos);
+                    var zero=difficultyAt.orElseGet(()->calcite.game.LocalDifficulty.at(calcite.game.LocalDifficulty.Base.EASY,0,0,0));
+                    var zombie=calcite.world.StockZombieSpawn.draw(zero,packBaby,day.getMonthValue()==10&&day.getDayOfMonth()==31,random);
                     packBaby=zombie.baby();
                     if(zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEW_CHICKEN
                             ||zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEARBY_CHICKEN&&mobs.chickenNear(at))break;

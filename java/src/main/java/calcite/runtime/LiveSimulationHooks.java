@@ -28,6 +28,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final IntUnaryOperator fluidFamily;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private LiveStockStations stations;
+    private LiveDaylightDetectors daylight;
+    void bindDaylight(IntSupplier darkness,java.util.function.DoubleSupplier sunAngle){
+        if(world.hasSky())daylight=new LiveDaylightDetectors(level,world,blocks,darkness,sunAngle);
+    }
     private LivePrecipitation precipitation;
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
@@ -141,7 +145,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()));
+        else if(daylight!=null)daylight.tick(columns,world.gameTime());
     }
     @Override public void save(BlockPos.ChunkPos chunk, SavedChunkTicks.Queues queues, long gameTime) throws IOException {
         world.saveTicks(chunk, queues, gameTime, codec);

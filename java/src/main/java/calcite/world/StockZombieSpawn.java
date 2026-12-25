@@ -6,6 +6,12 @@ import java.util.random.RandomGenerator;
 public record StockZombieSpawn(boolean baby,boolean leftHanded,double followBonus,Rider rider,String weapon,String head){
     public enum Rider { NONE, NEARBY_CHICKEN, NEW_CHICKEN }
 
+    public static StockZombieSpawn draw(calcite.game.LocalDifficulty local,Boolean packBaby,boolean halloween,RandomGenerator random){
+        if(local.base()!=calcite.game.LocalDifficulty.Base.EASY||local.special()!=0F)
+            throw new IllegalArgumentException("only stock Easy zero-special finalization supported");
+        return draw(packBaby,halloween,random);
+    }
+
     public static StockZombieSpawn draw(Boolean packBaby,boolean halloween,RandomGenerator random){
         var mob=StockMobSpawn.draw(random);
         random.nextFloat(); // pickup still draws at zero difficulty multiplier

@@ -13,7 +13,7 @@ import java.util.function.Predicate;
 
 /** Pure dimension-level float, boolean and colour evaluator. No biome blending or live state. */
 final class EnvironmentAttributes {
-    enum Kind { FLOAT, BOOL, RGB, ARGB }
+    enum Kind { FLOAT, BOOL, RGB, ARGB, PHASE }
     private enum Op { OVERRIDE, ADD, SUBTRACT, MULTIPLY, MINIMUM, MAXIMUM, ALPHA_BLEND, BLEND_TO_GRAY,
          AND, NAND, OR, NOR, XOR, XNOR }
     record Value(float number, float alpha, float r, float g, float b, boolean flag) {}
@@ -37,7 +37,7 @@ final class EnvironmentAttributes {
             if (ticks >= seg.toTick) return seg.to;
             float step = ease.at((float)(ticks-seg.fromTick)/(float)(seg.toTick-seg.fromTick));
             if (kind == Kind.RGB || kind == Kind.ARGB) return colorLerp(step,seg.from,seg.to);
-            if (kind == Kind.BOOL) return step>=1.0f ? seg.to : seg.from;
+            if (kind == Kind.BOOL||kind==Kind.PHASE) return step>=1.0f ? seg.to : seg.from;
             float mixed = lerp(step,seg.from.number,seg.to.number);
             return op == Op.ALPHA_BLEND ? blendValue(mixed,lerp(step,seg.from.alpha,seg.to.alpha)) : val(mixed);
         }
@@ -134,6 +134,11 @@ final class EnvironmentAttributes {
     }
 
     private static Value argument(Kind kind,Op op,Object source) {
+        if(kind==Kind.PHASE){
+            int phase=source instanceof String name?List.of("full_moon","waning_gibbous","third_quarter","waning_crescent",
+                    "new_moon","waxing_crescent","first_quarter","waxing_gibbous").indexOf(name):-1;
+            return val(Math.max(0,phase));
+        }
         if (kind==Kind.BOOL) {
             if (!(source instanceof Boolean flag)) throw new IllegalArgumentException("attribute value must be a boolean");
             return yes(flag);
@@ -176,6 +181,7 @@ final class EnvironmentAttributes {
     }
 
     private static Value apply(Kind kind,Op op,Value v,Value a) {
+        if(kind==Kind.PHASE)return a;
         if (kind==Kind.BOOL) {
             boolean x=v.flag,y=a.flag;
             return yes(switch (op) {
@@ -232,7 +238,7 @@ final class EnvironmentAttributes {
     }
     private static Value stateLerp(Kind kind,float alpha,Value v,Value target) {
         if (kind==Kind.FLOAT) return val(lerp(alpha,v.number,target.number));
-        if (kind==Kind.BOOL) return alpha>=0.0f?target:v;
+        if (kind==Kind.BOOL||kind==Kind.PHASE) return alpha>=0.0f?target:v;
         return colorLerp(alpha,v,target);
     }
     private static float lerp(float alpha,float from,float to) { return from+alpha*(to-from); }
@@ -276,6 +282,7 @@ final class EnvironmentAttributes {
     private static Map<String,Attr> types() {
         var out = new HashMap<String,Attr>();
         float inf=Float.POSITIVE_INFINITY;
+        out.put(V+"moon_phase",new Attr(Kind.PHASE,val(0),false,0,0));
         scalar(out,V+"fog_start_distance",0.0f);
         bounded(out,V+"fog_end_distance",1024.0f,inf);
         bounded(out,V+"sky_fog_end_distance",512.0f,inf);

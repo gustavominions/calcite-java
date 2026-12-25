@@ -344,6 +344,46 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
         return moveBody(position,velocity,width,height,false,0,true);
     }
+    @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
+        if(!shapes.pinnedStock()||!Double.isFinite(dy)||Math.abs(dy)>10||residentFluids==null)return null;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        var sweep=body.sweep(0,dy,0);
+        var col=ChunkPos.containing(feet.x(),feet.z());
+        // The native hard-collider search also reaches two blocks from the
+        // body's feet section. This witness stays inside the admitted owner.
+        double minX=col.x()*16.0,minZ=col.z()*16.0;
+        if(body.minX()-2<=minX||body.maxX()+2>=minX+16||body.minZ()-2<=minZ||body.maxZ()+2>=minZ+16)return null;
+        var border=growthBorder.get();
+        if(border==null||!border.contains(body)||border.close(feet.x(),feet.z(),sweep))return null;
+        // Include projecting piston/lid/fence shell and endpoint rounding.
+        // Only air or the two explicitly supported noncolliding inside
+        // effects can prove a simple nonlanding move, not arbitrary terrain.
+        var cover=sweep.inflate(2.001,3.001,2.001);
+        int x0=floor(cover.minX()),x1=floor(cover.maxX()),y0=floor(cover.minY()),y1=floor(cover.maxY()),
+                z0=floor(cover.minZ()),z1=floor(cover.maxZ());
+        if(y0<minY||y1>=maxY)return null;
+        var bounds=new ColliderBounds(x0,y0,z0,x1,y1,z1);
+        if(!heldAirRows(bounds)){
+            try(var reads=new HeldCollisionReads(level)){
+                for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+                    var state=reads.state(new BlockPos(x,y,z));
+                    if(state.isEmpty())return null;
+                    int id=state.getAsInt();
+                    if(id<0||id>=shapes.stateCount()||!shapes.byState(id).boxes().isEmpty())return null;
+                    if(id!=0){
+                        String name=registry.commandText(id);
+                        if(!(name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air")
+                                ||name.equals("minecraft:cobweb")||name.equals("minecraft:sweet_berry_bush[age=0]")))return null;
+                    }
+                }
+            }
+        }
+        // Actual stock collector still provides the authoritative result.
+        // No synthetic movement is accepted if its clipping differs.
+        var moved=moveBody(feet,new Vec3(0,dy,0),width,height);
+        return !moved.onGround()&&moved.position().x()==feet.x()&&moved.position().z()==feet.z()
+                &&moved.position().y()==feet.y()+dy?moved:null;
+    }
     @Override public LiveItemEntities.Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){
         // CAL-3051: an immobile (dying) living entity still travels with zero AI
         // input. Witness a neutral, full, dry floor under the complete horizontal

@@ -117,6 +117,9 @@ public final class LiveItemEntities {
         boolean available(ChunkPos column);
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
+        /** Witness only a dry, collision-free ordinary vertical travel. */
+        default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
+
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
         default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
@@ -975,6 +978,10 @@ public final class LiveItemEntities {
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
         spawning.skyDarkening(source);mobs.magicDarkening(source);
     }
+    void spawnDifficulty(java.util.function.IntFunction<java.util.function.Function<calcite.game.BlockPos,Optional<calcite.game.LocalDifficulty>>> source){
+        check();if(spawning==null)throw new IllegalStateException("natural spawn settings not bound");
+        spawning.spawnDifficulty(source);
+    }
     void spawnLight(String type,java.util.function.BooleanSupplier thundering){
         check();if(spawning==null)throw new IllegalStateException("spawn settings not bound");
         spawning.spawnLight(type,thundering);mobs.ambientLight(spawnSettings.monsterLight(type).ambient());
@@ -1235,6 +1242,13 @@ public final class LiveItemEntities {
         if(fall.landedDistance().isPresent()
                 &&world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
             item.honeyLandings++;
+    }
+    /** The native hard colliders (boats/shulkers) are not live stock
+     * resident types here. An opaque saved row must refuse the dry witness. */
+    boolean simpleVerticalResidents(ChunkPos pos){
+        check();
+        var column=columns.get(pos);
+        return column!=null&&column.untouched.isEmpty();
     }
     private long untouchedCount(String category){
         long count=0;

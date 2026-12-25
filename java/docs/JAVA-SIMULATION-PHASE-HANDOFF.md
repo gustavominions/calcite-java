@@ -133,3 +133,18 @@ pinned/unpinned retirement and close/reopen preserve it without a write
 for each increment. Physical fixture A/B 10/20 → 15/24, injected refusal
 retains pending and independent body writes, no duplicate increment.
 Thunder strike ordering and local difficulty consumers remain unported.
+
+## Local difficulty
+
+The actual owner captures base difficulty, global overworld default
+clock and effective realm moon once at the natural spawn phase.
+Inhabited time is then read from the current held body per candidate;
+unloaded bodies use native zero inhabited/moon. Stock moon timeline
+uses discrete phases, not the day clock or wall time. Native scalar
+witness 3,200 rows, 148,920 bytes, SHA-256
+`495ed02e23a56d35416c6f7e7b08d7424ea3e1f51ed589692cbe53c4f0ef4057`,
+matches exactly. Real split global/realm clock and physical pending
+inhabited test confirms no new RNG. Existing Easy zero-special zombie
+finalization consumes the scalar with unchanged 3,072 native tapes;
+Normal/Hard body constructor finalization and common entity seed
+owner are not activated.

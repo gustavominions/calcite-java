@@ -65,6 +65,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private final TicketedStockSimulation simulation;
     private final TicketedStockSimulation.Hooks hooks;
     private final Timeline timeline;
+    private java.util.function.DoubleSupplier localMoon;
     private final calcite.world.PreparedWorldBorder border;
     private LiveItemEntities items;
     private SavedWorldStart itemSave;
@@ -95,6 +96,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             this(world.stockClockStart());
             clockSave=world.prepareStockClockSave();
             for(var realm:world.realms())world.stockDefaultClock(realm.name()).ifPresent(name->defaultClock.put(realm.name(),name));
+        }
+        long overworldClock(){
+            String name=defaultClock.get("minecraft:overworld");
+            if(name==null)return 0;
+            return clocks.global().clocks().stream().filter(c->c.name().equals(name))
+                    .mapToLong(calcite.world.SavedWorldClocks.Clock::totalTicks).findFirst().orElse(0);
         }
         java.util.Optional<PluginClock> pluginClock(String dimension){
             String name=defaultClock.get(dimension);
@@ -376,6 +383,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         simulation.finishTurn(turn);
     }
 
+    java.util.Optional<calcite.game.LocalDifficulty> localDifficulty(calcite.game.BlockPos at){
+        check();return captureSpawnDifficulty(border.difficulty(timeline.difficulty).difficulty().ordinal()).apply(at);
+    }
+    private java.util.function.Function<calcite.game.BlockPos,java.util.Optional<calcite.game.LocalDifficulty>> captureSpawnDifficulty(int difficulty){
+        check();if(localMoon==null)return at->java.util.Optional.empty();
+        var base=calcite.game.LocalDifficulty.Base.values()[difficulty];
+        long day=timeline.overworldClock();float moon=(float)localMoon.getAsDouble();
+        return at->{
+            check();var inhabited=level.inhabitedTime(new calcite.world.ChunkPos(at.x()>>4,at.z()>>4));
+            return java.util.Optional.of(calcite.game.LocalDifficulty.at(base,day,inhabited.orElse(0L),inhabited.isPresent()?moon:0F));
+        };
+    }
+
     private void runNaturalTurn(java.util.random.RandomGenerator random)throws IOException{
         var batch=level.spawnCandidates();var cut=level.inhabitCut(batch);
         if(items!=null)items.tickOwnedNatural(batch,level.entityTickingColumns(),level.entityListing(),
@@ -625,6 +645,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                             levels==null?0:levels.thunderLevel());
                 };
                 world.items.skyDarkening(skyDarkening);
+                if(!save.dataPacks().hasWorldChanges()){
+                    world.localMoon=()->environment.moonBrightness(realm.type(),timeline.clocks.effective(realm.name()).clocks()
+                            .stream().filter(c->c.name().equals("minecraft:overworld"))
+                            .mapToLong(calcite.world.SavedWorldClocks.Clock::totalTicks).findFirst().orElse(0));
+                    world.items.spawnDifficulty(world::captureSpawnDifficulty);
+                }
                 world.items.spawnLight(realm.type(),()->weather.levels(realm.name())
                         .map(levels->(double)levels.thunderLevel()>.9).orElse(false));
                 // Rain requires sky light 15, motion-blocking height and local precipitation.
@@ -643,6 +669,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 });
                 if(world.hooks instanceof LiveSimulationHooks live) {
                     boolean stockClock=!save.dataPacks().hasWorldChanges();
+                    // The verified 26.4.1 stock biome attributes don't override
+                    // visual/sun_angle; custom world packs require biome sampling.
+                    if(stockClock)live.bindDaylight(skyDarkening,()->{
+                        var levels=weather.levels(realm.name()).orElse(null);
+                        return environment.sunAngle(realm.type(),clockTicks.getAsLong(),levels==null?0:levels.rainLevel(),
+                                levels==null?0:levels.thunderLevel());
+                    });
                     live.bindEyeblossomClock(()->{
                         var clocks=timeline.clocks.effective(realm.name()).clocks();
                         var clock=clocks.stream().filter(c->c.name().equals("minecraft:overworld")).findFirst();
@@ -738,6 +771,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
             check();return timeline.drain(registry,dimensions.keySet());
+        }
+        java.util.Optional<calcite.game.LocalDifficulty> localDifficulty(String dimension,calcite.game.BlockPos at){
+            check();return world(dimension).localDifficulty(at);
         }
         private TicketedStockWorld world(String dimension){
             check();var result=dimensions.get(Objects.requireNonNull(dimension));

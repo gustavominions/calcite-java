@@ -327,14 +327,17 @@ public final class LiveStockStations {
             world.replace(pos,next,menu.kind().furnace()?3:2);
         }
     }
-    void tick(Set<BlockPos.ChunkPos> columns) throws IOException {
+    void tick(Set<BlockPos.ChunkPos> columns) throws IOException {tick(columns,null);}
+    void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight) throws IOException {
         for(var column:columns) {
             var full=level.full(new calcite.world.ChunkPos(column.x(),column.z()));
             if(full.isEmpty()||full.orElseThrow().document()==null)continue;
             var entities=full.orElseThrow().document().tag().children().get("block_entities");
             if(!(entities instanceof ListTag list))continue;
             for(var raw:list.elements()) {
-                if(!(raw instanceof CompoundTag entity)||kind(entity)==null&&!campfire(entity))continue;
+                if(!(raw instanceof CompoundTag entity))continue;
+                if(daylight!=null&&daylight.tickRow(column,entity))continue;
+                if(kind(entity)==null&&!campfire(entity))continue;
                 var fields=entity.children();
                 if(!(fields.get("x") instanceof IntTag x)||!(fields.get("y") instanceof IntTag y)
                         ||!(fields.get("z") instanceof IntTag z))continue;

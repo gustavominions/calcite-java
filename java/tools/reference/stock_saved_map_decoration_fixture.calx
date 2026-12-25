@@ -1,0 +1,88 @@
+module rig.port_saved_map_decoration
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers,decoration_name}
+import world.crafting.{dye_name}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(entity:i32,id:i32,dim:String,x:f64,z:f64)->Carrier{
+    return Carrier{entity:entity,serial:i64(entity),name:"p{entity}",dimension:dim.copy(),x:x,z:z,y_rot:135.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+}
+fn step(data:mut MapData,me:Carrier,all:List<Carrier>,id:i32,time:i64){
+    let held=parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id}\}\}")!
+    _=data.tick_carried_by(me.copy(),held,id,Carriers.of(all.copy()),time,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        var pixels=MapPixels()
+        if let patch=sent.patch{pixels=MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}}
+        var marks=MapDecorationsShown()
+        if let dec=sent.decorations{
+            var out=List<MapDecorationShown>()
+            for d in dec {out.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:decoration_name(d.name.copy())})}
+            marks=MapDecorationsShown{shown:some(out)}
+        }
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:marks,patch:pixels},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{println("-")}
+}
+fn made(dimension:String,tracking:bool,unlimited:bool)->MapData{
+    let Tag.Compound(base)=parse(String("\{dimension:\"minecraft:overworld\",xCenter:0,zCenter:0,scale:1b,locked:1b\}"))! else panic("base")
+    var m=base
+    m.insert(String("dimension"),Tag.Str(dimension.copy()))
+    m.insert(String("trackingPosition"),Tag.Byte(if tracking {1i8}else{0i8}))
+    m.insert(String("unlimitedTracking"),Tag.Byte(if unlimited {1i8}else{0i8}))
+    var raster=List<i8>()
+    for i in 0..16384{raster.push(i8.wrap(i*73+11))}
+    m.insert(String("colors"),Tag.ByteArray(raster))
+    var banners=List<Tag>()
+    for i in 0..16 {
+        let x=i*8-64
+        let color=dye_name(i)
+        banners.push(parse("\{pos:[I;{x},64,7],color:\"{color}\",name:\"label {i}\"\}")!)
+    }
+    // Duplicate positional key replaces the existing icon without moving it.
+    banners.push(parse(String("\{pos:[I;-64,64,7],color:\"red\",name:\"Nørth 🧭\"\}"))!)
+    // Non-player icons outside the map drop unless unlimited.
+    banners.push(parse(String("\{pos:[I;126,70,126]\}"))!)
+    banners.push(parse(String("\{pos:[I;127,64,90]\}"))!)
+    banners.push(parse(String("\{pos:[I;-600,64,-600],color:\"pink\"\}"))!)
+    m.insert(String("banners"),Tag.List(banners))
+    var frames=List<Tag>()
+    for i in 0..6{
+        let x=i*12-5
+        let z=i*14-20
+        let rot=i*90-180
+        let id=10+i
+        frames.push(parse("\{pos:[I;{x},60,{z}],rotation:{rot},entity_id:{id}\}")!)
+    }
+    frames.push(parse(String("\{pos:[I;-64,60,4],rotation:-95,entity_id:10\}"))!)
+    frames.push(parse(String("\{pos:[I;900,60,900],rotation:270,entity_id:21\}"))!)
+    m.insert(String("frames"),Tag.List(frames))
+    var errors=List<String>()
+    let data=MapData.read(Tag.Compound(m),mut errors) ?? panic("read map")
+    assert(errors.is_empty(),"valid source")
+    return data
+}
+pub fn main(){
+    var first=made(String("minecraft:overworld"),false,false)
+    let p=player(1,7,String("minecraft:overworld"),10.0,5.0)
+    step(mut first,p,[p.copy()],7,300)
+    step(mut first,p,[p.copy()],7,301)
+    var second=made(String("minecraft:the_nether"),true,true)
+    for i in 0..30 {
+        let a=player(1,8,String("minecraft:the_nether"),f64(i)*8.5-40.0,16.0)
+        let b=player(2,8,String("minecraft:the_nether"),-13.5,f64(i)*9.0-20.0)
+        let me=if i%2==0 {a.copy()}else{b.copy()}
+        step(mut second,me,[a.copy(),b.copy()],8,i64(i)*19+700)
+    }
+    var third=made(String("minecraft:the_end"),false,true)
+    let q=player(2,9,String("minecraft:overworld"),10.0,5.0)
+    step(mut third,q,[q.copy()],9,-541)
+}

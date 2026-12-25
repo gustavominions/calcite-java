@@ -38,7 +38,7 @@ public final class ZombieSpawnFinalizationTest {
         for(boolean halloween:List.of(false,true))for(int seed=0;seed<512;seed++){
             var r=new Random(seed*93811L+1295);Boolean pack=null;
             for(int i=0;i<3;i++){
-                var z=StockZombieSpawn.draw(pack,halloween,r);pack=z.baby();decisions.add(z.rider());
+                var z=StockZombieSpawn.draw(calcite.game.LocalDifficulty.at(calcite.game.LocalDifficulty.Base.EASY,seed*93811L,seed*8100L,calcite.game.LocalDifficulty.moonBrightness(seed&7)),pack,halloween,r);pack=z.baby();decisions.add(z.rider());
                 double range=35+35*z.followBonus();
                 var row=halloween+" "+seed+" "+i+" "+z.baby()+" "+z.leftHanded()+" "+Double.doubleToRawLongBits(range)+" "+
                         Objects.toString(z.weapon(),"")+" "+Objects.toString(z.head(),"")+" "+r.nextInt()+"\n";
@@ -49,6 +49,12 @@ public final class ZombieSpawnFinalizationTest {
         check(decisions.size()==3,"rider decisions");
     }
     public static void main(String[] args)throws Exception{
+        var untouched=new calcite.world.WorldgenRandom.Legacy(42);long raw=untouched.rawSeed();
+        try{
+            StockZombieSpawn.draw(calcite.game.LocalDifficulty.at(calcite.game.LocalDifficulty.Base.NORMAL,0,0,0),null,false,untouched);
+            throw new AssertionError("unsupported Normal finalizer");
+        }catch(IllegalArgumentException expected){assert untouched.rawSeed()==raw;}
+
         vectors();
         var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");if(bundle==null)StandaloneSkip.missing("stock server bundle");
         var world=new World();var settings=StockSpawnSettings.load(Path.of(bundle));

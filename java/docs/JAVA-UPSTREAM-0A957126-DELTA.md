@@ -773,3 +773,23 @@ supervisor support is claimed beyond the tested owner slices.
   old/new cuts, interleaved command/terrain, refused-start fallback,
   second base and exact drain. Full native asynchronous save/dropping
   remains unported.
+
+## Forty-second implementation slice
+
+- #1800 actual local difficulty bound to global overworld clock,
+  effective dimension moon and held inhabited time; 3,200 native raw
+  scalar rows exact, physical held/missing receipt, existing Easy
+  zero-special 3,072 native finalization tapes unchanged. Normal/Hard
+  body RNG and regional workers remain absent.
+- #1829 narrow supported adult dry zero-input airborne gravity travel
+  matches source snap/move/post-gravity/drag order, 21 physical Anvil
+  scenes including sticky exit/restart and NoAI stationary controls.
+  No full ordinary movement parity.
+- #1791 saved map banners/frames hydrated from current owner data,
+  33 native observations (4 full,4 deltas,25 silence), native order,
+  colors, names and stored Nether frame yaw. No live tracker.
+- Additional stock daylight detector actual block-entity traversal,
+  authoritative clock/weather and local sky; 184,832 source f32 cases,
+  112 authentic bundle samples and nine physical state publications,
+  lamp queue/cold reopen. Unsupported custom biome/player controls
+  not activated.

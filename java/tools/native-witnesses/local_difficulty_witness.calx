@@ -1,0 +1,8 @@
+module rig.local_difficulty_witness
+import world.difficulty.{LocalDifficulty,moon_brightness}
+import world.modes.{Difficulty}
+pub fn main(){
+ let totals=[-9223372036854775807i64,-1i64,0i64,71999i64,72000i64,72001i64,1511999i64,1512000i64,1512001i64,9223372036854775807i64]
+ let locals=[-9223372036854775807i64,-1i64,0i64,1i64,3599999i64,3600000i64,3600001i64,9223372036854775807i64]
+ for base in [Difficulty.Peaceful,Difficulty.Easy,Difficulty.Normal,Difficulty.Hard]{for total in totals {for local in locals {for phase in -1..9 {let moon=moon_brightness(phase);let d=LocalDifficulty.new(base,total,local,moon);println("{base.id()}:{total}:{local}:{phase}:{moon.to_bits()}:{d.effective.to_bits()}:{d.special().to_bits()}")}}}}
+}

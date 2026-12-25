@@ -1118,7 +1118,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
-                || is(s,"target") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern");
+                || is(s,"target") || is(s,"daylight_detector") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern");
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
@@ -1126,7 +1126,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (is(s,"redstone_block")) return 15;
         if (is(s,"trapped_chest"))return Math.clamp(world.containers.count(pos),0,15);
         if (is(s,"lever") || lightningRod(s) || is(s,"lectern")) return flag(s,"powered") ? 15 : 0;
-        if (is(s,"target")||is(s,"sculk_sensor")) return targetPower(s);
+        if (is(s,"target")||is(s,"sculk_sensor")||is(s,"daylight_detector")) return targetPower(s);
         if (is(s,"calibrated_sculk_sensor")) return facing(s)==d?0:targetPower(s);
         if (is(s,"redstone_wire")) {
             if(!wires||d==Direction.DOWN)return 0;
