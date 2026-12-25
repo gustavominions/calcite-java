@@ -303,3 +303,32 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   past marker replay support. Existing split archive recovery remains green.
 - #1743/#1752 hot process adoption and #1805 provider time budgets
   explicitly audited as absent Java production owners.
+
+## Fifteenth validated slices
+
+- CAL-2676 selected-pack feature placement can now bind actual typed
+  block registry facts and tags, 28,674 declared states, IDs above
+  65,535, 417,534 exact stock-tag membership comparisons and physical
+  named Anvil remap with reversed registry order. The ordinary stock
+  server does not yet admit a live custom realm/mod ABI; no such claim.
+- #1763 hot-process panic/old-flusher lifecycle, #1786 external provider
+  save quota/queue and #1819 shared native interpreter wall/CPU guard
+  reviewed as missing actual Java owners. No synthetic budget/gate change.
+- Whole integrated compiler check after this slice's declaration changes
+  passed 1,098 production and 891 test source files. Focused owner
+  placement and pending block-entity regressions passed.
+- CAL-3159 (#1747): actual valid local resource-pack ZIP exactly
+  262,144,000 bytes admitted, 262,144,001 refused, SHA-1 and original
+  publication retained. Native plugin store quota/runtime still separate.
+- #1788: 34 native homogeneous command-storage edit outcomes and five
+  reads, real owner 34 commands and exact 29 durable namespace batches,
+  cold replay byte identity. No incompatible mutation partiality or
+  unsupported filters/heterogeneous list claim, nor performance claim.
+- CAL-2676 approved provider projection now uses full declared default
+  properties and non-first actual defaults, with explicit representation
+  checks. Physical Anvil to recipient 4,096 exact host/client cells;
+  no expanded registry admission or live guest ABI.
+- Related #1845 ordinary clean-stop checkpoint analogue now independently
+  verifies active exact journal image before retirement, rejects two
+  physically restored stale-era images and preserves data. Native hot
+  restart handoff remains absent, no equivalence claim.

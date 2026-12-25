@@ -43,9 +43,25 @@ public final class StockChunkBlockView {
             int state=registry.names().decode(name);
             if(state<STATES||!registry.names().encode(state).equals(name))
                 throw new IllegalArgumentException("not a canonical custom state");
-            ids[state-STATES]=matchingState(name,row.getValue());
+            // The durable spelling of a declared default is just its block name.
+            // Native ClientFacts.shown receives the full current property values even
+            // for that default, so don't inherit the shown block's unrelated defaults.
+            Tag full=registry.names() instanceof GeneratedStateCodec codec?codec.encodeFull(state):name;
+            ids[state-STATES]=matchingState(full,row.getValue());
         }
         return new StockChunkBlockView(registry,ids,Map.of(),StockBlockEntityView.EMPTY,null,StockBlockTypes.EMPTY);
+    }
+
+    /** An already approved complete declared view also knows the true block-type
+     * defaults from the typed codec. This does not approve template/shown metadata,
+     * admit a plugin, or waive the caller's stock-client compatibility check. */
+    public static StockChunkBlockView ofDeclared(GeneratedBlockDeclarations.Bound declared,Map<Tag,String> approved) {
+        var registry=declared.registry();var codec=registry.stateCodec();
+        var view=of(registry,approved);
+        var defaults=new ArrayList<Tag>();
+        for(int type=STOCK.blockTypeCount();type<codec.blockTypeCount();type++)
+            defaults.add(codec.encode(codec.defaultState(type)));
+        return view.withBlockTypeDefaults(defaults);
     }
 
     /** Explicit state pairs apply to this connection only. Many server states may share one stock ID. */

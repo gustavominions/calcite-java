@@ -176,6 +176,10 @@ final class FeatureFacts {
         return SurfaceAssets.map(tags.get(registry)).containsKey(ClimateRouter.qualified(name));
     }
 
+    /** Original nested stock block-tag declarations, for the detached selected-pack binder.
+     * Keep nested tag references rather than treating an already resolved set as a new layer. */
+    Map<?,?> stockBlockTagDefinitions() { return SurfaceAssets.map(tags.get("block")); }
+
     private static void descend(Map<?,?> table,Object holder,Set<String> stack,LinkedHashSet<String> out,int depth) {
         if(depth>64||out.size()>16384) throw new IllegalArgumentException("feature holder expansion budget");
         if(holder instanceof List<?> many) {

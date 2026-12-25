@@ -97,14 +97,61 @@ final class RescueJournalRotation implements AutoCloseable {
     synchronized Map<String,byte[]> checkpointImage(long budget)throws IOException {
         requireActive();
         if(metadata.isEmpty()||size>budget)return Map.of();
-        var logs=listed();
-        if(logs.size()!=1||!logs.getFirst().path.equals(path)||!Files.isRegularFile(path,NOFOLLOW_LINKS)
-                ||Files.size(path)!=size)throw new IOException("journal changed before the full-save barrier");
+        var image=readCheckpointImage();
+        verifyCheckpointImage(image);
+        return Map.of(path.getFileName().toString(),image);
+    }
+
+    private byte[] readCheckpointImage()throws IOException {
+        checkCheckpointFile();
         try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
             var image=in.readNBytes(Math.toIntExact(size+1));
             if(image.length!=size)throw new IOException("journal length changed before the full-save barrier");
-            return Map.of(path.getFileName().toString(),image);
+            checkCheckpointFile();
+            return image;
         }
+    }
+
+    private void checkCheckpointFile()throws IOException {
+        var logs=listed();
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(logs.size()!=1||!logs.getFirst().path.equals(path)||!attrs.isRegularFile()||attrs.size()!=size||
+                activeFileKey!=null&&!activeFileKey.equals(attrs.fileKey()))
+            throw new IOException("journal changed before the full-save barrier");
+    }
+
+    /** A replayable older disk image cannot stand for the owner's current drained journal.
+     * Compare exactly the record identities that replay would consider before allowing a prune. */
+    private void verifyCheckpointImage(byte[] image)throws IOException {
+        if(activeHeader==null||image.length<activeHeader.length||
+                !java.util.Arrays.equals(image,0,activeHeader.length,activeHeader,0,activeHeader.length))
+            throw new IOException("journal header changed before the full-save barrier");
+        var read=RescueJournalFrames.read(image);
+        if(read.header()==null||read.problem()!=null||read.torn()!=0)
+            throw new IOException("journal contains an unreadable batch at the full-save barrier");
+        var latest=new LinkedHashMap<String,Meta>();
+        var crc=new CRC32C();long next=1;
+        for(var batch:read.batches()){
+            if(batch.sequence()!=next++)throw new IOException("journal sequence changed before the full-save barrier");
+            for(var row:batch.records()){
+                var want=metadata.get(row.key());
+                if(row.kind()!=1||want==null)throw new IOException("unexpected journal record at the full-save barrier");
+                var prior=latest.get(row.key());
+                if(prior!=null&&spatial(row.key())&&Long.compareUnsigned(prior.tick,row.tick())>0)continue;
+                var payload=row.payload();crc.reset();crc.update(payload,0,payload.length);
+                latest.put(row.key(),new Meta(row.tick(),payload.length,crc.getValue(),want.generation));
+            }
+        }
+        if(!latest.equals(metadata))throw new IOException("journal records differ from the drained owner");
+    }
+
+    /** After syncing the matched targets, retire only the same journal which was checked. */
+    synchronized void pruneCheckpoint(Map<String,byte[]> snapshot,long generation)throws IOException {
+        requireActive();
+        var image=snapshot.get(path.getFileName().toString());
+        if(snapshot.size()!=1||image==null||!java.util.Arrays.equals(image,readCheckpointImage()))
+            throw new IOException("journal changed during the full-save barrier");
+        prune(generation);
     }
 
     /** Full save reached disk. Preserve spatial records until their workers have flushed. */

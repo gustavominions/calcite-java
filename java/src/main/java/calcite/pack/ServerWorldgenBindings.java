@@ -30,6 +30,14 @@ public final class ServerWorldgenBindings {
         return Optional.of(fields);
     }
 
+    /** Bind selected block tags against the caller's exact declared block type order.
+     * The supplied stock layer is the original nested declarations, so pack replaces,
+     * optional references and filters still go through the ordinary pack/tag owners. */
+    public calcite.registry.RegistryTags.Binding bindBlockTags(
+            PackResourceStacks.Pack<byte[]> stock,List<PackResourceStacks.Id> blockIds) {
+        return packs.tags("block",List.of(stock)).tags().bind(blockIds,false);
+    }
+
     /** The fields used by Calcite's level metadata, when explicitly supplied. */
     public record NoiseShape(Optional<Integer> seaLevel, Optional<Integer> minY, Optional<Integer> height,
                              Optional<Boolean> legacyRandomSource) {}

@@ -31,12 +31,15 @@ only on the placement thread, and expires on return/failure. It exposes:
   heightmap, shape, POI, block entity or tick updates. Previously admitted writes
   and RNG draws survive callback failure/false.
 
-The explicit detached entry accepts fresh stock-registry regions only; saved,
-imposter, retrogen and nonstock generation regions are not bound. The callback
+The original stock detached entry accepts fresh stock-registry regions only.
+The separate declared-registry entry described in
+[JAVA-DECLARED-FEATURE-OWNER.md](JAVA-DECLARED-FEATURE-OWNER.md) binds the
+exact declared facts and selected block tags for fresh detached regions.
+Saved, imposter and retrogen generation regions remain unbound. The callback
 map represents a selected provider, not claim negotiation. No live plugin
 manager, native/Wasm ABI dispatch, host-operation/status projection, live
-`/place`, custom biome feature schedule, datapack tag overlay or wider-registry
-capability is implemented by this change. The normal stock server passes no hook.
+`/place`, custom biome feature schedule, or live wider-registry capability is
+implemented by this change. The normal stock server passes no hook.
 No performance claim.
 
 Validation: `CustomFeatureHookTest` mirrors the seed 77, height 64 native

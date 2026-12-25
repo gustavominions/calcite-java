@@ -217,7 +217,8 @@
         "src/test/plugin_packs.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual local ResourcePackDownloads publish cap 262144000 compressed bytes, exact boundary+1 rejection, valid ZIP/SHA1 and prior publication retained. No native upload/store or per-plugin quota claim."
     },
     {
       "commit": "1fb0d499116f639d165c382e6269ec51ddcdab31",
@@ -646,7 +647,8 @@
         "src/test/support/plugin_terrain_replay.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native reloaded-world flusher, hot process/quarantine/panic owner absent in Java current in-process lifecycle. No fake forced timeout."
     },
     {
       "commit": "017587d14e94b348265e849e229256f47db1774c",
@@ -1424,7 +1426,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Detached custom state codec/template facts, client projection, selected-pack feature callback/site, detached migration, item/entity/block declarations; actual generated block entity owner real/pending native order now verified. Live mod ABI still missing."
+      "java_evidence": "Declared state/shape/item/entity/block metadata, local selected feature callback+actual wider typed facts/tag binding, 28674 typed states, 417534 stock tag checks, real wide storage reorder; approved recipient projection derives true defaults and 4096 exact host/client cells. Generated mixed real/pending order fixed. Full live mod ABI/scheduler and live custom items/entities still absent."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1818,7 +1820,8 @@
         "src/test/storage_refused.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native external provider buffered saves/quota/retry owner absent; current stock Anvil owner explicitly refuses external provider pin."
     },
     {
       "commit": "8db3e2c123bf42726d0949d10fc978409a481485",
@@ -2032,7 +2035,8 @@
         "src/world/command_storage.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Existing real command storage handles homogeneous multi-value append/prepend/insert/merge and numeric arrays. 34 native edits and 5 reads exact, 34 owner commands, 29 exact durable batches and cold replay. Native failed partial in-place mutations, filters/hetero and performance strategy incomplete."
     },
     {
       "commit": "8818381289a29a2038d00a493ce6ee9e3e91e600",
@@ -2834,7 +2838,8 @@
         "src/test/plugin_wasm.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native shared Wasmtime began_ns CPU/wall guard absent from fixed fuel-based Java interpreter. No budget change or fake timer."
     },
     {
       "commit": "a9fa6c83a620dfbc9273a104ab398b7c30af2039",
@@ -3428,7 +3433,8 @@
         "src/test/cal_2864.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native process hot handoff closing region files absent. Existing ordinary checkpoint guard strengthened to reject stale active journal header/body before clean retirement; 2 real captured stale-image refusal cases, exact healthy cold reopen. Not hot handoff equivalence."
     },
     {
       "commit": "08ba7ac96027fd05a697c6326ff5b4c84a2db87b",

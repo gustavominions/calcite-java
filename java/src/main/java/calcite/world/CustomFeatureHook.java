@@ -5,12 +5,13 @@ package calcite.world;
 
 import calcite.data.JsonReader;
 import calcite.pack.ServerWorldgenBindings;
+import calcite.pack.PackResourceStacks;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Explicit host-selected custom configured feature callbacks on detached stock regions.
+/** Explicit host-selected custom configured feature callbacks on detached regions.
  * This is not an ABI slot, provider election, guest loader or enabled server capability.
  * All callbacks and their temporary region loans use the actual placement thread. */
 public final class CustomFeatureHook {
@@ -27,18 +28,55 @@ public final class CustomFeatureHook {
             +"underwater_magma vegetation_patch vines void_start_platform waterlogged_vegetation_patch weighted_random_selector").split(" "));
     private final Map<String,Provider> selected;
     private final ServerWorldgenBindings bindings;
+    private final GeneratedBlockRegistry registry;
+    private final GeneratedStateCodec codec;
+    private final Map<String,Set<Integer>> declaredTags;
 
     /** The caller supplies the already selected providers, not competing plugin claims. */
     public CustomFeatureHook(Map<String,Provider> selected) {this(selected,null);}
 
     /** Only the selected pack snapshot, not unselected pack files or stock overrides. */
     public CustomFeatureHook(Map<String,Provider> selected,ServerWorldgenBindings bindings) {
+        this(selected,bindings,GeneratedBlockRegistry.stock(),null);
+    }
+
+    private CustomFeatureHook(Map<String,Provider> selected,ServerWorldgenBindings bindings,
+            GeneratedBlockRegistry registry,Map<String,Set<Integer>> declaredTags) {
         for(var id:selected.keySet()){
             if(!id.equals(ClimateRouter.qualified(id))||id.endsWith(":")||isStockType(id))
                 throw new IllegalArgumentException("invalid custom feature type: "+id);
         }
         this.selected=Map.copyOf(selected);this.bindings=bindings;
+        this.registry=Objects.requireNonNull(registry);this.codec=registry.stateCodec();
+        this.declaredTags=declaredTags;
     }
+
+    /** Select an existing, already compiled declaration set for the detached provider.
+     * Tag IDs are bound against that exact codec, not stock IDs or unselected files.
+     * The ordinary stock constructors keep their existing stock-only tag behavior. */
+    static CustomFeatureHook forDeclaredBlocks(Map<String,Provider> selected,ServerWorldgenBindings bindings,
+            GeneratedBlockDeclarations.Bound declared,FeatureFacts facts) {
+        var registry=declared.registry();var codec=registry.stateCodec();
+        var ids=new ArrayList<PackResourceStacks.Id>(codec.blockTypeCount());
+        for(int id=0;id<codec.blockTypeCount();id++)ids.add(resourceId(codec.blockName(id)));
+        var entries=new ArrayList<PackResourceStacks.Entry<byte[]>>();
+        for(var tag:facts.stockBlockTagDefinitions().entrySet()) {
+            var key=resourceId((String)tag.getKey());
+            entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(key.namespace(),
+                    "tags/block/"+key.path()+".json"),compact(Map.of("values",tag.getValue())).getBytes(StandardCharsets.UTF_8)));
+        }
+        var stock=PackResourceStacks.index(entries,List.of(),List.of());
+        var bound=Objects.requireNonNull(bindings).bindBlockTags(stock,ids);
+        var byName=new HashMap<String,Set<Integer>>();
+        for(var tag:bound.tags())byName.put(tag.name().namespace()+":"+tag.name().path(),Set.copyOf(tag.values()));
+        return new CustomFeatureHook(selected,bindings,registry,Map.copyOf(byName));
+    }
+
+    private static PackResourceStacks.Id resourceId(String key) {
+        int colon=key.indexOf(':');
+        return new PackResourceStacks.Id(key.substring(0,colon),key.substring(colon+1));
+    }
+
     public static boolean isStockType(String kind){return kind.startsWith("minecraft:")&&STOCK.contains(kind.substring(10));}
     public boolean has(String kind){return selected.containsKey(kind);}
     Optional<Map<?,?>> definition(String registry,String name){
@@ -60,21 +98,27 @@ public final class CustomFeatureHook {
         var provider=Objects.requireNonNull(selected.get(kind),"unselected custom feature type");
         if(!kind.equals(ClimateRouter.qualified(SurfaceAssets.text(configured.get("type")))))
             throw new IllegalArgumentException("custom feature type mismatch");
-        return new Prepared(provider,compact(configured).getBytes(StandardCharsets.UTF_8));
+        return new Prepared(provider,compact(configured).getBytes(StandardCharsets.UTF_8),
+                registry.properties(),codec,declaredTags);
     }
 
     static final class Prepared {
         private final Provider provider;
         private final byte[] json;
-        private Prepared(Provider provider,byte[] json){this.provider=provider;this.json=json;}
+        private final ChunkProperties properties;
+        private final GeneratedStateCodec codec;
+        private final Map<String,Set<Integer>> tags;
+        private Prepared(Provider provider,byte[] json,ChunkProperties properties,GeneratedStateCodec codec,
+                Map<String,Set<Integer>> tags){
+            this.provider=provider;this.json=json;this.properties=properties;this.codec=codec;this.tags=tags;
+        }
         boolean place(FeatureRegion region,WorldgenRandom random,FeatureRegion.Pos pos){
-            // Saved full/imposter writes and wider registries require their real owner
-            // bindings. Do not present this narrow detached primitive as those capabilities.
-            if(!region.supportsDetachedCustomFeature())return false;
+            // Saved full/imposter and retrogen writes still require their real owners.
+            if(!region.supportsDetachedCustomFeature(properties))return false;
             var frame=ByteBuffer.allocate(Math.addExact(24,json.length)).order(ByteOrder.LITTLE_ENDIAN);
             frame.putInt(OP_PLACE).putInt(pos.x()).putInt(pos.y()).putInt(pos.z())
                     .putInt(region.level().minY()).putInt(region.level().height()).put(json);
-            var site=new Site(region,random);
+            var site=new Site(region,random,codec,tags);
             try {return provider.place(frame.array(),site);}
             catch(RuntimeException failed){return false;} // already committed valid writes remain
             finally {site.expire();}
@@ -86,7 +130,11 @@ public final class CustomFeatureHook {
         private final Thread owner=Thread.currentThread();
         private FeatureRegion region;
         private WorldgenRandom random;
-        private Site(FeatureRegion region,WorldgenRandom random){this.region=region;this.random=random;}
+        private final GeneratedStateCodec codec;
+        private final Map<String,Set<Integer>> tags;
+        private Site(FeatureRegion region,WorldgenRandom random,GeneratedStateCodec codec,Map<String,Set<Integer>> tags){
+            this.region=region;this.random=random;this.codec=codec;this.tags=tags;
+        }
         private void requireLive(){if(Thread.currentThread()!=owner||region==null)throw new IllegalStateException("expired or foreign feature site");}
         private void expire(){region=null;random=null;}
 
@@ -98,13 +146,15 @@ public final class CustomFeatureHook {
 
         /** Registry block ID, not state ID. Unknown tags are false, invalid block IDs absent. */
         public Optional<Boolean> inTag(int block,String name){
-            requireLive();var registry=VanillaWorldRegistries.v26_4_1();
-            if(block<0||block>=registry.blockTypeCount())return Optional.empty();
+            requireLive();
+            if(block<0||block>=codec.blockTypeCount())return Optional.empty();
             if(name==null)return Optional.of(false);
             try {
-                if(!name.equals(ClimateRouter.qualified(name))||!region.facts().hasTag("block",name))return Optional.of(false);
+                if(!name.equals(ClimateRouter.qualified(name)))return Optional.of(false);
+                if(tags!=null)return Optional.of(tags.getOrDefault(name,Set.of()).contains(block));
+                if(!region.facts().hasTag("block",name))return Optional.of(false);
             }catch(IllegalArgumentException invalid){return Optional.of(false);}
-            return Optional.of(region.facts().resolve("block","#"+name).contains(registry.definitionAt(block).name()));
+            return Optional.of(region.facts().resolve("block","#"+name).contains(codec.blockName(block)));
         }
 
         /** Heightmap ordinal from the pinned six kinds; missing outside the nine columns. */
@@ -136,7 +186,7 @@ public final class CustomFeatureHook {
             // Native host owns a copy of the guest's row payload. Retain that same
             // guarantee against an array alias changing after validation.
             var in=ByteBuffer.wrap(rows.clone()).order(ByteOrder.LITTLE_ENDIAN);
-            int states=VanillaWorldRegistries.v26_4_1().blockStates().size();
+            int states=codec.size();
             while(in.hasRemaining()){
                 var p=new FeatureRegion.Pos(in.getInt(),in.getInt(),in.getInt());int state=in.getInt();
                 if(state<0||state>=states)return 1;

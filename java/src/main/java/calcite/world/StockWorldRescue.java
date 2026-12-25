@@ -164,7 +164,7 @@ final class StockWorldRescue implements AutoCloseable {
         var snapshot=rotation.checkpointImage(budget);
         if(snapshot.isEmpty()||!StockRescueReplay.durableCheckpoint(world,lease,level,snapshot))return false;
         // This synchronous writer stamps every entry with generation zero. All named targets just passed.
-        rotation.prune(1);
+        rotation.pruneCheckpoint(snapshot,1);
         return true;
     }
 

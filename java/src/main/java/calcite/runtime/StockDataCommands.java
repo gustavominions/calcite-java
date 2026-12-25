@@ -7,7 +7,6 @@ import calcite.wire.NbtCodec.*;
 import calcite.wire.TranslatableText;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,79 +49,7 @@ public final class StockDataCommands {
             throw new IllegalArgumentException("invalid SNBT");
         return parsed.orElseThrow().value();
     }
-    private static CompoundTag merge(CompoundTag base,CompoundTag add) {
-        var fields=new LinkedHashMap<>(base.children());
-        add.children().forEach((k,v)->fields.put(k,v instanceof CompoundTag b&&fields.get(k) instanceof CompoundTag a?merge(a,b):v));
-        return new CompoundTag(fields);
-    }
-    private record Step(String key,Integer index,boolean all) {}
-    private static List<Step> path(String input) {
-        var out=new ArrayList<Step>();int i=0;
-        while(i<input.length()) {
-            char c=input.charAt(i);
-            if(c=='.'){i++;continue;}
-            if(c=='[') {
-                int end=input.indexOf(']',i+1);if(end<0)throw new IllegalArgumentException();
-                String n=input.substring(i+1,end);out.add(new Step(null,n.isEmpty()?null:Integer.valueOf(n),n.isEmpty()));i=end+1;
-            } else {
-                String key;
-                if(c=='"'||c=='\'') {
-                    char quote=c;var b=new StringBuilder();i++;
-                    while(i<input.length()&&input.charAt(i)!=quote){char n=input.charAt(i++);if(n=='\\'&&i<input.length())n=input.charAt(i++);b.append(n);}
-                    if(i==input.length())throw new IllegalArgumentException();i++;key=b.toString();
-                } else {
-                    int start=i;while(i<input.length()&&".[]{}".indexOf(input.charAt(i))<0)i++;
-                    if(i==start)throw new IllegalArgumentException();key=input.substring(start,i);
-                }
-                out.add(new Step(key,null,false));
-            }
-        }
-        return List.copyOf(out);
-    }
-    private static void find(Tag tag,List<Step> path,int at,List<Tag> found) {
-        if(at==path.size()){if(tag!=null)found.add(tag);return;}
-        var step=path.get(at);
-        if(step.key!=null&&tag instanceof CompoundTag c)find(c.children().get(step.key),path,at+1,found);
-        else if(tag instanceof ListTag l&&step.key==null) {
-            if(step.all)for(Tag v:l.elements())find(v,path,at+1,found);
-            else {int n=step.index<0?l.elements().size()+step.index:step.index;
-                if(n>=0&&n<l.elements().size())find(l.elements().get(n),path,at+1,found);}
-        }
-    }
-    private static List<Tag> find(Tag tag,String path) {
-        var out=new ArrayList<Tag>();find(tag,path(path),0,out);return out;
-    }
-    /** A null replacement removes the selected element. */
-    private static Tag update(Tag current,List<Step> path,int at,Tag replacement,String action,int index) {
-        if(at==path.size()) {
-            if(action.equals("merge"))return current instanceof CompoundTag a&&replacement instanceof CompoundTag b?merge(a,b):current;
-            if(action.equals("append")||action.equals("prepend")||action.equals("insert")) {
-                if(!(current instanceof ListTag l)||replacement==null)return current;
-                var values=new ArrayList<>(l.elements());int pos=action.equals("append")?values.size():action.equals("prepend")?0:index;
-                if(pos<0)pos=values.size()+pos+1;
-                if(pos<0||pos>values.size()||!values.isEmpty()&&l.elementType()!=replacement.type())return current;
-                values.add(pos,replacement);return new ListTag(replacement.type(),values);
-            }
-            return replacement;
-        }
-        var step=path.get(at);
-        if(step.key!=null) {
-            if(current==null)current=new CompoundTag(Map.of());
-            if(!(current instanceof CompoundTag c))return current;
-            var fields=new LinkedHashMap<>(c.children());var value=update(fields.get(step.key),path,at+1,replacement,action,index);
-            if(value==null)fields.remove(step.key);else fields.put(step.key,value);
-            return new CompoundTag(fields);
-        }
-        if(!(current instanceof ListTag l))return current;
-        var values=new ArrayList<>(l.elements());
-        if(step.all) {
-            for(int n=values.size()-1;n>=0;n--){var value=update(values.get(n),path,at+1,replacement,action,index);
-                if(value==null)values.remove(n);else if(value.type()==l.elementType())values.set(n,value);}
-        } else {int n=step.index<0?values.size()+step.index:step.index;
-            if(n>=0&&n<values.size()){var value=update(values.get(n),path,at+1,replacement,action,index);
-                if(value==null)values.remove(n);else if(value.type()==l.elementType())values.set(n,value);}}
-        return new ListTag(values.isEmpty()?0:l.elementType(),values);
-    }
+    private static List<Tag> find(Tag tag,String path) {return StockStoragePath.find(tag,path);}
     private static TranslatableText.Text shown(Tag tag){return text(CommandSnbtPrefix.print(tag));}
     private static CompoundTag playerData(PreparedCohortService.Player player) {
         var pos=player.motion().position();var facing=player.motion().facing();var id=player.id();
@@ -212,24 +139,30 @@ public final class StockDataCommands {
                 }
                 return reply(feedback,false,"commands.data.storage.query",text(id.toString()),shown(result));
             }
-            CompoundTag result;
+            StockStoragePath.Changed result;
             if(verb.equals("merge")) {
-                if(!(snbt(in.take()) instanceof CompoundTag add))return Optional.empty();result=merge(data,add);
+                if(!(snbt(in.take()) instanceof CompoundTag add))return Optional.empty();
+                var merged=StockStoragePath.merge(data,add);
+                result=new StockStoragePath.Changed(merged,merged.equals(data)?0:1);
             } else if(verb.equals("remove")) {
-                result=(CompoundTag)update(data,path(in.take()),0,null,"remove",0);
+                result=StockStoragePath.edit(data,in.take(),"remove",List.of(),0);
             } else if(verb.equals("modify")) {
                 String path=in.take(),action=in.take();int index=action.equals("insert")?Integer.parseInt(in.take()):0;
-                String provider=in.take();Tag replacement;
-                if(provider.equals("value"))replacement=snbt(in.take());
+                String provider=in.take();List<Tag> values;
+                if(provider.equals("value"))values=List.of(snbt(in.take()));
                 else if(provider.equals("from")&&in.take().equals("storage")) {
-                    var from=read(Id.read(in.take()));var found=in.more()?find(from,in.take()):List.<Tag>of(from);
-                    if(found.isEmpty())return reply(true,true,"commands.data.merge.failed");replacement=found.getLast();
+                    var from=read(Id.read(in.take()));values=in.more()?find(from,in.take()):List.<Tag>of(from);
+                    if(values.isEmpty())return reply(true,true,"commands.data.merge.failed");
                 } else return Optional.empty();
-                result=(CompoundTag)update(data,path(path),0,replacement,action,index);
+                result=StockStoragePath.edit(data,path,action,values,index);
             } else return Optional.empty();
-            if(result.equals(data))return reply(true,true,"commands.data.merge.failed");
-            write(id,result);
+            if(result.count()==0)return reply(true,true,"commands.data.merge.failed");
+            write(id,(CompoundTag)result.value());
             return reply(feedback,false,"commands.data.storage.modified",text(id.toString()));
+        } catch(StockStoragePath.Failure failed) {
+            if(failed.value!=null)return reply(true,true,failed.key,shown(failed.value));
+            if(failed.index!=null)return reply(true,true,failed.key,number(failed.index));
+            return reply(true,true,failed.key);
         } catch(IllegalArgumentException invalid){return Optional.empty();}
     }
 }

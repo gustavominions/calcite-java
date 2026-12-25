@@ -408,10 +408,12 @@ final class FeatureRegion {
         return c==null?AIR:c.blocks[((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15)];
     }
 
-    // Custom plugin feature site is currently only a fresh, stock-registry detached loan.
-    boolean supportsDetachedCustomFeature() {
+    // Only a fresh detached loan with the explicitly bound registry facts. As in
+    // TerrainHandoff.requireRegistry, identity matters: same-sized tables can name
+    // the same numerical state differently after a declaration reorder.
+    boolean supportsDetachedCustomFeature(ChunkProperties registry) {
         if(belowZeroWrites)return false;
-        for(var body:chunks)if(body.savedInput||body.imposter||body.properties!=ChunkProperties.vanilla26_4_1())return false;
+        for(var body:chunks)if(body.savedInput||body.imposter||body.properties!=registry)return false;
         return true;
     }
 

@@ -17,6 +17,8 @@ import java.util.concurrent.locks.LockSupport;
 /** Explicit, content-addressed plugin pack downloads; request targets are never file paths. */
 public final class ResourcePackDownloads implements AutoCloseable {
     public static final int MAX_HEAD=16384;
+    /** D2661: maximum ZIP download supported by the stock 26.4.1 client. */
+    public static final long MAX_PACK_BYTES=262_144_000L;
     static final long HEAD_NS=5_000_000_000L,STALL_NS=60_000_000_000L;
     private static final int PIECE=65536;
     private static final long RATE=80L<<20;
@@ -73,12 +75,17 @@ public final class ResourcePackDownloads implements AutoCloseable {
         Path absolute=immutableZip.toAbsolutePath().normalize();
         var before=attributes(absolute);
         if(!before.isRegularFile())throw new IOException("pack is not a regular file");
+        if(before.size()>MAX_PACK_BYTES)throw new IOException("pack is "+before.size()+" bytes, and the most is "+MAX_PACK_BYTES);
         final MessageDigest sha;
         try{sha=MessageDigest.getInstance("SHA-1");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
         long count=0;
         try(var file=FileChannel.open(absolute,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
             var buffer=ByteBuffer.allocate(PIECE);
-            while(file.read(buffer)>0){count+=buffer.position();buffer.flip();sha.update(buffer);buffer.clear();}
+            while(file.read(buffer)>0){
+                count+=buffer.position();
+                if(count>MAX_PACK_BYTES)throw new IOException("pack grew beyond "+MAX_PACK_BYTES+" bytes while hashing");
+                buffer.flip();sha.update(buffer);buffer.clear();
+            }
         }
         if(count!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while hashing");
         String hash=HexFormat.of().formatHex(sha.digest());

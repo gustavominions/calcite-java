@@ -1,0 +1,92 @@
+module rig.port_storage_witness
+import nbt.path.{PathFailure,parse as parse_path}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag,merge_compound}
+import resources.identifier.{Identifier}
+import world.command_storage.{CommandStorage,StorageEdit}
+
+fn tag(text: str)->Tag {return parse(String(text))!}
+fn id(text: str)->Identifier {return Identifier.parse(String(text))!}
+fn status(f: PathFailure)->String {
+    return match f {
+        PathFailure.NothingFound(_) => String("arguments.nbtpath.nothing_found"),
+        PathFailure.TooDeep => String("arguments.nbtpath.too_deep"),
+        PathFailure.ExpectedList(_) => String("commands.data.modify.expected_list"),
+        PathFailure.ExpectedObject(_) => String("commands.data.modify.expected_object"),
+        PathFailure.InvalidIndex(_) => String("commands.data.modify.invalid_index"),
+        PathFailure.Unexpected(_) => String("command.failed"),
+    }
+}
+fn change(s: mut CommandStorage,label: str,path: str,edit: StorageEdit) {
+    let target=id("fixture:dst")
+    let result=match s.change(target.copy(),parse_path(String(path))!,edit) {
+        ok(n)=>"{n}",
+        err(f)=>status(f),
+    }
+    println("{label}\t{result}\t{s.get(target).to_snbt()}")
+}
+fn source(s: CommandStorage,from: str,path: str)->List<Tag> {
+    return s.found(id(from),parse_path(String(path))!)!
+}
+fn combined(values: List<Tag>)->StorageEdit {
+    var out=JavaHashMap<String,Tag>()
+    for v in values {
+        let Tag.Compound(m)=v else panic("not a compound in fixture")
+        merge_compound(mut out,m)
+    }
+    return StorageEdit.Merge(out)
+}
+pub fn main() {
+    var s=CommandStorage()
+    s.set(id("fixture:src"),tag("\{nums:[1,2,3],comp:[\{a:1,x:\{m:1\}\},\{b:2,x:\{n:3\}\}],longs:[L;4294967297L,-4294967297L],text:\"bad\"\}"))
+    s.set(id("fixture:dst"),tag("\{bytes:[B;1b,2b],ints:[I;7,8],longs:[L;9L],empty:[],scalar:1\}"))
+    let edit1=StorageEdit.Insert(-1,source(s,"fixture:src","nums[]"))
+    change(mut s,"append-missing","list",edit1)
+    let edit2=StorageEdit.Insert(0,source(s,"fixture:src","nums[]"))
+    change(mut s,"prepend-all","list",edit2)
+    let edit3=StorageEdit.Insert(-2,source(s,"fixture:src","nums[]"))
+    change(mut s,"insert-negative","list",edit3)
+    let edit4=combined(source(s,"fixture:src","comp[]"))
+    change(mut s,"merge-all","combined",edit4)
+    let edit5=StorageEdit.Set(source(s,"fixture:src","nums[]")[2].copy())
+    change(mut s,"set-last","picked",edit5)
+    change(mut s,"create-list-child","created[].n",StorageEdit.Set(tag("7")))
+    change(mut s,"replace-all-compounds","created[]",StorageEdit.Set(tag("\{n:8\}")))
+    change(mut s,"set-empty-list","empty[]",StorageEdit.Set(tag("9")))
+    change(mut s,"set-negative-index","list[-1]",StorageEdit.Set(tag("11")))
+    change(mut s,"set-all-list","list[]",StorageEdit.Set(tag("5")))
+    change(mut s,"remove-negative-index","list[-1]",StorageEdit.Remove)
+    let edit6=StorageEdit.Insert(-1,source(s,"fixture:dst","list[]"))
+    change(mut s,"append-self-snapshot","list",edit6)
+    change(mut s,"byte-equivalent-cast","bytes[0]",StorageEdit.Set(tag("257")))
+    change(mut s,"byte-floor","bytes[-1]",StorageEdit.Set(tag("-3.2d")))
+    change(mut s,"byte-all","bytes[]",StorageEdit.Set(tag("300")))
+    let edit7=StorageEdit.Insert(-1,source(s,"fixture:src","nums[]"))
+    change(mut s,"byte-append-sources","bytes",edit7)
+    change(mut s,"byte-prepend","bytes",StorageEdit.Insert(0,[tag("128")]))
+    change(mut s,"byte-insert-negative","bytes",StorageEdit.Insert(-2,[tag("3.9f")]))
+    change(mut s,"byte-remove-index","bytes[1]",StorageEdit.Remove)
+    change(mut s,"byte-remove-all","bytes[]",StorageEdit.Remove)
+    change(mut s,"byte-empty-set","bytes[]",StorageEdit.Set(tag("-999d")))
+    let edit8=StorageEdit.Insert(-1,source(s,"fixture:src","longs[]"))
+    change(mut s,"int-wrap-sources","ints",edit8)
+    change(mut s,"int-floor-clamp","ints[0]",StorageEdit.Set(tag("2147483649d")))
+    change(mut s,"int-remove-negative","ints[-1]",StorageEdit.Remove)
+    let edit9=StorageEdit.Insert(-1,source(s,"fixture:src","nums[]"))
+    change(mut s,"long-append-sources","longs",edit9)
+    change(mut s,"long-floor","longs[-1]",StorageEdit.Set(tag("4.5d")))
+    change(mut s,"long-all-floor","longs[]",StorageEdit.Set(tag("-3.1d")))
+    change(mut s,"long-insert","longs",StorageEdit.Insert(1,[tag("4294967297L")]))
+    let edit10=StorageEdit.Insert(999,source(s,"fixture:src","text"))
+    change(mut s,"array-ignore-text","ints",edit10)
+    change(mut s,"invalid-index","list",StorageEdit.Insert(999,[tag("2")]))
+    change(mut s,"expected-list","scalar",StorageEdit.Insert(-1,[tag("2")]))
+    change(mut s,"expected-object","scalar",combined([tag("\{a:1\}")]))
+    change(mut s,"remove-missing","absent",StorageEdit.Remove)
+    change(mut s,"set-unchanged","scalar",StorageEdit.Set(tag("1")))
+    println("found:bytes[0]\t{Tag.List(source(s,"fixture:dst","bytes[0]")).to_snbt()}")
+    println("found:ints[]\t{Tag.List(source(s,"fixture:dst","ints[]")).to_snbt()}")
+    println("found:longs[-1]\t{Tag.List(source(s,"fixture:dst","longs[-1]")).to_snbt()}")
+    println("found:created[].n\t{Tag.List(source(s,"fixture:dst","created[].n")).to_snbt()}")
+    println("found:list[-1]\t{Tag.List(source(s,"fixture:dst","list[-1]")).to_snbt()}")
+}
