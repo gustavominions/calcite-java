@@ -16,12 +16,12 @@ Every worker count receives the same input set. Asset setup, dependency plan and
 
 ## Reproduce
 
-From `java/` with a compiled classpath including the stock assets resources, the five generation benchmark sources and the matching JDK:
+From `java/` with a compiled classpath including the stock assets resources, the production engine classes and two benchmark sources and the matching JDK:
 
 ```sh
 mkdir -p "$OUT_CLASSES"
 "$JDK/bin/javac" --release 21 -cp "$CLASSES" -d "$OUT_CLASSES" \
-  tools/benchmarks/{AnchorTerrainWitness,FreshUnstructuredBatch,OverworldBatchHistories,OverworldRankPrefixBatchBench,OverworldWorkerScalingBench}.java
+  tools/benchmarks/{OverworldRankPrefixBatchBench,OverworldWorkerScalingBench}.java
 # Correctness smoke on one otherwise idle logical CPU; 2 groups, 8 centers.
 python3 tools/benchmarks/run_overworld_worker_scaling.py "$SMOKE_RESULTS" \
   --java "$JDK/bin/java" --classes "$OUT_CLASSES:$CLASSES" --assets "$ASSETS" \
@@ -77,3 +77,34 @@ Eight independent cold forks, A/B/B/A per worker count. 50/50 complete logical w
 Stock versus anchor-reuse is 2.20× at one worker and 2.35× at two workers by the elapsed median ratios. That is an **algorithm/pipeline improvement on a fixed detached workload**, not a 2× multicore scaling claim. For the candidate itself the wall improvement from 1 to 2 workers is only 1.054×, with worse first-ready/p50 (19.4% / 14.7%), higher CPU, allocation and GC collection time. The unchanged baseline's 2-worker median is slightly slower than its 1-worker median; the independent 2-worker stock forks varied from 19.274 to 24.698 s. All-at-once readiness and cold JIT/GC resource consumption may contribute to variance. These limited forks do not identify the cause, establish a confidence interval or support larger worker-count extrapolation. Prioritize profiling and bounded ownership/locality before adding 3/6 workers; prove actual shared-storage admission separately.
 
 Raw exact per-fork metrics, per-center hashes/latencies, verified asset hashes, classpath and benchmark source fingerprints are in [overworld-worker-scaling-anchor-reuse-6925c45.json](../tools/benchmarks/evidence/overworld-worker-scaling-anchor-reuse-6925c45.json). No private paths or generated world files are included in that receipt.
+
+
+## Bounded prewarm diagnostic at 9447585
+
+The previous cold two-worker test did not scale in proportion to worker count. To separate some startup/JIT effects from the recurring workload, this diagnostic keeps the exact same two 5×5 measured groups (50 centers, seed 42) and candidate, and prewarms with a **different** bounded workload: two 3×3 groups (18 centers), seed 43, origins (4093,-1025) and (4157,-1025). Warm dependency closures are checked to be disjoint from the measured closures. Both worker counts perform the same total prewarm group work; the warm groups are statically assigned so each worker participates. Scratch saves, templates, facts, memo and mutable generation owners are distinct. Warm tasks and byte witnesses are discarded and the warm pool terminated before invoking explicit GC (outside measured work, recorded). The measured lane assets and pool are newly created, with a start barrier after both are ready. Global immutable class state/JIT and backing filesystem page caches can stay warm; this is **not an isolated compiler-only experiment**.
+
+With the same compile command above, execute:
+
+```sh
+python3 tools/benchmarks/run_overworld_worker_warmth.py "$WARM_RESULTS" \
+  --java "$JDK/bin/java" --classes "$OUT_CLASSES:$CLASSES" --assets "$ASSETS" \
+  --cpus "$TWO_IDLE_CPUS" --heap 2304m --warm-groups 2 --warm-span 3 --warm-forks 2 --mode anchor-reuse
+```
+
+The runner performs a single cold 1-worker and 2-worker pilot, then warms independent processes in worker-count order 2/1/1/2. In every process only the 50 measured centers are compared. All six forks returned the full same witnesses, raw packets/frames and reload bytes, with full canonical field comparison. Witness SHA-256 `7b70074f34ce520951adb3b95afee9654bb88209ca8bfbe85685bed220065ba8`. Raw terrain compound order varies across processes. The same two pinned CPUs (7,8), ext4, EPYC 9V74, Microsoft OpenJDK 21.0.13.1, fixed 2304 MiB heap and Serial GC were used. Asset/setup, prewarm and explicit cleanup wall time are not included in the measured interval.
+
+| measured metric | cold 1 (one fork) | cold 2 (one fork) | warm 1 (median of two) | warm 2 (median of two) |
+|---|---:|---:|---:|---:|
+| wall (s) | 11.709 | 9.565 | 7.259 | 5.238 |
+| process CPU (s) | 19.940 | 17.630 | 9.985 | 9.990 |
+| worker CPU sum (s) | 10.723 | 9.839 | 6.908 | 7.180 |
+| worker allocated MB/center | 32.16 | 32.71 | 30.60 | 30.91 |
+| accumulated compilation time (ms) | 10626 | 10498 | 3251 | 3843 |
+| GC collection (ms) | 430 | 634 | 114.5 | 362.5 |
+| first ready (s) | 5.634 | 5.491 | 2.495 | 2.302 |
+| p95 ready (s) | 11.677 | 9.530 | 7.231 | 5.202 |
+| p99 ready (s) | 11.708 | 9.564 | 7.258 | 5.236 |
+
+The cold pilot worker-count ratio varies from the earlier revision's cold experiment (1.224× here, single forks). After bounded prewarm, 1→2 workers improved wall by **1.386×**, not 2×. Warm individual measured walls: 1 worker 7.272, 7.247 s; 2 workers 5.469, 5.006 s. Warm work itself took roughly 8.6–9.5 s excluding setup; it is not free startup. The compilation bean delta falls from around 10.5 s to 3–4 s, but it remains active; we cannot label this stable steady state. Its accumulated elapsed time is not compiler-thread CPU, and GC bean times are not per-worker CPU. The measured process used about 1.91 effective CPU-seconds per wall second in the two-worker warmed case, and worker threads about 1.37 CPU-seconds per wall second, so assuming that only one CPU is active is inconsistent with these measurements. Total worker CPU and GC time rise with two workers; the heavier of the two lanes used about 63% of combined worker CPU (4.872 vs 2.821 s, then 4.210 vs 2.458 s). That indicates uneven work and non-worker costs, without identifying an exact JIT/GC/memory bandwidth split. Adding workers blindly is unwarranted. A future warm-to-plateau experiment should measure per-group costs across more disjoint groups, use a larger bounded warm input if compilation still fluctuates, and separately profile VM threads and allocation without contaminating final throughput comparisons. Do not extrapolate to six workers or live server TPS.
+
+Full measurements and per-center receipts: [overworld-worker-warmth-9447585.json](../tools/benchmarks/evidence/overworld-worker-warmth-9447585.json).

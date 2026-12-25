@@ -12,12 +12,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 
 /** Selects a pinned generator from the saved world-generation settings. */
 public final class StockWorldGeneration implements TicketedStockChunks.Generate {
     public interface Cohort {
         boolean advance();
         Optional<Map<ChunkPos,FreshStockDecoration.Column>> take();
+    }
+
+    /**
+     * Pure detached output capability for one bounded fresh batch. The caller
+     * must supply an independently approved same-snapshot read set and the
+     * matching owner's tick codec and per-center times; this interface cannot
+     * inspect storage, acquire tickets, publish saves, or expose a live holder.
+     * Confined to one worker and single use once generation starts.
+     */
+    @FunctionalInterface
+    public interface DetachedFreshBatch {
+        void generate(SavedChunkTicks ticks,Map<ChunkPos,Long> gameTimes,
+                      BiConsumer<ChunkPos,FreshStockLighting.Generated> ready);
     }
 
     /** Optional stock assets required when the save enables noise-world structures. */
@@ -153,6 +167,21 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         if(!freshBatchShape(dimension,type,noise,level,source,sky,structures,structureAssets!=null))
             return Optional.empty();
         return Optional.of(new FreshBatchInputs(this,source,surfaces,carvers,featureFacts(),structureAssets.templates()));
+    }
+
+    /**
+     * Prepare an opt-in pure batch from this exact stock generation owner.
+     * Unsupported inputs return empty; this is not storage admission or
+     * authorization to replace the ordinary per-position begin() path.
+     */
+    public Optional<DetachedFreshBatch> beginFreshBatch(List<ChunkPos> centers)throws IOException {
+        var requested=List.copyOf(centers);
+        if(!FreshUnstructuredBatch.compatibleCenters(requested))return Optional.empty();
+        var inputs=freshBatchInputs();
+        if(inputs.isEmpty())return Optional.empty();
+        var batch=FreshUnstructuredBatch.fromStockOwner(inputs.orElseThrow(),requested);
+        return Optional.of((ticks,times,ready)->batch.generateAnchorReuse(sky,
+                Objects.requireNonNull(ticks),Objects.requireNonNull(times),Objects.requireNonNull(ready)));
     }
 
     StockTerrainMemo.Snapshot stockTerrainMemoStats() {

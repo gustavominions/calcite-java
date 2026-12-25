@@ -1,9 +1,10 @@
 # Preparing the live fresh-batch boundary
 
 This is an isolated adapter and input gate, not a new default runtime
-path. The anchor-reuse kernel remains under `tools/benchmarks`.
-No existing ticket worker calls the adapter, and there is deliberately
-no implementation of its atomic storage-capture provider.
+path. The anchor-reuse kernel is package-private main code with a narrow
+opt-in, pure `StockWorldGeneration.beginFreshBatch` capability.
+No existing ticket worker calls the adapter; the adapter still does
+not supply a live atomic storage-capture provider.
 
 ## Exact generation-owner inputs
 
@@ -99,10 +100,10 @@ checks, finish lighting, publish, then prepare the existing halo. The
 owner later installs the halo, settles live lighting, assigns ready
 order and exposes a sendable holder.
 
-To wire a future opt-in, first extract the tested detached batch engine
-into a narrow generation-owner interface, not a dependency from main
-code onto benchmark classes. Select a legal bounded cluster before
-submitting its individual jobs. Keep each lane's original demand and
+The tested engine has been extracted into the main generation package,
+with no dependency from main code onto benchmark classes. A future
+opt-in still must select a legal bounded cluster before submitting
+its individual jobs. Keep each lane's original demand and
 permit, game time, completion handle and owner-side ready/lighting
 path. A group result must never mutate the live holder or send a packet
 from a worker. Cancellation must remain cooperative between jobs; the

@@ -1,7 +1,7 @@
 package calcite.world;
 
 import calcite.runtime.TicketedStockChunks.Storage;
-import calcite.world.StockWorldGeneration.FreshBatchInputs;
+import calcite.world.StockWorldGeneration.DetachedFreshBatch;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -51,22 +51,10 @@ final class DetachedFreshBatchAdapter {
 
     /** Each ticket/permit and position is unique; no overlarge or scattered batch. */
     static boolean compatibleLanes(List<Lane> lanes) {
-        if(lanes.size()<2||lanes.size()>25)return false;
-        var positions=new HashSet<ChunkPos>();
         var permits=new IdentityHashMap<AtomicBoolean,Boolean>();
-        int x0=Integer.MAX_VALUE,x1=Integer.MIN_VALUE,z0=Integer.MAX_VALUE,z1=Integer.MIN_VALUE;
-        int limit=30_000_000>>4;
-        for(var lane:lanes) {
-            var at=lane.position();
-            if(!lane.permitted().get()||!positions.add(at)||permits.put(lane.permitted(),true)!=null)return false;
-            if(at.x() < -limit || at.x() >= limit || at.z() < -limit || at.z() >= limit)return false;
-            x0=Math.min(x0,at.x());x1=Math.max(x1,at.x());
-            z0=Math.min(z0,at.z());z1=Math.max(z1,at.z());
-        }
-        if((long)x1-x0>4||(long)z1-z0>4)return false;
-        for(var lane:lanes)for(var at:FeatureDependencyPlan.cohort(lane.position()).terrain())
-            if(at.x() < -limit+1 || at.x() >= limit-1 || at.z() < -limit+1 || at.z() >= limit-1)return false;
-        return true;
+        for(var lane:lanes)
+            if(!lane.permitted().get()||permits.put(lane.permitted(),true)!=null)return false;
+        return FreshUnstructuredBatch.compatibleCenters(lanes.stream().map(Lane::position).toList());
     }
 
     /** Unsupported atomic capture or any incompatible lane declines the entire trial. */
@@ -76,13 +64,13 @@ final class DetachedFreshBatchAdapter {
         Objects.requireNonNull(capture);
         var lanes=List.copyOf(requested);
         if(!compatibleLanes(lanes))return Optional.empty();
-        var inputs=owner.freshBatchInputs();
-        if(inputs.isEmpty())return Optional.empty();
+        var engine=owner.beginFreshBatch(lanes.stream().map(Lane::position).toList());
+        if(engine.isEmpty())return Optional.empty();
         var reads=capture.capture(owner,storage,ticks,lanes);
         if(reads.isEmpty()||lanes.stream().anyMatch(l->!l.permitted().get()))return Optional.empty();
         var stamps=List.copyOf(reads.orElseThrow());
         checkStamps(lanes,stamps);
-        return Optional.of(new Prepared(inputs.orElseThrow(),storage,ticks,lanes,stamps));
+        return Optional.of(new Prepared(engine.orElseThrow(),storage,ticks,lanes,stamps));
     }
 
     private static void checkStamps(List<Lane> lanes,List<Storage.FreshReadSet> reads)throws IOException {
@@ -96,15 +84,15 @@ final class DetachedFreshBatchAdapter {
     }
 
     static final class Prepared {
-        private final FreshBatchInputs inputs;
+        private final DetachedFreshBatch engine;
         private final Storage storage;
         private final SavedChunkTicks ticks;
         private final List<Lane> lanes;
         private final List<Storage.FreshReadSet> reads;
         private boolean used;
-        private Prepared(FreshBatchInputs inputs,Storage storage,SavedChunkTicks ticks,
+        private Prepared(DetachedFreshBatch engine,Storage storage,SavedChunkTicks ticks,
                          List<Lane> lanes,List<Storage.FreshReadSet> reads) {
-            this.inputs=inputs;this.storage=storage;this.ticks=ticks;this.lanes=lanes;this.reads=reads;
+            this.engine=engine;this.storage=storage;this.ticks=ticks;this.lanes=lanes;this.reads=reads;
         }
 
         /**
@@ -117,12 +105,10 @@ final class DetachedFreshBatchAdapter {
             if(used)throw new IllegalStateException("batch read sets are single use");
             used=true;
             var publisher=new OrderedPublisher(storage,lanes,reads,result);
-            var centers=lanes.stream().map(Lane::position).toList();
             var times=new LinkedHashMap<ChunkPos,Long>();
             for(var lane:lanes)times.put(lane.position(),lane.gameTime());
-            var batch=FreshUnstructuredBatch.fromStockOwner(inputs,centers);
             try {
-                batch.generateAnchorReuse(inputs.owner().sky(),ticks,times,(at,generated)->{
+                engine.generate(ticks,times,(at,generated)->{
                     try { publisher.accept(at,generated); }
                     catch(IOException failed){throw new UncheckedIOException(failed);}
                 });

@@ -10,7 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
-/** Worker-local history joins for the detached fresh, structure-free Overworld experiment. */
+/** Worker-local history joins for the pure fresh, structure-free Overworld batch engine. */
 final class OverworldBatchHistories {
     record Stats(int terrainVariants,int quartVariants,int terrainRefusals,int quartRefusals,int fallbacks,int anchorTerrainHits) {}
     private static final class Lane {

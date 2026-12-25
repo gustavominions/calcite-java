@@ -17,7 +17,8 @@ import java.util.function.Function;
 
 /**
  * Detached rank-prefix batching for fresh structure-free regions, with guarded history joins for stock Overworld biomes. Does not read or publish a save. Not for resumptions or structure placement.
- * Experimental benchmark only; not linked to the server. Confined to one generation worker.
+ * Pure detached generation engine, confined to one worker. The stock owner can
+ * expose an opt-in capability; no storage, scheduler or live holder is linked here.
  */
 final class FreshUnstructuredBatch {
     private record Prefix(ChunkPos column, ChunkPos lastWriter) {}
@@ -100,6 +101,22 @@ final class FreshUnstructuredBatch {
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"));
         return new FreshUnstructuredBatch(requested,"minecraft:overworld",seed,new NoiseTerrain.Level(-32,32),
                 source,surfaces,carvers,FeatureFacts.open(facts),templates);
+    }
+
+    /** Strict geometry gate for the generation-owner batch capability (not the singleton smoke fixture). */
+    static boolean compatibleCenters(List<ChunkPos> centers) {
+        if(centers.size()<2||centers.size()>25||new HashSet<>(centers).size()!=centers.size())return false;
+        int minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
+        int limit=30_000_000>>4;
+        for(var at:centers) {
+            if(at.x() < -limit || at.x() >= limit || at.z() < -limit || at.z() >= limit)return false;
+            minX=Math.min(minX,at.x());maxX=Math.max(maxX,at.x());
+            minZ=Math.min(minZ,at.z());maxZ=Math.max(maxZ,at.z());
+        }
+        if((long)maxX-minX>4||(long)maxZ-minZ>4)return false;
+        for(var center:centers)for(var at:FeatureDependencyPlan.cohort(center).terrain())
+            if(at.x() < -limit+1 || at.x() >= limit-1 || at.z() < -limit+1 || at.z() >= limit-1)return false;
+        return true;
     }
 
     private FreshUnstructuredBatch(List<ChunkPos> requested, String settingName, long seed, NoiseTerrain.Level level,

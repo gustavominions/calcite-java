@@ -28,12 +28,14 @@ Four cold forks A/B/B/A. A1=29.912s, B1=13.646s, B2=12.048s, A2=26.831s; numbers
 
 ## Reproduce
 
+On the current branch the detached generation engine is already built into the production classes; the older benchmark-only source locations are retained only in historical revisions.
+
 From `java/`, with compiled production classes in `CLASSES`, JDK 21 in `JDK`, verified 26.4.1 exports `surface.gz`, `carver.gz`, `features.gz`, and `server-26.4.1.jar` in `ASSETS`:
 
 ```sh
 mkdir -p "$OUT_CLASSES"
 "$JDK/bin/javac" --release 21 -cp "$CLASSES" -d "$OUT_CLASSES" \
-  tools/benchmarks/{FreshUnstructuredBatch,OverworldBatchHistories,OverworldRankPrefixBatchBench}.java
+  tools/benchmarks/OverworldRankPrefixBatchBench.java
 python3 tools/benchmarks/run_overworld_rank_prefix.py "$RESULTS" \
     --java "$JDK/bin/java" --cpu "$CPU" --classes "$OUT_CLASSES:$CLASSES" --assets "$ASSETS"
 ```

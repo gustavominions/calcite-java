@@ -1,6 +1,7 @@
 # Experimental rank-prefix chunk batching
 
-This detached benchmark is **not linked to the server**. It does not read or
+This benchmark calls the pure detached batch engine in the main classpath;
+no live server scheduling or storage is connected to it. It does not read or
 publish an Anvil save, admit tickets, or run multiplayer. It supports fresh, structure-disabled stock End and guarded stock multi-noise
 Overworld. The fixed-plains case is a smaller correctness fixture. Neither
 mode supports saved/blended neighbors or structures. Results apply to
@@ -48,9 +49,7 @@ available, otherwise idle logical `CPU`:
 ```bash
 WORK=$(mktemp -d)
 javac --release 21 -cp "$CLASSES" -d "$WORK" \
-  tools/benchmarks/OverworldBatchHistories.java \
   tools/benchmarks/OverworldBatchHistoryCheck.java \
-  tools/benchmarks/FreshUnstructuredBatch.java \
   tools/benchmarks/RankPrefixBatchBench.java
 run() {
   taskset -c "$CPU" java -XX:-UsePerfData -Xms768m -Xmx768m \
