@@ -1,0 +1,53 @@
+module rig.port_target_witness
+import command.dispatcher.{Builder,Known,Suggestions,create,merge,entity_types,parse_from,suggest_node,suggestion_context}
+import nbt.snbt.{units_of}
+import registry.components.{ItemCodecs}
+import registry.registry.{Tag as RegistryTag}
+import registry.registries.{Registries,builtin_registries}
+import resources.identifier.{Identifier}
+import server.commands.{full_tree}
+
+fn listed(input: str) -> String {
+    var t=full_tree()
+    var builtin=builtin_registries()
+    let r=Registries {synced:[],builtin:builtin.copy()}
+    let item=r.find_builtin(String("item"))!
+    builtin[item].tags=[
+        RegistryTag {name:Identifier {namespace:String("minecraft"),path:String("test_sticks")},values:[1]},
+        RegistryTag {name:Identifier {namespace:String("minecraft"),path:String("test_tools")},values:[2]},
+        RegistryTag {name:Identifier {namespace:String("rig"),path:String("tools")},values:[1,2]}]
+    t.items=some(Shared(ItemCodecs.new(Shared(Registries {synced:[],builtin:builtin}))))
+    let command=String(input)
+    let types=entity_types()
+    let p=parse_from(t,command.copy(),if command.starts_with("/") {1} else {0},2,types,true)
+    let units=units_of(command).len()
+    let (parent,from)=suggestion_context(p,units)
+    let start=from.min(units)
+    let known=Known {players:[String("Steve")],level:2,selectors:true,objectives:[],types:types.copy()}
+    var parts=List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b=Builder.new(command.copy(),start)
+        if t.nodes[child].suggestions == none {suggest_node(t,child,mut b,known)}
+        parts.push(create(command.copy(),b.list.copy()))
+    }
+    let found=merge(command,parts)
+    var words=List<String>()
+    for i in 0..found.list.len().min(1000) {words.push(found.list[i].text.copy())}
+    return "{found.start}\t{found.end}\t{words.join("|")}"
+}
+
+pub fn main() {
+    for input in ["/particle ","/particle flame","/particle FLAME","/particle smoke","/particle minecraft:smoke",
+                  "/particle minecraft:","/particle dust","/particle particle","/particle spark","/execute anchored eyes run particle FL",
+                  "/clear @s ","/clear @s diamond_b","/clear @s DIAMOND_B","/clear @s diamond","/clear @s minecraft:diamond",
+                  "/clear @s *","/clear @s #","/clear @s #test","/clear @s #tools","/clear @s #minecraft:test_sticks",
+                  "/clear @s #rig:tools","/clear @s #rig:","/clear @s #missing","/clear @s #TEST","/clear Steve iron_sw",
+                  "/execute if items entity @s weapon.mainhand diamond_b","/execute unless items entity @s weapon.mainhand #test",
+                  "/execute if items entity @s inventory.* #rig:tools","/execute if items entity @s hotbar.0 *",
+                  "/execute as \"あ\" run clear @s #test","/execute run execute if items entity @s weapon.mainhand diamond",
+                  "/gamerule minecraft:keep_inventory ","/gamerule minecraft:keep_inventory t","/gamerule minecraft:keep_inventory TRUE",
+                  "/gamerule minecraft:keep_inventory true","/gamerule minecraft:pvp f","/gamerule minecraft:pvp False",
+                  "/gamerule minecraft:advance_time ","/gamerule minecraft:advance_time x","/execute run gamerule minecraft:pvp F"] {
+        println("{input}\t{listed(input)}")
+    }
+}

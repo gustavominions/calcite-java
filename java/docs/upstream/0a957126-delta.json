@@ -682,7 +682,8 @@
         "src/test/support/kept_file.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Five physical denied read/write/move scenarios plus denied marked resume confirmed original rescue bytes retained and actual cold resume. Native timed retry, rollback, Windows, full disk/provider cases remain absent."
     },
     {
       "commit": "eaf07ad45144ce06966f3aca57189da735ee8677",
@@ -2467,7 +2468,8 @@
         "src/test/cal_3152_start.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native asynchronous initial level.dat saver absent in Java staged setup; synchronous owner durability tracked by #1839, not same scheduling."
     },
     {
       "commit": "82f423248831bf60facb0fb72b674a00a4b1d670",
@@ -2728,7 +2730,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Native scalar 39, named 47, material 45 suggestions exact (including 1000 ID caps). Real block state application and reopen, existing tree permission bytes unchanged. Additional custom resource, NBT, selectors and components pending."
+      "java_evidence": "39 scalar,47 named,45 material,40 target/predicate/bool suggestion witnesses native exact. Existing particle owner, item predicate and tags, block state, world clocks and game rules; no unsupported summon/locate/effect/enchant or custom/NBT completion."
     },
     {
       "commit": "9495f84bcc55e6a0f546dd34ed26ed221a910326",
@@ -3316,7 +3318,8 @@
         "src/test/cal_3119.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Durable generator-settings image written before level; parent directory forced after publishing private staged world. Real denied fence reports failure while fully published stock flat seed/settings recover exactly, retry refuses overwrite. Native full first-start retry and async owner remain separate."
     },
     {
       "commit": "633b51c46105119e994ad1600cc16f0618c633dc",

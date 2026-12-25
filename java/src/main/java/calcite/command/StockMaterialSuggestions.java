@@ -14,7 +14,7 @@ import java.util.Set;
 
 final class StockMaterialSuggestions {
     private StockMaterialSuggestions() {}
-    private static final int LIMIT=1000; // original answer_suggestion without plugin contributors
+    static final int LIMIT=1000; // original answer_suggestion without plugin contributors
     private enum Want { NAME_OR_END, NAME, EQUALS, VALUE, NEXT }
 
     static Optional<PlayCommandSuggestions.Response> suggestions(PlayCommandSuggestions.Request request,
@@ -137,15 +137,20 @@ final class StockMaterialSuggestions {
             List<String> names) {
         String typed=request.command().substring(start);
         if(typed.indexOf(' ')>=0)return Optional.empty();
-        var found=new ArrayList<String>();
-        for(String name:names) {
-            if(!name.equals(typed)&&StockSuggestionMatches.resource(typed,name))found.add(name);
-            if(found.size()==LIMIT)break;
-        }
-        return reply(request,start,found);
+        return reply(request,start,resources(typed,names,LIMIT));
     }
 
-    private static Optional<PlayCommandSuggestions.Response> reply(PlayCommandSuggestions.Request request,int start,
+    /** Sorted known identifiers, bounded by the remaining response capacity. */
+    static List<String> resources(String typed,List<String> names,int limit) {
+        var found=new ArrayList<String>();
+        for(String name:names) {
+            if(found.size()==limit)break;
+            if(!name.equals(typed)&&StockSuggestionMatches.resource(typed,name))found.add(name);
+        }
+        return found;
+    }
+
+    static Optional<PlayCommandSuggestions.Response> reply(PlayCommandSuggestions.Request request,int start,
             List<String> values) {
         return Optional.of(values.isEmpty()?new PlayCommandSuggestions.Response(request.id(),0,0,List.of())
                 :new PlayCommandSuggestions.Response(request.id(),start,request.command().length()-start,values));

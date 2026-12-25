@@ -206,3 +206,19 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   eighth revision, all 1,090 production and 863 test source files
   compiled; changed classes in this batch compiled and focused tests
   passed.
+
+## Tenth validated slices
+
+- #1808: forty native target, item-predicate and boolean rule
+  completions; all 128 current stock particle identifiers and capped
+  1,000 predicate candidates, exact packet and actual owner/codec checks.
+- CAL-3119 (#1839): initial world generator settings made durable before
+  level metadata, complete staged world publication also fences its
+  parent directory. Real directory-force refusal leaves a complete
+  cold-reopenable world; exact 319 settings and 353 metadata bytes
+  retained in the integrated test. Retry refuses overwrite.
+- CAL-3141 (#1761): five real denied-file scenarios and interrupted
+  marked resume preserve original journals and recover exact terrain
+  upon cold open. Full native timed retry/rollback remains absent.
+- #1807 async start-time saver is a distinct absent native owner, not
+  established by synchronous staged publication.

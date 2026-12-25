@@ -454,7 +454,13 @@ final class OnlineServer {
                         if(coordinates.isPresent())return coordinates.orElseThrow();
                         var scalar=calcite.command.StockScalarSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->calcite.runtime.StockExecuteCommand.completionDimensions(world),
-                                ()->registry.verifiedExport()?registry.entryNames("minecraft:world_clock"):Set.of());
+                                ()->registry.verifiedExport()?registry.entryNames("minecraft:world_clock"):Set.of(),
+                                ()->world==null?Set.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::itemTagNames).orElse(Set.of()),
+                                name->{
+                                    if(world==null)return false;
+                                    var rules=world.stockGameRules();
+                                    return rules.known(name)&&!rules.number(name);
+                                });
                         if(scalar.isPresent())return scalar.orElseThrow();
                         return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
                     }

@@ -80,6 +80,16 @@ public final class StockParticleCommandTest {
         assert access.recipients.getLast().equals(List.of(a.id(),b.id(),c.id(),d.id()));
         assert StockParticleCommand.execute("particle smoke",0,true,a,viewers,access).isEmpty();
         assert access.packets.size()==2;
+        // Select a resource completion, then use the completed command through
+        // the actual owner/packet path rather than only exercising a registry name.
+        String partial="/particle smoke";
+        var completion=calcite.command.StockScalarSuggestions.suggestions(
+                new PlayCommandSuggestions.Request(25,partial),2).orElseThrow();
+        assert completion.suggestions().contains("minecraft:smoke");
+        String completed=partial.substring(1,completion.start())+"minecraft:smoke";
+        assert StockParticleCommand.execute(completed,2,true,a,viewers,access).isPresent();
+        assert access.packets.size()==3;
+        assert PlayParticlePackets.decode(access.packets.getLast()).particle().type()==Type.SMOKE;
         var tree=StockCommandTree.player(2);
         assert tree.nodes().get(tree.root()).children().stream().map(tree.nodes()::get)
                 .anyMatch(node->node.kind() instanceof CommandTreePacket.Literal literal&&literal.name().equals("particle"));

@@ -1,7 +1,5 @@
 package calcite.world;
 
-import calcite.wire.MinecraftProtocol;
-import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.zip.GZIPOutputStream;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.util.Map.entry;
@@ -65,11 +62,10 @@ public final class StockWorldInitializer {
         var ticks = SavedChunkTicks.stockOwner();
         Path stage = Files.createTempDirectory(parent, ".calcite-world-");
         try {
-            Path metadata = Files.createDirectories(stage.resolve("data/minecraft"));
-            var envelope = compound(entry("DataVersion", new IntTag(MinecraftProtocol.DATA_VERSION)), entry("data", settings));
-            try (var out = new GZIPOutputStream(Files.newOutputStream(metadata.resolve("world_gen_settings.dat")))) {
-                out.write(NbtCodec.writeNamed(new Named("", envelope)));
-            }
+            // CAL-3119: finish and fence the actual generator settings before
+            // writing level.dat, even while the new world is still private.
+            Path settingsFile = stage.resolve("data/minecraft/world_gen_settings.dat");
+            WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(settingsFile), settings, ignored -> {});
             Path region = Files.createDirectories(stage.resolve("dimensions/minecraft/overworld/region"));
             var origin = flatWorld ? new ChunkPos(0, 0) : StockWorldSpawn.origin(OVERWORLD, seed);
             BlockPos spawn = generator.initialSpawn(origin, at -> generate(generator, at).get(at).terrain().column());
@@ -112,6 +108,9 @@ public final class StockWorldInitializer {
             }
             // No replacement is requested. A competing creator must retain its own world.
             Files.move(stage, target);
+            // The published directory is complete. A refused parent fence is
+            // reported without replacing or removing the already visible world.
+            RescueFilesystem.syncDirectory(parent);
         } finally {
             if (Files.exists(stage, NOFOLLOW_LINKS)) {
                 try (var paths = Files.walk(stage)) {

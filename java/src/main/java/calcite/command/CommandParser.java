@@ -138,6 +138,7 @@ public final class CommandParser {
      *  until the cursor passes its end. Redirects start a new parse context.
      */
     record CompletionCursor(int parent,int start,List<Integer> path) {}
+    static String completionNodeName(int id) {return GrammarHolder.GRAMMAR.nodes.get(id).name();}
 
     static CompletionCursor completionCursor(String text,int level,
             Function<String,Set<String>> snapshotNames) {

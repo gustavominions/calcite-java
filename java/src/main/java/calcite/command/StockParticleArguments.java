@@ -11,6 +11,12 @@ import java.util.Map;
 public final class StockParticleArguments {
     private StockParticleArguments(){}
     private static final class Grammar {static final CommandGrammar VALUE=CommandGrammar.load();}
+    private static final class CompletionNames {
+        static final List<String> VALUE=java.util.Arrays.stream(Type.values()).map(Type::key)
+                .filter(Grammar.VALUE.registries.get("minecraft:particle_type")::contains).sorted().toList();
+    }
+    /** Names the live particle parser and protocol encoder both recognize. */
+    static List<String> completionNames(){return CompletionNames.VALUE;}
     public static Particle decode(String input) {
         if(input.length()>4096)throw new IllegalArgumentException("particle too long");
         var reader=new CommandReader(input,0);

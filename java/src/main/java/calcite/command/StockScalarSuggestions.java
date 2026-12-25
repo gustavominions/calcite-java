@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.function.Predicate;
 
 /** Stock scalar, named resource and color argument completions (not execution). */
 public final class StockScalarSuggestions {
@@ -38,6 +39,14 @@ public final class StockScalarSuggestions {
     public static Optional<PlayCommandSuggestions.Response> suggestions(
             PlayCommandSuggestions.Request request,int permission,
             Supplier<List<String>> dimensions,Supplier<Set<String>> clocks) {
+        return suggestions(request,permission,dimensions,clocks,Set::of,name->false);
+    }
+
+    /** Additional owner data is only consulted for the relevant tag/boolean argument. */
+    public static Optional<PlayCommandSuggestions.Response> suggestions(
+            PlayCommandSuggestions.Request request,int permission,
+            Supplier<List<String>> dimensions,Supplier<Set<String>> clocks,
+            Supplier<Set<String>> itemTags,Predicate<String> booleanRule) {
         if(permission<2||permission>4||request.command().length()>32500)return Optional.empty();
         String command=request.command();
         String text=command.startsWith("/")?command.substring(1):command;
@@ -45,7 +54,8 @@ public final class StockScalarSuggestions {
         if(!(text.startsWith("gamemode ")||text.startsWith("execute ")
                 ||text.startsWith("time ")||text.startsWith("weather ")||text.startsWith("waypoint modify ")
                 ||text.startsWith("setblock ")||text.startsWith("fill ")||text.startsWith("give ")
-                ||text.startsWith("item ")))return Optional.empty();
+                ||text.startsWith("item ")||text.startsWith("clear ")||text.startsWith("particle ")
+                ||text.startsWith("gamerule ")))return Optional.empty();
 
         CommandParser.CompletionCursor at;
         try {
@@ -100,7 +110,10 @@ public final class StockScalarSuggestions {
                 if(!tail.equals(List.of(2401,at.parent())))return Optional.empty();
                 candidates=UNITS;match=Match.TIME;
             }
-            default -> {return StockMaterialSuggestions.suggestions(request,at,tail);}
+            default -> {
+                var target=StockTargetSuggestions.suggestions(request,at,tail,itemTags,booleanRule);
+                return target.isPresent()?target:StockMaterialSuggestions.suggestions(request,at,tail);
+            }
         }
         int start=Math.min(at.start(),command.length());
         if(match==Match.TIME) {

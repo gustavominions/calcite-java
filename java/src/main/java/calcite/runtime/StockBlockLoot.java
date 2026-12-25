@@ -241,6 +241,8 @@ public final class StockBlockLoot {
 
     /** Exact item holder membership from the verified stock registry, reused by command tests. */
     Set<Integer> itemTagIds(String name){return tag(itemTags,name);}
+    /** Immutable names in the item tag registry used by the executable predicate resolver. */
+    public Set<String> itemTagNames(){return itemTags.keySet();}
     Set<Integer> enchantmentTagIds(String name){return tag(enchantTags,name);}
 
     /** Roll a named stock table using the context supplied by a loot command. */
