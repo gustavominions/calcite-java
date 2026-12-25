@@ -29,3 +29,12 @@ The 15 rows use `audited_native_qa` in the machine-readable ledger.
 They are reviewed QA/release work only, not implemented or validated
 Java functional port increments. Existing test failures are not hidden
 or waived, and no authorization or production timeout is changed.
+
+Three mixed-path commits were also inspected in their actual patches:
+#1774 changes proxy fixture completion and an inline test comment;
+#1812 changes native inline tests, fixture clocks, allocator test mock,
+forced generation diagnostics, and local crash-report ignore; #1854
+changes native loader tests to deterministic clocks and response
+assertions. These are separately categorized as audited native QA,
+despite their source-directory paths. No production Java authority,
+network or budget behavior is inferred from those changes.

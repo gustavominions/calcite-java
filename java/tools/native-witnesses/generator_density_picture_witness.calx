@@ -1,0 +1,35 @@
+module rig.generator_density_picture_witness
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar}
+import render.density.{Drawn, draw}
+import render.slice.{Line}
+import worldgen.density.{Functions}
+import worldgen.providers.{GenContext}
+
+fn out(label: String, picture: Drawn) {
+    var pixels=List<String>()
+    for y in 0..picture.image.height() {
+        for x in 0..picture.image.width() {
+            let c=picture.image.get(x,y)
+            let rgba=(u32(c.a)<<24)|(u32(c.r)<<16)|(u32(c.g)<<8)|u32(c.b)
+            pixels.push("{rgba}")
+        }
+    }
+    println("{label} {picture.image.width()} {picture.image.height()} {picture.least.to_bits()} {picture.most.to_bits()} {pixels.join(",")}")
+}
+
+pub fn main() {
+    let zip=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let over=Functions.with_anchors(false,42,GenContext { min_y:-64,depth:384,sea:63 })
+    out(String("overworld"),draw(over,zip.copy(),String("minecraft:overworld/final_density"),9,7,
+        |x,z| (-11+x*2,64,-9+z*2))!)
+    let nether=Functions.with_anchors(true,-760192837465i64,GenContext { min_y:0,depth:128,sea:32 })
+    let line=Line { x1:-9,z1:7,x2:5,z2:-6 }
+    out(String("nether"),draw(nether,zip.copy(),String("minecraft:nether/base_3d_noise"),7,9,
+        |x,y| { let (bx,bz)=line.at(i64(x)*3); (bx,-8+(8-y)*3,bz) })!)
+    let end=Functions.with_anchors(true,42,GenContext { min_y:0,depth:128,sea:0 })
+    out(String("end"),draw(end.copy(),zip.copy(),String("minecraft:end/islands"),9,9,
+        |x,z| (-1028+x*3,64,993+z*3))!)
+    out(String("end-full-y"),draw(end,zip.copy(),String("minecraft:y"),1,16,
+        |_x,y| (7,240-y*16,-5))!)
+}

@@ -14,6 +14,19 @@ public final class StockDensityAssets {
     }
 
     Object definition(String name) { return definitions.get(ClimateRouter.qualified(name)); }
+    java.util.Set<String> namedFunctions() { return definitions.keySet(); }
+
+    /** A named function in the actual selected stock noise settings, as the
+     * generator's point density renderer asks for it. Unlike the legacy slice
+     * API this uses that preset's noise anchors and random source. */
+    public Field compilePoint(String settingsName,String name,long seed) {
+        String id=ClimateRouter.qualified(name);
+        if(!definitions.containsKey(id))throw new IllegalArgumentException("there's no stock density function "+id);
+        var preset=settings(settingsName);
+        var reader=new DensitySliceReader(Map.of("seed",Long.toString(seed),"legacy_random",preset.legacy,"cached",false),
+                true,true,this,preset.minY,preset.height,preset.sea);
+        return field(reader.extendedRoot(id));
+    }
 
     Settings settings(String name) {
         Object raw=settings.get(ClimateRouter.qualified(name));

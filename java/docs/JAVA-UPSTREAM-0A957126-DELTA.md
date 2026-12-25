@@ -368,3 +368,25 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   or provider-owner port.
 - #1798 native cumulative mail queue/budget owner absent; current detached
   mail projections kept unchanged.
+
+## Eighteenth validated slices
+
+- CAL-2257 (#1837): actual shutdown diagnostic phases distinguish
+  blocked callbacks and metadata save while the lease remains held.
+  Integrated local physical metadata/backup test and actual encrypted
+  synthetic cohort regressions; no timeout or save-policy change.
+- #1742: all 55 named official stock density functions now supported
+  with pinned local assets under three dimension settings. Two seeds,
+  33 points, 10,890 exact native f32 values and 223 direct native
+  rendered pixels. Native plugin/GPU roots still absent.
+- CAL-2676: ordered explicit shown declarations integrated into
+  approved recipient projection only with independent complete exact
+  representation receipt; 8 state values and 4,096 physical cells.
+- #1823 QA analogue: Java binary replay comparison batches isolate
+  seven actual native-format fixture pairs while preserving aggregate
+  failure on malformed, different or incomplete pairs. Single compare
+  semantics unchanged. No native RNG tape/cache equivalence claim.
+- SQLite online provider backup, external provider grouping, dynamic
+  plugin-world snapshots, virtual menus and live frame owners audited
+  as absent. Native local-file lookup/boot-cache/CPU-quota refactors
+  tracked separately as `deferred_perf`, not implemented.

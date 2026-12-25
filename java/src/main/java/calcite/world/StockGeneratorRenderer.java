@@ -230,7 +230,7 @@ public final class StockGeneratorRenderer {
             case "minecraft:overworld/erosion"->3;
             case "minecraft:overworld/depth"->4;
             case "minecraft:overworld/ridges"->5;
-            default->throw new IllegalArgumentException("density function outside the pinned Overworld roots: "+function);
+            default->throw new IllegalArgumentException("density function outside the pinned Overworld roots: "+function+" (use --assets DIR for named stock functions)");
         };
     }
     static int densityColor(float v,float farthest){
@@ -238,28 +238,63 @@ public final class StockGeneratorRenderer {
         int part=(int)(Math.min(Math.abs(v),farthest)/farthest*1000f+0.5f);
         return 0xff000000|SavedMapColors.between(0xf7f7f7,v<0?0x174a8c:0x7a3e0a,part,1000);
     }
-    /** CAL-2493 point density picture for the six existing stock Overworld graph roots. */
+    /** Asset-free compatibility for the six existing stock Overworld roots. */
     public static DensityDrawn density(long seed,String dimension,String function,Area area,Line line,HeightRange y,int scale){
         if(!ClimateRouter.qualified(dimension).equals("minecraft:overworld"))
-            throw new IllegalArgumentException("density render is limited to the pinned Overworld graph");
-        int field=field(function);scale(scale);
+            throw new IllegalArgumentException("density render is limited to the pinned Overworld graph without --assets");
+        int field=field(function);
+        var layout=densityLayout("minecraft:overworld",area,line,y,scale);
+        var graph=new ClimateRouter("minecraft:overworld",seed);
+        return densityPicture(layout,()->{
+            var ctx=graph.context();
+            return (x,atY,z)->graph.terrainValue(ctx,field,x,atY,z,false);
+        });
+    }
+
+    /** CAL-2493: any named function actually present in the authenticated
+     * local stock data. Use the selected dimension's noise settings and the
+     * point (not terrain volume, blend, keyed/custom or plugin) compiler. */
+    public static DensityDrawn density(Path verifiedVanillaBundle,long seed,String dimension,String function,
+                                       Area area,Line line,HeightRange y,int scale)throws IOException{
+        String selected=ClimateRouter.qualified(dimension);
+        var layout=densityLayout(selected,area,line,y,scale);
+        String preset=switch(selected){
+            case "minecraft:overworld"->"minecraft:overworld";
+            case "minecraft:the_nether"->"minecraft:nether";
+            case "minecraft:the_end"->"minecraft:end";
+            default->throw new IllegalArgumentException("there's no stock dimension "+selected);
+        };
+        var assets=EnvironmentAssets.load(verifiedVanillaBundle,false,true).stockDensity();
+        var sampler=assets.compilePoint(preset,function,seed);
+        // This point sampler has cached=false; its volume preparation is not
+        // used by pictures. The same compiled point graph serves the rows.
+        return densityPicture(layout,sampler::sample);
+    }
+
+    private record DensityLayout(Area map,Cut cut,int y,int scale,int width,int height){}
+    private static DensityLayout densityLayout(String dimension,Area area,Line line,HeightRange y,int scale){
+        var heights=stockHeights(dimension);scale(scale);
         if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
         if(line==null&&y!=null&&y.low()!=y.high())throw new IllegalArgumentException("map density takes a single height");
         Area map=area==null?HERE:area;
-        Cut cut=line==null?null:new Cut(line,y==null?stockHeights("minecraft:overworld"):y);
+        // As native raw density slices do: explicit heights can be outside the
+        // world's blocks, but unspecified slices use the full dimension range.
+        Cut cut=line==null?null:new Cut(line,y==null?heights:y);
         int inY=y==null?64:y.low();
         long width=cut==null?map.width(scale):cut.width(scale),height=cut==null?map.height(scale):cut.height(scale);
         fits(width,height);
-        int w=(int)width,h=(int)height;
-        var graph=new ClimateRouter("minecraft:overworld",seed);
+        return new DensityLayout(map,cut,inY,scale,(int)width,(int)height);
+    }
+    private static DensityDrawn densityPicture(DensityLayout layout,java.util.function.Supplier<StockDensityAssets.Sample> rows){
+        Area map=layout.map;Cut cut=layout.cut;int inY=layout.y,scale=layout.scale,w=layout.width,h=layout.height;
         float[] values=new float[w*h];float min=Float.POSITIVE_INFINITY,max=Float.NEGATIVE_INFINITY;
         for(int row=0;row<h;row++){
-            var ctx=graph.context();
+            var sampler=rows.get();
             for(int col=0;col<w;col++){
                 final int x,z,atY;
                 if(cut==null){x=map.x1()+col*scale;z=map.z1()+row*scale;atY=inY;}
-                else {var point=line.at((long)col*scale);x=point.x();z=point.z();atY=(int)((long)cut.heights().low()+(long)(h-1-row)*scale);}
-                float v=graph.terrainValue(ctx,field,x,atY,z,false);
+                else {var point=cut.line().at((long)col*scale);x=point.x();z=point.z();atY=(int)((long)cut.heights().low()+(long)(h-1-row)*scale);}
+                float v=sampler.at(x,atY,z);
                 values[row*w+col]=v;
                 if(Float.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}
             }

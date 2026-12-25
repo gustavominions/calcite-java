@@ -39,8 +39,9 @@ public final class ServerMain {
             [--structures] [--structure ID]
         Generator picture: java -jar calcite-java.jar --render-generator vanilla --assets DIR
             [--seed N] [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2] [--view blocks|biomes|heights]
-            [--view density --function OVERWORLD_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]
+            [--view density --function STOCK_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]
             [--look YAW,PITCH [--fov DEGREES] [--from X,Y,Z] [--size W,H] [--structures] [--structure ID]]
+        Density pictures with --assets DIR accept all verified stock functions.
         Generator check: java -jar calcite-java.jar --check-generator vanilla --assets DIR
             [--seed N] [--area X1,Z1,X2,Z2] [--dimension ID] [--workers 1,4,8]
         Render filters: [--only BLOCKS_OR_TAGS] [--without BLOCKS_OR_TAGS] (comma-separated)

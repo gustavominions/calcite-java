@@ -91,6 +91,42 @@ def compare(reference, candidate):
             "matching_packet_records": matching_packets, "first_difference": first}
 
 
+def compare_batch(manifest):
+    """Compare independently named capture pairs without losing later outcomes on a bad capture."""
+    rows = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("batch manifest requires a nonempty array of capture pairs")
+    sessions = set()
+    pairs = []
+    # Validate the entire manifest before opening any capture. Invalid manifest schema
+    # or duplicate names are invocation errors, not silently skipped sessions.
+    for index, row in enumerate(rows, 1):
+        if (not isinstance(row, dict) or set(row) != {"session", "reference", "candidate"} or
+                any(not isinstance(row[k], str) or not row[k].strip() or "\0" in row[k]
+                    for k in ("session", "reference", "candidate"))):
+            raise ValueError(f"invalid batch capture pair {index}")
+        session = row["session"]
+        if session in sessions:
+            raise ValueError(f"duplicate batch session {session!r}")
+        sessions.add(session)
+        pairs.append((session, manifest.parent / row["reference"], manifest.parent / row["candidate"]))
+
+    results = []
+    counts = dict.fromkeys(("match", "mismatch", "incomplete", "error"), 0)
+    for session, reference, candidate in pairs:
+        try:
+            with reference.open("rb") as a, candidate.open("rb") as b:
+                result = compare(a, b)
+        except (OSError, ValueError) as exc:
+            # A corrupted or unavailable capture fails only this session, never as
+            # a match of its readable prefix. Keep the normal strict parser intact.
+            result = {"comparison": "ordered_exact_capture", "status": "error", "reason": str(exc)}
+        results.append({"session": session, **result})
+        counts[result["status"]] += 1
+    return {"comparison": "ordered_exact_capture_batch", "counts": counts,
+            "all_selected_matched": counts["match"] == len(pairs), "sessions": results}
+
+
 def write_record(dest, state, body):
     dest.write(struct.pack(">Bi", state, len(body)))
     dest.write(body)
@@ -122,6 +158,8 @@ def main():
     cmp = commands.add_parser("compare", help="compare ordered marks and exact packet bodies")
     cmp.add_argument("reference", type=Path)
     cmp.add_argument("candidate", type=Path)
+    batch = commands.add_parser("compare-batch", help="compare independent pairs from a JSON manifest")
+    batch.add_argument("manifest", type=Path)
     status = commands.add_parser("status", help="capture the upstream status scenario on loopback")
     status.add_argument("port", type=int)
     status.add_argument("capture", type=Path)
@@ -132,6 +170,10 @@ def main():
                 raise ValueError("port must be within 1..65535")
             capture_status(args.port, args.capture)
             return 0
+        if args.command == "compare-batch":
+            result = compare_batch(args.manifest)
+            print(json.dumps(result, indent=2))
+            return 0 if result["all_selected_matched"] else 1
         with args.reference.open("rb") as a, args.candidate.open("rb") as b:
             result = compare(a, b)
         print(json.dumps(result, indent=2))

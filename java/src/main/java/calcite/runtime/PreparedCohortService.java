@@ -35,9 +35,23 @@ public final class PreparedCohortService {
         }
     }
 
+    /** CAL-2257: observe the actual owner wait without taking locks, interrupting a saver
+     * or making a test's timeout change the shutdown policy. */
+    public static final class ShutdownStatus {
+        private volatile String waitingFor="server startup";
+        public String waitingFor(){return waitingFor;}
+        private void enter(String phase){waitingFor=phase;}
+    }
+
     public record Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
                          TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout,
-                         TickLoop.WatchPolicy watchdog,Path stallSnapshotFolder) {
+                         TickLoop.WatchPolicy watchdog,Path stallSnapshotFolder,ShutdownStatus shutdownStatus) {
+        public Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
+                      TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout,
+                      TickLoop.WatchPolicy watchdog,Path stallSnapshotFolder){
+            this(brand,sessionId,compressionThreshold,verifyAddress,rate,spawnRandom,capacity,tickBudget,
+                    drainTimeout,watchdog,stallSnapshotFolder,new ShutdownStatus());
+        }
         public Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
                       TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout){
             this(brand,sessionId,compressionThreshold,verifyAddress,rate,spawnRandom,capacity,tickBudget,drainTimeout,null,null);
@@ -49,7 +63,7 @@ public final class PreparedCohortService {
         }
         public Policy {
             Objects.requireNonNull(brand);Objects.requireNonNull(sessionId);Objects.requireNonNull(rate);
-            Objects.requireNonNull(spawnRandom);Objects.requireNonNull(drainTimeout);
+            Objects.requireNonNull(spawnRandom);Objects.requireNonNull(drainTimeout);Objects.requireNonNull(shutdownStatus);
             if(capacity<2||capacity>64||tickBudget<1||drainTimeout.isNegative()||drainTimeout.isZero()||
                     drainTimeout.compareTo(Duration.ofSeconds(30))>0)throw new IllegalArgumentException("invalid cohort policy");
         }
@@ -631,6 +645,8 @@ public final class PreparedCohortService {
         var tickSamples=new TickDebugSamples<Slot>();
         var ticketed=new CompletableFuture<TicketedWorld>();
         var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
+        var shutdown=policy.shutdownStatus();
+        shutdown.enter("saved world startup");
         try(listener;var world=openWorld(path,rescue,worldFactory!=null);
             var stalls=policy.stallSnapshotFolder()==null?null:new TickStallSnapshots(
                     policy.stallSnapshotFolder(),java.time.Clock.systemDefaultZone(),System.err::println);
@@ -1418,14 +1434,18 @@ public final class PreparedCohortService {
                         warning.ticks(),warning.windowSeconds(),warning.averageMillis());
                 else System.err.println("Backlog mostly accumulated between ticks");
             },()->{
+                shutdown.enter("connection admission shutdown");
                 var slots=gates.stop();
                 // A listener or stopping callback failure does not invalidate a healthy player's snapshot.
                 var failureBeforeStop=tickFailure.get();
                 boolean publishPlayers=failureBeforeStop==null||failureBeforeStop==acceptFailure.get();
+                shutdown.enter("listener stop");
                 try{listener.stopAccepting();}catch(IOException failure){acceptFailure.compareAndSet(null,failure);}
+                shutdown.enter("server-stopping callbacks");
                 try{afterTick.stopped();}
                 catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
                         failure instanceof IOException io?io:new IOException("cohort stop callback failed",failure));}
+                shutdown.enter("transfer and peer owner shutdown");
                 for(var slot:slots){
                     if(slot.landing!=null){
                         slot.landing.cancel(false);
@@ -1439,34 +1459,42 @@ public final class PreparedCohortService {
                 if(worldFactory!=null&&!ticketed.isDone())
                     ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
                 try{
-                    drainPlayers(slots,storage,policy.drainTimeout(),exits,publishPlayers,saveLines);
+                    drainPlayers(slots,storage,policy.drainTimeout(),exits,publishPlayers,saveLines,shutdown);
                 }catch(InterruptedException interrupted){
                     Thread.currentThread().interrupt();
                     tickFailure.compareAndSet(null,new IOException("cohort player drain interrupted",interrupted));
                 }catch(IOException failed){tickFailure.compareAndSet(null,failed);}
                 finally{
                     if(worldFactory!=null&&!ticketed.isCompletedExceptionally()){
+                        shutdown.enter("ticketed world owner close");
                         try{ticketed.getNow(null).close();}
                         catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
                                 failure instanceof IOException io?io:new IOException("ticketed world close failed",failure));}
                     }
                     // The final drain has no next tick. Write its completions before closing.
+                    shutdown.enter("final save log and recording flush");
                     publishSaveLines(tape,saveLines);
                     if(tape!=null)tape.flush();
                 }
             },policy.watchdog())){
-                loop.set(ticks);ticks.start();ticks.awaitStopped();
+                loop.set(ticks);shutdown.enter("tick owner");ticks.start();ticks.awaitStopped();
                 if(ticks.failure().isPresent())throw new IOException("cohort owner stopped unexpectedly",ticks.failure().orElseThrow());
                 if(tickFailure.get()!=null)throw tickFailure.get();
                 if(acceptFailure.get()!=null)throw acceptFailure.get();
+                shutdown.enter("connection accept thread");
                 accept.interrupt();accept.join();
-                if(rescue!=null&&worldFactory!=null&&exits.stream().allMatch(exit->exit.failure().isEmpty()&&(exit.player().isEmpty()||exit.saved())))
+                if(rescue!=null&&worldFactory!=null&&exits.stream().allMatch(exit->exit.failure().isEmpty()&&(exit.player().isEmpty()||exit.saved()))){
+                    shutdown.enter("rescue journal checkpoint");
                     world.checkpointDrainedRescue();
+                }
                 return new Completion(ticks.completedTicks(),exits);
             }finally{
+                shutdown.enter("listener, storage and saved world release");
                 gates.stop();accept.interrupt();
                 try{listener.close();}finally{accept.join();}
             }
+        }finally{
+            shutdown.enter("nothing");
         }
     }
 
@@ -1641,8 +1669,10 @@ public final class PreparedCohortService {
     }
 
     private static void drainPlayers(List<Slot> slots,ExecutorService storage,Duration timeout,List<Exit> exits,
-                                     boolean publishPlayers,java.util.ArrayDeque<ReplayInputTape.LogLine> saveLines)
+                                     boolean publishPlayers,java.util.ArrayDeque<ReplayInputTape.LogLine> saveLines,
+                                     ShutdownStatus shutdown)
             throws InterruptedException,IOException {
+        shutdown.enter("player connection drain");
         long deadline=System.nanoTime()+timeout.toNanos();
         for(var slot:slots){
             while(!slot.finished&&System.nanoTime()-deadline<0)Thread.sleep(1);
@@ -1656,6 +1686,7 @@ public final class PreparedCohortService {
         long closedDeadline=deadline+TimeUnit.SECONDS.toNanos(5);
         IOException unfinished=null;
         for(var slot:slots){
+            shutdown.enter("player connection drain");
             while(!slot.finished&&System.nanoTime()-closedDeadline<0)Thread.sleep(1);
             if(!slot.finished){
                 var failure=new IOException("cohort connection did not stop after close");
@@ -1669,6 +1700,7 @@ public final class PreparedCohortService {
                         (slot.failure==null||slot.failure instanceof IOException||owner.hasVerifiedOwnerShutdownSnapshot());
                 slot.write=storage.submit(()->owner!=null&&owner.flushVerifiedPose(allowed));
             }
+            shutdown.enter("player storage lane");
             collect(slot,exits,saveLines);
         }
         if(unfinished!=null)throw unfinished;

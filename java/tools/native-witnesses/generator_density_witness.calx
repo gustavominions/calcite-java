@@ -1,0 +1,64 @@
+// Same stock setup and point mode as render.generator.Fresh.density / render.density.draw.
+module rig.generator_density_witness
+import json.tree.{Json, parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar}
+import rig.nbt.{load_language}
+import rig.registries.{load_vanilla}
+import server.play.{block_states, mob_facts_of}
+import worldgen.generator.{GenSetup, Terrain}
+import worldgen.sampler.{Context, sample}
+
+
+fn names() -> List<String> { return [String("minecraft:end/base_3d_noise"),String("minecraft:end/islands"),String("minecraft:end/sloped_cheese"),String("minecraft:nether/base_3d_noise"),String("minecraft:overworld/base_3d_noise"),String("minecraft:overworld/caves/entrances"),String("minecraft:overworld/caves/noodle"),String("minecraft:overworld/caves/pillars"),String("minecraft:overworld/caves/spaghetti_2d"),String("minecraft:overworld/caves/spaghetti_2d_thickness_modulator"),String("minecraft:overworld/caves/spaghetti_roughness_function"),String("minecraft:overworld/chunk_surface_level"),String("minecraft:overworld/continents"),String("minecraft:overworld/depth"),String("minecraft:overworld/erosion"),String("minecraft:overworld/factor"),String("minecraft:overworld/final_density"),String("minecraft:overworld/jaggedness"),String("minecraft:overworld/offset"),String("minecraft:overworld/ore_vein/copper_density"),String("minecraft:overworld/ore_vein/gap"),String("minecraft:overworld/ore_vein/iron_density"),String("minecraft:overworld/ore_vein/mask"),String("minecraft:overworld/ore_vein/richness"),String("minecraft:overworld/ore_vein/toggle"),String("minecraft:overworld/preliminary_surface_level"),String("minecraft:overworld/ridges"),String("minecraft:overworld/ridges_folded"),String("minecraft:overworld/sloped_cheese"),String("minecraft:overworld/temperature"),String("minecraft:overworld/vegetation"),String("minecraft:overworld_amplified/chunk_surface_level"),String("minecraft:overworld_amplified/depth"),String("minecraft:overworld_amplified/factor"),String("minecraft:overworld_amplified/final_density"),String("minecraft:overworld_amplified/jaggedness"),String("minecraft:overworld_amplified/offset"),String("minecraft:overworld_amplified/preliminary_surface_level"),String("minecraft:overworld_amplified/sloped_cheese"),String("minecraft:overworld_large_biomes/chunk_surface_level"),String("minecraft:overworld_large_biomes/continents"),String("minecraft:overworld_large_biomes/depth"),String("minecraft:overworld_large_biomes/erosion"),String("minecraft:overworld_large_biomes/factor"),String("minecraft:overworld_large_biomes/final_density"),String("minecraft:overworld_large_biomes/jaggedness"),String("minecraft:overworld_large_biomes/offset"),String("minecraft:overworld_large_biomes/preliminary_surface_level"),String("minecraft:overworld_large_biomes/sloped_cheese"),String("minecraft:overworld_large_biomes/temperature"),String("minecraft:overworld_large_biomes/vegetation"),String("minecraft:shift_x"),String("minecraft:shift_z"),String("minecraft:y"),String("minecraft:zero")] }
+
+fn positions() -> List<(i32,i32,i32)> { return [(0,0,0),(-1,-64,-1),(1,319,1),(-736,47,451),(-528,64,496),(12,4,-18),(-819,91,207),(9,63,8),(-17,127,-33),(100,0,-100),(100,128,100),(-105,255,107),(4096,-64,-4096),(-8192,32,8192),(28000000,127,-28000000),(-303,-72,401),(-284,-49,372),(-265,-26,343),(-246,-3,314),(-227,20,285),(-208,43,256),(-189,66,227),(-170,89,198),(-151,112,169),(-132,135,140),(-113,158,111),(-94,181,82),(-75,204,53),(-56,227,24),(-37,250,-5),(-18,273,-34),(1,296,-63),(20,319,-92)] }
+
+pub fn main() {
+    let loaded=load_vanilla()!
+    let zip=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let b=loaded.registries.find_builtin(String("block")) ?? panic("no block registry")
+    let f=loaded.registries.find_builtin(String("fluid")) ?? panic("no fluid registry")
+    let bi=loaded.registries.find(String("worldgen/biome")) ?? panic("no biome registry")
+    for preset in [String("overworld"),String("nether"),String("end")] {
+        for seed in [42i64,-760192837465i64] {
+            let over=preset=="overworld"
+            let end=preset=="end"
+            let source=if end { parse(String("\{\"type\":\"minecraft:the_end\"\}")) } else {
+                parse("\{\"type\":\"minecraft:multi_noise\",\"preset\":\"minecraft:{preset}\"\}")
+            }
+            let dim=if over { String("minecraft:overworld") } else if end {String("minecraft:the_end")} else {String("minecraft:the_nether")}
+            let setup=GenSetup {
+                settings: "minecraft:{preset}",
+                blocks: loaded.registries.builtin[b].copy(),
+                fluids: loaded.registries.builtin[f].copy(),
+                biomes: loaded.registries.synced[bi].copy(),
+                table: block_states(loaded.registries)!,
+                uncarvable: loaded.registries.builtin[b].tag_values(String("uncarvable")),
+                seed: seed,
+                source: source,
+                min_y: if over {-64} else {0},
+                height: if over {384} else {256},
+                sky_light: over or end,
+                registries: some(Shared(loaded.registries.copy())),
+                lang: some(Shared(load_language()!)),
+                mob_facts: some(mob_facts_of(loaded.registries)!),
+                dimension: dim,
+                structures: true,
+            }
+            let terrain=Terrain.new(zip.copy(),setup)!
+            for name in names() {
+                var functions=terrain.functions.value.copy()
+                let root=functions.read(zip.copy(),Json.Str(name.copy()))!
+                let sampler=functions.sampler(root)!
+                var ctx=Context.new(false)
+                var vals=List<String>()
+                for (x,y,z) in positions() {
+                    let v=sample(functions.program,mut ctx,sampler,x,y,z)!
+                    vals.push("{v.to_bits()}")
+                }
+                println("{preset} {seed} {name} {vals.join(",")}")
+            }
+        }
+    }
+}

@@ -184,14 +184,21 @@ final class OnlineServer {
         catch (IllegalArgumentException error) { System.err.println("Invalid play options: " + error.getMessage()); return 2; }
         var stopping = new AtomicBoolean();
         var finished = new CountDownLatch(1);
+        var status=new PreparedCohortService.ShutdownStatus();
         Thread shutdown = Thread.ofPlatform().name("calcite-online-shutdown").unstarted(() -> {
             stopping.set(true);
-            try { finished.await(30, TimeUnit.SECONDS); }
+            try {
+                if(!finished.await(30,TimeUnit.SECONDS)){
+                    String waiting=status.waitingFor();
+                    System.err.println("Server shutdown still waiting for "+
+                            (waiting.equals("nothing")?"remaining server resources":waiting)+".");
+                }
+            }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         });
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
-            serve(options, stopping);
+            serve(options, stopping,status);
             return 0;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); System.err.println("Online server interrupted"); return 1;
@@ -247,7 +254,8 @@ final class OnlineServer {
         return 10;
     }
 
-    private static void serve(Options opts, AtomicBoolean stopping) throws IOException, InterruptedException {
+    private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown)
+            throws IOException, InterruptedException {
         if (opts.createSeed == null && opts.createFlatSeed == null && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
         var update = PinnedStockRecipeUpdate.compose(PinnedStockRecipeProperties.load(opts.assets.resolve("recipe-properties.tsv"), registry),
@@ -287,7 +295,7 @@ final class OnlineServer {
         var dataCommands = new StockDataCommands(opts.world);
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
-                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties),Path.of("."));
+                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties),Path.of("."),shutdown);
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {

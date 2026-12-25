@@ -13,7 +13,7 @@ public final class GeneratedBlockDeclarations {
     private static final VanillaWorldRegistries STOCK=VanillaWorldRegistries.v26_4_1();
     private static final int BASE=STOCK.blockStates().size();
     private static final Set<String> STATE_FIELDS=Set.of("air","random_ticks","fluid","solid","replaceable",
-            "collision","support","opacity","light");
+            "collision","support","opacity","light","shown");
     private static final Set<String> BLOCK_FIELDS=Set.of("template","properties","default","states","turned",
             "left_right","front_back","callbacks","weathers","item","block_entity");
     private static final List<String> CALLBACKS=List.of("neighbor","tick","random_tick","use","break","place","remove",
@@ -25,24 +25,33 @@ public final class GeneratedBlockDeclarations {
     }
     /** Exact custom state template IDs in registry order, also used natively by spawn_templates. */
     public record Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,
-                        Map<String,Integer> callbacks,Map<String,String> blockEntities) {
+                        Map<String,Integer> callbacks,Map<String,String> blockEntities,List<Integer> shownStates) {
         public Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,Map<String,Integer> callbacks) {
-            this(registry,templates,blockItems,callbacks,Map.of());
+            this(registry,templates,blockItems,callbacks,Map.of(),templates);
+        }
+        public Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,
+                     Map<String,Integer> callbacks,Map<String,String> blockEntities) {
+            this(registry,templates,blockItems,callbacks,blockEntities,templates);
         }
         public Bound {
             Objects.requireNonNull(registry);templates=List.copyOf(templates);blockItems=Map.copyOf(blockItems);
-            callbacks=Map.copyOf(callbacks);blockEntities=Map.copyOf(blockEntities);
+            callbacks=Map.copyOf(callbacks);blockEntities=Map.copyOf(blockEntities);shownStates=List.copyOf(shownStates);
             if(registry.names().size()!=BASE+templates.size())throw new IllegalArgumentException("template count differs");
+            if(shownStates.size()!=templates.size()||shownStates.stream().anyMatch(id->id<0||id>=BASE))
+                throw new IllegalArgumentException("shown state count or stock IDs differ");
         }
         public int template(int state){Objects.checkIndex(state,registry.names().size());return state<BASE?state:templates.get(state-BASE);}
+        /** The requested stock representation, not an approval or physics receipt. */
+        public int shown(int state){Objects.checkIndex(state,registry.names().size());return state<BASE?state:shownStates.get(state-BASE);}
     }
 
     private record Settings(Boolean air,Boolean randomTicks,Boolean fluid,Boolean solid,Boolean replaceable,
-                            List<CustomBlockShape.Box> collision,List<CustomBlockShape.Box> support,Integer opacity,Integer light) {
+                            List<CustomBlockShape.Box> collision,List<CustomBlockShape.Box> support,Integer opacity,Integer light,
+                            String shown) {
         Settings merge(Settings over) {
             return new Settings(prefer(over.air,air),prefer(over.randomTicks,randomTicks),prefer(over.fluid,fluid),
                     prefer(over.solid,solid),prefer(over.replaceable,replaceable),prefer(over.collision,collision),
-                    prefer(over.support,support),prefer(over.opacity,opacity),prefer(over.light,light));
+                    prefer(over.support,support),prefer(over.opacity,opacity),prefer(over.light,light),prefer(over.shown,shown));
         }
         GeneratedBlockRegistry.TemplateSettings effective(boolean callback,boolean weather) {
             return new GeneratedBlockRegistry.TemplateSettings(air,randomTicks,fluid,solid,replaceable,collision,support,
@@ -58,6 +67,7 @@ public final class GeneratedBlockDeclarations {
         var codec=GeneratedStateCodec.withBlocks(schemas);
         var all=new ArrayList<GeneratedBlockRegistry.DeclaredBlock>();
         var templates=new ArrayList<Integer>();
+        var shownStates=new ArrayList<Integer>();
         var blockItems=new LinkedHashMap<String,String>();
         var blockEntities=new LinkedHashMap<String,String>();
         var callbackFlags=new LinkedHashMap<String,Integer>();
@@ -67,6 +77,9 @@ public final class GeneratedBlockDeclarations {
             for(String key:fields.keySet())if(!BLOCK_FIELDS.contains(key)&&!STATE_FIELDS.contains(key))
                 throw new UnsupportedOperationException("unbound block declaration field "+key);
             var base=settings(fields);
+            // Native client_states checks base shown syntax with no inherited
+            // values, even if every state later overrides it.
+            if(base.shown()!=null)StockChunkBlockView.matchingState(new StringTag(declaration.name()),base.shown());
             var overrides=overrides(fields);
             int flags=callbacks(fields);callbackFlags.put(declaration.name(),flags);
             boolean callback=(flags&4)!=0,weather=optionalId(fields,"weathers")!=null;
@@ -86,11 +99,13 @@ public final class GeneratedBlockDeclarations {
                 for(var over:overrides)if(matches(codec,state,over.when()))effective=effective.merge(over.settings());
                 int inherited=templateState(codec,state,block);
                 templates.add(inherited);
+                shownStates.add(effective.shown()==null?inherited:
+                        StockChunkBlockView.matchingState(codec.encodeFull(state),effective.shown()));
                 states.add(GeneratedBlockRegistry.State.fromTemplate(codec.encode(state),inherited,effective.effective(callback,weather)));
             }
             all.add(new GeneratedBlockRegistry.DeclaredBlock(schemas.get(d),states));
         }
-        return new Bound(GeneratedBlockRegistry.withDeclaredBlocks(all),templates,blockItems,callbackFlags,blockEntities);
+        return new Bound(GeneratedBlockRegistry.withDeclaredBlocks(all),templates,blockItems,callbackFlags,blockEntities,shownStates);
     }
 
     private static boolean matches(GeneratedStateCodec codec,int state,Map<String,Tag> when) {
@@ -156,9 +171,14 @@ public final class GeneratedBlockDeclarations {
             // In a generation with no custom fluids, native fluid_bits treats unknown names as empty.
             fluid=name.equals("minecraft:water")||name.equals("minecraft:lava");
         }
+        String shown=null;
+        if(fields.containsKey("shown")){
+            if(!(fields.get("shown") instanceof StringTag text))throw new IllegalArgumentException("shown isn't a string");
+            shown=text.value();
+        }
         return new Settings(bool(fields,"air"),bool(fields,"random_ticks"),fluid,bool(fields,"solid"),
                 bool(fields,"replaceable"),boxes(fields,"collision"),boxes(fields,"support"),
-                level(fields,"opacity"),level(fields,"light"));
+                level(fields,"opacity"),level(fields,"light"),shown);
     }
 
     private static Number number(Tag t) {

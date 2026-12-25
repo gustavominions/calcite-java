@@ -56,12 +56,34 @@ public final class StockChunkBlockView {
      * defaults from the typed codec. This does not approve template/shown metadata,
      * admit a plugin, or waive the caller's stock-client compatibility check. */
     public static StockChunkBlockView ofDeclared(GeneratedBlockDeclarations.Bound declared,Map<Tag,String> approved) {
+        var registry=declared.registry();
+        return of(registry,approved).withBlockTypeDefaults(declaredDefaults(registry.stateCodec()));
+    }
+
+    /** Consume the declaration's requested shown states only with a complete,
+     * independently approved canonical-name -> exact stock state receipt. This
+     * is not the physics/client compatibility admission itself. */
+    public static StockChunkBlockView ofApprovedDeclarations(GeneratedBlockDeclarations.Bound declared,Map<Tag,Integer> approvals) {
         var registry=declared.registry();var codec=registry.stateCodec();
-        var view=of(registry,approved);
+        var expected=new int[codec.size()-STATES];Arrays.fill(expected,-1);
+        var approved=Map.copyOf(approvals);
+        if(approved.size()!=expected.length)throw new IllegalArgumentException("incomplete declared view approval");
+        for(var row:approved.entrySet()){
+            int state=codec.decode(row.getKey());
+            if(state<STATES||!codec.encode(state).equals(row.getKey())||declared.shown(state)!=row.getValue())
+                throw new IllegalArgumentException("declared shown state was not approved");
+            expected[state-STATES]=row.getValue();
+        }
+        for(int shown:expected)if(shown<0)throw new IllegalArgumentException("incomplete declared view approval");
+        var view=new StockChunkBlockView(registry,expected,Map.of(),StockBlockEntityView.EMPTY,null,StockBlockTypes.EMPTY);
+        return view.withBlockTypeDefaults(declaredDefaults(codec));
+    }
+
+    private static List<Tag> declaredDefaults(GeneratedStateCodec codec) {
         var defaults=new ArrayList<Tag>();
         for(int type=STOCK.blockTypeCount();type<codec.blockTypeCount();type++)
             defaults.add(codec.encode(codec.defaultState(type)));
-        return view.withBlockTypeDefaults(defaults);
+        return defaults;
     }
 
     /** Explicit state pairs apply to this connection only. Many server states may share one stock ID. */
@@ -100,7 +122,7 @@ public final class StockChunkBlockView {
     boolean serverEntitySynced(int id) { return entities.serverSynced(id); }
 
     /** ClientFacts.shown: inherit valid common property values; explicit shown properties override those. */
-    private static int matchingState(Tag name,String text) {
+    static int matchingState(Tag name,String text) {
         int open=text.indexOf('[');
         String key=open<0?text:text.substring(0,open);
         if(key.indexOf(':')<0)key="minecraft:"+key;

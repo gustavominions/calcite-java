@@ -66,7 +66,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Offline stock-normal generated maps, slices and 6 Overworld density roots; standalone checker uses independent generator owners widths 1/2/reverse2, six physical FULL saves exact across runs, 6/6 native independent raw/canonical metadata exact. No plugin/GPU or live scheduler admission; other roots pending."
+      "java_evidence": "Offline stock generator maps, slices, checker independent 1/2/reverse2 physical saves, 6/6 native exact data; 55 named official density roots in all 3 dimensions, 10890 raw f32 exact and 223 direct native pixels. No arbitrary plugin generator/live scheduler/GPU."
     },
     {
       "commit": "6addbeff2b90dceba73998da65446c65e329cf85",
@@ -414,7 +414,8 @@
         "src/test/pack.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "deferred_perf",
+      "java_evidence": "Native .data local descriptor/offset fast lookup optimization uses different source container; Java official local bundle loaders. Functional Java regression and performance owner analysis deferred to perf stage."
     },
     {
       "commit": "cbe79dcc549d581540cfef85988189018f5e69e8",
@@ -544,7 +545,8 @@
         "src/test/plugin_set.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native SQLite writer online backup/rollback owner absent; Java separate Java file datastore, no fake SQLite copy."
     },
     {
       "commit": "4f7568e30ac8eba02ee6574a13f97d6ffed5689b",
@@ -631,7 +633,8 @@
         "src/test/cal_1876.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native external storage provider batched write/sync sequence requires absent live provider owner; detached caller not substitute."
     },
     {
       "commit": "581c548aa9c07ef8fb15a59577bca616dbe373f9",
@@ -725,7 +728,8 @@
         "src/test/thread_names.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "deferred_perf",
+      "java_evidence": "Native warm boot cache offset identity/parallel load optimization; different local asset owner, review at later perf stage."
     },
     {
       "commit": "de776c8c7b9801d847473a6ffb8d4de0da23b142",
@@ -1429,7 +1433,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Typed state/shape/item/entity/block declarations; selected wider feature/facts/tags and named storage; approved full property recipient view; typed block-entity refs and sync=false omitted from actual FULL, two recipient physical tests and unchanged persisted data. Generated block entity order exact. Native live mod ABI/admission/ticker still missing."
+      "java_evidence": "Detached typed state/item/entity/block declarations, real selected wider feature facts+tags and named storage, native block entity order, approved recipient full default and declared shown overrides, typed block entity refs/sync with actual FULL; no expanded live mod ABI/guest."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1445,7 +1449,8 @@
         "src/test/proxy.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Actual diff test proxy unread completion and inline test comment; native test harness no Java production network change."
     },
     {
       "commit": "d119b2108123aab70f7c21f9f831ebfa16ba636e",
@@ -1702,7 +1707,8 @@
         "tools/ci_suite_groups.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native dynamic plugin-world snapshot/delete/rollback lifecycle absent; no destructive or fake implementation."
     },
     {
       "commit": "c63ce9e533c20f49cd713d9b4400e909cd691116",
@@ -2213,7 +2219,8 @@
         "src/world/maps.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native live item frame map owner absent; Java saved map/packet code not equivalent to frame trackers."
     },
     {
       "commit": "ce444328b8e85de3e410f1525b72fa3137758473",
@@ -2229,7 +2236,8 @@
         "src/world/entities.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native live item frame resident ticking owner absent; no stock frame optimization claim."
     },
     {
       "commit": "840ed1ac1582827c157a9dac815695f54b538d29",
@@ -2669,7 +2677,8 @@
         "src/test/plugin_held_back.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Actual diff native test timing/allocator mock/forced-generation ordering/held callback diagnostics and ignore crash directory; Java owner regressions separate."
     },
     {
       "commit": "ce8dc1871f7badda4a3433c6167e6df41f29f5a7",
@@ -2906,7 +2915,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_native_qa",
-      "java_evidence": "Native runner per-record failure containment/tape handling and benchmark clock matching; Java analog needs separate audit."
+      "java_evidence": "Native rig batch and late-tick runner specific; Java existing strict replay compare now supports independent named pair manifests and aggregate nonzero failure with malformed fixture isolation. Actual binary 7 fixtures and 10 offline tests. Native RNG/killed-recorder/cache/late-tick equivalence pending."
     },
     {
       "commit": "b63d153e4b1fc587f26f1665429fd01f56651688",
@@ -2985,7 +2994,8 @@
         "src/world/menu.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native virtual menu slot-level live guest owner absent; Java stock inventory owner and detached stubs not equivalent."
     },
     {
       "commit": "bc199e2e1b9411911b1df364dc2b533044826648",
@@ -3037,7 +3047,8 @@
         "tools/ci_plan.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "synced_non_java",
+      "java_evidence": "Native debug compiler by-value ownership/switch stack split and corresponding source coverage test, native-only stack layout. Java runtime presentation behaviors remain separate."
     },
     {
       "commit": "0b927dc33f0ee7ba4001b5dc5a679fe33df3c7d8",
@@ -3220,7 +3231,8 @@
         "src/test/resend.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native translated connection-specific chunk resend owner for claimed plugin absent; no scope/authority change."
     },
     {
       "commit": "90eb25af50267c99330519112114bbf2210ec83d",
@@ -3330,7 +3342,8 @@
         "src/test/support/plugin_terrain_jobs.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual Java cohort shutdown reports callback/metadata/owner wait phases while preserving existing timeout/lease. Physical metadata save and real synthetic encrypted cohorts verified. Native detailed region async counts not implemented."
     },
     {
       "commit": "57514072890d0a79e3c6088b0eaa32650d78f7c7",
@@ -3499,7 +3512,8 @@
         "src/test/velocity.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "deferred_perf",
+      "java_evidence": "Native container CPU quota tick period reservation architecture absent; Java availableProcessors differs. Performance scheduling stage, no current timing or quota claim."
     },
     {
       "commit": "2b185500a325549f042be055dc1f120dda457978",
@@ -3642,7 +3656,8 @@
         "src/test/velocity.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native self-updater release/nightly channel and last-opened build metadata; Java current packaging not self-updater/hot process owner. Website/native docs synced, no automatic updates enabled."
     },
     {
       "commit": "b07e8252fb2d6023b35130e4c14810be79a3e205",
@@ -3687,7 +3702,8 @@
         "src/test/plugin_loader.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Actual diff native loader/test fixed clocks and response assertions. Live Java mail scheduler absent; no budget change."
     }
   ]
 }

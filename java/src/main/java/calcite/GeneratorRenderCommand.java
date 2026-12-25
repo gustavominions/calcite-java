@@ -99,7 +99,9 @@ final class GeneratorRenderCommand {
             final BufferedImage image;final String result;String range=null;
             var filter=RenderBlockFilter.parse(job.only,job.without,job.assets==null?null:job.assets.resolve("features.gz"));
             if(job.density){
-                var drawn=StockGeneratorRenderer.density(job.seed,job.dimension,job.function,job.area,job.line,job.y,job.scale);
+                var drawn=job.assets==null
+                        ?StockGeneratorRenderer.density(job.seed,job.dimension,job.function,job.area,job.line,job.y,job.scale)
+                        :StockGeneratorRenderer.density(job.assets.resolve("server-26.4.1.jar"),job.seed,job.dimension,job.function,job.area,job.line,job.y,job.scale);
                 image=drawn.image();
                 String function=job.function.contains(":")?job.function:"minecraft:"+job.function;
                 result=(drawn.cut()==null?"Drew "+function+" at height "+drawn.y():"Drew a slice of "+function)
